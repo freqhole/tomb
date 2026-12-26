@@ -20,7 +20,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "the editor with the accent swatch row and the avatar picker in its accentPicker and avatarPicker slots. without the slots it falls back to a select and a reference field." } },
-    haruspex: { flow: "F5", previewOnly: true },
+    haruspex: { flow: "F5" },
   },
   args: {
     draft: drafts.empty,

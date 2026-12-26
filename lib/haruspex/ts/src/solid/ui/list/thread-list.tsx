@@ -4,6 +4,7 @@ import { useT } from "../i18n/context.jsx";
 import { createListRows } from "./rows.js";
 import type { ListSource } from "./source.js";
 import { trackSource } from "./track-source.js";
+import { Loading } from "../primitives/loading/index.jsx";
 
 // older items load when the reader is this close to the top.
 export const DEFAULT_THREAD_TOP_THRESHOLD_PX = 100;
@@ -157,14 +158,16 @@ export function ThreadList<T>(props: ThreadListProps<T>) {
                 <button type="button" class="hx-thread-list__retry" onClick={() => retry("end")}>{t("list-retry")}</button>
               </Match>
               <Match when={status() === "loading"}>
-                <span data-edge="loading">{t("chat-loading-older")}</span>
+                <span data-edge="loading"><Loading /></span>
               </Match>
               <Match when={!hasMore("end")}>
                 <span data-edge="start">{t("chat-start")}</span>
               </Match>
             </Switch>
           </div>
-          <Show when={items().length > 0} fallback={props.empty}>
+          <Show when={items().length > 0} fallback={
+            status() === "loading" ? <Loading variant="skeleton" rows={3} /> : props.empty
+          }>
             <div
               role="list"
               aria-label={props.listLabel}

@@ -6,7 +6,7 @@ edition.workspace = true
 [dependencies]
 clap = { workspace = true }
 getrandom = { workspace = true }
-haruspex = { path = "../../rust", features = ["iroh"] }
+haruspex = { path = "../../rust", features = ["iroh", "seal"] }
 iroh = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }

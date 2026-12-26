@@ -155,18 +155,30 @@ const METHODS: &[(&str, Method)] = &[
     ("inbox_set_state", |core, input| {
         Box::pin(notifications::set_state(core, input))
     }),
-    ("shares_list", |core, input| Box::pin(shares::list(core, input))),
-    ("shares_mark_read", |core, input| Box::pin(shares::mark_read(core, input))),
-    ("shares_dismiss", |core, input| Box::pin(shares::dismiss(core, input))),
-    ("shares_restore", |core, input| Box::pin(shares::restore(core, input))),
-    ("shares_send", |core, input| Box::pin(shares::send(core, input))),
+    ("shares_list", |core, input| {
+        Box::pin(shares::list(core, input))
+    }),
+    ("shares_mark_read", |core, input| {
+        Box::pin(shares::mark_read(core, input))
+    }),
+    ("shares_dismiss", |core, input| {
+        Box::pin(shares::dismiss(core, input))
+    }),
+    ("shares_restore", |core, input| {
+        Box::pin(shares::restore(core, input))
+    }),
+    ("shares_send", |core, input| {
+        Box::pin(shares::send(core, input))
+    }),
     ("notifications_list", |core, _| {
         Box::pin(notifications::notifications(core))
     }),
     ("notifications_mark_read", |core, input| {
         Box::pin(notifications::mark_read(core, input))
     }),
-    ("notifications_policy", |core, _| Box::pin(notifications::policy(core))),
+    ("notifications_policy", |core, _| {
+        Box::pin(notifications::policy(core))
+    }),
     ("notifications_set_policy", |core, input| {
         Box::pin(notifications::set_policy(core, input))
     }),
@@ -215,10 +227,18 @@ const METHODS: &[(&str, Method)] = &[
     ("settings_connections", |core, _| {
         Box::pin(async move { json_value(core.relay_connections().await?) })
     }),
-    ("settings_add_relay", |core, input| Box::pin(relay_list(core, input, false))),
-    ("settings_remove_relay", |core, input| Box::pin(relay_list(core, input, true))),
-    ("settings_set_relay_policy", |core, input| Box::pin(relay_policy(core, input))),
-    ("settings_set_relay_holding", |core, input| Box::pin(relay_holding(core, input))),
+    ("settings_add_relay", |core, input| {
+        Box::pin(relay_list(core, input, false))
+    }),
+    ("settings_remove_relay", |core, input| {
+        Box::pin(relay_list(core, input, true))
+    }),
+    ("settings_set_relay_policy", |core, input| {
+        Box::pin(relay_policy(core, input))
+    }),
+    ("settings_set_relay_holding", |core, input| {
+        Box::pin(relay_holding(core, input))
+    }),
     ("settings_export_backup", |core, _| {
         Box::pin(async move {
             json_value(core.export_backup().map_err(|error| match error {
@@ -226,12 +246,24 @@ const METHODS: &[(&str, Method)] = &[
             })?)
         })
     }),
-    ("access_knock", |core, input| Box::pin(access::knock(core, input))),
-    ("access_answer", |core, input| Box::pin(access::answer(core, input))),
-    ("consent_request", |core, input| Box::pin(access::request(core, input))),
-    ("consent_grant", |core, input| Box::pin(access::grant(core, input))),
-    ("consent_decline", |core, input| Box::pin(access::decline(core, input))),
-    ("consent_revoke", |core, input| Box::pin(access::revoke(core, input))),
+    ("access_knock", |core, input| {
+        Box::pin(access::knock(core, input))
+    }),
+    ("access_answer", |core, input| {
+        Box::pin(access::answer(core, input))
+    }),
+    ("consent_request", |core, input| {
+        Box::pin(access::request(core, input))
+    }),
+    ("consent_grant", |core, input| {
+        Box::pin(access::grant(core, input))
+    }),
+    ("consent_decline", |core, input| {
+        Box::pin(access::decline(core, input))
+    }),
+    ("consent_revoke", |core, input| {
+        Box::pin(access::revoke(core, input))
+    }),
     ("registerApp", |core, params| {
         Box::pin(register_app(core, params))
     }),
@@ -447,10 +479,15 @@ const BOOTSTRAP_METHODS: &[(&str, BootstrapMethod)] = &[
             Ok(Value::Null)
         })
     }),
-    ("bootstrap_connect_existing", |bootstrap, _| {
-        Box::pin(async {
+    ("bootstrap_connect_existing", |bootstrap, input| {
+        Box::pin(async move {
+            #[derive(Deserialize)]
+            struct Connect {
+                #[serde(default)]
+                draft: crate::peer::ProfilePatch,
+            }
             bootstrap
-                .connect_existing()
+                .connect_existing_with_profile(params::<Connect>(input)?.draft)
                 .await
                 .map(Value::String)
                 .map_err(bootstrap_error)
@@ -722,7 +759,7 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         "key": social.local_peer,
         "deviceKey": snapshot.device_key,
         "name": snapshot.name,
-        "connection": "online",
+        "connection": snapshot.connection,
         "edges": social.edges,
         "pendingRequests": social.pending_requests,
         "outboundRequests": social.outbound_requests,
@@ -757,13 +794,18 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
     if !snapshot.group_avatars.is_empty() {
         value["groupAvatars"] = json!(snapshot.group_avatars);
     }
-    let mut grants: Vec<_> = social.app_grants.iter()
+    let mut grants: Vec<_> = social
+        .app_grants
+        .iter()
         .filter(|row| row.body.app != super::PEER_CORE_APP && !row.envelope.is_deleted())
         .collect();
-    grants.sort_unstable_by_key(|row| (std::cmp::Reverse(row.envelope.updated_at), &row.envelope.id));
+    grants
+        .sort_unstable_by_key(|row| (std::cmp::Reverse(row.envelope.updated_at), &row.envelope.id));
     grants.truncate(256);
-    if !snapshot.knocks_in.is_empty() || !snapshot.knocks_out.is_empty()
-        || !snapshot.consent.is_empty() || !grants.is_empty()
+    if !snapshot.knocks_in.is_empty()
+        || !snapshot.knocks_out.is_empty()
+        || !snapshot.consent.is_empty()
+        || !grants.is_empty()
     {
         value["access"] = json!({
             "knocksIn": snapshot.knocks_in.iter().map(access::knock_record).collect::<Vec<_>>(),

@@ -37,6 +37,7 @@ pub(super) struct Faults {
     pub request_attempts: Arc<Mutex<HashMap<(PeerKey, String), u8>>>,
     pub alters: Option<Alters>,
     pub wrong_avatar: bool,
+    pub delayed_avatar: Option<ManualClock>,
     pub previous: Option<(CastName, ManualClock)>,
     pub group_version: Option<i64>,
     pub sync_totals: Option<super::sync::SyncTotals>,
@@ -140,6 +141,20 @@ impl RelayStore for ExtendingExpiry {
         self.0.bind_and_put(item, proof, policy).await
     }
 
+    async fn retract_slot(
+        &self,
+        kind: &str,
+        locator: &[u8; 32],
+        slot: &str,
+        expected_write_pub: &PeerKey,
+        seq: u64,
+        now: UnixMillis,
+    ) -> Result<u64, crate::error::StoreError> {
+        self.0
+            .retract_slot(kind, locator, slot, expected_write_pub, seq, now)
+            .await
+    }
+
     async fn slot(
         &self,
         kind: &str,
@@ -202,6 +217,7 @@ impl Faults {
             )
         ) || self.alters == Some(Alters::Payload)
             || self.wrong_avatar
+            || self.delayed_avatar.is_some()
             || self.previous.is_some()
             || self.group_version.is_some()
             || self.sync_totals.is_some()
@@ -277,11 +293,20 @@ impl Stream for AlterFrame {
                 }
             }
         }
-        if self.faults.wrong_avatar
-            && message["type"] == "haruspex:avatar"
-            && message["data"].is_string()
-        {
-            message["data"] = Value::String("data:image/png;base64,AQ==".to_owned());
+        if message["type"] == "haruspex:avatar" {
+            if let Some(data) = message["data"].as_str() {
+                if self.faults.wrong_avatar {
+                    message["data"] = Value::String("data:image/png;base64,AQ==".to_owned());
+                } else if data != super::probe::PICTURE
+                    && self
+                        .faults
+                        .delayed_avatar
+                        .as_ref()
+                        .is_some_and(|clock| clock.now().get() < 1_700_000_030_000)
+                {
+                    message["data"] = Value::Null;
+                }
+            }
         }
         if let (Some(mode), Some(body)) = (self.faults.sends, message.as_object_mut()) {
             match mode {

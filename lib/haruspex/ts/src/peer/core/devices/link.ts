@@ -11,6 +11,7 @@ import type { Stream } from "../../../transport/ports.js";
 import type { CoreContext } from "../context.js";
 import { scopeFor } from "../ids.js";
 import { createInboundBudget } from "../reachability/budget.js";
+import { readOwnProfile } from "../profile/index.js";
 
 export type PeerLinkErrorReason = "busy" | "bad_offer" | "expired" | "not_configured";
 
@@ -63,9 +64,10 @@ export function createLinks(ctx: CoreContext) {
 
   async function bundle() {
     const snapshot = await ctx.read();
-    const { name, bio = null, avatar = null, accent = null } = ctx.profile;
+    const { status, ext: _ext, ...card } = await readOwnProfile(ctx);
     const peers = snapshot.edges.flatMap(({ peer_key }) => peer_key === null ? [] : [peer_key]);
-    return exportLinkBundle(ctx.store, scopeFor(ctx.key, peers, []), { name, bio, avatar, accent });
+    return { ...await exportLinkBundle(ctx.store, scopeFor(ctx.key, peers, []), card),
+      ...(status && { profileStatus: status }) };
   }
 
   return {

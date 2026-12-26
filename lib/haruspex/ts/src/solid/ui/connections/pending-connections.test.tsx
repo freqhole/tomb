@@ -44,7 +44,7 @@ describe("HxPendingConnections", () => {
     host.remove();
   });
 
-  it("replaces icons per row without changing image and retry behavior", () => {
+  it("replaces icons per row without changing image and retry behavior", async () => {
     const host = document.createElement("div");
     const testing: PendingRemote = {
       ...pending,
@@ -69,8 +69,8 @@ describe("HxPendingConnections", () => {
     expect(host.querySelector('.hx-pending-connections__fallback [data-fallback="p-1"]')).not.toBeNull();
     expect(host.querySelector('[data-fallback="p-2"]')).toBeNull();
     expect(host.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,aQ==");
-    expect(host.querySelector('button:not(:disabled) > [data-retry="p-1"]:not(.animate-spin)')).not.toBeNull();
-    expect(host.querySelector('button:disabled > [data-retry="p-2"].animate-spin')).not.toBeNull();
+    expect(host.querySelector('button:not(:disabled) > [data-retry="p-1"]')).not.toBeNull();
+    await vi.waitFor(() => expect(host.querySelector('button:disabled [data-hxp="loading"][data-variant="inline"]')).not.toBeNull());
     expect(host.querySelectorAll("button > [data-remove]")).toHaveLength(2);
     expect(host.querySelector("svg")).toBeNull();
     dispose();

@@ -8,7 +8,7 @@ const meta = {
   title: "Components/Federation/Connected instances",
   component: ConnectedInstances,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F20", previewOnly: true, needs: ["peer.connectedInstances"] } },
+  parameters: { haruspex: { flow: "F20", needs: ["peer.connectedInstances"] } },
   args: { model: connected, onRemove: fn() },
   render: args => {
     const [removed, setRemoved] = createSignal<string[]>([]);

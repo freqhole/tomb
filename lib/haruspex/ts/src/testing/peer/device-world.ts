@@ -5,6 +5,7 @@ import { createAddKey, createGenesis, createRemoveKey, deviceOpId, deviceOpState
 import type { PeerKey } from "../../identity/index.js";
 import { deviceViews } from "../../panel/view-models/devices.js";
 import type { PeerDeviceLink, PeerLinkOffer, PeerResult } from "../../peer/peer.js";
+import type { PeerChatOptions } from "../../peer/chat.js";
 import { bindingFor } from "../../peer/core/proof.js";
 import { encodeWire, type WireMessage } from "../../peer/core/relay/session.js";
 import type { FriendRequestMessage } from "../../protocol/messages.js";
@@ -14,8 +15,13 @@ import { addressIdentity, cast, castAddressSigner, castByKey, castKey, castSigne
 import { previousPeers, type DeclaredScenario } from "./declared.js";
 import type { CastAddress, ScenarioView } from "./types.js";
 import { buildAddressWorld } from "./world.js";
+import type { SealedChatWorld } from "./chat/sealed.js";
 
-export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) {
+export async function buildDeviceWorld(
+  scenario: DeclaredScenario<CastAddress>,
+  chat?: (name: CastAddress) => PeerChatOptions,
+  chatWorld?: SealedChatWorld,
+) {
   const { cast: names, peers: setups } = scenario;
   const identities = [...new Set(names.map(addressIdentity))];
   const key = (name: CastAddress) => castAddressSigner(name).key;
@@ -47,8 +53,9 @@ export async function buildDeviceWorld(scenario: DeclaredScenario<CastAddress>) 
     return {
       devices: { identity: castKey(own), ops: stores.get(name)! },
       ...(siblings.length > 0 ? { sync: { siblings: siblings.filter((peer) => setups?.[peer]?.linked !== false).map(key) } } : {}),
+      ...(chat && { chat: chat(name) }),
     };
-  });
+  }, chatWorld);
 
   const offers = new Map<CastAddress, PeerLinkOffer>();
   const links = new Map<CastAddress, PeerLinkOffer["link"] | PeerDeviceLink>();

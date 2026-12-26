@@ -140,8 +140,8 @@ export function createRemoteBootstrap(call: Channel | Channel["call"]): RemoteBo
     },
     open: refresh,
     createIdentity: (input) => done("bootstrap_create_identity", { ...input }),
-    async connectExisting(): Promise<BootstrapResult<string>> {
-      const reply = await command("bootstrap_connect_existing");
+    async connectExisting(draft): Promise<BootstrapResult<string>> {
+      const reply = await command("bootstrap_connect_existing", draft === undefined ? {} : { draft });
       if (!reply.ok) return bridgeError(reply);
       const text = z.string().min(1).safeParse(reply.value);
       return text.success ? { ok: true, value: text.data } : failed("the bridge sent an invalid link offer");

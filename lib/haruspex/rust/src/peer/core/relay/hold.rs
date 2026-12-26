@@ -103,9 +103,7 @@ async fn verify_put(
     Ok(Ok((VerifiedProof::new(write_pub, proof.seq), bound)))
 }
 
-/// a retract by slot: removes what is held in one write-key slot when `W` signed the next `seq`.
-// assumption (CHAT): the relay's key in the proof is this peer's identity, the key a put is
-// addressed to; the binding goes with the slot's last item, so the retract consumes its seq.
+/// a retract by slot: removes the item and consumes the next sequence atomically.
 async fn retract_slot(
     ctx: &Context,
     store: &dyn RelayStore,
@@ -117,9 +115,11 @@ async fn retract_slot(
     let (Some(kind), Some(slot), Some(text), Some(proof)) = (kind, slot, target, proof) else {
         return Ok(0);
     };
-    let Ok(target @ RelayTarget::Locator(locator)) = text.parse::<RelayTarget>() else {
+    let Ok(RelayTarget::Locator(locator)) = text.parse::<RelayTarget>() else {
         return Ok(0);
     };
+    let now = ctx.options.clock.now();
+    store.expire(now).await?;
     let Some(bound) = store.slot(&kind, &locator).await? else {
         return Ok(0);
     };
@@ -133,15 +133,9 @@ async fn retract_slot(
     {
         return Ok(0);
     }
-    let ids: Vec<String> = store
-        .for_target(&target, usize::MAX)
-        .await?
-        .into_iter()
-        .filter(|item| item.kind == kind && item.slot.as_deref() == Some(slot.as_str()))
-        .map(|item| item.id)
-        .collect();
-    store.remove(&target, &ids).await?;
-    Ok(ids.len() as u64)
+    Ok(store
+        .retract_slot(&kind, &locator, &slot, &bound.write_pub, proof.seq, now)
+        .await?)
 }
 
 /// holds a put in the contract's refusal order: kind, suite, target form, size, ttl, the handing
@@ -226,8 +220,8 @@ pub(in crate::peer::core) async fn hold(
             return Ok(None);
         };
         author = event_peer(&item.binding.event).clone();
-        expires_at = request_deadline(&item.binding.event)
-            .unwrap_or_else(|| after(now, holding.max_ttl_ms));
+        expires_at =
+            request_deadline(&item.binding.event).unwrap_or_else(|| after(now, holding.max_ttl_ms));
     }
     if holding.hold_for == RelayHoldFor::Nobody {
         return Ok(refuse(RelayAckReason::PolicyOff));
@@ -264,6 +258,7 @@ pub(in crate::peer::core) async fn hold(
         let (Some(slot), RelayTarget::Locator(locator)) = (&slot, &target) else {
             return Ok(refuse(RelayAckReason::Invalid));
         };
+        options.store.expire(now).await?;
         let header = relay_header_aad(&suite, &kind, &target_text, Some(slot));
         match verify_put(
             ctx,
@@ -507,10 +502,7 @@ pub(in crate::peer::core) async fn serve(
                             let allowed = holding.hold_for == RelayHoldFor::Friends
                                 && policy.is_some()
                                 && (on_hub || friend);
-                            (
-                                allowed,
-                                policy.unwrap_or_else(|| row_policy(&holding, row)),
-                            )
+                            (allowed, policy.unwrap_or_else(|| row_policy(&holding, row)))
                         } else {
                             (friend, row_policy(&holding, row))
                         };

@@ -5,6 +5,7 @@
 import { z } from "zod";
 
 import type { KindEntry } from "../../protocol/messages.js";
+import { ProfileStatusSchema } from "../../protocol/shared.js";
 import { reserveHaruspexKinds } from "../../protocol/registry.js";
 import {
   DeviceOpDepIds, DeviceOpStatementWireSchema, DeviceOpWireSchema, peerKeyText, SignatureWireSchema,
@@ -30,6 +31,7 @@ const json = z.record(z.string(), z.unknown());
 /** what rides with the operations; each record is validated again on import. */
 export const LinkBundleSchema = z.object({
   profile: json.nullable(),
+  profileStatus: ProfileStatusSchema,
   friendEdges: z.array(json).max(MAX_BUNDLE_EDGES),
   settings: json.nullable(),
 }).refine((bundle) => bytes(JSON.stringify(bundle)) <= MAX_BUNDLE_BYTES, { message: "bundle is larger than 1 MiB" });

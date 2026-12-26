@@ -222,12 +222,18 @@ fn a_device_behind_too_long_is_added_again() {
         .unwrap()
         .clone();
     assert_eq!(publish["bundle"]["resync"].as_array().unwrap().len(), 1);
+    let lost_thread = world.snapshot("b1")["threads"][0]["thread"].clone();
     assert_eq!(list(&lost, "taken").len(), 1, "m2 is unreadable for good");
 
     let readded = world.on_tickets("a1", "b1");
     assert_eq!(puts(&world, &readded), pairs(&[("welcome", "b1")]));
     let joined = world.deliver("b1");
     assert_eq!(notices(&joined, "thread_ready").len(), 1);
+    assert_eq!(
+        world.snapshot("b1")["threads"][0]["thread"],
+        lost_thread,
+        "resync recreates the same group id",
+    );
     assert_eq!(world.snapshot("b1")["threads"][0]["archived"], false);
     world.send("a1", "bob", "m3");
     assert_eq!(texts(&world.deliver("b1")), ["m3"]);
@@ -295,6 +301,30 @@ fn a_silent_committer_is_taken_over_by_rank() {
     assert_eq!(texts(&world.deliver("a3")), ["hi a3"]);
     assert_eq!(texts(&world.deliver("a2")), ["hi a3"]);
     world.finish();
+}
+
+#[test]
+fn an_expired_ticket_bundle_is_refused_at_receipt() {
+    let short = options(json!({
+        "tickets": {
+            "suites": ["mls-1"], "per_suite": 2, "last_resort": 1, "refill_below": 1,
+            "lifetime_ms": 10 * MINUTE, "last_resort_lifetime_ms": 20 * MINUTE,
+        },
+    }));
+    let mut world = World::new(
+        "receipt-expiry",
+        &[("a1", "alice", short.clone()), ("b1", "bob", short)],
+    );
+    world.introduce();
+    let b1 = world.keys["b1"].1.clone();
+
+    world.wait(21 * MINUTE);
+    let refused = world.on_tickets("a1", "b1");
+    assert_eq!(notices(&refused, "tickets_expired")[0]["count"], 3);
+    assert_eq!(world.snapshot("a1")["tickets"][&b1], 0);
+
+    let sent = world.send("a1", "bob", "expired");
+    assert_eq!(codes(&sent), ["no_ticket"]);
 }
 
 #[test]

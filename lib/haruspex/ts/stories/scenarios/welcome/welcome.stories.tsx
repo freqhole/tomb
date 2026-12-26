@@ -1,94 +1,15 @@
-import { SocialPanel, UiI18nProvider, useT } from "@freqhole/haruspex/solid/ui";
-import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, waitFor, within } from "storybook/test";
-import { shareItems } from "../../components/inbox/fixtures";
-import { richDevices } from "../../components/devices/fixtures";
-import { castKey } from "@freqhole/haruspex/testing";
-import { castNames, nancyAvatar, people } from "../../_data/cast";
-import { createSampleAppDirectory } from "../../_data/apps/sample-apps";
-import { connectedApps } from "../../_stage/app-consent-example";
-import { DeviceManagementScenario } from "../devices/device-management-scenario";
-import { closeSocialScenarioWorld, type SocialScenarioWorld } from "../friends/scenario-world";
+import { nancyAvatar } from "../../_data/cast";
 import { storyTranslator } from "../../_support/pseudo";
-import { WelcomeConversations } from "./welcome-conversations";
+import { closeSocialScenarioWorld } from "../friends/scenario-world";
+import { WelcomePanel } from "./welcome-panel";
 import { createWelcomeDemoWorld } from "./welcome-world";
-import "./welcome.css";
-
-function WelcomeDemo(props: { world: SocialScenarioWorld }) {
-  const [apps, setApps] = createSignal(connectedApps);
-  // the sample apps speak in the world's identity ids, like the rest of the panel.
-  const person = (name: keyof typeof people) => ({ ...people[name], id: castKey(name) });
-  const appDirectory = createSampleAppDirectory(person, castNames);
-  const [unread, setUnread] = createSignal(0);
-  const [shares, setShares] = createSignal(shareItems);
-  const [deviceStatus, setDeviceStatus] = createSignal("");
-  // the sample threads are keyed by cast name; the panel speaks in identity ids.
-  const [request, setRequest] = createSignal<{ id: string }>();
-  const [personIds, setPersonIds] = createSignal<Record<string, string>>({});
-  onMount(() => {
-    void Promise.all(Object.entries(props.world.peers).map(async ([name, peer]) => [name, (await peer.snapshot()).self.id] as const))
-      .then(entries => setPersonIds(Object.fromEntries(entries)));
-  });
-  const startConversation = async (id: string) => {
-    for (const [name, peer] of Object.entries(props.world.peers)) {
-      if ((await peer.snapshot()).self.id === id) return setRequest({ id: name });
-    }
-  };
-  // a function, so the panel creates the chats inside its profile context and people in them open the friend detail.
-  const conversations = () => <WelcomeConversations onUnreadChange={setUnread} request={request()} personIds={personIds()} />;
-  const devices = <>
-    <DeviceManagementScenario bare initialModel={richDevices} onStatus={setDeviceStatus} />
-    <Show when={deviceStatus()}><p role="status" class="sb-welcome__status">{deviceStatus()}</p></Show>
-  </>;
-  // the sample world runs on its own clock, so dates like "today" read from it.
-  const translate = useT();
-  return <UiI18nProvider translate={translate} now={() => props.world.env.clock.now()}>
-    <SocialPanel peer={props.world.peers.nancy} chat="tab" unreadMessages={unread()}
-    onStartConversation={id => { void startConversation(id); }}
-    conversations={conversations} devices={devices}
-    appDirectory={appDirectory}
-    apps={{ apps: apps(), onRevoke: id => setApps(current => current.filter(app => app.id !== id)) }}
-    shares={{ shares: shares(), onAction: (id, action) => {
-      if (action === "dismiss") setShares(current => current.filter(share => share.id !== id));
-      else setShares(current => current.map(share => share.id === id ? { ...share, unread: false } : share));
-    }, onMarkAllRead: () => setShares(current => current.map(share => ({ ...share, unread: false }))) }} />
-  </UiI18nProvider>;
-}
-
-function WelcomePanel() {
-  const [world, setWorld] = createSignal<SocialScenarioWorld>();
-  const [error, setError] = createSignal<string>();
-  let disposed = false;
-  onMount(() => {
-    void createWelcomeDemoWorld().then(async current => {
-      if (disposed) await closeSocialScenarioWorld(current);
-      else setWorld(current);
-    }).catch(cause => {
-      console.error("could not prepare welcome sample", cause);
-      if (!disposed) setError(cause instanceof Error ? cause.message : String(cause));
-    });
-  });
-  onCleanup(() => {
-    disposed = true;
-    const current = world();
-    if (current) void closeSocialScenarioWorld(current).catch(cause => console.error("could not close welcome sample", cause));
-  });
-  return (
-    <div class="sb-welcome">
-      <Show when={!error()} fallback={<p role="alert">{error()}</p>}>
-        <Show when={world()} fallback={<p role="status">preparing nancy's sample</p>}>
-          {current => <WelcomeDemo world={current()} />}
-        </Show>
-      </Show>
-    </div>
-  );
-}
 
 const meta = {
   title: "Welcome",
   parameters: {
-    haruspex: { flow: "welcome", previewOnly: false, needs: [], compactDocs: true },
+    haruspex: { flow: "welcome", needs: [], compactDocs: true },
     docs: { description: { story: "explore nancy's sample identity. all data and simulated interactions stay in memory." } },
   },
 } satisfies Meta;
@@ -183,11 +104,31 @@ export const LocalProfile: Story = {
     }
     const rollo = social.getAllByRole("button", { name: /^rollo\b/i }).find(button => button.hasAttribute("data-row-trigger"));
     if (!rollo) throw new Error("expected rollo's row");
-    await context.userEvent.pointer({ keys: "[MouseRight]", target: rollo });
-    await context.userEvent.click(await within(document.body).findByRole("menuitem", { name: t("friends-menu-start-conversation") }));
+    await context.userEvent.click(rollo);
+    await context.userEvent.click(social.getByRole("button", { name: t("friends-menu-start-conversation") }));
     await expect(panel.getByRole("tab", { name: /^chats/ })).toHaveAttribute("aria-selected", "true");
     await expect(await panel.findByRole("region", { name: "rollo" })).toBeVisible();
     await context.userEvent.click(panel.getByRole("button", { name: storyTranslator(context.globals.locale)("chat-conversations-back") }));
+    const chatSearch = panel.getByRole("searchbox", { name: t("chat-conversations-search") });
+    const searchBounds = chatSearch.getBoundingClientRect();
+    await context.userEvent.click(panel.getByRole("button", { name: t("chat-conversations-new") }));
+    const friendSearch = panel.getByRole("searchbox", { name: t("friends-list-search") });
+    await expect(friendSearch).toBe(chatSearch);
+    await expect(friendSearch).toHaveFocus();
+    await expect(friendSearch.getBoundingClientRect().top).toBe(searchBounds.top);
+    await expect(friendSearch.getBoundingClientRect().left).toBe(searchBounds.left);
+    await expect(panel.queryByRole("heading", { name: t("chat-conversations-start") })).not.toBeInTheDocument();
+    await expect(panel.queryByRole("button", { name: "record club" })).not.toBeInTheDocument();
+    await expect(panel.queryByRole("group", { name: t("friends-list-filters") })).not.toBeInTheDocument();
+    await context.userEvent.type(friendSearch, "zzzz");
+    await expect(panel.getByText(t("friends-list-no-match"))).toBeVisible();
+    await context.userEvent.keyboard("{Escape}");
+    await expect(panel.getByRole("button", { name: t("chat-conversations-new") })).toHaveFocus();
+    await context.userEvent.click(panel.getByRole("button", { name: t("chat-conversations-new") }));
+    await context.userEvent.type(panel.getByRole("searchbox", { name: t("friends-list-search") }), "slug");
+    await context.userEvent.click(panel.getAllByRole("button", { name: /^sluggo\b/i }).find(button => button.hasAttribute("data-row-trigger"))!);
+    await expect(await panel.findByRole("region", { name: "sluggo" })).toBeVisible();
+    await context.userEvent.click(panel.getByRole("button", { name: t("chat-conversations-back") }));
     await expect(social.queryByRole("radio", { name: t("friends-view-groups") })).not.toBeInTheDocument();
     await context.userEvent.click(panel.getByRole("tab", { name: "settings" }));
     await context.userEvent.click(panel.getByRole("button", { name: /^profile/ }));
@@ -205,6 +146,7 @@ export const LocalProfile: Story = {
     await expect(people.getByRole("button", { name: "neighbors" })).toBeVisible();
     await context.userEvent.click(people.getByRole("button", { name: "record club" }));
     const detail = within(groups.getByRole("region", { name: t("groups-detail") }));
+    await expect(detail.getByRole("button", { name: t("chat-group-start-unavailable") })).toBeDisabled();
     await expect(detail.getByText("fritzi")).toBeVisible();
     await expect(detail.getByText("irma")).toBeVisible();
     // a member opens their friend detail, and back returns to the friends list.
@@ -225,26 +167,25 @@ export const LocalProfile: Story = {
       within(view.getByRole("tabpanel", { name: /^chats/ })).getAllByRole("button", { name })
         .find(button => button.hasAttribute("data-row-trigger"))!;
     await context.userEvent.click(conversationRow(panel, /sluggo/));
-    const message = panel.getByRole("textbox", { name: "message" });
-    await context.userEvent.type(message, "first message{Enter}");
-    await expect(await panel.findByText("sounds good, see you there")).toBeVisible();
-    await context.userEvent.type(message, "second message{Enter}");
-    await waitFor(() => {
-      const row = panel.getByText("second message").closest("[data-message-id]");
-      expect(row?.querySelector(".hx-chat-reactions__chip")).not.toBeNull();
-    });
-    await context.userEvent.type(message, "third message{Enter}");
-    await waitFor(() => expect(panel.getAllByText("sounds good, see you there")).toHaveLength(2));
+    const message = panel.getByRole("textbox", { name: t("chat-message") });
+    const seal = panel.getByRole("button", { name: t("chat-seal-ready") });
+    await context.userEvent.hover(seal);
+    await expect(await panel.findByRole("tooltip")).toHaveTextContent(t("chat-seal-ready"));
+    await context.userEvent.unhover(seal);
+    await context.userEvent.type(message, "see you at the swap{Enter}");
+    const sent = await panel.findByText("see you at the swap");
+    await expect(sent).toBeVisible();
+    await waitFor(() => expect(sent.closest("[data-message-id]")?.querySelector('[data-status="delivered"]')).not.toBeNull());
     await context.userEvent.click(trigger);
     await context.userEvent.click(trigger);
     const reopened = within(canvas.getByRole("region", { name: /nancy.*social panel/i }));
-    await expect(reopened.getByText("third message")).toBeVisible();
+    await expect(await reopened.findByText("see you at the swap")).toBeVisible();
     await expect(reopened.getByRole("tab", { name: /^chats/ })).toHaveAttribute("aria-selected", "true");
     await context.userEvent.click(reopened.getByRole("button", { name: storyTranslator(context.globals.locale)("chat-conversations-back") }));
-    await context.userEvent.click(conversationRow(reopened, /butch/));
-    await expect(reopened.getByText(/butch has blocked nancy/)).toBeVisible();
-    await expect(reopened.queryByRole("textbox", { name: "message" })).not.toBeInTheDocument();
     await context.userEvent.click(reopened.getByRole("tab", { name: "settings" }));
+    await context.userEvent.click(reopened.getByRole("button", { name: new RegExp(`^${t("settings-hub-backup")}`) }));
+    await expect(await reopened.findByText(t("backup-state-no-hub"))).toBeVisible();
+    await context.userEvent.click(reopened.getByRole("button", { name: t("settings-hub-back") }));
     await context.userEvent.click(reopened.getByRole("button", { name: t("devices-my-devices") }));
     await expect(reopened.getByText("laptop")).toBeVisible();
     await expect(reopened.getByText("phone")).toBeVisible();

@@ -201,7 +201,9 @@ impl Context {
                     .await?
                     .and_then(parse_inbox_row);
                 if expected.as_ref().is_some_and(|stamp| {
-                    current.as_ref().is_none_or(|row| &row.record.envelope.hlc != stamp)
+                    current
+                        .as_ref()
+                        .is_none_or(|row| &row.record.envelope.hlc != stamp)
                 }) {
                     continue;
                 }
@@ -213,9 +215,11 @@ impl Context {
                     None => records::empty(INBOX_STATE, &id, now.get())?,
                 };
                 row.record.fields.remove("resolution");
-                row.record.fields.extend(serde_json::from_value::<BTreeMap<String, Value>>(
-                    serde_json::to_value(status)?,
-                )?);
+                row.record
+                    .fields
+                    .extend(serde_json::from_value::<BTreeMap<String, Value>>(
+                        serde_json::to_value(status)?,
+                    )?);
                 stamped(&mut clock, &mut row, now)?;
                 row_save(tx.as_mut(), &row, now).await?;
                 written.push(row);
@@ -494,7 +498,10 @@ impl Context {
             {
                 settings.insert("requests".to_owned(), json!(requests.as_str()));
             }
-            if let Some(knocks) = local_settings.get("knocks").and_then(settings::knock_audience) {
+            if let Some(knocks) = local_settings
+                .get("knocks")
+                .and_then(settings::knock_audience)
+            {
                 settings.insert("knocks".to_owned(), json!(knocks));
             }
             settings_row.record.fields = settings;
@@ -813,7 +820,11 @@ impl Context {
                 tx.commit().await?;
                 let new_peer = remembered != state.known;
                 state.known = remembered;
+                let avatars_changed = staged.avatars_changed;
                 staged.install(self, &mut state);
+                if avatars_changed {
+                    self.sweep_avatars(&mut state).await?;
+                }
                 if new_peer {
                     if let Some(ctx) = self.weak.upgrade() {
                         if ctx.beat_all(&mut state).await? {
@@ -894,7 +905,11 @@ impl Context {
         match result {
             Ok((row, staged)) => {
                 tx.commit().await?;
+                let avatars_changed = staged.avatars_changed;
                 staged.install(self, &mut state);
+                if avatars_changed {
+                    self.sweep_avatars(&mut state).await?;
+                }
                 Ok(row)
             }
             Err(error) => {
@@ -944,6 +959,7 @@ struct Stage {
     requests: Option<settings::RequestsAnswer>,
     knocks: Option<settings::KnockAudience>,
     status: Option<Option<crate::social::ProfileStatus>>,
+    avatars_changed: bool,
 }
 
 impl Stage {
@@ -972,9 +988,12 @@ async fn stage_row(
 ) -> Result<Option<SocialRecord>, PeerError> {
     match next.kind.as_str() {
         OWN_PROFILE_KIND => {
-            let own = records::profile(next, ctx.read_own(tx).await?)?;
+            let previous = ctx.read_own(tx).await?;
+            let avatar = previous.card.avatar.clone();
+            let own = records::profile(next, previous)?;
             ctx.write_profile_record(tx, OWN_PROFILE_KIND, OWN_PROFILE_KIND, &own)
                 .await?;
+            staged.avatars_changed |= own.card.avatar != avatar;
             staged.status = Some(own.status);
         }
         SETTINGS => {
@@ -1013,13 +1032,16 @@ async fn stage_row(
             if let Some(answer) = staged.requests {
                 settings::project_request_answer(ctx, tx, answer, ctx.options.clock.now()).await?;
             }
-            staged.knocks = values.get("knocks").and_then(settings::knock_audience).map(|answer| {
-                ctx.options
-                    .setting_locks
-                    .knocks
-                    .as_ref()
-                    .map_or(answer, |lock| lock.value)
-            });
+            staged.knocks = values
+                .get("knocks")
+                .and_then(settings::knock_audience)
+                .map(|answer| {
+                    ctx.options
+                        .setting_locks
+                        .knocks
+                        .as_ref()
+                        .map_or(answer, |lock| lock.value)
+                });
             settings::put_values(tx, ctx.options.clock.now(), values).await?;
         }
         ACTIVITY | CHAT_READ | IGNORED | INBOX_STATE => {}
@@ -1033,6 +1055,7 @@ async fn stage_row(
                     .max(local.revision().saturating_add(1));
             }
             let record = records::materialize(next, local)?;
+            staged.avatars_changed |= matches!(record, SocialRecord::FriendEdge(_));
             tx.apply(SocialDelta {
                 operations: vec![DeltaOperation::Upsert {
                     record: record.clone(),

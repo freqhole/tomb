@@ -14,7 +14,7 @@ import { registerFriendOutbox, runCommand, type CoreCommand, type CommandResult 
 import { createOutbox } from "./outbox.js";
 import { createPresence } from "./presence/presence.js";
 import { loadSettings, storedRequests } from "./presence/settings.js";
-import { readProfiles } from "./profile/index.js";
+import { closeProfileRequests, readProfiles } from "./profile/index.js";
 import { readSettings } from "./settings/index.js";
 import { changeRelay, loadRelayList, type RelayChange } from "./settings/connections.js";
 import type { PeerSettings } from "./settings/rules.js";
@@ -62,6 +62,8 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly avatars: Awaited<ReturnType<CoreContext["avatars"]["read"]>>;
   readonly groups: Awaited<ReturnType<CoreContext["groups"]["read"]>>;
   readonly chat: readonly ThreadSummary[];
+  /** whether the seal port is ready, loading, or configured off. */
+  readonly sealStatus: "ready" | "loading" | "unavailable";
   /** each friend's sealed thread, when chat is configured. */
   readonly sealed?: readonly SealedThread[];
   readonly outbox: OutboxCounts;
@@ -255,6 +257,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       current.track(loaded.then(async () => {
         await current.outbox.reachable(target);
         await current.knocksAccess.arrived(target);
+        current.track(current.avatars.arrived(target, true));
       })));
     const unsubscribe = options.transport.onStream((from, stream) => {
       streams.add(stream);
@@ -436,6 +439,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         },
         groups: await current.groups.read(), groupAvatars: await current.avatars.readGroups(),
         chat: await readThreads(current),
+        sealStatus: options.chat?.seal.status?.() ?? "unavailable",
         sealed: await current.options.chat?.seal.threads?.() ?? [],
         outbox: await current.outbox.counts(),
         ...await inbox.counts(current),
@@ -491,6 +495,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         ctx.relay.close();
         ctx.deviceExchange?.close();
         ctx.sync?.close();
+        closeProfileRequests(ctx);
         ctx.avatars.close();
         await ctx.settled();
       }

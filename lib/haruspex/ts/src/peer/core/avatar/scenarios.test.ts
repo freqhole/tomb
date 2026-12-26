@@ -16,7 +16,7 @@ const largePrefix = "data:image/png;x;base64,";
 const dir = new URL("../../../../../rust/fixtures/scenarios/avatar/", import.meta.url);
 const files = readdirSync(dir).filter((file) => file.endsWith(".json")).sort();
 
-function mismatch(transport: Transport): Transport {
+function rewriteAvatar(transport: Transport, rewrite: (data: string) => string | null): Transport {
   return {
     ...transport,
     onStream: (handler) => transport.onStream((peer, stream) => handler(peer, {
@@ -24,7 +24,7 @@ function mismatch(transport: Transport): Transport {
       send(data) {
         const message = decodeWire(data);
         return stream.send(message?.type === "haruspex:avatar" && message.data !== null
-          ? encodeWire({ ...message, data: "data:image/png;base64,AQ==" })
+          ? encodeWire({ ...message, data: rewrite(message.data) })
           : data);
       },
     })),
@@ -34,10 +34,17 @@ function mismatch(transport: Transport): Transport {
 describe("shared avatar scenarios", () => {
   it.each(files)("%s", async (file) => {
     const scenario = parseDeviceScenario(JSON.parse(readFileSync(new URL(file, dir), "utf8")));
+    let now = () => 0;
     const world = scenario.cast.some((name) => name.includes(".")) ? await buildDeviceWorld(scenario)
-      : buildAddressWorld(scenario.cast, (transport, name) =>
-        scenario.name === "avatar-hash-mismatch-dropped" && name === "nancy" ? mismatch(transport) : transport,
-      scenario.peers);
+      : buildAddressWorld(scenario.cast, (transport, name) => {
+        if (name !== "nancy") return transport;
+        if (scenario.name === "avatar-hash-mismatch-dropped")
+          return rewriteAvatar(transport, () => "data:image/png;base64,AQ==");
+        if (scenario.name === "avatar-replacement-keeps-old-bytes")
+          return rewriteAvatar(transport, (data) => data !== picture && now() < 1700000030000 ? null : data);
+        return transport;
+      }, scenario.peers);
+    now = world.env.clock.now;
     for (const name of scenario.cast) {
       const { network, peers, cores, stores, adapters } = world;
       const adapter = adapters[name];

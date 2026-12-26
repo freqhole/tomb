@@ -60,7 +60,9 @@ pub(super) async fn run(
     }
     tracing::debug!(kind = "device-link", peer = ?from, "device link hello received");
     if let Some(hook) = &ports.on_link_request {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hook(from.clone(), clock.now())));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            hook(from.clone(), clock.now())
+        }));
     }
     updates.send_replace(state.clone());
     let stream_ref = stream.0.as_ref();

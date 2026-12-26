@@ -31,6 +31,7 @@ function fakeNode(seed: Uint8Array) {
   };
 }
 
+
 it("reopens relay settings through a fresh browser bootstrap with the same identity", async () => {
   const peerKey = ed25519Signer(new Uint8Array(32).fill(45)).key;
   const bootstrap = () => openWebBootstrap({
@@ -80,11 +81,12 @@ it("opens empty storage without generating or starting a node", async () => {
   expect(generates).toBe(0);
 });
 
-it("uses separate database prefixes and reopens without generating a second key", async () => {
-  let generates = 0;
+it("keeps identity setup local until the first snapshot starts the transport", async () => {
+  let starts = 0;
   const factory = async (secret?: Uint8Array) => {
-    if (secret === undefined) generates++;
-    return fakeNode(secret ?? new Uint8Array(32).fill(2));
+    starts++;
+    if (secret === undefined) throw new Error("expected the saved secret key");
+    return { ...fakeNode(secret), async accept() { return new Promise<null>(() => {}); } };
   };
   const alpha = openWebBootstrap({ appName: "golf-alpha", middenFactory: factory });
   const beta = openWebBootstrap({ appName: "golf-beta", middenFactory: factory });
@@ -95,7 +97,7 @@ it("uses separate database prefixes and reopens without generating a second key"
   await beta.createIdentity({ name: "bob" });
   await alpha.open();
 
-  expect(generates).toBe(2);
+  expect(starts).toBe(0);
   expect((await indexedDB.databases()).map((database) => database.name).filter(Boolean).some((name) =>
     name?.startsWith("golf-alpha-"),
   )).toBe(true);
@@ -105,6 +107,19 @@ it("uses separate database prefixes and reopens without generating a second key"
 
   const alphaState = alpha.state();
   const betaState = beta.state();
+  if (alphaState.phase === "ready") {
+    let changed = false;
+    const unsubscribe = alphaState.peer.subscribe(() => { changed = true; });
+    expect((await alphaState.peer.snapshot()).connection).toBe("connecting");
+    await vi.waitFor(() => expect(starts).toBe(1));
+    await vi.waitFor(async () => expect((await alphaState.peer.snapshot()).connection).toBe("online"));
+    await vi.waitFor(() => expect(changed).toBe(true));
+    unsubscribe();
+  }
+  if (betaState.phase === "ready") {
+    expect((await betaState.peer.snapshot()).connection).toBe("connecting");
+    await vi.waitFor(() => expect(starts).toBe(2));
+  }
   if (alphaState.phase === "ready") await alphaState.peer.close();
   if (betaState.phase === "ready") await betaState.peer.close();
 });
@@ -202,6 +217,139 @@ it("reopens a legacy identity with its first-run answers", async () => {
   await state.peer.close();
 });
 
+it("opens memory bootstrap chat while wasm sealing loads in the background", async () => {
+  const factory = async (secret?: Uint8Array) => fakeNode(secret ?? new Uint8Array(32).fill(7));
+  const bootstrap = openWebBootstrap({ appName: "golf-chat-status", storage: "memory", middenFactory: factory });
+  expect(await bootstrap.open()).toEqual({ ok: true });
+  expect(await bootstrap.createIdentity({ name: "chat-user" })).toEqual({ ok: true });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("expected a ready peer");
+  const snapshot = await state.peer.snapshot();
+  expect(snapshot.chat.sealStatus).toBe("loading");
+  await vi.waitFor(async () => {
+    expect((await state.peer.snapshot()).chat.sealStatus).toBe("ready");
+  });
+  await state.peer.close();
+});
+
+it("returns the first local snapshot while transport startup never resolves", async () => {
+  let starts = 0;
+  const bootstrap = openWebBootstrap({
+    appName: "golf-hung-transport",
+    storage: "memory",
+    middenFactory() {
+      starts++;
+      return new Promise(() => {});
+    },
+  });
+  await bootstrap.open();
+  expect(await bootstrap.createIdentity({ name: "local-first" })).toEqual({ ok: true });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("expected a ready peer");
+
+  const snapshot = await Promise.race([
+    state.peer.snapshot(),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("snapshot waited for transport")), 1000)),
+  ]);
+  expect(snapshot.connection).toBe("connecting");
+  await vi.waitFor(() => expect(starts).toBe(1));
+  await state.peer.close();
+});
+
+it("cancels a scheduled transport start when the peer closes", async () => {
+  const middenFactory = vi.fn(async (secret?: Uint8Array) => fakeNode(secret ?? new Uint8Array(32).fill(9)));
+  const bootstrap = openWebBootstrap({
+    appName: "golf-close-before-start",
+    storage: "memory",
+    chat: false,
+    middenFactory,
+  });
+  await bootstrap.open();
+  await bootstrap.createIdentity({ name: "close-before-start" });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("expected a ready peer");
+
+  await state.peer.snapshot();
+  await state.peer.close();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(middenFactory).not.toHaveBeenCalled();
+});
+
+it("frees a node that finishes opening after its peer closes", async () => {
+  let resolveNode: ((node: ReturnType<typeof fakeNode> & { free(): void }) => void) | undefined;
+  let savedSecret: Uint8Array | undefined;
+  const accept = vi.fn(async () => null);
+  const free = vi.fn();
+  const middenFactory = vi.fn((secret?: Uint8Array) => {
+    savedSecret = secret;
+    return new Promise<ReturnType<typeof fakeNode> & { free(): void }>((resolve) => {
+      resolveNode = resolve;
+    });
+  });
+  const bootstrap = openWebBootstrap({
+    appName: "golf-close-during-start",
+    storage: "memory",
+    chat: false,
+    middenFactory,
+  });
+  await bootstrap.open();
+  await bootstrap.createIdentity({ name: "close-during-start" });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("expected a ready peer");
+
+  await state.peer.snapshot();
+  await vi.waitFor(() => expect(middenFactory).toHaveBeenCalledTimes(1));
+  await state.peer.close();
+  resolveNode?.({ ...fakeNode(savedSecret!), accept, free });
+  await vi.waitFor(() => expect(free).toHaveBeenCalledTimes(1));
+
+  expect(accept).not.toHaveBeenCalled();
+});
+
+it("reports transport startup failure through offline status and change events", async () => {
+  const failure = new Error("transport startup failed for test");
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const middenFactory = vi.fn(async () => { throw failure; });
+  const bootstrap = openWebBootstrap({
+    appName: "golf-start-failure",
+    storage: "memory",
+    chat: false,
+    middenFactory,
+  });
+  await bootstrap.open();
+  await bootstrap.createIdentity({ name: "start-failure" });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("expected a ready peer");
+  const changed = vi.fn();
+  state.peer.subscribe(changed);
+
+  await state.peer.snapshot();
+  await state.peer.snapshot();
+  await vi.waitFor(async () => {
+    expect((await state.peer.snapshot()).connection).toBe("offline");
+  });
+
+  expect(middenFactory).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenCalled();
+  expect(log).toHaveBeenCalledWith("transport startup failed", failure.message);
+  await state.peer.close();
+  log.mockRestore();
+});
+
+it("chat false leaves chat unavailable", async () => {
+  const factory = async (secret?: Uint8Array) => fakeNode(secret ?? new Uint8Array(32).fill(8));
+  const bootstrap = openWebBootstrap({
+    appName: "golf-chat-off", storage: "memory", chat: false, middenFactory: factory,
+  });
+  await bootstrap.open();
+  await bootstrap.createIdentity({ name: "chat-off-user" });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("expected a ready peer");
+  expect((await state.peer.snapshot()).chat.sealStatus).toBe("unavailable");
+  await state.peer.close();
+});
+
 it("isolates separate memory bootstraps", async () => {
   const factory = async (secret?: Uint8Array) => fakeNode(secret ?? new Uint8Array(32).fill(6));
   const alpha = openWebBootstrap({ appName: "golf-memory-alpha", storage: "memory", middenFactory: factory });
@@ -232,9 +380,11 @@ it("opens directly as a cast member without accessing IndexedDB", async () => {
   const state = bootstrap.state();
   if (state.phase !== "ready") throw new Error("expected a ready cast member");
   try {
-    expect(middenFactory).toHaveBeenCalledTimes(1);
+    expect(middenFactory).not.toHaveBeenCalled();
     expect((await state.peer.profile.get()).name).toBe("nancy");
     expect(await bootstrap.createIdentity({ name: "replacement" })).toMatchObject({ ok: false, reason: "identity_exists" });
+    await state.peer.snapshot();
+    await vi.waitFor(() => expect(middenFactory).toHaveBeenCalledTimes(1));
   } finally {
     await state.peer.close();
   }

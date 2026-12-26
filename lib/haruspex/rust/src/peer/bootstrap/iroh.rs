@@ -1,5 +1,9 @@
-use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
+use std::{
+    collections::{BTreeMap, HashSet},
+    io,
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use ::iroh::{
     address_lookup::{PkarrPublisher, PkarrResolver},
@@ -20,8 +24,9 @@ use crate::{
     peer::{
         avatar::{AvatarStore, MemoryAvatarStore},
         iroh_transport::grant_peer_core,
-        IdSource, IrohTransport, PeerDeviceOptions, PeerOptions, PeerSyncOptions, RandomIds,
-        SystemClock,
+        IdSource, IrohTransport, PeerChatOptions, PeerDeviceOptions, PeerOptions, PeerSyncOptions,
+        RandomIds, ReachableHandler, StatusHandler, Stream, StreamHandler, SystemClock, Transport,
+        TransportStatus,
     },
     protocol::GroupCard,
     record::RecordLimits,
@@ -44,6 +49,7 @@ pub struct BootstrapPaths {
     pub social: Option<PathBuf>,
     pub devices: Option<PathBuf>,
     pub avatars: Option<PathBuf>,
+    pub seal: Option<PathBuf>,
     pub key: Option<PathBuf>,
 }
 
@@ -68,6 +74,8 @@ pub struct BootstrapOptions {
     pub discovery: Option<Arc<dyn Fn(EndpointBuilder) -> EndpointBuilder + Send + Sync>>,
     /// the app's social limits over the defaults, for the opened, linked or seeded peer.
     pub limits: SocialLimits,
+    /// sealed chat is enabled by default when the `seal` feature is compiled.
+    pub chat: bool,
 }
 
 impl BootstrapOptions {
@@ -84,6 +92,7 @@ impl BootstrapOptions {
             relays: None,
             discovery: None,
             limits: SocialLimits::default(),
+            chat: true,
         }
     }
 }
@@ -222,10 +231,224 @@ impl BootstrapLink for IrohLink {
     }
 }
 
+struct DeferredIrohState {
+    transport: Option<Arc<dyn Transport>>,
+    stream: Option<(Arc<AtomicBool>, StreamHandler)>,
+    reachable: Option<(Arc<AtomicBool>, ReachableHandler)>,
+    listeners: Vec<StatusHandler>,
+    status: TransportStatus,
+    stopped: bool,
+}
+
+struct DeferredIrohTransport {
+    self_key: PeerKey,
+    key: [u8; 32],
+    endpoint_options: IrohEndpointOptions,
+    state: Mutex<DeferredIrohState>,
+    started: AtomicBool,
+}
+
+impl DeferredIrohTransport {
+    fn new(key: [u8; 32], self_key: PeerKey, endpoint_options: IrohEndpointOptions) -> Self {
+        Self {
+            self_key,
+            key,
+            endpoint_options,
+            state: Mutex::new(DeferredIrohState {
+                transport: None,
+                stream: None,
+                reachable: None,
+                listeners: Vec::new(),
+                status: TransportStatus::Connecting,
+                stopped: false,
+            }),
+            started: AtomicBool::default(),
+        }
+    }
+
+    fn publish_status(&self, status: TransportStatus) {
+        let listeners = {
+            let mut state = self.state.lock().unwrap();
+            if state.stopped && status != TransportStatus::Offline {
+                return;
+            }
+            if state.status == status {
+                return;
+            }
+            state.status = status;
+            state.listeners.clone()
+        };
+        for listener in listeners {
+            listener(status);
+        }
+    }
+}
+
+#[async_trait]
+impl Transport for DeferredIrohTransport {
+    fn self_key(&self) -> &PeerKey {
+        &self.self_key
+    }
+
+    async fn dial(&self, to: &PeerKey) -> Result<Box<dyn Stream>, crate::peer::DialError> {
+        let transport = self.state.lock().unwrap().transport.clone();
+        match transport {
+            Some(transport) => transport.dial(to).await,
+            None => Err(crate::peer::DialError::new(
+                crate::peer::DialErrorKind::Unreachable,
+                Some("transport is connecting".to_owned()),
+            )),
+        }
+    }
+
+    async fn start(&self) -> io::Result<()> {
+        if self.started.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        if self.state.lock().unwrap().stopped {
+            return Ok(());
+        }
+        let result = async {
+            let endpoint = endpoint_builder(&self.endpoint_options, &self.key)
+                .bind()
+                .await
+                .map_err(io::Error::other)?;
+            let transport: Arc<dyn Transport> = Arc::new(
+                IrohTransport::new(endpoint, self.self_key.clone(), None)
+                    .map_err(io::Error::other)?,
+            );
+            let (stream, reachable, stopped) = {
+                let mut state = self.state.lock().unwrap();
+                if state.stopped {
+                    (None, None, true)
+                } else {
+                    state.transport = Some(transport.clone());
+                    (state.stream.take(), state.reachable.take(), false)
+                }
+            };
+            if stopped {
+                return transport.shutdown().await;
+            }
+            if let Some((active, handler)) = stream {
+                let _ = transport.on_stream(guarded_stream(active, handler));
+            }
+            if let Some((active, handler)) = reachable {
+                let _ = transport.on_reachable(guarded_reachable(active, handler));
+            }
+            self.publish_status(TransportStatus::Online);
+            Ok(())
+        }
+        .await;
+        if result.is_err() {
+            self.publish_status(TransportStatus::Offline);
+        }
+        result
+    }
+
+    fn status(&self) -> TransportStatus {
+        self.state.lock().unwrap().status
+    }
+
+    fn subscribe_status(&self, handler: StatusHandler) -> crate::peer::Cancel {
+        let status = {
+            let mut state = self.state.lock().unwrap();
+            if state.stopped {
+                Some(state.status)
+            } else {
+                state.listeners.push(handler.clone());
+                None
+            }
+        };
+        if let Some(status) = status {
+            handler(status);
+        }
+        crate::peer::Cancel::new(|| {})
+    }
+
+    fn on_stream(&self, handler: StreamHandler) -> crate::peer::Cancel {
+        let active = Arc::new(AtomicBool::new(true));
+        let transport = {
+            let mut state = self.state.lock().unwrap();
+            if state.stopped {
+                None
+            } else if let Some(transport) = &state.transport {
+                Some(transport.clone())
+            } else {
+                state.stream = Some((active.clone(), handler.clone()));
+                None
+            }
+        };
+        if let Some(transport) = transport {
+            let _ = transport.on_stream(guarded_stream(active.clone(), handler));
+        }
+        crate::peer::Cancel::new(move || active.store(false, Ordering::Release))
+    }
+
+    fn on_reachable(&self, handler: ReachableHandler) -> crate::peer::Cancel {
+        let active = Arc::new(AtomicBool::new(true));
+        let transport = {
+            let mut state = self.state.lock().unwrap();
+            if state.stopped {
+                None
+            } else if let Some(transport) = &state.transport {
+                Some(transport.clone())
+            } else {
+                state.reachable = Some((active.clone(), handler.clone()));
+                None
+            }
+        };
+        if let Some(transport) = transport {
+            let _ = transport.on_reachable(guarded_reachable(active.clone(), handler));
+        }
+        crate::peer::Cancel::new(move || active.store(false, Ordering::Release))
+    }
+
+    async fn shutdown(&self) -> io::Result<()> {
+        let transport = {
+            let mut state = self.state.lock().unwrap();
+            state.stopped = true;
+            state.transport.clone()
+        };
+        self.publish_status(TransportStatus::Offline);
+        {
+            let mut state = self.state.lock().unwrap();
+            state.stream = None;
+            state.reachable = None;
+            state.listeners.clear();
+        }
+        if let Some(transport) = transport {
+            transport.shutdown().await
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn guarded_stream(active: Arc<AtomicBool>, handler: StreamHandler) -> StreamHandler {
+    Arc::new(move |from, stream| {
+        if active.load(Ordering::Acquire) {
+            handler(from, stream)
+        } else {
+            stream.close();
+            Box::pin(async { Ok(()) })
+        }
+    })
+}
+
+fn guarded_reachable(active: Arc<AtomicBool>, handler: ReachableHandler) -> ReachableHandler {
+    Arc::new(move |target| {
+        if active.load(Ordering::Acquire) {
+            handler(target);
+        }
+    })
+}
+
 pub(super) struct Stores {
     pub social: Arc<dyn SocialStore>,
     pub devices: Arc<dyn DeviceOpStore>,
     pub avatars: Arc<dyn AvatarStore>,
+    #[cfg(feature = "seal")]
+    pub seal: Option<Arc<dyn crate::seal::SealStore>>,
 }
 
 #[async_trait]
@@ -250,6 +473,12 @@ impl BootstrapRuntime for Runtime {
                 ),
                 devices: Arc::new(MemoryDeviceOpStore::default()),
                 avatars: Arc::new(MemoryAvatarStore::default()),
+                #[cfg(feature = "seal")]
+                seal: if self.options.chat {
+                    Some(Arc::new(crate::seal::MemorySealStore::default()))
+                } else {
+                    None
+                },
             }
         } else {
             super::sqlite::stores(&self.options, &material.identity).await?
@@ -269,6 +498,18 @@ impl BootstrapRuntime for Runtime {
             .await
             .map_err(BootstrapError::failed)?;
         let (mut identity, settings) = profile(material)?;
+        if let BootstrapOrigin::Linked { bundle } = &material.origin {
+            if let Some(status) = &bundle.profile_status {
+                PeerCore::seed_linked_status(
+                    stores.social.as_ref(),
+                    &identity,
+                    status,
+                    self.clock.now(),
+                )
+                .await
+                .map_err(BootstrapError::failed)?;
+            }
+        }
         if let Some(seed) = &self.seed {
             identity.accent = Some(seed.world.people[&seed.name].accent);
             seed_social(
@@ -280,16 +521,13 @@ impl BootstrapRuntime for Runtime {
             )
             .await?;
         }
-        let transport = match linked_transport {
-            Some(transport) => transport,
-            None => {
-                IrohLink {
-                    endpoint_options: IrohEndpointOptions::from(&self.options),
-                }
-                .prepare(&material.key)
-                .await?
-            }
-        };
+        let transport = linked_transport.unwrap_or_else(|| {
+            Arc::new(DeferredIrohTransport::new(
+                material.key,
+                material.identity.clone(),
+                IrohEndpointOptions::from(&self.options),
+            ))
+        });
         let avatar = match &material.origin {
             BootstrapOrigin::Created { .. } => identity.avatar.take().map(|data| {
                 let hash = crate::peer::avatar::hash(&data);
@@ -310,11 +548,30 @@ impl BootstrapRuntime for Runtime {
                 .unwrap_or_else(|| Arc::new(RandomIds)),
         );
         let mut devices = PeerDeviceOptions::new(material.identity.clone(), stores.devices);
-        if matches!(&material.origin, BootstrapOrigin::Linked { .. }) {
-            devices.sync = Some(PeerSyncOptions::default());
-        }
+        devices.sync = Some(PeerSyncOptions::default());
         options.devices = Some(devices);
         options.avatar_store = stores.avatars.clone();
+        #[cfg(feature = "seal")]
+        if let Some(seal_store) = stores.seal {
+            let identity = material
+                .identity
+                .canonical_text()
+                .map_err(BootstrapError::failed)?;
+            let me = crate::seal::DeviceSeed {
+                seed: material.key,
+                identity,
+            };
+            let rng = crate::seal::SealRng::Seeded(*blake3::hash(&material.key).as_bytes());
+            let seal = crate::peer::ManagedSeal::open(
+                seal_store,
+                me,
+                crate::seal::SealOptions::default(),
+                rng,
+            )
+            .await
+            .map_err(BootstrapError::failed)?;
+            options.chat = Some(PeerChatOptions::new(Arc::new(seal), None));
+        }
         options.reachability = settings.reachability.unwrap_or(Reachability::Friends);
         options.initial_audience = settings
             .presence_audience
@@ -359,7 +616,6 @@ impl BootstrapRuntime for Runtime {
                     .map_err(BootstrapError::failed)?;
             }
         }
-        peer.snapshot().await.map_err(BootstrapError::failed)?;
         Ok(peer)
     }
 }

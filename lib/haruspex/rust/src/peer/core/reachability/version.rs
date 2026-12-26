@@ -64,9 +64,19 @@ impl Context {
             drop(verdicts);
             if let Some(version) = minimum {
                 use crate::peer::core::notifications::{entry, person};
-                let mut row = entry("security", &format!("version:{}:{version}", peer.canonical_text().unwrap_or_default()),
-                    self.options.clock.now().get(), Some(person(peer, None)), "policy-update-required-detail");
-                row.summary.values.insert("version".to_owned(), version.into());
+                let mut row = entry(
+                    "security",
+                    &format!(
+                        "version:{}:{version}",
+                        peer.canonical_text().unwrap_or_default()
+                    ),
+                    self.options.clock.now().get(),
+                    Some(person(peer, None)),
+                    "policy-update-required-detail",
+                );
+                row.summary
+                    .values
+                    .insert("version".to_owned(), version.into());
                 self.add_inbox_entry(row);
             } else {
                 self.changed();

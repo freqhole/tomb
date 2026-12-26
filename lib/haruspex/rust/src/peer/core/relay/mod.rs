@@ -36,8 +36,8 @@ mod tickets_tests;
 pub use hand_off::PreparedItem;
 pub(super) use hand_off::{hand_off_item, RelayOutbox, RELAY_OUTBOX};
 pub(super) use hold::{hold, serve};
-pub use settings::{RelayConnection, RelayConnections, RelaySettingsError, RelayUse};
 pub(super) use settings::SyncedRelayHolding;
+pub use settings::{RelayConnection, RelayConnections, RelaySettingsError, RelayUse};
 
 pub(super) const MAX_RELAYS: usize = 3;
 const WATCH_MS: i64 = 60_000;
@@ -522,10 +522,7 @@ pub(super) async fn serve_target(
         let WireMessage::Relay(RelayMessage::Taken { ids, .. }) = decode(&frame)? else {
             break;
         };
-        let taken: Vec<_> = held
-            .iter()
-            .filter(|item| ids.contains(&item.id))
-            .collect();
+        let taken: Vec<_> = held.iter().filter(|item| ids.contains(&item.id)).collect();
         if taken.is_empty() {
             break;
         }
@@ -615,15 +612,24 @@ async fn push_held(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<()
             .map_err(|_| PeerError::Invalid("invalid local key"))?,
         username: None,
         avatar_blob_id: None,
-        capabilities: Capabilities::new(BrowseCapability::Knock)
-            .with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION),
+        capabilities: ctx
+            .profile_capabilities(
+                Capabilities::new(BrowseCapability::Knock)
+                    .with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION),
+                Some(peer),
+            )
+            .await?,
     };
     stream.0.send(encode_frame(&hello)?).await?;
     if let Some(frame) = stream.0.next_frame().await? {
-        if matches!(decode(&frame)?, WireMessage::Core(message)
-            if matches!(message.as_ref(), CoreMessage::HelloOk { capabilities, .. } if agreed_relay(&capabilities.features)))
-        {
-            serve_target(ctx, peer, device, stream.0.as_ref()).await?;
+        if let WireMessage::Core(message) = decode(&frame)? {
+            if let CoreMessage::HelloOk { capabilities, .. } = *message {
+                ctx.observe_version(peer, &capabilities);
+                ctx.observe_profile_revision(peer, device, &capabilities);
+                if agreed_relay(&capabilities.features) {
+                    serve_target(ctx, peer, device, stream.0.as_ref()).await?;
+                }
+            }
         }
     }
     Ok(())
@@ -733,7 +739,7 @@ pub(super) async fn refresh(
     };
     for peer in peers.into_iter().take(MAX_RELAYS) {
         let avatar = ctx.advertised_avatar(&peer).await?;
-        let stream = match ctx.dial_identity(&peer).await {
+        let (device, stream) = match ctx.dial_identity_device(&peer).await {
             Ok(stream) => stream,
             Err(PeerError::Dial(_)) => continue,
             Err(error) => return Err(error),
@@ -747,7 +753,12 @@ pub(super) async fn refresh(
                     .map_err(|_| PeerError::Invalid("invalid local key"))?,
                 username: None,
                 avatar_blob_id: avatar,
-                capabilities: local_capabilities(ctx).with_feature(RELAY_PULL_FEATURE, 1),
+                capabilities: ctx
+                    .profile_capabilities(
+                        local_capabilities(ctx).with_feature(RELAY_PULL_FEATURE, 1),
+                        Some(&peer),
+                    )
+                    .await?,
             };
             stream.send(encode_frame(&hello)?).await?;
             let Some(frame) = stream.next_frame().await? else {
@@ -765,7 +776,7 @@ pub(super) async fn refresh(
                 return Ok(());
             };
             ctx.observe_version(&peer, &capabilities);
-            ctx.observe_avatar_reply(&peer, &capabilities, avatar_blob_id);
+            ctx.observe_avatar_reply(&peer, &device, &capabilities, avatar_blob_id);
             if !agreed_relay(&capabilities.features) {
                 return Ok(());
             }

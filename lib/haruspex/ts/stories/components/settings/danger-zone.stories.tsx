@@ -10,7 +10,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "the destroy identity control and its typed confirmation sheet; the host owns the open state and typed text." } },
-    haruspex: { flow: "settings", previewOnly: true, needs: ["peer.destroyIdentity"] },
+    haruspex: { flow: "settings", needs: ["peer.destroyIdentity"] },
   },
   args: {
     confirmOpen: false,

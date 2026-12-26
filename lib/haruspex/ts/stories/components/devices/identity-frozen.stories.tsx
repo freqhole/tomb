@@ -8,7 +8,7 @@ const meta = {
   title: "Components/Devices/Frozen identity",
   component: IdentityFrozen,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F16", previewOnly: true } },
+  parameters: { haruspex: { flow: "F16" } },
   args: { model: frozenIdentity, onRecover: fn(), onDetails: fn() },
   render: args => <Pane cast="nancy" device="phone"><IdentityFrozen {...args} /></Pane>,
 } satisfies Meta<typeof IdentityFrozen>;

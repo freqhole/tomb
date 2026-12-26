@@ -428,7 +428,10 @@ async fn hello_gets_a_reply_on_the_same_stream() {
                 "v": 1,
                 "nodeId": remote.key(),
                 "avatarBlobId": 123,
-                "capabilities": { "browse": "knock", "features": { "profile-avatar": 1 } },
+                "capabilities": {
+                    "browse": "knock", "features": { "profile-avatar": 1 },
+                    "profileRevision": "a".repeat(64),
+                },
             }))
             .unwrap(),
         )
@@ -443,15 +446,20 @@ async fn hello_gets_a_reply_on_the_same_stream() {
         panic!("expected a core reply");
     };
     let CoreMessage::HelloOk {
-        node_id, username, ..
+        node_id,
+        username,
+        capabilities,
+        ..
     } = *reply
     else {
         panic!("expected hello-ok");
     };
     assert_eq!(node_id, local.key().canonical_text().unwrap());
     assert_eq!(username, None);
+    assert_eq!(capabilities.profile_revision, None);
     stream.close();
     network.settle().await.unwrap();
+    assert_eq!(network.dial_count(local.key(), remote.key()), 0);
     assert!(peer
         .snapshot()
         .await
@@ -532,7 +540,10 @@ async fn retired_release_gets_hello_and_then_update_required() {
         .any(|finding| finding.code == "version_refused"));
     let notifications = peer.notifications().list(None).await.unwrap();
     assert_eq!(notifications.len(), 1);
-    assert_eq!(notifications[0].urgency, crate::peer::NotificationUrgency::Alert);
+    assert_eq!(
+        notifications[0].urgency,
+        crate::peer::NotificationUrgency::Alert
+    );
     assert_eq!(notifications[0].body.key, "policy-update-required-detail");
     assert_eq!(notifications[0].body.values["version"], "1.0.0");
 }

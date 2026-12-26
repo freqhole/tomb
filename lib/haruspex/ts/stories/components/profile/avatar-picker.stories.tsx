@@ -11,7 +11,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "pick, preview and save a profile picture. the host checks the file and passes the state; the picker only shows it. falls back to colored initials while empty." } },
-    haruspex: { flow: "F5", previewOnly: true },
+    haruspex: { flow: "F5" },
   },
   args: {
     name: people.nancy.name,

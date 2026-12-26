@@ -3,6 +3,7 @@ import { Dynamic } from "solid-js/web";
 import type { Peer, PeerFailure, PeerResult, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import type { FriendView } from "../../../panel/view-models/friend-list.js";
 import { useT } from "../i18n/context.jsx";
 import { findApp } from "../apps/app-directory.js";
 import type { SecurityDevicesSectionProps } from "../devices/security-devices.jsx";
@@ -14,6 +15,7 @@ import { PanelDestination, type PanelDestinations } from "./destination.jsx";
 import { ProfileTab } from "./profile-tab.jsx";
 import { navigate, type SocialPanelRoute } from "./route.js";
 import { panelTabs, panelUnreadMessages, type SocialPanelConfig } from "./tabs.jsx";
+import { Loading } from "../primitives/loading/index.jsx";
 
 
 // PROFILE_PRESENTATION_NAMESPACE, written out so the core UI chunk stays free of zod.
@@ -203,6 +205,7 @@ function ConnectedPanel(props: SocialPanelProps & {
   function PanelView(view: { snapshot: PeerSnapshot }) {
     const peer = props.peer;
     const [requestedProfile, setRequestedProfile] = createSignal<string>();
+    const [conversation, setConversation] = createSignal<{ id: string; friend?: FriendView }>();
     const canEdit = () => profile !== undefined && peer.capabilities?.().has("setProfile");
     const friends = createMemo(() => new Map(view.snapshot.friends.groups
       .flatMap(group => group.friends.map(friend => [friend.person.id, friend] as const))));
@@ -211,7 +214,7 @@ function ConnectedPanel(props: SocialPanelProps & {
     const badges = createMemo(() => ({
       requests: view.snapshot.requests,
       groups: view.snapshot.groups,
-      unreadMessages: panelUnreadMessages(props),
+      unreadMessages: panelUnreadMessages(props, view.snapshot.chat.unreadTotal),
       unreadShares: props.shares?.shares.filter(share => share.unread).length ?? 0,
       appKnocks: (props.appDirectory?.apps ?? []).reduce((sum, app) => sum + (app.access === "admin" ? app.knocks?.length ?? 0 : 0), 0),
       protection: props.security?.protection,
@@ -242,6 +245,9 @@ function ConnectedPanel(props: SocialPanelProps & {
         }} /> : entry.component({
           panel: props,
           get conversations() { return conversations ?? (typeof props.conversations === "function" ? undefined : props.conversations); },
+          get conversation() { return conversation(); },
+          onConversation: setConversation,
+          friend: profiles.friend,
           get snapshot() { return view.snapshot; },
           friends: {
             get model() { return view.snapshot.friends; },
@@ -249,6 +255,10 @@ function ConnectedPanel(props: SocialPanelProps & {
             get limits() { return view.snapshot.limits; },
             groupApi,
             get separateGroups() { return props.groups === "tab"; },
+            get groupChatUnavailable() {
+              return props.chat !== "off" && (props.chat === "tab" ? !props.conversations : !props.inlineChat);
+            },
+            canOpenGroupChat: id => !!props.inlineChat?.group?.[id]?.thread && (props.chat ?? "inline") === "inline",
             selectedGroupId: props.selectedGroupId,
             onSelectedGroupChange: props.onSelectedGroupChange,
             get busy() { return busy(); },
@@ -256,8 +266,13 @@ function ConnectedPanel(props: SocialPanelProps & {
             addFriend: (key, intro) => run(() => peer.addFriend(key, intro), addFriendFailure),
             manage: (id, action, value) => run(() => peer.manageFriend(id, action, value)),
             get startConversation() {
-              const start = props.chat === "tab" ? props.onStartConversation : undefined;
-              return start && ((id: string) => { choose("conversations"); start(id); });
+              return props.chat === "tab" && (!props.conversations || props.onStartConversation)
+                ? (id: string) => {
+                  const friend = friends().get(id);
+                  if (friend) setConversation({ id, friend });
+                  choose("conversations");
+                  props.onStartConversation?.(id);
+                } : undefined;
             },
             get requestedProfile() { return requestedProfile(); },
             onProfileOpened: () => setRequestedProfile(undefined),
@@ -370,7 +385,7 @@ function ConnectedPanel(props: SocialPanelProps & {
 
   return (
     <Show when={!snapshot.error} fallback={<p role="alert">{t("panel-load-failed")}</p>}>
-      <Show when={snapshot.latest} fallback={<p role="status">{t("panel-loading")}</p>}>
+      <Show when={snapshot.latest} fallback={<Loading variant="skeleton" rows={5} />}>
         {view => <PanelView snapshot={view()} />}
       </Show>
     </Show>

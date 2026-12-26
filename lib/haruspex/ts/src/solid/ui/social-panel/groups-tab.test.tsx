@@ -44,17 +44,36 @@ function actions() {
   };
 }
 
-function mount(data: PeerGroupsSnapshot, groups = actions(), friends = friendList) {
+function mount(data: PeerGroupsSnapshot, groups = actions(), friends = friendList, showChatUnavailable = false) {
   const host = document.body.appendChild(document.createElement("div"));
   const [selectedId, onSelectedIdChange] = createSignal<string>();
   const dispose = render(() => (
     <UiI18nProvider translate={(key, ..._args) => key}>
       <GroupsTab snapshot={data} friends={friends} groups={groups}
+        showChatUnavailable={showChatUnavailable}
         selectedId={selectedId} onSelectedIdChange={onSelectedIdChange} />
     </UiI18nProvider>
   ), host);
   return { host, dispose, groups };
 }
+
+it("explains that group chat is unavailable on owned and joined group details", () => {
+  const ui = mount(snapshot([ownedGroup], [{ ...groupCard, id: "joined", name: "neighbors", role: "member" }]), actions(), friendList, true);
+  try {
+    for (const name of ["record club", "neighbors"]) {
+      Array.from(ui.host.querySelectorAll<HTMLElement>(".hx-people-row--group"))
+        .find(row => row.textContent?.includes(name))
+        ?.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
+      const button = Array.from(ui.host.querySelectorAll<HTMLButtonElement>("button"))
+        .find(entry => entry.textContent === "chat-group-start-unavailable");
+      expect(button?.disabled).toBe(true);
+      ui.host.querySelector<HTMLButtonElement>(".hx-group-panel__detail [data-back]")!.click();
+    }
+  } finally {
+    ui.dispose();
+    ui.host.remove();
+  }
+});
 
 async function chooseMemberRemove(host: HTMLElement, name: string) {
   Array.from(host.querySelectorAll<HTMLElement>(".hx-group-panel__member"))

@@ -41,7 +41,13 @@ fn fields(kind: &str) -> &'static [&'static str] {
         ],
         "outbound_request" => &["to", "sent_at", "expires_at", "status"],
         "own_profile" => &["name", "bio", "accent", "avatar", "status"],
-        "peer_settings" => &["audience", "relay_policy", "requests", "notification_policy", "knocks"],
+        "peer_settings" => &[
+            "audience",
+            "relay_policy",
+            "requests",
+            "notification_policy",
+            "knocks",
+        ],
         "device_activity" => &["lastActiveAt", "app", "platform"],
         "chat_read" => &["upTo"],
         _ => &[],
@@ -325,9 +331,19 @@ pub(super) fn valid_inbox_id(id: &str) -> bool {
         && id.split_once(':').is_some_and(|(kind, id)| {
             !id.is_empty()
                 && matches!(
-                    kind, "item" | "friend-request" | "request-outcome" | "request-failed"
-                        | "group-invite" | "share" | "knock" | "knock-outcome"
-                        | "admin-event" | "security" | "device-link" | "system"
+                    kind,
+                    "item"
+                        | "friend-request"
+                        | "request-outcome"
+                        | "request-failed"
+                        | "group-invite"
+                        | "share"
+                        | "knock"
+                        | "knock-outcome"
+                        | "admin-event"
+                        | "security"
+                        | "device-link"
+                        | "system"
                 )
         })
 }
@@ -344,33 +360,59 @@ mod tests {
 
     #[test]
     fn shared_notification_records_keep_policy_and_gate_per_entry_lww() {
-        use crate::{identity::Ed25519Signer, sync::{merge::{merge_record, MergeResult}, messages::DEVICE_SYNC_VERSION}};
+        use crate::{
+            identity::Ed25519Signer,
+            sync::{
+                merge::{merge_record, MergeResult},
+                messages::DEVICE_SYNC_VERSION,
+            },
+        };
         use serde_json::{json, Value};
-        let fixture: Value = serde_json::from_str(include_str!("../../../../../fixtures/peer/notifications.json")).unwrap();
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../../fixtures/peer/notifications.json"
+        ))
+        .unwrap();
         let spec = &fixture["sync"];
         let v = spec["version"].as_u64().unwrap() as u32;
         assert_eq!(v, DEVICE_SYNC_VERSION);
         let old = spec["previousVersion"].as_u64().unwrap() as u32;
-        let key = Ed25519Signer::from_seed(&[5; 32]).key().canonical_text().unwrap();
+        let key = Ed25519Signer::from_seed(&[5; 32])
+            .key()
+            .canonical_text()
+            .unwrap();
         let stamp = |name: &str, at: u64| {
             let mut input = spec[name].clone();
-            input["record"].as_object_mut().unwrap().extend(json!({
-                "v": 1, "rev": 1, "updated_at": at, "deleted_at": null,
-                "origin": key, "hlc": format!("{at:016}:0000000000000000:{key}"),
-            }).as_object().unwrap().clone());
+            input["record"].as_object_mut().unwrap().extend(
+                json!({
+                    "v": 1, "rev": 1, "updated_at": at, "deleted_at": null,
+                    "origin": key, "hlc": format!("{at:016}:0000000000000000:{key}"),
+                })
+                .as_object()
+                .unwrap()
+                .clone(),
+            );
             input
         };
         let now = 1_700_000_000_000;
         let policy = parse(stamp("policyWrite", now), old).unwrap();
-        assert_eq!(policy.record.fields["notification_policy"]["future_flag"], true);
+        assert_eq!(
+            policy.record.fields["notification_policy"]["future_flag"],
+            true
+        );
         let first = stamp("entryWrite", now);
         assert!(parse(first.clone(), old).is_none());
         let first = parse(first, v).unwrap();
         let newer = parse(stamp("newerEntry", now + 1), v).unwrap();
         let unrelated = parse(stamp("unrelatedEntry", now), v).unwrap();
-        assert_eq!(merge_record(Some(&first), &newer, now), MergeResult::Take(newer.clone()));
+        assert_eq!(
+            merge_record(Some(&first), &newer, now),
+            MergeResult::Take(newer.clone())
+        );
         assert_eq!(merge_record(Some(&newer), &first, now), MergeResult::Keep);
-        assert_eq!(merge_record(None, &unrelated, now), MergeResult::Take(unrelated));
+        assert_eq!(
+            merge_record(None, &unrelated, now),
+            MergeResult::Take(unrelated)
+        );
     }
     use serde_json::json;
 

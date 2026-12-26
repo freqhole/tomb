@@ -45,9 +45,9 @@ pub(crate) use records::{write_chat_history, ThreadRecord};
 pub use seal::ManagedSeal;
 #[cfg(feature = "seal")]
 pub(super) use seal::{unframe, wire_item};
-pub(super) use send::{ChatOutbox, CHAT_OUTBOX};
 #[cfg(feature = "seal")]
 pub(super) use send::{carry_all, receive};
+pub(super) use send::{ChatOutbox, CHAT_OUTBOX};
 
 pub const CHAT_CONTENT_TYPE: &str = "haruspex:chat";
 /// how many messages after the read marker are looked at to count unread ones.
@@ -136,8 +136,19 @@ pub struct ChatPage {
 pub struct PeerChatSnapshot {
     pub threads: Vec<ThreadSummary>,
     pub unread_total: usize,
+    pub seal_status: SealStatus,
     /// each friend's sealed thread: ready, waiting for a device, catching up, classical only.
     pub sealed: Vec<SealedThread>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum SealStatus {
+    #[default]
+    Ready,
+    Loading,
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -681,6 +692,11 @@ pub(super) async fn snapshot(core: &PeerCore) -> Result<PeerChatSnapshot, PeerEr
         .map_err(|_| PeerError::Invalid("chat threads could not be read"))?;
     Ok(PeerChatSnapshot {
         unread_total: threads.iter().map(|thread| thread.unread).sum(),
+        seal_status: if core.inner.options.chat.is_some() {
+            SealStatus::Ready
+        } else {
+            SealStatus::Unavailable
+        },
         sealed: match core.inner.options.chat.as_ref() {
             Some(chat) => chat.seal.threads().await,
             None => Vec::new(),

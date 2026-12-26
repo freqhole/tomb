@@ -15,7 +15,7 @@ const meta = {
   title: "Scenarios/Devices/Link and sync",
   parameters: {
     docs: { description: { story: "choose link on the phone, enter the displayed matching code on the laptop, and approve. edit the phone profile, then undo on the laptop. the QR is a demo; no link, verification or sync is performed." } },
-    haruspex: { flow: "F14 / F16", previewOnly: true },
+    haruspex: { flow: "F14 / F16" },
   },
   args: {
     requireSecurityKey: false, onFirstRunAction: fn(), onNameChange: fn(), onLink: fn(), onEnterCode: fn(),
@@ -127,7 +127,7 @@ export const WithSecurityKey: Story = { args: { requireSecurityKey: true } };
 export const RemovalStandoff: Story = {
   parameters: {
     docs: { description: { story: "after a removal standoff, nancy's laptop shows the phone in conflict; the phone shows the frozen identity. fixture only: no removals or recovery are performed." } },
-    haruspex: { flow: "F16", previewOnly: true },
+    haruspex: { flow: "F16" },
   },
   render: args => {
     const t = useT();

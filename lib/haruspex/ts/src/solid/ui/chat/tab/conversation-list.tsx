@@ -1,4 +1,4 @@
-import { createMemo, createSignal, Show, untrack } from "solid-js";
+import { createMemo, createSignal, Show, untrack, type JSX } from "solid-js";
 import { useDateFormatter, useT } from "../../i18n/context.jsx";
 import { joinClasses } from "../../join-classes.js";
 import { memorySource } from "../../list/source.js";
@@ -6,7 +6,7 @@ import { VirtualList } from "../../list/virtual-list.jsx";
 import { Row } from "../../patterns/row/index.jsx";
 import { SearchField } from "../../patterns/search-field/index.jsx";
 import { PersonProfileRef } from "../../people/person-profile-ref.jsx";
-import { BadgeCount, IconButton, PrimitiveEmptyState } from "../../primitives/index.js";
+import { BadgeCount, Button, IconButton, PrimitiveEmptyState } from "../../primitives/index.js";
 import { HxPresentationCard } from "../../presentation/index.js";
 import { activateRow } from "../../patterns/row/activate-row.js";
 import type { ChatConversation } from "../types.js";
@@ -19,6 +19,8 @@ export interface ChatConversationListProps {
   selectedId?: string;
   // starts a new conversation; shown as the accent `+` beside the search field.
   onNew?: () => void;
+  /** replaces chat rows with searchable content while retaining the search control. */
+  picker?: { active: boolean; onCancel: () => void; render: (query: string) => JSX.Element };
   // how many rows each step of the incremental list reveals; read once.
   chunk?: number;
   class?: string;
@@ -32,6 +34,16 @@ export function ChatConversationList(props: ChatConversationListProps) {
   const t = useT();
   const date = useDateFormatter();
   const [query, setQuery] = createSignal("");
+  let chatQuery = "";
+  const start = () => {
+    chatQuery = query();
+    setQuery("");
+    props.onNew?.();
+  };
+  const cancel = () => {
+    setQuery(chatQuery);
+    props.picker?.onCancel();
+  };
   const rows = createMemo(() => {
     const needle = query().trim().toLocaleLowerCase();
     const matches = (text?: string) => text?.toLocaleLowerCase().includes(needle);
@@ -44,16 +56,24 @@ export function ChatConversationList(props: ChatConversationListProps) {
     <section
       class={joinClasses("hx-chat-conversations", props.class)}
       aria-label={t("chat-conversations")}
+      onKeyDown={event => {
+        if (props.picker?.active && event.key === "Escape") {
+          event.preventDefault();
+          cancel();
+        }
+      }}
     >
-      <Show when={props.conversations.length > 0 || props.onNew}>
+      <Show when={props.conversations.length > 0 || props.picker?.active}>
         <SearchField
           value={query()}
           onValueChange={setQuery}
-          label={t("chat-conversations-search")}
-          action={props.onNew && <IconButton variant="primary" icon="plus" label={t("chat-conversations-new")}
-            onClick={() => props.onNew?.()} />}
+          label={t(props.picker?.active ? "friends-list-search" : "chat-conversations-search")}
+          action={props.onNew && <IconButton variant="primary" icon={props.picker?.active ? "close" : "plus"}
+            label={t(props.picker?.active ? "chat-conversations-back" : "chat-conversations-new")}
+            onClick={() => props.picker?.active ? cancel() : start()} />}
         />
       </Show>
+      <Show when={!props.picker?.active} fallback={props.picker?.render(query())}>
       <Show
         when={props.conversations.length > 0}
         fallback={
@@ -61,6 +81,7 @@ export function ChatConversationList(props: ChatConversationListProps) {
             level={3}
             heading={t("chat-conversations-empty")}
             detail={t("chat-conversations-empty-detail")}
+            action={props.onNew && <Button variant="primary" onClick={start}>{t("chat-conversations-start")}</Button>}
           />
         }
       >
@@ -89,7 +110,7 @@ export function ChatConversationList(props: ChatConversationListProps) {
                   actions={{ primary: () => props.onOpen(row().id) }}
                   leading={row().kind === "group" ? <HxPresentationCard card={row()} avatarOnly />
                     : <PersonProfileRef person={{ ...row(), id: personId() }} presence={row().presence} avatarOnly
-                      onOpenPerson={props.onOpenPerson ? () => props.onOpenPerson?.(row().id) : undefined} />}
+                      onOpenPerson={props.onOpenPerson ? () => props.onOpenPerson?.(personId()) : undefined} />}
                   title={
                     <>
                       <span class="hx-chat-conversation__name">{row().name}</span>
@@ -116,6 +137,7 @@ export function ChatConversationList(props: ChatConversationListProps) {
             }}
           </VirtualList>
         </div>
+      </Show>
       </Show>
     </section>
   );

@@ -7,7 +7,7 @@ const meta = {
   title: "Components/Devices/Newer device rules",
   component: RulesTooNewNotice,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F16", previewOnly: true } },
+  parameters: { haruspex: { flow: "F16" } },
   args: { onCheckUpdate: fn() },
   render: args => <Pane cast="nancy" device="laptop"><RulesTooNewNotice {...args} /></Pane>,
 } satisfies Meta<typeof RulesTooNewNotice>;

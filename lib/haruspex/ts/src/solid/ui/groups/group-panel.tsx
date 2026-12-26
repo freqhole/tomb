@@ -27,6 +27,9 @@ export interface GroupPanelProps {
   groups: PeerGroups;
   selectedId: () => string | undefined;
   onSelectedIdChange: (id: string | undefined) => void;
+  showChatUnavailable?: boolean;
+  canOpenChat?: (id: string) => boolean;
+  onOpenChat?: (group: Group) => void;
   children: (model: {
     list: readonly PanelGroup[];
     busy: boolean;
@@ -77,6 +80,7 @@ export function GroupPanel(props: GroupPanelProps) {
     ...props.snapshot.memberOf.map(group => ({ group, owned: false })),
   ]);
   const selected = () => list().find(({ group }) => group.id === props.selectedId())?.group;
+  const canOpenChat = (id: string) => !!props.onOpenChat && !!props.canOpenChat?.(id);
   const owned = (group: Group): group is OwnedGroup => props.snapshot.owned.some(item => item.id === group.id);
   const memberCount = (group: OwnedGroup) => group.members.length + group.pendingInvites.length;
   const friends = () => {
@@ -220,6 +224,12 @@ export function GroupPanel(props: GroupPanelProps) {
         <section class="hx-flow hx-group-panel__detail" data-back-layout aria-label={t("groups-detail")}>
           <BackButton label={t("groups-back")} onClick={back} />
           <HxPresentationCard card={group()} heading kindLabel={t("presentation-card-group")} />
+          <Show when={props.showChatUnavailable || canOpenChat(group().id)}>
+            <div><Button variant={canOpenChat(group().id) ? "primary" : "secondary"}
+              disabled={!canOpenChat(group().id)} onClick={() => props.onOpenChat?.(group())}>
+              {t(canOpenChat(group().id) ? "friends-menu-start-conversation" : "chat-group-start-unavailable")}
+            </Button></div>
+          </Show>
           <Show when={group().createdAt !== undefined ? date(group().createdAt!, "day") : undefined}>
             {when => <p>{t("groups-created-on", { when: when() })}</p>}
           </Show>

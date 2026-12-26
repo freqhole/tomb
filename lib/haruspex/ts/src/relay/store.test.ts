@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { readFileSync } from "node:fs";
 import { hexToBytes, utf8ToBytes } from "@noble/hashes/utils.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { fromBase64url } from "../identity/foundation/base64url.js";
 import type { PeerKey } from "../identity/index.js";
@@ -200,8 +200,10 @@ async function runCase(store: RelayStore, { peers }: Fixture, policy: RelayPolic
         updatedAt: step.expect.updatedAt,
       };
       expect(await store.slot(step.kind, locator) ?? null, at).toEqual(expected);
-    } else {
+    } else if ("expire" in step) {
       expect(await store.expire(step.expire as UnixMillis), at).toBe(step.expect);
+    } else {
+      throw new Error(`unknown fixture step: ${at}`);
     }
   }
 }
@@ -235,16 +237,85 @@ describe.each(adapters)("%s relay store", (_, create) => {
     expect(await store.expire(live.expiresAt)).toBe(1);
     expect(await store.expireIds!(live.expiresAt)).toEqual([]);
   });
+
+  it("atomically consumes retract sequences and retains the binding until expiry", async () => {
+    const store = create();
+    const peers = fixtures[1][1].peers;
+    const locator = peers.l1 as RelayLocator;
+    const key = peers.w1 as PeerKey;
+    const other = peers.w2 as PeerKey;
+    const item = (payload: string, receivedAt: number) => relayItem({
+      kind: "haruspex:backup", slot: "latest", payload, target: "l1", handedBy: "p1",
+      expiresAt: 100_000, receivedAt,
+    }, peers);
+    const policy = { ...DEFAULT_RELAY_POLICY, maxTtlMs: 5000 };
+    const first = item("initial", 1000);
+    expect(await store.bindAndPut(first, { writePub: key, seq: 1 }, policy)).toEqual({ kind: "stored" });
+    expect(await store.retractSlot(first.kind, locator, "latest", other, 2, 1001 as UnixMillis)).toBe(0);
+    expect(await store.slot(first.kind, locator)).toMatchObject({ writePub: key, seq: 1 });
+    expect(await store.forTarget(locator, 10)).toHaveLength(1);
+    const [put, removed] = await Promise.all([
+      store.bindAndPut(item("replacement", 1001), { seq: 2 }, policy),
+      store.retractSlot(first.kind, locator, "latest", key, 3, 1001 as UnixMillis),
+    ]);
+    expect([{ kind: "stored" }, { kind: "refused", reason: "slot_conflict" }]).toContainEqual(put);
+    expect(removed).toBe(1);
+    expect(await store.forTarget(locator, 10)).toEqual([]);
+    expect(await store.slot(first.kind, locator)).toMatchObject({ writePub: key, seq: 3 });
+    expect(await store.retractSlot(first.kind, locator, "latest", key, 4, 1002 as UnixMillis)).toBe(0);
+    expect(await store.slot(first.kind, locator)).toMatchObject({ writePub: key, seq: 4 });
+    expect(await store.bindAndPut(first, { writePub: key, seq: 1 }, policy))
+      .toEqual({ kind: "refused", reason: "slot_conflict" });
+    expect(await store.retractSlot(first.kind, locator, "latest", key, 4, 1002 as UnixMillis)).toBe(0);
+    expect(await store.expire(6000 as UnixMillis)).toBe(0);
+    // a winning replacement extends the deadline by one millisecond.
+    await store.expire(6001 as UnixMillis);
+    expect(await store.slot(first.kind, locator)).toBeUndefined();
+    expect(await store.bindAndPut(item("new-key", 6001), { writePub: other, seq: 1 }, policy))
+      .toEqual({ kind: "stored" });
+    expect(await store.retractSlot(first.kind, locator, "latest", key, 4, 6002 as UnixMillis)).toBe(0);
+    expect(await store.slot(first.kind, locator)).toMatchObject({ writePub: other, seq: 1 });
+    const [later, retract] = await Promise.all([
+      store.bindAndPut(item("later", 6002), { seq: 3 }, policy),
+      store.retractSlot(first.kind, locator, "latest", other, 2, 6002 as UnixMillis),
+    ]);
+    expect(later).toEqual({ kind: "stored" });
+    expect([0, 1]).toContain(retract);
+    expect(await store.slot(first.kind, locator)).toMatchObject({ writePub: other, seq: 3 });
+    expect((await store.forTarget(locator, 10)).map(({ id }) => id)).toEqual([item("later", 6002).id]);
+  });
 });
 
 describe("idb relay store", () => {
+  it("serializes a put and retract across separate connections", async () => {
+    const peers = fixtures[1][1].peers;
+    const first = createIndexedDbRelayStore("relay-concurrent");
+    const second = createIndexedDbRelayStore("relay-concurrent");
+    const item = (payload: string) => relayItem({
+      kind: "haruspex:backup", slot: "latest", payload, target: "l1", handedBy: "p1",
+      expiresAt: 10000, receivedAt: 1000,
+    }, peers);
+    const locator = peers.l1 as RelayLocator;
+    const key = peers.w1 as PeerKey;
+    expect(await first.bindAndPut(item("old"), { writePub: key, seq: 1 }, DEFAULT_RELAY_POLICY))
+      .toEqual({ kind: "stored" });
+    const [put, removed] = await Promise.all([
+      first.bindAndPut(item("new"), { seq: 2 }, DEFAULT_RELAY_POLICY),
+      second.retractSlot("haruspex:backup", locator, "latest", key, 3, 1000 as UnixMillis),
+    ]);
+    expect([{ kind: "stored" }, { kind: "refused", reason: "slot_conflict" }]).toContainEqual(put);
+    expect(removed).toBe(1);
+    expect(await first.forTarget(locator, 10)).toEqual([]);
+    expect(await second.slot("haruspex:backup", locator)).toMatchObject({ writePub: key, seq: 3 });
+  });
+
   it("keeps items across a reopen", async () => {
     const item = relayItem({ payload: "kept", target: "bob", handedBy: "p1", expiresAt: 10_000, receivedAt: 1000 });
     await createIndexedDbRelayStore("relay-reopen").put(item, DEFAULT_RELAY_POLICY);
     expect(await createIndexedDbRelayStore("relay-reopen").forTarget(item.target, 10)).toEqual([item]);
   });
 
-  it("keeps version 1 items across the upgrade to version 2", async () => {
+  it("keeps version 1 items across the upgrade to version 3", async () => {
     const { suite: _, ...v1 } = relayItem({ payload: "v1", target: "bob", handedBy: "p1", expiresAt: 10_000, receivedAt: 1000 });
     await new Promise<void>((resolve, reject) => {
       const req = indexedDB.open("relay-upgrade", 1);
@@ -264,5 +335,56 @@ describe("idb relay store", () => {
     const store = createIndexedDbRelayStore("relay-upgrade");
     expect(await store.forTarget(v1.target, 10)).toEqual([{ ...v1, suite: "none" }]);
     expect(await store.retract(v1.handedBy, [v1.id])).toBe(1);
+  });
+
+  it("migrates version 2 bindings and persists retract tombstones across reopen", async () => {
+    const peers = fixtures[1][1].peers;
+    const item = relayItem({
+      kind: "haruspex:backup", slot: "latest", payload: "v2", target: "l1", handedBy: "p1",
+      expiresAt: 9000, receivedAt: 1000,
+    }, peers);
+    const locator = item.target as RelayLocator;
+    const key = peers.w1 as PeerKey;
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open("relay-upgrade-v2", 2);
+      req.onupgradeneeded = () => {
+        const items = req.result.createObjectStore("relay_items", { keyPath: ["target", "id"] });
+        items.createIndex("target", ["target", "receivedAt", "id"]);
+        items.createIndex("handedBy", "handedBy");
+        items.createIndex("expiresAt", "expiresAt");
+        items.add(item);
+        const slots = req.result.createObjectStore("relay_slots", { keyPath: ["kind", "locator"] });
+        slots.add({ kind: item.kind, locator, writePub: key, seq: 1, updatedAt: item.receivedAt });
+        slots.add({ kind: item.kind, locator: peers.l2, writePub: key, seq: 1, updatedAt: item.receivedAt });
+      };
+      req.onsuccess = () => { req.result.close(); resolve(); };
+      req.onerror = () => reject(req.error);
+    });
+    const open = indexedDB.open.bind(indexedDB);
+    let connection: IDBDatabase | undefined;
+    const spy = vi.spyOn(indexedDB, "open").mockImplementation((name, version) => {
+      const req = open(name, version);
+      req.addEventListener("success", () => { connection = req.result; });
+      return req;
+    });
+    const store = createIndexedDbRelayStore("relay-upgrade-v2");
+    try {
+      expect(await store.slot(item.kind, locator)).toMatchObject({ writePub: key, seq: 1 });
+      expect(await store.retractSlot(item.kind, locator, "latest", key, 2, 2000 as UnixMillis)).toBe(1);
+      expect(connection).toBeDefined();
+      connection!.close();
+    } finally {
+      spy.mockRestore();
+    }
+    const reopened = createIndexedDbRelayStore("relay-upgrade-v2");
+    expect(await reopened.forTarget(locator, 10)).toEqual([]);
+    expect(await reopened.slot(item.kind, locator)).toMatchObject({ writePub: key, seq: 2 });
+    expect(await reopened.bindAndPut(item, { writePub: key, seq: 1 }, DEFAULT_RELAY_POLICY))
+      .toEqual({ kind: "refused", reason: "slot_conflict" });
+    expect(await reopened.expire(8999 as UnixMillis)).toBe(0);
+    expect(await reopened.slot(item.kind, peers.l2 as RelayLocator)).toBeUndefined();
+    expect(await reopened.slot(item.kind, locator)).toBeDefined();
+    expect(await reopened.expire(9000 as UnixMillis)).toBe(0);
+    expect(await reopened.slot(item.kind, locator)).toBeUndefined();
   });
 });

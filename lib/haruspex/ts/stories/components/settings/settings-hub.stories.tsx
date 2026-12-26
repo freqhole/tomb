@@ -132,7 +132,7 @@ function FirstRunDemo(props: {
 const meta = {
   title: "Components/Settings/Settings hub",
   parameters: {
-    haruspex: { flow: "settings", previewOnly: true, needs: ["peer.settings"] },
+    haruspex: { flow: "settings", needs: ["peer.settings"] },
   },
 } satisfies Meta;
 
@@ -194,7 +194,7 @@ export const FriendRequestsNotAllowed: Story = {
 
 export const ConnectionsPreview: Story = {
   render: () => <SettingsDemo initialScreen="connections" />,
-  parameters: { haruspex: { flow: "settings", previewOnly: true, needs: ["peer.relayList", "peer.relayPolicy"] } },
+  parameters: { haruspex: { flow: "settings", needs: ["peer.relayList", "peer.relayPolicy"] } },
 };
 
 export const SecurityAndDevices: Story = {
@@ -208,12 +208,12 @@ export const SecurityAndDevices: Story = {
 
 export const BackupPreview: Story = {
   render: () => <SettingsDemo initialScreen="backup" />,
-  parameters: { haruspex: { flow: "settings", previewOnly: true, needs: ["peer.backupExport"] } },
+  parameters: { haruspex: { flow: "settings", needs: ["peer.backupExport"] } },
 };
 
 export const EraseThisDevice: Story = {
   render: () => <SettingsDemo initialScreen="erase" />,
-  parameters: { haruspex: { flow: "settings", previewOnly: true, needs: ["peer.destroyIdentity"] } },
+  parameters: { haruspex: { flow: "settings", needs: ["peer.destroyIdentity"] } },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: "destroy identity…" }));

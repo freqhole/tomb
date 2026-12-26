@@ -197,7 +197,7 @@ impl Context {
         self: &Arc<Self>,
         peer: &PeerKey,
         device: &PeerKey,
-    ) -> Result<(), PeerError> {
+    ) -> Result<bool, PeerError> {
         let mut state = self.state.lock().await;
         let snapshot = self.read(self.scope([peer])).await?;
         let edge = snapshot
@@ -205,7 +205,7 @@ impl Context {
             .iter()
             .find(|edge| edge.peer_key.as_ref() == Some(peer) && edge.deleted_at.is_none());
         if !accept_presence(edge, Some(peer)) {
-            return Ok(());
+            return Ok(false);
         }
         let was_offline = !state.presence.devices.contains_key(peer);
         let generation = state
@@ -243,6 +243,6 @@ impl Context {
         {
             self.finding("last_seen_failed", error);
         }
-        Ok(())
+        Ok(was_offline)
     }
 }

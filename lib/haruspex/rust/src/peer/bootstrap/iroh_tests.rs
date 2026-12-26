@@ -13,7 +13,8 @@ use crate::{
     identity::{Ed25519Signer, PeerKey},
     peer::{
         avatar::MemoryAvatarStore, Cancel, Clock, DialError, PeerCore, PeerDeviceOptions,
-        PeerOptions, PeerSyncOptions, Stream, StreamHandler, Transport,
+        PeerOptions, PeerSyncOptions, StatusHandler, Stream, StreamHandler, Transport,
+        TransportStatus,
     },
     protocol::GroupAnswer,
     social::{FriendRequestStatus, MemorySocialStore},
@@ -21,6 +22,168 @@ use crate::{
 };
 
 use super::*;
+
+#[tokio::test]
+async fn deferred_transport_does_not_bind_after_shutdown() {
+    let signer = Ed25519Signer::from_seed(&[7; 32]);
+    let transport = DeferredIrohTransport::new(
+        [7; 32],
+        signer.key().clone(),
+        IrohEndpointOptions::default(),
+    );
+
+    transport.shutdown().await.unwrap();
+    transport.start().await.unwrap();
+
+    assert_eq!(transport.status(), TransportStatus::Offline);
+    assert!(transport.state.lock().unwrap().transport.is_none());
+}
+
+#[cfg(feature = "seal")]
+#[tokio::test]
+async fn memory_bootstrap_opens_with_a_real_sealed_chat_port() {
+    let mut options = BootstrapOptions::new("assembly-test");
+    options.memory = true;
+    let bootstrap = open_bootstrap(options).await.unwrap();
+    bootstrap
+        .create_identity(CreateIdentityInput::new("nancy"))
+        .await
+        .unwrap();
+    let BootstrapState::Ready { peer } = bootstrap.state() else {
+        panic!("expected a ready peer");
+    };
+    let snapshot = peer.snapshot().await.unwrap();
+    assert_eq!(snapshot.chat.seal_status, crate::peer::SealStatus::Ready);
+}
+
+struct NeverStartingTransport {
+    key: PeerKey,
+    started: Arc<std::sync::atomic::AtomicBool>,
+    online: Arc<std::sync::atomic::AtomicBool>,
+    listeners: Arc<Mutex<Vec<StatusHandler>>>,
+}
+
+#[async_trait]
+impl Transport for NeverStartingTransport {
+    fn self_key(&self) -> &PeerKey {
+        &self.key
+    }
+
+    async fn dial(&self, _: &PeerKey) -> Result<Box<dyn Stream>, DialError> {
+        Err(DialError::new(
+            crate::peer::DialErrorKind::Unreachable,
+            Some("transport is connecting".to_owned()),
+        ))
+    }
+
+    async fn start(&self) -> io::Result<()> {
+        self.started
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.online
+            .store(true, std::sync::atomic::Ordering::Release);
+        for listener in self.listeners.lock().unwrap().iter() {
+            listener(TransportStatus::Online);
+        }
+        std::future::pending().await
+    }
+
+    fn status(&self) -> TransportStatus {
+        if self.online.load(std::sync::atomic::Ordering::Acquire) {
+            TransportStatus::Online
+        } else {
+            TransportStatus::Connecting
+        }
+    }
+
+    fn subscribe_status(&self, listener: StatusHandler) -> Cancel {
+        self.listeners.lock().unwrap().push(listener);
+        Cancel::new(|| {})
+    }
+
+    fn on_stream(&self, _: StreamHandler) -> Cancel {
+        Cancel::new(|| {})
+    }
+}
+
+#[tokio::test]
+async fn bridge_snapshot_returns_local_state_while_transport_start_never_resolves() {
+    let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let online = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let listeners = Arc::new(Mutex::new(Vec::new()));
+    let changes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let network = LoopbackNetwork::default();
+    let peer = seeded_peer_with(
+        "nancy",
+        &network,
+        Arc::new(ManualClock::default()),
+        Arc::new(Mutex::new(Vec::new())),
+        false,
+        |options| {
+            let key = options.transport.self_key().clone();
+            let started = started.clone();
+            let online = online.clone();
+            let listeners = listeners.clone();
+            let changes = changes.clone();
+            options.on_change = Some(Arc::new(move || {
+                changes.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }));
+            options.transport = Arc::new(NeverStartingTransport {
+                key,
+                started,
+                online,
+                listeners,
+            });
+        },
+    )
+    .await;
+    let bridge = crate::peer::PeerBridge::new(peer);
+    let initial_changes = changes.load(std::sync::atomic::Ordering::Relaxed);
+    let snapshot = tokio::time::timeout(std::time::Duration::from_secs(2), bridge.snapshot())
+        .await
+        .expect("snapshot waited for transport startup")
+        .unwrap();
+
+    assert_eq!(snapshot["name"], "nancy");
+    assert_eq!(snapshot["connection"], "connecting");
+    tokio::task::yield_now().await;
+    assert!(started.load(std::sync::atomic::Ordering::Acquire));
+    assert!(changes.load(std::sync::atomic::Ordering::Relaxed) > initial_changes);
+    assert_eq!(bridge.snapshot().await.unwrap()["connection"], "online");
+}
+
+#[tokio::test]
+async fn shutdown_before_scheduled_start_skips_transport_start() {
+    let started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let online = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let listeners = Arc::new(Mutex::new(Vec::new()));
+    let network = LoopbackNetwork::default();
+    let peer = seeded_peer_with(
+        "nancy",
+        &network,
+        Arc::new(ManualClock::default()),
+        Arc::new(Mutex::new(Vec::new())),
+        false,
+        |options| {
+            let key = options.transport.self_key().clone();
+            options.transport = Arc::new(NeverStartingTransport {
+                key,
+                started: started.clone(),
+                online: online.clone(),
+                listeners: listeners.clone(),
+            });
+        },
+    )
+    .await;
+
+    assert_eq!(
+        peer.snapshot().await.unwrap().connection,
+        TransportStatus::Connecting
+    );
+    peer.shutdown().await.unwrap();
+    tokio::task::yield_now().await;
+
+    assert!(!started.load(std::sync::atomic::Ordering::Acquire));
+}
 
 #[test]
 fn endpoint_defaults_to_middens_n0_relays_and_pkarr_discovery() {

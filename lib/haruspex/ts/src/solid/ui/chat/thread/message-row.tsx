@@ -85,9 +85,13 @@ export function ChatMessageRow(props: ChatMessageRowProps) {
           <Show
             when={props.avatar}
             fallback={
-              <span class={joinClasses("hx-avatar", message.accent && `hx-avatar--${message.accent}`)} aria-hidden="true">
-                {memberInitial(name())}
-              </span>
+              <Show when={message.direction === "theirs" && message.authorId} fallback={
+                <span class={joinClasses("hx-avatar", message.accent && `hx-avatar--${message.accent}`)} aria-hidden="true">
+                  {memberInitial(name())}
+                </span>
+              }>
+                {author => <PersonProfileRef avatarOnly person={{ id: author(), name: name(), accent: message.accent }} />}
+              </Show>
             }
           >
             {avatar => {

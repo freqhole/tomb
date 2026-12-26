@@ -36,7 +36,7 @@ export function ChatConversationView(props: ChatConversationViewProps) {
       class={joinClasses("hx-chat-view", props.class)}
       title={isGroup() ? props.conversation.name : <PersonProfileRef
         person={{ ...props.conversation, id: props.conversation.personId ?? props.conversation.id }} presence={presence()} showDetail
-        onOpenPerson={props.onOpenPerson ? () => props.onOpenPerson?.(props.conversation.id) : undefined}
+        onOpenPerson={props.onOpenPerson ? () => props.onOpenPerson?.(props.conversation.personId ?? props.conversation.id) : undefined}
       />}
       headingLevel={3}
       onBack={props.onBack}

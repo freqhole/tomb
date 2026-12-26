@@ -508,6 +508,11 @@ export const Guided: Story = {
   play: async (context) => {
     const canvas = within(context.canvasElement);
     const guide = within(canvas.getByRole("complementary", { name: "tour guidance" }));
+    const expectScreenPadding = async () => {
+      const body = context.canvasElement.querySelector<HTMLElement>(".sb-stage-pane [data-screen-body]");
+      await expect(body).not.toBeNull();
+      await expect(Number.parseFloat(getComputedStyle(body!).paddingInlineStart)).toBeGreaterThan(0);
+    };
     // the settings tab lists each question as a row; a row opens the question's own screen.
     const setting = async (question: string) => {
       const back = canvas.queryByRole("button", { name: "back to settings" });
@@ -534,6 +539,7 @@ export const Guided: Story = {
     await expect(
       await canvas.findByRole("heading", { name: "set up your identity" }),
     ).toBeVisible();
+    await expectScreenPadding();
     await expect(guide.getByRole("heading", { name: "set up an identity" })).toBeVisible();
     await expect(guide.getByRole("status")).toHaveTextContent(
       "identity setup can create or link a profile",
@@ -543,6 +549,7 @@ export const Guided: Story = {
 
     await context.userEvent.click(canvas.getByRole("button", { name: "create an identity" }));
     await expect(canvas.getByRole("heading", { name: "set up your profile" })).toBeVisible();
+    await expectScreenPadding();
     await context.userEvent.type(canvas.getByRole("textbox", { name: "display name" }), "nancy");
     await context.userEvent.click(canvas.getByRole("button", { name: "continue" }));
     await context.userEvent.click(canvas.getByRole("button", { name: "create identity" }));
@@ -558,6 +565,7 @@ export const Guided: Story = {
     await context.userEvent.click(
       await canvas.findByRole("button", { name: "link to an existing identity" }),
     );
+    await expectScreenPadding();
     await context.userEvent.click(
       await guide.findByRole("button", { name: "send offer to existing device" }),
     );

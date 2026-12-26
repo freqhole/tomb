@@ -2,8 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import { base64url } from "../../../identity/foundation/base64url.js";
 import { decodeFriendzMessage } from "../../../protocol/codec.js";
+import { putProofBytes, relayHeaderAad, retractProofBytes } from "../../../relay/id.js";
 import type { RelayMessage } from "../../../relay/messages.js";
 import { MAX_RELAY_PAYLOAD_BYTES } from "../../../relay/messages.js";
+import { DEFAULT_RELAY_POLICY, type RelayLocator } from "../../../relay/ports.js";
+import type { UnixMillis } from "../../../social/core/primitives.js";
 import { PROFILE_AVATAR_MAX_BYTES } from "../../../social/profile/profile.js";
 import { statementBytes } from "../../../social/request/origin.js";
 import { friendRequestBody } from "../../../social/request/wire.js";
@@ -45,7 +48,7 @@ async function toRollo(world: ReturnType<typeof buildWorld>, from: CastName, mes
   if (agree) {
     for await (const frame of dialed.stream.frames()) {
       const reply = decodeWire(frame);
-      if (reply?.type === "haruspex:relay-ack") {
+      if (reply?.type === "haruspex:relay-ack" || reply?.type === "haruspex:relay-removed") {
         acks.push(reply);
         break;
       }
@@ -142,6 +145,65 @@ describe("holding items for friends", () => {
     };
     expect(await toRollo(world, "nancy", sealed)).toMatchObject([{ v: 2, result: "stored", granted_ttl_ms: 30 * DAY_MS }]);
     expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toMatchObject([{ kind: "haruspex:mls", suite: "mls-1" }]);
+  });
+
+  it("verifies slot retracts and consumes their sequence", async () => {
+    const world = buildWorld(["rollo", "nancy"]);
+    try {
+      const store = world.held.rollo;
+      const target = `locator:${"01".repeat(32)}` as RelayLocator;
+      const now = world.clock.now();
+      const item = {
+        id: "backup", kind: "haruspex:backup", target, from: cast.nancy.key, handedBy: cast.nancy.key,
+        payload: new Uint8Array([1]), expiresAt: (now + DAY_MS) as UnixMillis, receivedAt: now, suite: "key-1", slot: "latest",
+      };
+      expect(await store.bindAndPut(item, { writePub: cast.nancy.key, seq: 1 }, DEFAULT_RELAY_POLICY))
+        .toEqual({ kind: "stored" });
+      const bytes = retractProofBytes({ relay: cast.rollo.key, locator: target, seq: 2 });
+      const retract = async (signer: CastName): Promise<RelayMessage> => ({
+        type: "haruspex:relay-retract", v: 2, kind: item.kind, target, slot: "latest",
+        proof: { seq: 2, sig: await castSigner(signer).sign(bytes) },
+      });
+      expect(await toRollo(world, "nancy", await retract("fritzi"))).toMatchObject([{ removed: 0 }]);
+      expect(await store.slot(item.kind, target)).toMatchObject({ seq: 1 });
+      expect(await toRollo(world, "nancy", await retract("nancy"))).toMatchObject([{ removed: 1 }]);
+      expect(await store.slot(item.kind, target)).toMatchObject({ writePub: cast.nancy.key, seq: 2 });
+      expect(await toRollo(world, "nancy", await retract("nancy"))).toMatchObject([{ removed: 0 }]);
+      expect(await store.bindAndPut(item, { writePub: cast.nancy.key, seq: 1 }, DEFAULT_RELAY_POLICY))
+        .toEqual({ kind: "refused", reason: "slot_conflict" });
+    } finally {
+      await Promise.all(Object.values(world.peers).map((peer) => peer.close()));
+    }
+  });
+
+  it("expires an old binding before verifying a new first-bind put", async () => {
+    const world = buildWorld(["rollo", "nancy"]);
+    try {
+      await friendsWithRollo(world, "nancy");
+      const store = world.held.rollo;
+      const target = `locator:${"02".repeat(32)}` as RelayLocator;
+      const now = world.clock.now();
+      const item = {
+        id: "old", kind: "haruspex:backup", target, from: cast.nancy.key, handedBy: cast.nancy.key,
+        payload: new Uint8Array([1]), expiresAt: (now + 10) as UnixMillis, receivedAt: now, suite: "key-1", slot: "latest",
+      };
+      expect(await store.bindAndPut(item, { writePub: cast.nancy.key, seq: 1 }, DEFAULT_RELAY_POLICY))
+        .toEqual({ kind: "stored" });
+      world.clock.advance(10);
+      const payload = new Uint8Array([2]);
+      const signer = castSigner("fritzi");
+      const header = relayHeaderAad({ suite: item.suite, kind: item.kind, target, slot: item.slot });
+      const sig = await signer.sign(putProofBytes({
+        relay: cast.rollo.key, headerAad: header, payload, seq: 1, writePub: signer.key,
+      }));
+      expect(await toRollo(world, "nancy", {
+        type: "haruspex:relay-put", v: 2, kind: item.kind, target, suite: item.suite,
+        slot: item.slot, payload: base64url(payload), proof: { seq: 1, write_pub: signer.key, sig },
+      })).toMatchObject([{ result: "stored" }]);
+      expect(await store.slot(item.kind, target)).toMatchObject({ writePub: signer.key, seq: 1 });
+    } finally {
+      await Promise.all(Object.values(world.peers).map((peer) => peer.close()));
+    }
   });
 
   it("does not hold unsealed group messages from friends", async () => {

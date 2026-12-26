@@ -150,6 +150,7 @@ function ChatPane(props: { viewer: Viewer; conversation: FakeConversation; args?
       <ChatComposer
         draft={draft()}
         state="ready"
+        sealStatus="ready"
         onDraftChange={value => {
           spy().draft?.(value);
           setDraft(value);

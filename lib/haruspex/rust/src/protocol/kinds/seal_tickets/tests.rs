@@ -4,7 +4,7 @@ use super::*;
 use crate::protocol::{
     decode_with_registry, encode_with_registry, FriendzMessage, RegisteredMessage,
 };
-use crate::social::{check_ticket_bundles, inline_tickets};
+use crate::social::{check_ticket_bundles, inline_tickets, FRIEND_TICKETS_MAX_BYTES};
 
 const FIXTURE: &str = include_str!("../../../../fixtures/protocol/seal-tickets/messages.json");
 
@@ -61,6 +61,7 @@ fn friend_bodies_carry_tickets_unchanged() {
 fn the_inline_rule_matches_the_fixture() {
     let fixture = fixture();
     let bundles = fixture["bundles"].as_array().unwrap();
+    assert_eq!(FRIEND_TICKETS_MAX_BYTES, 16 * 1024);
     for case in fixture["inline"].as_array().unwrap() {
         let inlined = inline_tickets(
             bundles,

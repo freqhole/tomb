@@ -4,6 +4,7 @@ import { useT } from "../i18n/context.jsx";
 import { createListRows } from "./rows.js";
 import { trackSource } from "./track-source.js";
 import type { ListSource } from "./source.js";
+import { Loading } from "../primitives/loading/index.jsx";
 
 // loading more starts when the last rendered row is this many rows from the end of the loaded items.
 export const DEFAULT_LIST_THRESHOLD = 10;
@@ -145,7 +146,9 @@ export function VirtualList<T>(props: VirtualListProps<T>) {
           </div>
           <Show when={failed() || status() === "error"} fallback={
             <Show when={status() === "loading"}>
-              <p class="hx-list__edge" data-state="loading">{t("list-loading")}</p>
+              <Show when={items().length === 0} fallback={<p class="hx-list__edge" data-state="loading"><Loading /></p>}>
+                <Loading variant="skeleton" rows={3} />
+              </Show>
             </Show>
           }>
             <p class="hx-list__edge" data-state="error">

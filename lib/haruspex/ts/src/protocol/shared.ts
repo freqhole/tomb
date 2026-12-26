@@ -77,6 +77,7 @@ export const CapabilitiesSchema = z.object({
   browse: TolerantBrowseSchema,
   features: FeaturesSchema.optional(),
   agent: WireAgentSchema.optional(),
+  profileRevision: z.string().regex(/^[0-9a-f]{64}$/u).optional().catch(undefined),
 });
 export type Capabilities = z.infer<typeof CapabilitiesSchema>;
 

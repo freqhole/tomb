@@ -27,6 +27,8 @@ export interface Transport {
   readonly self: PeerKey;
   status?(): TransportStatus;
   subscribeStatus?(listener: (status: TransportStatus) => void): Cancel;
+  start?(): void | Promise<void>;
+  shutdown?(): void | Promise<void>;
   dial(to: PeerKey): Promise<DialResult>;
   /**
    * `from` is authenticated by the transport (the other end's key), never taken from a

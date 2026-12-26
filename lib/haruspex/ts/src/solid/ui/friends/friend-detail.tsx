@@ -7,7 +7,7 @@ import { useT } from "../i18n/context.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { HxPersonAbout } from "../presentation/presentation-card.jsx";
 import { Combobox } from "../patterns/combobox/index.jsx";
-import { BackButton, Icon } from "../primitives/index.js";
+import { BackButton, Button, Icon } from "../primitives/index.js";
 import { AppRows, type AppRowView } from "../apps/app-row.jsx";
 import { LimitNotice } from "../shared/limit-notice.jsx";
 
@@ -60,6 +60,8 @@ export interface FriendDetailProps {
   addedAt: string;
   removeStep: FriendDetailRemoveStep;
   onBack: () => void;
+  /** opens the friend's conversation when chat is available. */
+  onChat?: () => void;
   onAliasEdit: () => void;
   onAliasDraftChange: (value: string) => void;
   onAliasSave: () => void;
@@ -119,6 +121,7 @@ export function FriendDetail(props: FriendDetailProps) {
         }
       />
       <HxPersonAbout person={props.person} />
+      <Show when={props.onChat}><div><Button variant="primary" onClick={() => props.onChat?.()}>{t("friends-menu-start-conversation")}</Button></div></Show>
 
       <dl class="hx-friend-detail__rows">
         <div class={joinClasses(rowClass(), props.aliasEditing ? undefined : "hx-friend-detail__row--inline")}>

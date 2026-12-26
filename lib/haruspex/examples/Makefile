@@ -11,7 +11,7 @@ CLI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-cli/.data/$(INSTANCE_
 RUST_LOG ?= debug
 export RUST_LOG
 
-.PHONY: help install pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-rust necropolis-help check-necropolis-name
+.PHONY: help install seal-wasm pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-rust necropolis-help check-necropolis-name
 
 help:
 	@printf '%s\n' \
@@ -33,7 +33,10 @@ install:
 	npm --prefix necropolis/web install
 	npm --prefix necropolis/shell install
 
-pwa:
+seal-wasm:
+	cd ../ts && npm run build:seal-wasm
+
+pwa: seal-wasm
 	npm --prefix hello-pwa run dev -- --port $(PWA_PORT)
 
 check-data:
@@ -42,7 +45,7 @@ check-data:
 		echo "DATA must be a non-symlink directory path" >&2; exit 2; \
 	fi
 
-tauri: check-data
+tauri: check-data seal-wasm
 	@printf 'RUST_LOG=%s\n' "$(RUST_LOG)"
 	cd hello-tauri && cargo tauri dev -- -- --name "$(INSTANCE_NAME)" --data-dir "$(TAURI_DATA)"
 
@@ -55,16 +58,16 @@ check-necropolis-name:
 	@case "$(NAME)" in [a-z]*) ;; *) echo "NAME must start with a lowercase letter" >&2; exit 2;; esac
 	@case "$(NAME)" in *[!a-z0-9-]*) echo "NAME may contain only lowercase letters, digits, and hyphens" >&2; exit 2;; esac
 
-necropolis: check-necropolis-name
+necropolis: check-necropolis-name seal-wasm
 	VITE_NECROPOLIS_NAME="$(NAME)" npm --prefix necropolis/web run dev -- --port "$(NECROPOLIS_PORT)" --bypass-lock
 
-necropolis-tauri: check-necropolis-name
+necropolis-tauri: check-necropolis-name seal-wasm
 	cd necropolis/shell && cargo tauri dev -- -- --name "$(NAME)"
 
 necropolis-cli: check-necropolis-name
 	cargo run --manifest-path necropolis/cli/Cargo.toml -- "$(NAME)"
 
-necropolis-rust: check-necropolis-name
+necropolis-rust: check-necropolis-name seal-wasm
 	cargo build --manifest-path necropolis/cli/Cargo.toml
 	@token=$$(openssl rand -hex 16); \
 	necropolis/cli/target/debug/necropolis-cli "$(NAME)" --serve-bridge "$(BRIDGE_PORT)" --token "$$token" & cli=$$!; \

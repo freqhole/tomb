@@ -7,7 +7,7 @@ const meta = {
   title: "Components/Devices/Link an identity",
   component: IdentityMove,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F17", previewOnly: true, needs: ["peer.identityMove"] } },
+  parameters: { haruspex: { flow: "F17", needs: ["peer.identityMove"] } },
   args: { model: { ...moveSummary, side: "source", status: "review" }, onDecision: fn() },
 } satisfies Meta<typeof IdentityMove>;
 

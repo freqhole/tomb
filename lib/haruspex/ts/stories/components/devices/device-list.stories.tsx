@@ -8,7 +8,7 @@ const meta = {
   title: "Components/Devices/My devices",
   component: DeviceList,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F16", previewOnly: true, needs: ["peer.deviceSightings"] } },
+  parameters: { haruspex: { flow: "F16", needs: ["peer.deviceSightings"] } },
   args: { model: devices, sync: { status: "up-to-date", lastSync: "today at 2:14 pm" }, onRemove: fn(), onLink: fn(), onSelect: fn() },
   render: args => {
     const t = useT();

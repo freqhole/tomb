@@ -26,7 +26,6 @@ inbox-empty-knocks = no knocks
 inbox-empty-shares = no shares
 inbox-empty-profile = no profile
 inbox-open = open
-inbox-loading = loading inbox...
 inbox-load-error = could not load the inbox
 
 auth-username = username
@@ -420,7 +419,6 @@ panel-alert-count =
         [one] { $count } notification
        *[other] { $count } notifications
     }
-panel-loading = loading peer state
 panel-load-failed = could not load peer state.
 panel-command-failed = could not apply the change.
 panel-not-available = not available yet: { $capability }
@@ -436,7 +434,6 @@ panel-copy-peer-id = copy peer id
 panel-peer-id-qr = show QR code
 panel-peer-id-qr-title = peer id QR code
 panel-peer-id-qr-detail = share this code so someone can add you as a friend.
-panel-peer-id-qr-loading = generating QR code.
 panel-peer-id-qr-error = could not generate the QR code.
 panel-peer-id-qr-close = close QR code
 panel-copy-failed = could not copy the peer id.
@@ -518,7 +515,20 @@ chat-attachments = attachments
 chat-remove-attachment = remove { $label }
 chat-history = conversation history
 chat-unread = new
-chat-loading-older = loading older messages
+chat-seal-unavailable = sealed chat is not available on this device.
+chat-seal-checking = checking whether sealed chat is available.
+chat-seal-state-unreported = messages must be sealed. this connection doesn't report the thread's seal status.
+chat-seal-group-unavailable = this thread can be read, but group sealing is not available yet.
+chat-seal-not-friends = you can only send sealed messages to friends.
+chat-seal-waiting = waiting for a friend's device. messages will stay queued.
+chat-seal-catching-up = this device is catching up. messages may stay queued.
+chat-seal-classical = this thread uses classical encryption only.
+chat-seal-ready = messages are sealed.
+chat-history-failed = could not load messages.
+chat-send-failed = could not queue this message. your draft was kept.
+chat-read-failed = could not save your place in the conversation.
+chat-retry = retry sending
+chat-retry-failed = could not retry sending this message.
 chat-start = this is the start of the conversation
 chat-jump-to-latest =
     { $count ->
@@ -552,6 +562,8 @@ chat-conversations-empty = no chats yet
 chat-conversations-empty-detail = chats with friends and groups appear here.
 chat-conversations-no-match = no chats match
 chat-conversations-new = new chat
+chat-conversations-start = start new chat
+chat-group-start-unavailable = group chats are not available yet
 chat-conversations-unread =
     { $count ->
         [one] { $count } unread message
@@ -561,7 +573,6 @@ chat-conversations-back = back to chats
 chat-inline-back = back to people
 chat-inline-blocked = messaging is blocked
 
-list-loading = loading more
 list-error = could not load more
 list-retry = try again
 list-count =
@@ -696,7 +707,7 @@ settings-hub-locked-reason = locked by this app: { $reason }
 settings-hub-not-configured = this setting is not connected here yet.
 settings-hub-relay-delivery = may deliver friend requests from people i have not added.
 settings-hub-connections-detail = relay deliveries are separate from the direct reach setting above.
-settings-hub-backup-detail = backup export is a preview and is not available here yet.
+settings-hub-backup-detail = backup settings are not available over this connection.
 settings-hub-erase-detail = erase this device is a preview until the erase flow is connected.
 settings-hub-nobody-banner = this device is not answering anyone; your own devices still sync.
 settings-hub-step-one = question 1 of 2
@@ -714,7 +725,6 @@ settings-danger-destroying = destroying identity
 emoji-picker-categories = categories
 emoji-picker-unsupported = your browser does not support color emoji.
 emoji-picker-favorites = favorites
-emoji-picker-loading = loading…
 emoji-picker-network-error = could not load emoji.
 emoji-picker-region = emoji picker
 emoji-picker-search = search
@@ -999,7 +1009,6 @@ network-step-online = bring { $actor } online
 network-step-restart = restart { $actor }
 network-step-settle = let peers finish processing
 network-step-advance = advance the manual clock by { $duration }
-network-pane-loading = loading peer state
 network-step-assertion = the scenario did not reach its expected state.
 network-event-dial-failed = { $reason ->
     [timeout] { $actor } timed out reaching { $target }
@@ -1237,6 +1246,17 @@ backup-recovery-code-invalid = that recovery code isn't valid. check it and try 
 backup-bundle-too-large = your backup is too large for the relay
 backup-no-hub = add a relay to hold your backup
 backup-failed = backup didn't work. try again later.
+backup-hub = stored at { $name }
+backup-disable = turn off backup
+backup-rotate = replace recovery code
+backup-code-copied = recovery code copied
+backup-code-copy-failed = could not copy recovery code
+backup-preview-intro = enter your recovery code to open the backup for review.
+backup-preview-open = open backup
+backup-preview-summary = identity { $identityId }; friends: { $friends }; backup generation: { $generation }.
+backup-preview-not-applied = this backup has not been applied. applying it is not available here.
+backup-preview-close = close preview
+backup-usage-unavailable = this relay does not report backup storage usage here yet.
 
 ## primitives
 primitives-back = back
@@ -1247,7 +1267,7 @@ primitives-demo-action = save
 primitives-demo-done = saved
 primitives-demo-remove = remove
 primitives-demo-disabled = unavailable
-primitives-demo-loading = saving
+ui-loading = loading
 primitives-demo-clear = clear search
 primitives-demo-search = search
 primitives-demo-placeholder = search by name

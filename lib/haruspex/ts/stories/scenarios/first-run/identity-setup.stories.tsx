@@ -64,6 +64,12 @@ async function expectPanelReady(canvasElement: HTMLElement) {
   await waitFor(() => expect(canvasElement.querySelector(".hx-panel-toolbar__button")).not.toBeNull());
 }
 
+async function expectScreenPadding(panel: HTMLElement) {
+  const body = panel.querySelector<HTMLElement>("[data-screen-body]");
+  await expect(body).not.toBeNull();
+  await expect(Number.parseFloat(getComputedStyle(body!).paddingInlineStart)).toBeGreaterThan(0);
+}
+
 async function makeReadyScenario() {
   const setup = makeEmpty("nancy");
   await setup.bootstrap.open();
@@ -250,12 +256,14 @@ export const ConnectingAnExistingDevice: Story = {
   play: async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name: t("first-run-link-existing") }));
     const panes = canvasElement.querySelectorAll<HTMLElement>(".sb-stage-pane");
     if (panes.length !== 2) throw new Error("expected the new and existing device panes");
+    await expectScreenPadding(panes[0]);
+    await userEvent.click(canvas.getByRole("button", { name: t("first-run-link-existing") }));
     const device = within(panes[0]);
     const existing = within(panes[1]);
     await device.findByRole("button", { name: t("devices-link-copy") });
+    await expectScreenPadding(panes[0]);
     const offerText = panes[0].querySelector(".hx-peer-key code")?.textContent;
     if (!offerText) throw new Error("missing generated link offer");
     await userEvent.type(existing.getByRole("textbox", { name: t("first-run-story-offer-label") }), offerText);

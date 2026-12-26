@@ -23,7 +23,7 @@ type ScenarioArgs = {
 
 const meta = {
   title: "Scenarios/Profile/Profile sharing",
-  parameters: { haruspex: { flow: "F5", previewOnly: true } },
+  parameters: { haruspex: { flow: "F5" } },
   args: { "nancy.onFieldChange": fn(), "nancy.onSave": fn(), "nancy.onCancel": fn(), "nancy.onAvatarPick": fn(), "nancy.onAvatarSave": fn(), "nancy.onAvatarClear": fn() },
   render: args => (
     <Stage ariaLabel="editing and viewing nancy's profile">
@@ -92,7 +92,7 @@ function StatusPair(props: { world: SocialScenarioWorld }) {
 }
 
 export const LiveStatus: Story = {
-  parameters: { haruspex: { flow: "F5", previewOnly: false } },
+  parameters: { haruspex: { flow: "F5" } },
   loaders: [async () => ({ world: await createSocialScenarioWorld("friends") })],
   render: (_args, { loaded }) => <StatusPair world={loaded.world as SocialScenarioWorld} />,
   play: async ({ canvasElement, globals, userEvent, loaded }) => {

@@ -9,7 +9,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "the compact panel launcher: your avatar, connection state, an optional host slot and a pending-request count." } },
-    haruspex: { flow: "panel", previewOnly: true },
+    haruspex: { flow: "panel" },
   },
   args: {
     me: people.nancy,

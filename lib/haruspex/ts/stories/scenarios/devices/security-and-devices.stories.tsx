@@ -244,14 +244,14 @@ function ProtectAccountStory(props: { world: ReturnType<typeof createWelcomeWorl
 
 const meta = {
   title: "Scenarios/Devices/Security and devices",
-  parameters: { haruspex: { previewOnly: true } },
+  parameters: { haruspex: {} },
 } satisfies Meta;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const DeviceManagement: Story = {
-  parameters: { haruspex: { flow: "F16", previewOnly: true } },
+  parameters: { haruspex: { flow: "F16" } },
   render: () => {
     const [status, setStatus] = createSignal("the sample is ready.");
     return (
@@ -281,7 +281,7 @@ export const DeviceManagementTest: Story = {
 };
 
 export const SettingsSection: Story = {
-  parameters: { haruspex: { flow: "F1", previewOnly: true, needs: ["peer.deviceRename", "peer.keyRotation", "peer.securityKeys", "peer.emergencyRemoval"] } },
+  parameters: { haruspex: { flow: "F1", needs: ["peer.deviceRename", "peer.keyRotation", "peer.securityKeys", "peer.emergencyRemoval"] } },
   loaders: [async () => {
     const world = buildWorld(panelNames);
     try {
@@ -313,7 +313,7 @@ export const SettingsSection: Story = {
 };
 
 export const LinkNewDevice: Story = {
-  parameters: { haruspex: { flow: "F2", previewOnly: true } },
+  parameters: { haruspex: { flow: "F2" } },
   render: () => <LinkNewDeviceStory />,
   play: async context => {
     const t = storyTranslator(context.globals.locale);
@@ -328,7 +328,7 @@ export const LinkNewDevice: Story = {
 };
 
 export const AddSecurityKey: Story = {
-  parameters: { haruspex: { flow: "F3", previewOnly: true, needs: ["peer.securityKeys"] } },
+  parameters: { haruspex: { flow: "F3", needs: ["peer.securityKeys"] } },
   render: () => <AddSecurityKeyStory />,
   play: async context => {
     const t = storyTranslator(context.globals.locale);
@@ -342,7 +342,7 @@ export const AddSecurityKey: Story = {
 };
 
 export const RemoveDevice: Story = {
-  parameters: { haruspex: { flow: "F4", previewOnly: true, needs: ["peer.emergencyRemoval", "peer.securityKeys"] } },
+  parameters: { haruspex: { flow: "F4", needs: ["peer.emergencyRemoval", "peer.securityKeys"] } },
   render: () => <RemoveDeviceStory />,
   play: async context => {
     const t = storyTranslator(context.globals.locale);
@@ -357,7 +357,7 @@ export const RemoveDevice: Story = {
 };
 
 export const LostOrStolen: Story = {
-  parameters: { haruspex: { flow: "F5", previewOnly: true, needs: ["peer.emergencyRemoval", "peer.keyRotation"] } },
+  parameters: { haruspex: { flow: "F5", needs: ["peer.emergencyRemoval", "peer.keyRotation"] } },
   render: () => <LostDeviceStory />,
   play: async context => {
     const t = storyTranslator(context.globals.locale);
@@ -374,7 +374,7 @@ export const LostOrStolen: Story = {
 };
 
 export const LostOnlyDeviceNoKey: Story = {
-  parameters: { haruspex: { flow: "F5", previewOnly: true, needs: ["peer.securityKeys"] } },
+  parameters: { haruspex: { flow: "F5", needs: ["peer.securityKeys"] } },
   render: () => <LostOnlyDeviceStory />,
   play: async context => {
     const t = storyTranslator(context.globals.locale);
@@ -386,7 +386,7 @@ export const LostOnlyDeviceNoKey: Story = {
 };
 
 export const KeyReplacement: Story = {
-  parameters: { haruspex: { flow: "F6", previewOnly: true, needs: ["peer.keyRotation"] } },
+  parameters: { haruspex: { flow: "F6", needs: ["peer.keyRotation"] } },
   render: () => <RotationStory capped={false} />,
   play: async context => {
     const t = storyTranslator(context.globals.locale);
@@ -400,7 +400,7 @@ export const KeyReplacement: Story = {
 };
 
 export const CappedOverlap: Story = {
-  parameters: { haruspex: { flow: "F6", previewOnly: true, needs: ["peer.keyRotation"] } },
+  parameters: { haruspex: { flow: "F6", needs: ["peer.keyRotation"] } },
   render: () => <RotationStory capped />,
   play: async context => {
     const t = storyTranslator(context.globals.locale);
@@ -412,7 +412,7 @@ export const CappedOverlap: Story = {
 };
 
 export const FriendNotices: Story = {
-  parameters: { haruspex: { flow: "F7", previewOnly: true } },
+  parameters: { haruspex: { flow: "F7" } },
   render: () => <FriendNoticeStory />,
   play: async context => {
     const t = storyTranslator(context.globals.locale);
@@ -425,7 +425,7 @@ export const FriendNotices: Story = {
 };
 
 export const ProtectAccount: Story = {
-  parameters: { haruspex: { flow: "F8", previewOnly: true, needs: ["peer.securityKeys"] } },
+  parameters: { haruspex: { flow: "F8", needs: ["peer.securityKeys"] } },
   loaders: [async () => ({ world: createWelcomeWorld() })],
   render: (_args, { loaded }) => <ProtectAccountStory world={loaded.world as ReturnType<typeof createWelcomeWorld>} />,
   play: async context => {

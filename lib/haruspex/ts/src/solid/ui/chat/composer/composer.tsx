@@ -1,6 +1,7 @@
-import { createEffect, For, on, Show, type JSX } from "solid-js";
+import { createEffect, createUniqueId, For, on, Show, type JSX } from "solid-js";
 import { joinClasses } from "../../join-classes.js";
 import { useT } from "../../i18n/context.jsx";
+import { ChatSealIndicator, isChatSealBlocked, type ChatSealStatus } from "./seal-status.jsx";
 
 export type ChatComposerState = "ready" | "sending" | "offline";
 
@@ -17,6 +18,8 @@ export interface ChatComposerProps {
   onDraftChange?(draft: string): void;
   onSend?(draft: string): void;
   disabled?: boolean;
+  // optional seal indicator; unavailable sealing disables the composer.
+  sealStatus?: ChatSealStatus;
   // defaults to the "message" string.
   placeholder?: string;
   maxLength?: number;
@@ -36,13 +39,15 @@ const IME_KEY_CODE = 229;
 
 export function ChatComposer(props: ChatComposerProps) {
   const t = useT();
+  const sealDescription = createUniqueId();
   let textarea: HTMLTextAreaElement | undefined;
   let composing = false;
   const sending = () => props.state === "sending";
   const offline = () => props.state === "offline";
   const attachments = () => props.attachments ?? [];
   const hasContent = () => props.draft.trim().length > 0 || attachments().length > 0;
-  const canSend = () => !props.disabled && !sending() && !!props.onSend && hasContent();
+  const disabled = () => props.disabled || isChatSealBlocked(props.sealStatus);
+  const canSend = () => !disabled() && !sending() && !!props.onSend && hasContent();
   const send = () => {
     if (canSend()) props.onSend?.(props.draft);
   };
@@ -63,7 +68,7 @@ export function ChatComposer(props: ChatComposerProps) {
     <form
       class={joinClasses("hx-chat-composer", props.class)}
       data-state={props.state}
-      data-disabled={props.disabled ? "true" : undefined}
+      data-disabled={disabled() ? "true" : undefined}
       onSubmit={event => {
         event.preventDefault();
         send();
@@ -86,7 +91,7 @@ export function ChatComposer(props: ChatComposerProps) {
                     type="button"
                     class="hx-chat-composer__attachment-remove"
                     aria-label={t("chat-remove-attachment", { label: attachment.label })}
-                    disabled={props.disabled || sending()}
+                    disabled={disabled() || sending()}
                     onClick={() => props.onRemoveAttachment?.(attachment.id)}
                   >
                     ×
@@ -98,15 +103,19 @@ export function ChatComposer(props: ChatComposerProps) {
         </ul>
       </Show>
       <div class="hx-chat-composer__row">
+        <Show when={props.sealStatus}>
+          {status => <ChatSealIndicator status={status()} descriptionId={sealDescription} />}
+        </Show>
         {props.leading}
         <textarea
           ref={element => (textarea = element)}
           rows={1}
           value={props.draft}
           aria-label={t("chat-message")}
+          aria-describedby={props.sealStatus ? sealDescription : undefined}
           placeholder={props.placeholder ?? t("chat-message")}
           maxLength={props.maxLength}
-          disabled={props.disabled}
+          disabled={disabled()}
           readOnly={sending() || !props.onDraftChange}
           onInput={event => props.onDraftChange?.(event.currentTarget.value)}
           onCompositionStart={() => (composing = true)}

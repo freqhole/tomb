@@ -33,6 +33,12 @@ pub struct Capabilities {
         deserialize_with = "deserialize_agent"
     )]
     pub agent: Option<AgentInfo>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_profile_revision"
+    )]
+    pub profile_revision: Option<String>,
 }
 
 impl Capabilities {
@@ -41,6 +47,7 @@ impl Capabilities {
             browse,
             features: Features::new(),
             agent: None,
+            profile_revision: None,
         }
     }
 
@@ -53,6 +60,21 @@ impl Capabilities {
         self.agent = Some(agent);
         self
     }
+}
+
+fn deserialize_profile_revision<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .filter(|revision| {
+            revision.len() == 64
+                && revision
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .map(str::to_owned))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,5 +107,36 @@ impl<'de> Deserialize<'de> for BrowseCapability {
             "knock" => Self::Knock,
             _ => Self::Knock,
         })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn malformed_profile_revision_is_ignored() {
+    use serde_json::{from_value, json, to_value};
+
+    let revision = "ab01".repeat(16);
+    let capabilities: Capabilities = from_value(json!({
+        "browse": "knock", "profileRevision": revision,
+    }))
+    .unwrap();
+    assert_eq!(
+        capabilities.profile_revision.as_deref(),
+        Some(revision.as_str())
+    );
+    for invalid in [
+        json!({}),
+        json!(false),
+        json!(revision.to_uppercase()),
+        json!(&revision[..63]),
+    ] {
+        let capabilities: Capabilities = from_value(json!({
+            "browse": "knock", "profileRevision": invalid,
+        }))
+        .unwrap();
+        assert!(to_value(capabilities)
+            .unwrap()
+            .get("profileRevision")
+            .is_none());
     }
 }

@@ -124,7 +124,7 @@ pub(in crate::peer::core) async fn hand_off_item(
         } else {
             ctx.offered_avatar(&relay, &snapshot).await?
         };
-        let stream = match ctx.dial_identity(&relay).await {
+        let (device, stream) = match ctx.dial_identity_device(&relay).await {
             Ok(stream) => stream,
             Err(PeerError::Dial(_)) => continue,
             Err(error) => return Err(error),
@@ -138,7 +138,9 @@ pub(in crate::peer::core) async fn hand_off_item(
                     .map_err(|_| PeerError::Invalid("invalid local key"))?,
                 username: None,
                 avatar_blob_id: avatar,
-                capabilities: super::local_capabilities(ctx),
+                capabilities: ctx
+                    .profile_capabilities(super::local_capabilities(ctx), Some(&relay))
+                    .await?,
             };
             stream.send(encode_frame(&hello)?).await?;
             let Some(frame) = stream.next_frame().await? else {
@@ -156,7 +158,7 @@ pub(in crate::peer::core) async fn hand_off_item(
                 return Ok(());
             };
             ctx.observe_version(&relay, &capabilities);
-            ctx.observe_avatar_reply(&relay, &capabilities, avatar_blob_id);
+            ctx.observe_avatar_reply(&relay, &device, &capabilities, avatar_blob_id);
             let Some(put) = capabilities
                 .features
                 .get(RELAY_ITEMS_FEATURE)

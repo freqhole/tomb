@@ -19,20 +19,20 @@ export function matchingGroups(groups: readonly PanelGroup[], needle: string, pr
 }
 
 export function GroupRow(props: PanelGroup & {
-  selected?: boolean; onOpen: (id: string) => void; metadata?: PeopleRowMetadata; menu?: readonly MenuAction[];
+  selected?: boolean; onOpen: (id: string) => void; metadata?: PeopleRowMetadata; menu?: readonly MenuAction[]; unavailable?: string;
 }) {
   const t = useT();
   const date = useDateFormatter();
   const when = () => props.group.createdAt == null ? "" : date(props.group.createdAt);
-  return <Row class="hx-people-row hx-people-row--group" tabIndex={-1} selected={props.selected}
+  return <Row class="hx-people-row hx-people-row--group" tabIndex={-1} selected={props.selected} disabled={!!props.unavailable}
     actions={{ primary: () => props.onOpen(props.group.id), menu: props.menu }}
     leading={<HxPresentationCard card={props.group} avatarOnly class="hx-people-row__avatar" />}
     title={<strong class="hx-people-row__name">{props.group.name}</strong>}
-    subtitle={props.metadata?.preview || props.group.description || props.group.bio}
+    subtitle={props.unavailable || props.metadata?.preview || props.group.description || props.group.bio}
     meta={props.metadata?.time ?? (when() ? t("groups-created-on", { when: when() }) : undefined)}
     trailing={<span class="hx-people-row__trail">
       {props.owned && <Pill>{t("groups-role-owner")}</Pill>}
       {props.metadata?.badge}
-      <Icon name="chevron-right" />
+      {!props.unavailable && <Icon name="chevron-right" />}
     </span>} />;
 }

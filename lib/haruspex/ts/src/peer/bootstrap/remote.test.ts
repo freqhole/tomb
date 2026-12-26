@@ -55,7 +55,9 @@ it("refreshes the offer over change events and scopes confirmation to that offer
   await remote.open();
   const listener = vi.fn();
   const stop = remote.subscribe(listener);
-  expect(await remote.connectExisting()).toEqual({ ok: true, value: offer.text });
+  const draft = { name: "local name", accent: 0 };
+  expect(await remote.connectExisting(draft)).toEqual({ ok: true, value: offer.text });
+  expect(call).toHaveBeenCalledWith({ method: "bootstrap_connect_existing", params: { draft } });
   state = { phase: "linking", capabilities, offer: { ...offer, phase: "comparing_code", words: ["a", "b", "c", "d"] } };
   channel.emit({ type: "changed" });
   await vi.waitFor(() => expect(listener).toHaveBeenLastCalledWith({

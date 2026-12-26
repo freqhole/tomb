@@ -30,7 +30,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "the panel container: a row of text tabs, a scrolling body supplied by the host and an optional action pinned below it." } },
-    haruspex: { flow: "panel", previewOnly: true, needs: [] },
+    haruspex: { flow: "panel", needs: [] },
   },
   args: {
     ariaLabel: "friends panel",

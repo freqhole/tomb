@@ -9,7 +9,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "opened by the host through `open`. arrow keys move, escape and tab close. each action only logs; nothing changes in the preview." } },
-    haruspex: { flow: "F6", previewOnly: true },
+    haruspex: { flow: "F6" },
   },
   args: {
     open: true,

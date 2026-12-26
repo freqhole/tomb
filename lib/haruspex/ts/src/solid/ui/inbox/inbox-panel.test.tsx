@@ -19,6 +19,7 @@ describe("inbox panel ui classes", () => {
   });
 
   it("translates panel chrome and replaces tab content while loading or in error", () => {
+    vi.useFakeTimers();
     const translate = createUiTranslator({
       locale: "fr",
       catalogs: {
@@ -28,7 +29,6 @@ inbox-panel = boîte de réception
 inbox-tabs = onglets
 inbox-tab-requests = demandes
 inbox-empty-shares = aucun partage
-inbox-loading = chargement
 inbox-open = ouvrir
 `],
       },
@@ -54,7 +54,8 @@ inbox-open = ouvrir
       expect(host.querySelector("section")?.getAttribute("aria-label")).toBe("boîte de réception");
       expect(host.querySelector("nav")?.getAttribute("aria-label")).toBe("onglets");
       expect(host.querySelector('[aria-current="page"]')?.textContent).toBe("demandes");
-      expect(host.querySelector('[role="status"]')?.textContent).toBe("chargement");
+      vi.advanceTimersByTime(150);
+      expect(host.querySelector('[role="status"][aria-busy="true"]')).not.toBeNull();
       expect(host.querySelector('[role="alert"], ul')).toBeNull();
       setLoading(false);
       expect(host.querySelector('[role="alert"]')?.textContent).toBe("host error");
@@ -72,6 +73,7 @@ inbox-open = ouvrir
       expect(host.querySelector("section")?.getAttribute("aria-label")).toBe("inbox panel");
       expect(host.querySelector('[aria-current="page"]')?.textContent).toBe("shares");
     } finally {
+      vi.useRealTimers();
       dispose();
       host.remove();
     }

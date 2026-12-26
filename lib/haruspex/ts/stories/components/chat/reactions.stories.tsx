@@ -11,7 +11,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "reaction keys come from the host. chips and the picker only report onReact and onUnreact; counts do not change in the preview." } },
-    haruspex: { flow: "F6", previewOnly: true, needs: ["peer.reactions"] },
+    haruspex: { flow: "F6", needs: ["peer.reactions"] },
   },
   args: {
     messageId: "r1",

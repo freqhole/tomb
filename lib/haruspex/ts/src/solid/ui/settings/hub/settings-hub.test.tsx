@@ -3,6 +3,7 @@
 import type { JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
+import type { BackupStatus, PeerBackup } from "../../../../peer/backup.js";
 import { SettingsHub, type SettingsHubProps } from "./settings-hub.jsx";
 
 type SettingsModeProps = Extract<SettingsHubProps, { mode?: "settings" }>;
@@ -27,6 +28,45 @@ function settingsProps(overrides: Partial<SettingsModeProps> = {}): SettingsMode
 }
 
 describe("settings hub", () => {
+  it("uses the backup facade, dismisses the one-time code, and only previews a restored bundle", async () => {
+    const off: BackupStatus = { state: "off", hub: null, lastOkAt: null, seq: 0, generation: 0, pending: false, reason: null };
+    const on: BackupStatus = { ...off, state: "on", pending: true, generation: 1 };
+    const backup = {
+      status: async () => ({ ok: true, value: off } as const),
+      enable: vi.fn(async () => ({ ok: true, value: { recoveryCode: "sample-only", status: on } } as const)),
+      rotate: vi.fn(async () => ({ ok: true, value: { recoveryCode: "new-sample", status: on } } as const)),
+      disable: vi.fn(async () => ({ ok: true, value: { ...off, state: "opted_out" } } as const)),
+      restore: vi.fn(async () => ({ ok: true, value: { identityId: "nancy", generation: 1, friends: 2, createdAt: 0, datasets: {} } } as const)),
+    } satisfies PeerBackup;
+    const { host, dispose } = mount(() => <SettingsHub {...settingsProps({ screen: "backup", backup })} />);
+    const click = (label: string) => {
+      const button = Array.from(host.querySelectorAll("button")).find(button => button.textContent?.trim() === label);
+      expect(button).toBeDefined();
+      button!.click();
+    };
+    try {
+      await vi.waitFor(() => expect(host.textContent).toContain("backup is not set up yet"));
+      click("create sealed backup");
+      await vi.waitFor(() => expect(host.querySelector("code")?.textContent).toBe("sample-only"));
+      click("i saved it");
+      expect(host.querySelector("code")).toBeNull();
+      expect(host.textContent).toContain("changes since the last backup");
+      click("replace recovery code");
+      await vi.waitFor(() => expect(host.querySelector("code")?.textContent).toBe("new-sample"));
+      click("i saved it");
+      click("restore with a code");
+      host.querySelector("input")!.value = "sample-only";
+      host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(host.textContent).toContain("this backup has not been applied"));
+      expect(host.textContent).toMatch(/friends:\s*\u2068?2/);
+      expect(backup.restore).toHaveBeenCalledExactlyOnceWith("sample-only");
+      click("close preview");
+      click("turn off backup");
+      await vi.waitFor(() => expect(host.textContent).toContain("backup is off"));
+    } finally {
+      dispose();
+    }
+  });
   it("shows a grouped list with current values, scope tags and tour ids", () => {
     const { host, dispose } = mount(() => <SettingsHub {...settingsProps()} />);
     try {

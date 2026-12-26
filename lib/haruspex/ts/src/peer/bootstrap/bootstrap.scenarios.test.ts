@@ -10,7 +10,7 @@ import type { Peer } from "../api.js";
 import { createBootstrap, type BootstrapMaterial, type BootstrapResult } from "./bootstrap.js";
 
 const createInput = z.strictObject({
-  name: z.string(), bio: z.string().optional(), avatar: z.string().optional(),
+  name: z.string(), bio: z.string().optional(), avatar: z.string().optional(), accent: z.int().optional(),
   settings: z.strictObject({
     reachability: z.enum(REACHABILITY).optional(),
     presenceAudience: z.enum(["everyone", "friends", "nobody"]).optional(),
@@ -26,7 +26,9 @@ const fixture = z.strictObject({
     startFailures: z.number().int().min(0).optional(),
   }).optional(),
   steps: z.array(z.union([
-    z.strictObject({ do: z.enum(["open", "connect", "cancel", "completeLink"]), result }),
+    z.strictObject({ do: z.enum(["open", "cancel"]), result }),
+    z.strictObject({ do: z.literal("connect"), result, draft: createInput.omit({ settings: true }).partial().optional() }),
+    z.strictObject({ do: z.literal("completeLink"), result, existingName: z.string().optional() }),
     z.strictObject({ do: z.literal("create"), input: createInput, result, field: z.enum(["name", "bio", "avatar"]).optional() }),
     z.strictObject({ do: z.literal("raceCreates"), results: z.array(result) }),
     z.strictObject({ expect: z.record(z.string(), z.unknown()) }),
@@ -89,7 +91,7 @@ for (const file of readdirSync(dir).filter((file) => file.endsWith(".json")).sor
             offer: state.phase === "linking" && state.offer?.text === offerText && !!offerText,
             temporaryDevice: temporaryDevice !== undefined,
             sameIdentity: peer !== undefined && peer.key === material?.identity,
-            name: profile?.name, bio: profile?.bio, reachability: snapshot?.reachability,
+            name: profile?.name, bio: profile?.bio, accent: profile?.accent, reachability: snapshot?.reachability,
             presenceAudience: snapshot?.presence.audience, requests: snapshot?.settings.requests,
             ops: material?.ops.map(op => op.statement.kind),
           }).toMatchObject(step.expect);
@@ -125,7 +127,7 @@ for (const file of readdirSync(dir).filter((file) => file.endsWith(".json")).sor
             break;
           }
           case "connect": {
-            const outcome = await bootstrap.connectExisting();
+            const outcome = await bootstrap.connectExisting(step.draft);
             expect(reason(outcome)).toBe(step.result);
             if (outcome.ok) offerText = outcome.value;
             break;
@@ -144,6 +146,8 @@ for (const file of readdirSync(dir).filter((file) => file.endsWith(".json")).sor
             const existingPorts = createBootstrapTestPorts("nancy", { network, clock: ports.clock }).ports;
             const oldPeer = await existingPorts.start(existing);
             peers.add(oldPeer);
+            if (step.existingName !== undefined)
+              expect(await oldPeer.profile.update({ name: step.existingName })).toEqual({ ok: true });
             const state = bootstrap.state();
             if (state.phase !== "linking" || !state.offer || !offerText) throw new Error("missing link offer");
             const accepted = await oldPeer.devices.linkNewDevice(offerText);

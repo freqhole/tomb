@@ -188,7 +188,7 @@ export function ConversationsScenario(props: { samples: readonly ConversationSam
               onBack={() => setOpenId(undefined)}
               composer={sample.blocked
                 ? <p>{sample.blocked}</p>
-                : <ChatComposer draft={draft()} state="ready" onDraftChange={setDraft} onSend={text => send(sample, text)} />}
+                : <ChatComposer draft={draft()} state="ready" sealStatus="ready" onDraftChange={setDraft} onSend={text => send(sample, text)} />}
             >
               <ReactionThread conversationId={id} groups={byDay(all().slice(-count()).map(hosted))}
                 avatar={message => avatar({ ...message, authorId: castId(message.authorId) })}

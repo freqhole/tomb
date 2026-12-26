@@ -150,7 +150,7 @@ export function createRelay(ctx: CoreContext): Relay {
 
   /** gives `peer` what `store` holds for it, a batch at a time, until it stops taking. */
   async function push(
-    store: RelayStore, name: string, peer: PeerKey, offered?: RelayExchange, device?: PeerKey,
+    store: RelayStore, name: string, peer: PeerKey, offered?: RelayExchange, device?: PeerKey, target = peer,
   ): Promise<boolean> {
     const key = `${name}:${peer}`;
     if (!visible() || pushing.has(key)) return false;
@@ -161,7 +161,7 @@ export function createRelay(ctx: CoreContext): Relay {
       } else {
         await store.expire(ctx.clock.now());
       }
-      let items = await store.forTarget(peer, MAX_RELAY_BATCH);
+      let items = await store.forTarget(target, MAX_RELAY_BATCH);
       if (items.length === 0) return true;
       if (!visible()) return false;
       const opened = offered === undefined ? await openSession(ctx, peer, { device }) : undefined;
@@ -173,7 +173,10 @@ export function createRelay(ctx: CoreContext): Relay {
           await session.send({
             type: "haruspex:relay-items",
             v: 1,
-            items: items.map(({ id, kind, payload }) => ({ id, kind, payload: base64url(payload) })),
+            items: items.map(({ id, kind, payload, suite, slot }) => ({
+              id, kind, payload: base64url(payload), ...(suite !== "none" && { suite }),
+              ...(slot !== undefined && { slot }),
+            })),
           });
           if (ctx.trace.active) {
             ctx.trace.emit({ kind: "delivered", items: items.map(({ id }) => id), peer, direction: "out" });
@@ -183,11 +186,11 @@ export function createRelay(ctx: CoreContext): Relay {
             ? items.filter((item) => reply.ids.includes(item.id)).map((item) => item.id)
             : [];
           if (taken.length > 0) {
-            await store.remove(peer, taken);
+            await store.remove(target, taken);
             if (ctx.trace.active) ctx.trace.emit({ kind: "taken", items: [...taken], peer });
           }
           if (taken.length < items.length) return false;
-          items = await store.forTarget(peer, MAX_RELAY_BATCH);
+          items = await store.forTarget(target, MAX_RELAY_BATCH);
         }
       } finally {
         opened?.close();
@@ -373,7 +376,9 @@ export function createRelay(ctx: CoreContext): Relay {
       void retry();
       return deliver(peer, undefined, device);
     },
-    servePull: deliver,
+    servePull(peer, device, session) {
+      return deliver(peer, session, device);
+    },
     refresh,
     handOff,
     handOffItem,
@@ -393,7 +398,12 @@ export function createRelay(ctx: CoreContext): Relay {
     const complete = await push(outbox, "outbox", peer, session, device);
     if (session !== undefined && !complete) return;
     if (visible() && (relays().includes(peer) || (await friends()).includes(peer))) {
-      await push(store, "held", peer, session, device);
+      const sender = device === undefined || device === peer ? undefined : await ctx.devices?.resolve(device);
+      const targets = device !== undefined && device !== peer && sender?.kind === "friend" && sender.identity === peer
+        ? [peer, device] : [peer];
+      for (const target of targets) {
+        if (!await push(store, "held", peer, session, device, target)) return;
+      }
     }
   }
 }

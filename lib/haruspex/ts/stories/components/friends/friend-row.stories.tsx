@@ -10,7 +10,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "one friend in the panel list: avatar with presence, name with an optional alias, a one-line bio and an optional relay or hub marker. the whole row opens the friend's details." } },
-    haruspex: { flow: "F4", previewOnly: true, needs: ["peer.relayMarker"] },
+    haruspex: { flow: "F4", needs: ["peer.relayMarker"] },
   },
   args: {
     ...friendRowArgs("sluggo"),

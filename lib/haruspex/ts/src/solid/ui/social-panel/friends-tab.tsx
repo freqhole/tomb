@@ -41,6 +41,8 @@ export function FriendsTab(props: {
   self?: { id: string; name: string };
   // opens (or starts) the direct conversation with a friend when chat lives in its own tab.
   startConversation?: (personId: string) => void;
+  groupChatUnavailable?: boolean;
+  canOpenGroupChat?: (id: string) => boolean;
 }) {
   const t = useT();
   const [peerId, setPeerId] = createSignal("");
@@ -201,6 +203,10 @@ export function FriendsTab(props: {
       <Show when={!openApp() && openFriend()}>{friend => (
         <FriendDetailPanel friend={friend()} detail={detail(friend().person.id)} allTags={allTags()}
           entry={lastApp() ? undefined : entry()} onBack={back}
+          onChat={props.rows || props.startConversation ? () => {
+            if (props.rows) openFriendRow(friend().person.id);
+            else props.startConversation?.(friend().person.id);
+          } : undefined}
           apps={props.appsOf?.(friend().person.id)} selectedApp={lastApp()}
           onOpenApp={app => { setLastApp(appKey(app)); setOpenApp(app); }}
           manage={(action, value) => props.manage?.(friend().person.id, action, value) ?? Promise.resolve(false)} />
@@ -232,6 +238,9 @@ export function FriendsTab(props: {
 
   return <Show when={props.groups && props.groupApi} fallback={renderList()}>{api =>
     <GroupPanel snapshot={props.groups!} friends={props.model} groups={api()} limits={props.limits}
+      showChatUnavailable={props.groupChatUnavailable}
+      canOpenChat={props.canOpenGroupChat}
+      onOpenChat={group => props.rows?.openGroup(group, () => props.onSelectedGroupChange(group.id))}
       selectedId={() => props.separateGroups ? undefined : props.selectedGroupId()}
       onSelectedIdChange={props.onSelectedGroupChange}>{renderList}</GroupPanel>
   }</Show>;

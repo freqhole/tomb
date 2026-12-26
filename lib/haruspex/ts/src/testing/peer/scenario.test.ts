@@ -1,3 +1,4 @@
+import "fake-indexeddb/auto";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
@@ -5,6 +6,10 @@ import { UnixMillisSchema } from "../../social/core/primitives.js";
 import { castKey } from "./cast.js";
 import { createScenarioStepper, expectScenarioPasses, parseDuration, parseScenario, runScenario } from "./scenario.js";
 import { buildScenarioWorld } from "./scenario-world.js";
+import { buildAddressWorld } from "./world.js";
+import { previousPeers } from "./declared.js";
+import { createIndexedDbSocialStore } from "../../social/store/idb.js";
+import type { SocialTransaction } from "../../social/core/contracts.js";
 import type { CastName, ScenarioEnv, ScenarioPeer, ScenarioView } from "./types.js";
 
 function fakeEnv(friends: ScenarioView["friends"] = []) {
@@ -63,12 +68,36 @@ it("loads and passes the connect fixture after settlement", async () => {
   expect(events).toEqual(["settle", ["nancy", "view"]]);
 });
 
-it("builds and runs the shared friend request scenario in a loopback world", async () => {
+it.each(["memory", "indexeddb"] as const)("runs the shared friend request scenario with %s peers", async (adapter) => {
   const fixture = new URL("../../../../rust/fixtures/scenarios/friend-request.json", import.meta.url);
   const scenario = parseScenario(JSON.parse(readFileSync(fixture, "utf8")));
-  const world = buildScenarioWorld(scenario);
+  let finalizationsWithOpaqueWrites = 0;
+  const world = adapter === "memory" ? buildScenarioWorld(scenario) : buildAddressWorld(
+    scenario.cast, previousPeers(scenario), scenario.peers, undefined, undefined,
+    (snapshot) => {
+      const store = createIndexedDbSocialStore("scenario-friend-request", snapshot);
+      return {
+        async begin() {
+          const tx = await store.begin();
+          let opaqueDirty = false;
+          return {
+            ...tx,
+            async compareExchangeOpaque(...args: Parameters<SocialTransaction["compareExchangeOpaque"]>) {
+              await tx.compareExchangeOpaque(...args);
+              opaqueDirty = true;
+            },
+            async applyAndFinalize(...args: Parameters<SocialTransaction["applyAndFinalize"]>) {
+              if (opaqueDirty) finalizationsWithOpaqueWrites++;
+              return tx.applyAndFinalize(...args);
+            },
+          };
+        },
+      };
+    },
+  );
   try {
     expectScenarioPasses(await runScenario(scenario, world.env));
+    if (adapter === "indexeddb") expect(finalizationsWithOpaqueWrites).toBeGreaterThan(0);
     expect((await world.adapters.nancy.view()).friends).toEqual(
       expect.arrayContaining([expect.objectContaining({ peer: "sluggo", status: "accepted" })]),
     );

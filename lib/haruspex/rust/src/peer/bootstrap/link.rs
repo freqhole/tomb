@@ -26,6 +26,14 @@ pub(super) struct Attempt {
 
 impl Bootstrap {
     pub async fn connect_existing(&self) -> Result<String, BootstrapError> {
+        self.connect_existing_with_profile(Default::default()).await
+    }
+
+    pub async fn connect_existing_with_profile(
+        &self,
+        mut draft: crate::peer::ProfilePatch,
+    ) -> Result<String, BootstrapError> {
+        draft.ext = None;
         let active = self.begin()?;
         self.require_empty()?;
         let link = self
@@ -45,7 +53,7 @@ impl Bootstrap {
         let bootstrap = self.clone();
         let worker = attempt.clone();
         tokio::spawn(async move {
-            let result = bootstrap.run_link(link, &worker, opened).await;
+            let result = bootstrap.run_link(link, &worker, opened, draft).await;
             *bootstrap.0.attempt.lock().unwrap() = None;
             let result = bootstrap.finish(result);
             drop(active);
@@ -107,6 +115,7 @@ impl Bootstrap {
         link: Arc<dyn BootstrapLink>,
         attempt: &Attempt,
         opened: oneshot::Sender<String>,
+        draft: crate::peer::ProfilePatch,
     ) -> Result<BootstrapState, BootstrapError> {
         let ports = &self.0.ports;
         let mut cancelled = attempt.cancelled.subscribe();
@@ -179,7 +188,39 @@ impl Bootstrap {
         outcome.map_err(BootstrapError::failed)?;
         let material =
             saved.ok_or_else(|| BootstrapError::failed("link did not persist material"))??;
-        self.start(&material, Some(transport)).await
+        let ready = self.start(&material, Some(transport)).await?;
+        if let BootstrapState::Ready { peer } = &ready {
+            let installed = async {
+                let has_text =
+                    |text: Option<&str>| text.is_some_and(|text| !text.trim().is_empty());
+                if !has_text(draft.name.as_deref())
+                    && !has_text(draft.bio.as_ref().and_then(|bio| bio.as_deref()))
+                    && !draft.avatar.as_ref().is_some_and(Option::is_some)
+                    && draft.accent.flatten().is_none()
+                    && !draft.status.as_ref().is_some_and(Option::is_some)
+                {
+                    return Ok(());
+                }
+                let adopted = peer.profile_get().await?;
+                let card = adopted.card;
+                if !has_text(Some(&card.name))
+                    && !has_text(card.bio.as_deref())
+                    && card.avatar.is_none()
+                    && card.accent.is_none()
+                    && adopted.status.is_none()
+                {
+                    peer.prime_profile_sync().await?;
+                    peer.profile_update(draft).await?;
+                }
+                Ok::<_, crate::peer::PeerError>(())
+            }
+            .await;
+            if let Err(error) = installed {
+                let _ = peer.shutdown().await;
+                return Err(BootstrapError::failed(error));
+            }
+        }
+        Ok(ready)
     }
 }
 

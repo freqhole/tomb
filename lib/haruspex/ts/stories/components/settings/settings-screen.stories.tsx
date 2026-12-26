@@ -12,7 +12,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "settings grouped into connection, privacy, relays, preferences, backup and the danger zone last." } },
-    haruspex: { flow: "settings", previewOnly: true, needs: ["peer.settings", "peer.connectionControl", "peer.backupExport", "peer.destroyIdentity", "peer.relayPolicy", "peer.relayList"] },
+    haruspex: { flow: "settings", needs: ["peer.settings", "peer.connectionControl", "peer.backupExport", "peer.destroyIdentity", "peer.relayPolicy", "peer.relayList"] },
   },
   args: {
     connection: { status: "online", address: "192.168.1.24:4747" },

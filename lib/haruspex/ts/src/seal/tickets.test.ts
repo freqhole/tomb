@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 
 import { describe, expect, inject, it } from "vitest";
+import { z } from "zod";
 
 import { decodeWithRegistry, encodeWithRegistry } from "../protocol/codec.js";
 import { negotiate, type FeatureMap } from "../protocol/features.js";
@@ -38,6 +39,29 @@ describe("the haruspex:seal-tickets kinds", () => {
         message: { kind: "app-extension", messageType: test.input.type, payload: test.input },
       });
     }
+  });
+
+  it("preserves a resync request through the wire and a tolerant older bundle reader", () => {
+    const recorded = read<{ steps: { method: string; input: { bundle?: Json } }[] }>("seal/scenario-resync.json");
+    const bundle = recorded.steps.find((step) => step.method === "on_tickets" && step.input.bundle?.resync)?.input.bundle;
+    expect(bundle).toBeDefined();
+    const offer: SealTicketsMessage = { type: "haruspex:seal-tickets", v: 1, bundles: [bundle!] };
+    const wire = encodeWithRegistry({ kind: "core", message: offer }, SEAL_TICKETS_KINDS);
+    const decoded = decodeWithRegistry(wire, SEAL_TICKETS_KINDS);
+    expect(decoded.kind).toBe("message");
+    if (decoded.kind !== "message" || decoded.message.kind !== "core" || decoded.message.message.type !== "haruspex:seal-tickets") {
+      throw new Error("not a ticket offer");
+    }
+    const received = decoded.message.message.bundles[0]!;
+    expect(received.resync).toEqual(bundle!.resync);
+    expect(checkTicketBundles([received], bundle!.identity as string, [bundle!.device as string]).accepted).toEqual([bundle]);
+
+    const oldReader = z.object({
+      v: z.number(), device: z.string(), identity: z.string(), created_at: z.number(),
+      tickets: z.array(z.unknown()), key_statements: z.array(z.unknown()).optional(),
+    });
+    const { resync: _resync, ...oldFields } = bundle!;
+    expect(oldReader.parse(received)).toEqual(oldFields);
   });
 });
 

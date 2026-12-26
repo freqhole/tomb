@@ -9,7 +9,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "the host supplies badge, summary and available actions; the card never looks inside an app payload. buttons only log fixture actions." } },
-    haruspex: { flow: "F7", previewOnly: true, needs: ["inbox.crossAppDelivery", "inbox.opaqueActions"] },
+    haruspex: { flow: "F7" },
   },
   args: { ...musicShare, onAction: fn() },
 } satisfies Meta<typeof InboxAppCard>;

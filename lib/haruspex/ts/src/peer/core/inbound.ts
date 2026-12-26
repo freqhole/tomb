@@ -2,7 +2,6 @@
 
 import { DeviceHistoryTooLong, DeviceRulesTooNew } from "../../devices/replay/index.js";
 import { agreesOnAvatar, isAvatarKind } from "../../avatar/messages.js";
-import { isAvatarHash } from "../../avatar/value.js";
 import { isBarred } from "../../devices/resolve.js";
 import { DeviceOpsOverQuota } from "../../devices/store.js";
 import { fromBase64url } from "../../identity/foundation/base64url.js";
@@ -12,7 +11,6 @@ import type {
   FriendAcceptMessage,
   FriendRejectMessage,
   FriendRequestMessage,
-  ProfileResponseMessage,
 } from "../../protocol/messages.js";
 import type { RelayItems } from "../../relay/messages.js";
 import { friendRequestOutcomeEventToWire, incomingFriendRequestToWire } from "../../social/core/decision.js";
@@ -31,7 +29,7 @@ import { decisionIds, scopeFor } from "./ids.js";
 import { capPending } from "./limits/pending.js";
 import { answerResolvedDuplicate } from "./outbound.js";
 import { outcomeEvent, requestEvent } from "./proof.js";
-import { profileReply, receiveProfileExt, receiveProfileStatus } from "./profile/index.js";
+import { observeProfileRevision, profileReply, receiveProfile } from "./profile/index.js";
 import { admitFrame, reachabilityFor } from "./reachability/inbound.js";
 import { frameClass, messageClass } from "./reachability/frame.js";
 import { hold, isRelayRequest, serve } from "./relay/hold.js";
@@ -165,25 +163,6 @@ async function onStatement(
     message.requestId, admission.quiet, request ? message.apps : undefined) === true;
 }
 
-async function onProfileResponse(ctx: CoreContext, from: PeerKey, message: ProfileResponseMessage): Promise<void> {
-  const avatar = isAvatarHash(message.avatarDataUrl) ? message.avatarDataUrl : undefined;
-  const stored = await ctx.friends.storeContactCard(
-    {
-      peer: from,
-      card: { name: message.username, bio: message.bio, accent: message.accentColor ?? null, avatar },
-      authenticated: true,
-    },
-    scopeFor(ctx.key, [from]),
-    ctx.clock.now(),
-  );
-  if (!stored.ok) ctx.emergent("profile_response_failed", ctx.describe(stored.error), from);
-  else {
-    await receiveProfileExt(ctx, from, message.ext);
-    await receiveProfileStatus(ctx, from, message.status);
-    if (avatar !== undefined) await ctx.avatars.cleanup();
-  }
-}
-
 /** verifies and applies each item a relay pushed; returns the ids this peer is done with. */
 export async function receiveRelayItems(
   ctx: CoreContext, from: PeerKey, message: RelayItems, silent = false,
@@ -217,7 +196,7 @@ async function onCore(
   }
   // the sender is the transport's peer; the node id and name inside a heartbeat are not used.
   if (message.type === "heartbeat") await ctx.presence.received(from, device);
-  if (message.type === "profile-response") await onProfileResponse(ctx, from, message);
+  if (message.type === "profile-response") await receiveProfile(ctx, from, device, message);
   // friend-accept-ack and every other kind have no direct-friend handling in v0.
   return true;
 }
@@ -258,7 +237,7 @@ async function servePull(ctx: CoreContext, from: PeerKey, device: PeerKey, strea
   }
   let pending = readReply();
   try {
-    await ctx.relay.servePull(from, {
+    await ctx.relay.servePull(from, device, {
       send: (reply) => stream.send(encodeWire(reply)),
       async reply() {
         const reply = await pending;
@@ -282,6 +261,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
   let avatarAgreed = false;
   let groupsAgreed = false;
   let avatarArrival = false;
+  let bareHeartbeat = false;
   let arrived: PeerKey | undefined;
   let firstFrame = true;
   let handedOff = false;
@@ -408,7 +388,10 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           await stream.send(encodeWire(answer));
           if (avatarAgreed) ctx.track(ctx.avatars.observe(device, message));
           if (sealedAgreed && (!admission.silent || sibling)) ctx.sealed?.startSync(sibling ? ctx.key : from);
-          if (!sibling) arrived = from;
+          if (!admission.silent) ctx.track(observeProfileRevision(ctx, device, message.capabilities.profileRevision));
+          // a one-sided profile greeting must not advance pending friend-request retries.
+          if (!sibling && (message.capabilities.profileRevision === undefined ||
+              answer.capabilities.profileRevision !== undefined)) arrived = from;
           if (!sibling && agreed && features?.[RELAY_PULL_FEATURE] === 1) {
             if (await refuses(ctx, from, RELAY_PULL_FEATURE, stream, admission.quiet)) return;
             await servePull(ctx, from, device, stream, frames);
@@ -432,7 +415,8 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           }
           if (handled && !admission.silent && !unresolved) {
             arrived = from;
-            avatarArrival = true;
+            avatarArrival ||= message.type !== "profile-request" && message.type !== "profile-response";
+            bareHeartbeat ||= opening && message.type === "heartbeat" && !ctx.options.transport.subscribeReachable;
           }
         } else if (!agreed && !(sealedAgreed && sealedFrame)) {
           ctx.emergent("relay_not_agreed", `a ${message.type} on a stream that did not agree on relay-items was dropped`, from);
@@ -471,7 +455,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
   if (arrived === undefined) return;
   try {
     if (!await admitArrival(ctx, device, arrived)) return;
-    if (avatarArrival) ctx.track(ctx.avatars.arrived(device));
+    if (avatarArrival) ctx.track(ctx.avatars.arrived(device, bareHeartbeat));
     await ctx.deviceExchange?.announce(arrived, device);
     await ctx.timers.reconcile();
     await ctx.outbox.reachable(arrived);

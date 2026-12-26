@@ -39,8 +39,7 @@ pub struct InboxUndo {
 
 impl InboxUndo {
     pub(crate) fn available_on(&self, peer: &PeerCore) -> bool {
-        self.context.ptr_eq(&peer.inner.weak)
-            && peer.inner.options.clock.now().get() < self.until
+        self.context.ptr_eq(&peer.inner.weak) && peer.inner.options.clock.now().get() < self.until
     }
 
     pub async fn undo(self) -> InboxResult {
@@ -171,7 +170,11 @@ impl PeerInbox<'_> {
                     _ => KnockAnswer::Ignore,
                 };
                 let id = uuid::Uuid::parse_str(&target).map_err(failed)?;
-                self.0.access().respond_to_knock(id, answer, Default::default()).await.map_err(failed)?;
+                self.0
+                    .access()
+                    .respond_to_knock(id, answer, Default::default())
+                    .await
+                    .map_err(failed)?;
             }
             ("friend-request", "accept" | "decline" | "ignore") => {
                 let from = row.from.ok_or(InboxCommandError::InvalidAction)?.id;
@@ -198,7 +201,9 @@ impl PeerInbox<'_> {
                     .map_err(failed)?;
             }
             ("share", "dismiss") => {
-                return self.set_share_state(id, InboxEntryState::Dismissed, false).await;
+                return self
+                    .set_share_state(id, InboxEntryState::Dismissed, false)
+                    .await;
             }
             (_, "open" | "dismiss") if id.starts_with("item:") => {
                 let store = ctx.inbox();

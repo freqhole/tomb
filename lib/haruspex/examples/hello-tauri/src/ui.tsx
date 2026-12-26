@@ -35,7 +35,7 @@ export function HelloTauriUi(props: { peer: Peer | RemotePeer }) {
         <p class="eyebrow">hello {name()}!</p>
         {error() && <p role="alert">{error()}</p>}
       </header>
-      <SocialPanel peer={props.peer} chat="off" />
+      <SocialPanel peer={props.peer} chat="tab" />
     </main>
   );
 }

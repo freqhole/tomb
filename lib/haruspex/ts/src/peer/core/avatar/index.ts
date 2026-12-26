@@ -14,6 +14,7 @@ import type { CoreContext } from "../context.js";
 import { dialDevice, targets } from "../devices/dial.js";
 import { isFriend } from "../devices/directory.js";
 import { scopeFor } from "../ids.js";
+import { observeProfileRevision, pruneProfileRevisions } from "../profile/index.js";
 import { decodeWire, encodeWire, hello } from "../relay/session.js";
 import type { AvatarExchange } from "./port.js";
 
@@ -22,9 +23,10 @@ const friends = ({ edges }: SocialSnapshot) =>
   edges.filter((edge) => edge.deleted_at == null && edge.peer_key !== null && isFriend(edge.status));
 
 export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): AvatarExchange {
-  const exchanges = new Set<PeerKey>();
+  const exchanges = new Map<PeerKey, Promise<void>>();
   const streams = new Set<Stream>();
   const rejected = new Map<PeerKey, Set<string>>();
+  const lastPicture = new Map<PeerKey, string>();
   let closed = false;
   let tail = Promise.resolve();
 
@@ -82,10 +84,23 @@ export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): Avat
       reference(body.card.avatar) === hash && body.members.includes(sender.peer));
   }
 
+  async function references(snapshot: SocialSnapshot) {
+    const refs = new Map(friends(snapshot).map((edge) => [edge.peer_key!, reference(edge.card?.avatar)]));
+    refs.set(ctx.key, await own());
+    return refs;
+  }
+
   async function sweep(snapshot: SocialSnapshot) {
-    const retained = new Set([await own(), ...friends(snapshot).map((edge) => reference(edge.card?.avatar)),
-      ...await groupHashes()]);
-    for (const hash of await store.keys()) {
+    const refs = await references(snapshot);
+    const held = new Set(await store.keys());
+    for (const [peer, hash] of lastPicture) {
+      if (refs.get(peer) === undefined || !held.has(hash)) lastPicture.delete(peer);
+    }
+    for (const [peer, hash] of refs) {
+      if (hash !== undefined && held.has(hash)) lastPicture.set(peer, hash);
+    }
+    const retained = new Set([...refs.values(), ...lastPicture.values(), ...await groupHashes()]);
+    for (const hash of held) {
       if (!retained.has(hash)) await store.delete(hash);
     }
   }
@@ -102,6 +117,9 @@ export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): Avat
       if (!sender || !enabled()) return;
       // hello cannot change own_profile; device sync is the authority for that record.
       if (sender.sibling) return hash === await own() ? hash : undefined;
+      // a missing advertisement can mean this device has not fetched the current picture yet.
+      // revision-aware peers clear it explicitly in their disclosed profile instead.
+      if (hash === undefined && message.capabilities.profileRevision !== undefined) return;
       if (!sender.edge || (hash ?? null) === (sender.edge.card?.avatar ?? null)) return sender.edge ? hash : undefined;
       const saved = await ctx.friends.storeContactCard({
         peer: sender.peer, authenticated: true, avatar: hash ?? null, name: sender.peer,
@@ -120,14 +138,14 @@ export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): Avat
 
   /** greets one device, asks for the hash `choose` picks from its hello-ok, and keeps the bytes while `still` holds. */
   async function fetch(peer: PeerKey, device: PeerKey, choose: (answer: AvatarHello) => Promise<string | undefined>,
-    still: (hash: string) => Promise<boolean>) {
+    still: (hash: string) => Promise<boolean>, profileOnly = false) {
     const stream = await dialDevice(ctx, peer, device);
     if (!stream) return;
     streams.add(stream);
     const cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + 10_000), () => stream.close());
     try {
       const frames = stream.frames()[Symbol.asyncIterator]();
-      const greeting = await hello(ctx, "hello", device);
+      const greeting = await hello(ctx, "hello", device, { profileOnly });
       if (!enabled()) return;
       await stream.send(encodeWire(greeting));
       const answer = await frames.next();
@@ -135,6 +153,7 @@ export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): Avat
       const message = decodeWire(answer.value);
       if (message?.type !== "hello-ok") return;
       if (peer !== ctx.key) ctx.versions.observe(peer, message.capabilities);
+      ctx.track(observeProfileRevision(ctx, device, message.capabilities.profileRevision));
       if (!agreesOnAvatar(message.capabilities.features)) return;
       const hash = await choose(message);
       if (hash === undefined || !await missing(device, hash) || !enabled()) return;
@@ -154,6 +173,7 @@ export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): Avat
       await serialize(async () => {
         if (!enabled() || !await still(hash)) return;
         await store.put(hash, data);
+        await sweep(await ctx.read());
         ctx.options.onChange?.();
       });
     } finally {
@@ -163,12 +183,12 @@ export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): Avat
     }
   }
 
-  async function connect(device: PeerKey, mode: "arrival" | "learned" | "sync" | "announce", learned?: string) {
+  async function connect(device: PeerKey, mode: "arrival" | "friend-arrival" | "learned" | "sync" | "announce", learned?: string) {
     if (!enabled() || exchanges.has(device)) return;
-    exchanges.add(device);
-    try {
+    const exchange = (async () => {
       const sender = await access(device);
       if (!sender || (!sender.sibling && !sender.edge) || !enabled()) return;
+      if (mode === "friend-arrival" && !sender.edge) return;
       const wanted = sender.sibling ? await own() : reference(sender.edge?.card?.avatar);
       if (mode === "learned" && (wanted !== learned || !await missing(device, learned))) return;
       if (mode === "sync" && (!sender.sibling || !await missing(device, wanted))) return;
@@ -178,10 +198,10 @@ export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): Avat
         async (hash) => {
           const current = await access(device);
           return current !== undefined && (current.sibling ? await own() : reference(current.edge?.card?.avatar)) === hash;
-        });
-    } finally {
-      exchanges.delete(device);
-    }
+        }, mode === "friend-arrival");
+    })().finally(() => { exchanges.delete(device); });
+    exchanges.set(device, exchange);
+    await exchange;
   }
 
   /** greets each of a friend's devices so it can learn what it misses from us. */
@@ -221,16 +241,27 @@ export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): Avat
       const data = await allowed() ? await store.get(ref) : undefined;
       return { type: "haruspex:avatar", v: 1, hash, data: data !== undefined && await allowed() ? data : null };
     },
-    arrived: (device) => connect(device, "arrival"),
+    arrived: (device, greet) => connect(device, greet ? "friend-arrival" : "arrival"),
+    async received(device, hash) {
+      // a greeting already in flight may have seen an older hash than the profile reply did.
+      await exchanges.get(device)?.catch(() => undefined);
+      await connect(device, "learned", reference(hash));
+    },
     synced: (device, receivedHash) => connect(device, "sync", reference(receivedHash)),
     groupPictures,
     offer,
-    cleanup: () => serialize(async () => sweep(await ctx.read())),
+    cleanup: () => serialize(async () => {
+      const snapshot = await ctx.read();
+      pruneProfileRevisions(ctx, snapshot);
+      await sweep(snapshot);
+    }),
     async read(snapshot) {
-      const refs = new Map(friends(snapshot).map((edge) => [edge.peer_key!, reference(edge.card?.avatar)]));
-      refs.set(ctx.key, await own());
-      return new Map(await Promise.all([...refs].flatMap(([peer, hash]) => hash === undefined ? [] : [
-        store.get(hash).then((avatar) => [peer, avatar === undefined ? { avatarPending: true as const } : { avatar }] as const),
+      return new Map(await Promise.all([...(await references(snapshot))].flatMap(([peer, hash]) => hash === undefined ? [] : [
+        (async () => {
+          const fallback = lastPicture.get(peer);
+          const avatar = await store.get(hash) ?? (fallback !== undefined ? await store.get(fallback) : undefined);
+          return [peer, avatar === undefined ? { avatarPending: true as const } : { avatar }] as const;
+        })(),
       ])));
     },
     async readGroups() {
@@ -240,12 +271,12 @@ export function createAvatarExchange(ctx: CoreContext, store: AvatarStore): Avat
       })));
     },
     /** validate and store picture bytes before publishing the hash; cleanup sweeps a failed write's orphan. */
-    async writeOwn(data) {
+    async writeOwn(data, fields) {
       if (!isAvatarData(data)) throw new Error("invalid avatar data");
       const hash = avatarHash(data);
       await serialize(async () => {
         await store.put(hash, data);
-        await ctx.writeSyncFields("own_profile", { avatar: hash });
+        await ctx.writeSyncFields("own_profile", { ...fields, avatar: hash });
         const snapshot = await ctx.read();
         await sweep(snapshot);
         for (const edge of friends(snapshot)) await offer(edge.peer_key!);

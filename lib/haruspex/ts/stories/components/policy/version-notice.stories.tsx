@@ -7,7 +7,7 @@ const meta = {
   title: "Components/Policy/Version notice",
   component: VersionNotice,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F15", previewOnly: true } },
+  parameters: { haruspex: { flow: "F15" } },
   args: { notice: { kind: "deprecated" }, onAction: fn() },
   render: args => (
     <InboxAppCard

@@ -6,7 +6,7 @@ const meta = {
   title: "Scenarios/Inbox/Cross-app inbox",
   parameters: {
     docs: { description: { story: "nancy's inbox leaves the unknown kind inert. the other panes show a music share and an opaque card with actions supplied by a fixture host. clicks only log actions." } },
-    haruspex: { flow: "F7", previewOnly: true, needs: ["inbox.crossAppDelivery", "inbox.opaqueActions"] },
+    haruspex: { flow: "F7" },
   },
   args: {
     "nancy.inbox.onAction": fn(),

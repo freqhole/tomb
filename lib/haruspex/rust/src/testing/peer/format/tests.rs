@@ -12,7 +12,7 @@ fn all_shared_scenarios_have_known_steps_and_setup_fields() {
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .collect();
     files.sort();
-    assert_eq!(files.len(), 110);
+    assert_eq!(files.len(), 113);
     let mut all_kinds = BTreeSet::new();
     let mut all_setup = BTreeSet::new();
     for path in files {

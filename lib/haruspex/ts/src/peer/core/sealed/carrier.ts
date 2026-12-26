@@ -26,7 +26,7 @@ async function direct(greet: Greet, identity: PeerKey, device: PeerKey, item: He
       items: [{ id: item.id, kind: item.kind, payload: item.payload, suite: item.suite, ...(item.slot !== null && { slot: item.slot }) }],
     }));
     const reply = await greeted.next();
-    return reply === undefined || reply.type === "haruspex:relay-taken";
+    return reply?.type === "haruspex:relay-taken" && reply.ids.includes(item.id);
   } finally {
     greeted.close();
   }

@@ -19,7 +19,7 @@ const meta = {
           "nancy's conversations: people and groups, most recent first, with the latest message and the unread count. a row opens the conversation in its place; the back control returns to the list. replies and reactions are faked in the story.",
       },
     },
-    haruspex: { flow: "F6", previewOnly: true, needs: ["peer.sendMessage", "peer.reactions"] },
+    haruspex: { flow: "F6", needs: ["peer.sendMessage", "peer.reactions"] },
   },
   decorators: [
     (Story) => (
@@ -111,9 +111,13 @@ export const Empty: Story = {
   name: "empty",
   args: { samples: [] },
   play: async ({ canvasElement, globals }) => {
-    await expect(
-      within(canvasElement).getByText(storyTranslator(globals.locale)("chat-conversations-empty")),
-    ).toBeVisible();
+    const canvas = within(canvasElement);
+    const t = storyTranslator(globals.locale);
+    await expect(canvas.getByText(t("chat-conversations-empty"))).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: t("chat-conversations-start") }));
+    await expect(canvas.getByRole("list", { name: "people" })).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "back to chats" }));
+    await expect(canvas.getByText(t("chat-conversations-empty"))).toBeVisible();
   },
 };
 

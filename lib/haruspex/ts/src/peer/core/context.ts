@@ -78,7 +78,10 @@ export type EmergentItem = PeerFinding & {
 export interface CoreContextOptions extends VersionOptions, ConsentOptions, KnockOptions {
   readonly identity: {
     readonly key: PeerKey;
-    readonly card: { readonly displayName: string; readonly bio: string };
+    readonly card: {
+      readonly displayName: string; readonly bio: string;
+      readonly avatar?: string | null; readonly accent?: number | null; readonly status?: ProfileStatus | null;
+    };
   };
   readonly store: SocialStore;
   readonly transport: Transport & {
@@ -149,7 +152,7 @@ export interface Relay {
   readonly features: FeatureMap;
   /** a peer proved reachable: push our outbox to it, and what we hold for it when it is a friend or a relay. */
   arrived(peer: PeerKey, device: PeerKey): Promise<void>;
-  servePull(peer: PeerKey, session: RelayExchange): Promise<void>;
+  servePull(peer: PeerKey, device: PeerKey, session: RelayExchange): Promise<void>;
   refresh(): Promise<void>;
   /** hands a signed statement its target did not take to up to three relays; true when one holds it. */
   handOff(binding: SocialOriginBinding, proof: FriendProof): Promise<boolean>;
@@ -272,10 +275,11 @@ export class CoreContext {
       return { scope, prepare, pushed: (records) => { this.track(this.sync!.push(records)); } };
     } : undefined);
     this.inbox = createSocialInboxStore(this.store, { onAppChange: options.onChange, onItemChange: options.onChange });
-    const { displayName, bio } = options.identity.card;
-    this.profile = { name: displayName, bio };
+    const { displayName, bio, avatar = null, accent = null, status = null } = options.identity.card;
+    this.profile = { name: displayName, bio, avatar, accent };
+    this.status = status;
     this.intro = {
-      name: displayName, bio, avatar: null, accent: null, message: null, via: null, vouchedBy: null,
+      name: displayName, bio, avatar, accent, message: null, via: null, vouchedBy: null,
     };
     this.syncStore = createSyncStore(this.store, clock, this.key, transport.self);
     if (sync && devices) {
@@ -370,7 +374,7 @@ export class CoreContext {
       return;
     }
     const { records } = await this.syncStore.initialize({
-      own_profile: { ...this.profile, avatar: this.profile.avatar ?? null, accent: this.profile.accent ?? null },
+      own_profile: { ...this.profile, ...(this.status !== null && { status: this.status }) },
       peer_settings: {
         audience: this.chosen.presence, relay_policy: syncedRelayPolicy.parse(this.relayPolicy),
         ...(this.chosen.requests === undefined ? {} : { requests: this.chosen.requests }),

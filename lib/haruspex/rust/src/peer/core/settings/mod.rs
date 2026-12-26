@@ -15,7 +15,9 @@ use crate::{
 
 use super::{Context, PeerError, State};
 
-pub(super) fn notification_policy(value: &Value) -> Option<crate::inbox::read_model::NotificationPolicy> {
+pub(super) fn notification_policy(
+    value: &Value,
+) -> Option<crate::inbox::read_model::NotificationPolicy> {
     serde_json::from_value::<crate::inbox::read_model::NotificationPolicy>(value.clone())
         .ok()
         .filter(|policy| policy.valid())

@@ -3,7 +3,7 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
-import { ChatComposer, type ChatComposerState } from "./composer.jsx";
+import { ChatComposer, type ChatComposerProps, type ChatComposerState } from "./composer.jsx";
 
 function mount(view: Parameters<typeof render>[0]) {
   const host = document.createElement("div");
@@ -68,6 +68,34 @@ describe("chat composer keyboard", () => {
       setDisabled(false);
       enter(textarea);
       expect(onSend).toHaveBeenCalledExactlyOnceWith("ok");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("keeps the draft and rejects submit while sealing is unavailable", () => {
+    const [sealStatus, setSealStatus] = createSignal<ChatComposerProps["sealStatus"]>("unavailable");
+    const onSend = vi.fn();
+    const { host, dispose } = mount(() => (
+      <ChatComposer draft="held draft" state="ready" sealStatus={sealStatus()} onDraftChange={vi.fn()} onSend={onSend} />
+    ));
+    try {
+      const textarea = host.querySelector("textarea")!;
+      const send = host.querySelector<HTMLButtonElement>('[type="submit"]')!;
+      expect(textarea.disabled).toBe(true);
+      expect(send.disabled).toBe(true);
+      enter(textarea);
+      send.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      expect(onSend).not.toHaveBeenCalled();
+
+      setSealStatus("waiting");
+      expect(textarea.disabled).toBe(false);
+      expect(send.disabled).toBe(false);
+      expect(textarea.value).toBe("held draft");
+      host.querySelector<HTMLButtonElement>(".hx-chat-composer__seal")!.click();
+      expect(onSend).not.toHaveBeenCalled();
+      enter(textarea);
+      expect(onSend).toHaveBeenCalledExactlyOnceWith("held draft");
     } finally {
       dispose();
     }

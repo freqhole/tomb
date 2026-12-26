@@ -7,6 +7,8 @@ import { SecurityDevicesSection } from "../../devices/security-devices.jsx";
 import type { DangerZoneProps } from "../danger-zone.jsx";
 import { DangerZone } from "../danger-zone.jsx";
 import { ToggleRow } from "../toggle-row.jsx";
+import { BackupSettings } from "../backup-settings.jsx";
+import type { PeerBackup } from "../../../../peer/backup.js";
 
 export type SettingsHubScreen = "reachability" | "presence" | "requests" | "connections" | "security" | "backup" | "erase";
 export type SettingsReachability = "everyone" | "friends" | "nobody";
@@ -47,6 +49,7 @@ interface SettingsHubData {
   };
   onLinkDevice?: () => void;
   security?: SecurityDevicesSectionProps;
+  backup?: PeerBackup;
   danger?: DangerZoneProps;
 }
 
@@ -188,7 +191,7 @@ export function SettingsHub(props: SettingsHubProps) {
     {
       id: "backup",
       label: t("settings-hub-backup"),
-      value: t("settings-hub-preview"),
+      value: props.backup ? undefined : t("settings-hub-preview"),
       scope: t("settings-hub-all-devices"),
     },
     {
@@ -337,7 +340,9 @@ export function SettingsHub(props: SettingsHubProps) {
             </Show>
           </Show>
           <Show when={screen() === "backup"}>
-            <p class="hx-settings-hub__summary">{t("settings-hub-backup-detail")}</p>
+            <Show when={props.backup} fallback={<p class="hx-settings-hub__summary">{t("settings-hub-backup-detail")}</p>}>
+              {backup => <BackupSettings backup={backup()} hubName={id => props.connections?.relays.find(relay => relay.id === id)?.label} />}
+            </Show>
           </Show>
           <Show when={screen() === "erase"}>
             <p class="hx-settings-hub__summary">{t("settings-hub-erase-detail")}</p>

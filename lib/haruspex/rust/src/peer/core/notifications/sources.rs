@@ -82,27 +82,47 @@ pub(super) async fn knocks(ctx: &Context) -> Result<Vec<InboxEntry>, PeerError> 
     use crate::knock::{KnockDirection, KnockScope, KnockStatus};
 
     let (inbound, outbound) = ctx.knock_records().await?;
-    Ok(inbound.into_iter().chain(outbound).filter_map(|knock| {
-        let peer = PeerKey::parse(&knock.node_id).ok()?;
-        let id = knock.id.to_string();
-        let at = knock.processed_at.unwrap_or(knock.created_at).saturating_mul(1000);
-        if knock.direction == KnockDirection::Outbound {
-            return (knock.status != KnockStatus::Pending).then(|| entry(
-                "knock-outcome", &id, at, Some(person(&peer, None)), "inbox-notification-access-outcome",
-            ));
-        }
-        let mut row = entry("knock", &id, knock.created_at.saturating_mul(1000), Some(person(&peer, None)), "inbox-notification-access-request");
-        if knock.status == KnockStatus::Pending {
-            row.actions = invite_actions();
-            if matches!(knock.scope, KnockScope::Resource { .. }) {
-                row.actions.retain(|action| action.id != "accept");
+    Ok(inbound
+        .into_iter()
+        .chain(outbound)
+        .filter_map(|knock| {
+            let peer = PeerKey::parse(&knock.node_id).ok()?;
+            let id = knock.id.to_string();
+            let at = knock
+                .processed_at
+                .unwrap_or(knock.created_at)
+                .saturating_mul(1000);
+            if knock.direction == KnockDirection::Outbound {
+                return (knock.status != KnockStatus::Pending).then(|| {
+                    entry(
+                        "knock-outcome",
+                        &id,
+                        at,
+                        Some(person(&peer, None)),
+                        "inbox-notification-access-outcome",
+                    )
+                });
             }
-            row.actions.push(action("ignore", "requests-action-ignore", Destructive));
-        } else {
-            resolve(&mut row, Resolved, knock.status.as_str(), at);
-        }
-        Some(row)
-    }).collect())
+            let mut row = entry(
+                "knock",
+                &id,
+                knock.created_at.saturating_mul(1000),
+                Some(person(&peer, None)),
+                "inbox-notification-access-request",
+            );
+            if knock.status == KnockStatus::Pending {
+                row.actions = invite_actions();
+                if matches!(knock.scope, KnockScope::Resource { .. }) {
+                    row.actions.retain(|action| action.id != "accept");
+                }
+                row.actions
+                    .push(action("ignore", "requests-action-ignore", Destructive));
+            } else {
+                resolve(&mut row, Resolved, knock.status.as_str(), at);
+            }
+            Some(row)
+        })
+        .collect())
 }
 
 pub(in crate::peer::core) fn invite_actions() -> Vec<InboxEntryAction> {

@@ -1,6 +1,7 @@
 import { createEffect, createSignal, createUniqueId, onCleanup, Show } from "solid-js";
 import QRCode from "qrcode";
 import { useT } from "../i18n/context.jsx";
+import { Loading } from "../primitives/loading/index.js";
 
 export function PeerKeyDisplay(props: { value: string; kind?: "peer-id" | "link-offer"; inlineQr?: boolean }) {
   const t = useT();
@@ -28,9 +29,9 @@ export function PeerKeyDisplay(props: { value: string; kind?: "peer-id" | "link-
     setQrOpen(false);
     qrButton?.focus();
   };
-  const image = () => <Show when={qrImage()} fallback={<p role={qrFailed() ? "alert" : "status"}>
-    {t(qrFailed() ? "panel-peer-id-qr-error" : "panel-peer-id-qr-loading")}
-  </p>}>{src => <img src={src()} class={props.inlineQr ? "hx-device-qr" : undefined}
+  const image = () => <Show when={qrImage()} fallback={
+    qrFailed() ? <p role="alert">{t("panel-peer-id-qr-error")}</p> : <Loading />
+  }>{src => <img src={src()} class={props.inlineQr ? "hx-device-qr" : undefined}
     alt={t(props.kind === "link-offer" ? "devices-link-offer-qr" : "panel-peer-id-qr-title")} width="256" height="256" />}</Show>;
   const short = () => props.kind !== "link-offer" && props.value.length > 21
     ? `${props.value.slice(0, 14)}…${props.value.slice(-6)}` : props.value;

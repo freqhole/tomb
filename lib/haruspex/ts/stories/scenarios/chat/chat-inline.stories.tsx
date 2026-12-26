@@ -89,6 +89,7 @@ function Example(props: Args & { peer: Peer }) {
         },
         composer: {
           state: "ready",
+          sealStatus: "ready",
           get draft() {
             return draft();
           },
@@ -107,7 +108,7 @@ function Example(props: Args & { peer: Peer }) {
         thread: thread("butch", [
           theirs("blocked-first", people.butch, at(14, 11, 59), "see you around"),
         ]),
-        composer: { state: "ready", draft: "" },
+        composer: { state: "ready", sealStatus: "ready", draft: "" },
       },
     },
     group: {
@@ -127,7 +128,7 @@ function Example(props: Args & { peer: Peer }) {
 
 const meta = {
   title: "Scenarios/Chat/Inline",
-  parameters: { haruspex: { previewOnly: true } },
+  parameters: { haruspex: {} },
   loaders: [async () => ({ peer: await fakePeer() })],
   render: (args, context) => (
     <UiI18nProvider
@@ -220,15 +221,17 @@ export const Profile: Story = {
     const { t, friends, row } = await peopleList(context);
     await context.userEvent.click(row("sluggo"));
     const thread = within(friends.getByRole("region", { name: /sluggo/ }));
-    // the header and each message sender are both person triggers; the header carries the avatar.
-    const [person, sender] = thread.getAllByRole("button", { name: "sluggo" });
+    const [person, avatar, sender] = thread.getAllByRole("button", { name: "sluggo" });
     await expect(person.querySelector('[data-presence="online"]')).toBeInTheDocument();
+    await expect(avatar.querySelector(".hx-avatar")).toBeInTheDocument();
     await expect(sender.querySelector(".hx-avatar")).not.toBeInTheDocument();
-    await context.userEvent.hover(person);
     const body = within(context.canvasElement.ownerDocument.body);
-    await expect(await body.findByText("collects records")).toBeVisible();
-    await context.userEvent.unhover(person);
-    await waitFor(() => expect(person).toHaveAttribute("aria-expanded", "false"));
+    for (const trigger of [avatar, sender]) {
+      await context.userEvent.hover(trigger);
+      await expect(await body.findByText("collects records")).toBeVisible();
+      await context.userEvent.unhover(trigger);
+      await waitFor(() => expect(trigger).toHaveAttribute("aria-expanded", "false"));
+    }
     await context.userEvent.pointer([{ target: person, keys: "[TouchA>]" }, { keys: "[/TouchA]" }]);
     await expect(person).toHaveAttribute("aria-expanded", "true");
     // the card itself opens the friend detail.
@@ -236,6 +239,10 @@ export const Profile: Story = {
     await expect(
       friends.getByRole("button", { name: t("friends-detail-add-alias") }),
     ).toBeVisible();
+    await context.userEvent.click(friends.getByRole("button", { name: t("friends-menu-start-conversation") }));
+    await expect(await within(friends.getByRole("region", { name: t("chat-history") })).findByText(directText)).toBeVisible();
+    await context.userEvent.click(friends.getByRole("button", { name: t("chat-inline-back") }));
+    await expect(friends.getByRole("button", { name: t("friends-detail-add-alias") })).toBeVisible();
   },
 };
 
@@ -253,7 +260,9 @@ export const Group: Story = {
     await expect(thread.getByRole("heading", { name: "record club" })).toBeVisible();
     await expect(await thread.findByText(groupText)).toBeVisible();
     await context.userEvent.click(thread.getByRole("button", { name: t("groups-detail") }));
-    await expect(friends.getByRole("region", { name: t("groups-detail") })).toBeVisible();
+    const detail = within(friends.getByRole("region", { name: t("groups-detail") }));
+    await context.userEvent.click(detail.getByRole("button", { name: t("friends-menu-start-conversation") }));
+    await expect(await within(friends.getByRole("region", { name: t("chat-history") })).findByText(groupText)).toBeVisible();
   },
 };
 
@@ -344,5 +353,37 @@ export const ChatTab: Story = {
     await expect(
       friends.getByRole("button", { name: t("friends-detail-add-alias") }),
     ).toBeVisible();
+  },
+};
+
+export const EmptyChatPicker: Story = {
+  render: (_args, context) => {
+    const base = context.loaded.peer as Peer;
+    const peer = {
+      ...base,
+      snapshot: async () => {
+        const view = await base.snapshot();
+        return { ...view, chat: { ...view.chat, threads: [], sealStatus: "unavailable" as const } };
+      },
+      chat: { subscribe: () => () => {} },
+    } as unknown as Peer;
+    return <UiI18nProvider translate={storyTranslator(context.globals.locale)}>
+      <SocialPanel peer={peer} open chat="tab" route={{ tab: "conversations" }} />
+    </UiI18nProvider>;
+  },
+  play: async context => {
+    const t = storyTranslator(context.globals.locale);
+    const canvas = within(context.canvasElement);
+    const start = await canvas.findByRole("button", { name: t("chat-conversations-start") });
+    await context.userEvent.click(start);
+    const search = canvas.getByRole("searchbox", { name: t("friends-list-search") });
+    await expect(search).toHaveFocus();
+    await context.userEvent.click(canvas.getByRole("button", { name: t("chat-conversations-back") }));
+    await expect(canvas.getByRole("button", { name: t("chat-conversations-start") })).toHaveFocus();
+    await context.userEvent.click(canvas.getByRole("button", { name: t("chat-conversations-start") }));
+    await context.userEvent.type(canvas.getByRole("searchbox", { name: t("friends-list-search") }), "slug");
+    const row = canvas.getAllByRole("button", { name: /^sluggo/ }).find(button => button.hasAttribute("data-row-trigger"))!;
+    await context.userEvent.click(row);
+    await expect(canvas.getByRole("region", { name: "sluggo" })).toBeVisible();
   },
 };

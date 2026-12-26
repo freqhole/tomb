@@ -25,7 +25,7 @@ export function EmojiFullPicker(props: EmojiFullPickerProps) {
     categoriesLabel: t("emoji-picker-categories"),
     emojiUnsupportedMessage: t("emoji-picker-unsupported"),
     favoritesLabel: t("emoji-picker-favorites"),
-    loadingMessage: t("emoji-picker-loading"),
+    loadingMessage: "",
     networkErrorMessage: t("emoji-picker-network-error"),
     regionLabel: t("emoji-picker-region"),
     searchLabel: t("emoji-picker-search"),

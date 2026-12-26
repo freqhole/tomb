@@ -1,6 +1,5 @@
 import { fileURLToPath } from "node:url";
 import { defineMain } from "storybook-solidjs-vite";
-import { capabilityReport } from "../scripts/capability-gaps.mjs";
 
 export default defineMain({
   core: { disableTelemetry: true, enableCrashReports: false },
@@ -13,8 +12,6 @@ export default defineMain({
   ],
   stories: ["../stories/**/*.mdx", "../stories/**/*.stories.@(ts|tsx)"],
   viteFinal(config) {
-    config.define ??= {};
-    config.define.__HARUSPEX_GAPS__ = JSON.stringify(capabilityReport(fileURLToPath(new URL("..", import.meta.url))).gaps);
     config.resolve ??= {};
     const aliases = [
       { find: "@freqhole/haruspex/solid/ui/accounts", replacement: fileURLToPath(new URL("../src/solid/ui/accounts/index.ts", import.meta.url)) },
@@ -28,6 +25,7 @@ export default defineMain({
       { find: /^@freqhole\/haruspex\/identity$/, replacement: fileURLToPath(new URL("../src/identity/index.ts", import.meta.url)) },
       { find: /^@freqhole\/haruspex\/peer$/, replacement: fileURLToPath(new URL("../src/peer/peer.ts", import.meta.url)) },
       { find: /^@freqhole\/haruspex\/peer\/bootstrap$/, replacement: fileURLToPath(new URL("../src/peer/bootstrap/bootstrap.ts", import.meta.url)) },
+      { find: /^@freqhole\/haruspex\/seal$/, replacement: fileURLToPath(new URL("../src/seal/index.ts", import.meta.url)) },
       { find: /^@freqhole\/haruspex\/social$/, replacement: fileURLToPath(new URL("../src/social/index.ts", import.meta.url)) },
       { find: /^@freqhole\/haruspex\/testing$/, replacement: fileURLToPath(new URL("../src/testing/index.ts", import.meta.url)) },
       { find: /^@freqhole\/haruspex\/transport$/, replacement: fileURLToPath(new URL("../src/transport/index.ts", import.meta.url)) },

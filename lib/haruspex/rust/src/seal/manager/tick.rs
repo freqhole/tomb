@@ -9,6 +9,20 @@ use super::Seal;
 use crate::seal::model::{hex, unhex, DeviceRef, Ticket};
 use crate::seal::suite::{self, SuiteStatus};
 
+fn jitter(device_key: &str, thread: &[u8], every: u64) -> u64 {
+    let span = every / 10;
+    if span == 0 {
+        return 0;
+    }
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(device_key.as_bytes());
+    hasher.update(thread);
+    let hash = hasher.finalize();
+    let mut head = [0u8; 8];
+    head.copy_from_slice(&hash.as_bytes()[..8]);
+    u64::from_be_bytes(head) % span
+}
+
 impl Seal {
     pub(super) fn ticked(&mut self, now: u64) -> Effects {
         let mut effects = Effects::default();
@@ -121,17 +135,7 @@ impl Seal {
     /// text form, the thread id its 16 bytes. assumption (CHAT): the encoding of the two inputs is
     /// this card's (HP-9).
     fn jitter(&self, thread: &[u8], every: u64) -> u64 {
-        let span = every / 10;
-        if span == 0 {
-            return 0;
-        }
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(self.me.device.as_bytes());
-        hasher.update(thread);
-        let hash = hasher.finalize();
-        let mut head = [0u8; 8];
-        head.copy_from_slice(&hash.as_bytes()[..8]);
-        u64::from_be_bytes(head) % span
+        jitter(&self.me.device, thread, every)
     }
 
     /// a thread off the current suite (with `follow_current`), on a retired suite, or written by
@@ -274,5 +278,22 @@ impl Seal {
             .orphans
             .retain(|orphan| orphan.seen_at.saturating_add(super::DEFAULT_TTL_MS) > now);
         self.book.dropped_orphans += (before - self.book.orphans.len()) as u64;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::jitter;
+
+    #[test]
+    fn jitter_encoding_matches_the_fixed_vector() {
+        assert_eq!(
+            jitter(
+                "ed25519-v1:0000000000000000000000000000000000000000000000000000000000000000",
+                &[0x10; 16],
+                604_800_000,
+            ),
+            46_856_960,
+        );
     }
 }

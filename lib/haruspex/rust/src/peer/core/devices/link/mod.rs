@@ -332,7 +332,7 @@ impl Driver<'_> {
             .read(ctx.scope(state_guard.known.iter()))
             .await
             .map_err(refused)?;
-        let profile = json_object(ctx.own_profile().await.map_err(refused)?.card)?;
+        let profile = ctx.own_profile().await.map_err(refused)?;
         let mut tx = ctx
             .options
             .store
@@ -344,7 +344,8 @@ impl Driver<'_> {
             .map_err(refused)?;
         settings.remove("relays");
         let bundle = LinkBundle {
-            profile: Some(profile),
+            profile: Some(json_object(profile.card)?),
+            profile_status: profile.status,
             friend_edges: snapshot
                 .edges
                 .into_iter()

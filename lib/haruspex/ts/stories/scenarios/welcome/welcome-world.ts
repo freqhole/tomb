@@ -1,4 +1,6 @@
 import { cast, settleScenario } from "@freqhole/haruspex/testing";
+import { createManagedSeal, createMemorySealStore, type ManagedSeal } from "@freqhole/haruspex/seal";
+import { sha256 } from "@noble/hashes/sha256.js";
 import { closeSocialScenarioWorld, createSocialScenarioWorld } from "../friends/scenario-world";
 
 // the apps each person uses; every app shows its profile namespace to friends.
@@ -16,7 +18,26 @@ const appPolicy = {
 const welcomeNow = Date.parse("2026-12-24T17:00:00Z");
 
 export async function createWelcomeDemoWorld() {
-  const world = await createSocialScenarioWorld("friends", ["oona", "phil", "agnes"], { profileDisclosure: appPolicy });
+  const seals = new Map<keyof typeof cast, ManagedSeal>();
+  const dispose = () => { for (const seal of seals.values()) seal.free(); };
+  try {
+    for (const name of ["nancy", "sluggo", "rollo"] as const) {
+      const key = cast[name].key;
+      seals.set(name, await createManagedSeal({
+        store: createMemorySealStore(), me: { seed: sha256(`haruspex-cast:${name}`), identity: key },
+      }));
+    }
+  } catch (error) {
+    // the demo still shows the honest unavailable state when wasm cannot load.
+    console.warn("welcome sealed chat is unavailable", error);
+    dispose();
+    seals.clear();
+  }
+  const world = await createSocialScenarioWorld("friends", ["oona", "phil", "agnes"], name => {
+    const seal = seals.get(name);
+    return { profileDisclosure: appPolicy, ...(seal && { chat: { seal } }) };
+  }).catch(error => { dispose(); throw error; });
+  world.dispose = dispose;
   try {
     // the sample shares and access requests are dated in this week, so the world's clock moves there before anything new happens.
     world.env.clock.advance(welcomeNow - world.env.clock.now());
@@ -86,6 +107,16 @@ export async function createWelcomeDemoWorld() {
       const set = await world.peers[name].profile.update({ status });
       if (!set.ok) throw new Error(`could not set ${name}'s status: ${set.reason}`);
       await settleScenario(world.env);
+    }
+    if (seals.size > 0) {
+      const nancy = world.peers.nancy.chat;
+      for (const [name, text] of [["rollo", "i found the tape"], ["sluggo", "are we still on for the record swap?"]] as const) {
+        const opened = await nancy.open(cast[name].key);
+        if (!opened.ok) throw new Error(`could not open sample chat with ${name}: ${opened.reason}`);
+        const sent = await nancy.send(opened.value, { text });
+        if (!sent.ok) throw new Error(`could not queue sample chat with ${name}: ${sent.reason}`);
+        await settleScenario(world.env);
+      }
     }
     return world;
   } catch (error) {

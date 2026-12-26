@@ -78,9 +78,7 @@ async function verifyPut(
 }
 
 /**
- * a retract by slot: removes what is held in one write-key slot when `W` signed the next `seq`.
- * assumption (CHAT): the relay's key in the proof is this peer's identity, the key a put is
- * addressed to; the binding goes with the slot's last item, so the retract consumes its seq.
+ * a retract by slot: atomically consumes the signed sequence and removes the held item.
  */
 async function retractSlot(ctx: CoreContext, store: RelayStore, message: RelayRetract): Promise<number> {
   const { kind, slot, target: text, proof } = message;
@@ -90,10 +88,7 @@ async function retractSlot(ctx: CoreContext, store: RelayStore, message: RelayRe
   const bound = await store.slot(kind, target as RelayLocator);
   if (bound === undefined || proof.seq <= bound.seq) return 0;
   if (!verifySignature(bound.writePub, retractProofBytes({ relay: ctx.key, locator: text, seq: proof.seq }), proof.sig)) return 0;
-  const ids = (await store.forTarget(target, Number.MAX_SAFE_INTEGER))
-    .filter((item) => item.kind === kind && item.slot === slot).map((item) => item.id);
-  await store.remove(target, ids);
-  return ids.length;
+  return store.retractSlot(kind, target as RelayLocator, slot, bound.writePub, proof.seq, ctx.clock.now());
 }
 
 async function liveFriend(ctx: CoreContext, peer: PeerKey): Promise<boolean> {
@@ -153,6 +148,7 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
   }
   let verified: { readonly proof: RelayVerifiedProof; readonly bound?: RelaySlotBinding } | undefined;
   if (writeKey) {
+    await config.store.expire(now);
     if (put.proof === undefined) return refuse("bad_proof");
     // assumption (CHAT): a write-key put names its slot; one without is `invalid`.
     if (put.slot === undefined || !isLocator(target)) return refuse("invalid");

@@ -203,20 +203,24 @@
       ]
     },
     {
-      "name": "a binding is deleted with its last item, so the locator is free again",
+      "name": "a binding survives item removal until retention expires",
       "policy": {},
       "steps": [
         { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "b1", "target": "l1", "handedBy": "p1", "expiresAt": 20000, "receivedAt": 1000 }, "proof": { "writePub": "w1", "seq": 1 }, "expect": { "kind": "stored" } },
         { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "c1", "target": "l2", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "proof": { "writePub": "w2", "seq": 1 }, "expect": { "kind": "stored" } },
         { "purge": "l1", "expect": 1 },
-        { "slot": "l1", "kind": "haruspex:backup", "expect": null },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": { "writePub": "w1", "seq": 1, "updatedAt": 1000 } },
         { "slot": "l2", "kind": "haruspex:backup", "expect": { "writePub": "w2", "seq": 1, "updatedAt": 1000 } },
-        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "d1", "target": "l1", "handedBy": "p2", "expiresAt": 20000, "receivedAt": 2000 }, "proof": { "writePub": "w2", "seq": 1 }, "expect": { "kind": "stored" } },
-        { "slot": "l1", "kind": "haruspex:backup", "expect": { "writePub": "w2", "seq": 1, "updatedAt": 2000 } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "b1", "target": "l1", "handedBy": "p2", "expiresAt": 20000, "receivedAt": 2000 }, "proof": { "writePub": "w1", "seq": 1 }, "expect": { "kind": "refused", "reason": "slot_conflict" } },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "d1", "target": "l1", "handedBy": "p2", "expiresAt": 20000, "receivedAt": 2001 }, "proof": { "seq": 2 }, "expect": { "kind": "stored" } },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": { "writePub": "w1", "seq": 2, "updatedAt": 2001 } },
         { "expire": 10000, "expect": 1 },
         { "slot": "l2", "kind": "haruspex:backup", "expect": null },
         { "retract": ["d1"], "handedBy": "p2", "expect": 1 },
-        { "slot": "l1", "kind": "haruspex:backup", "expect": null }
+        { "slot": "l1", "kind": "haruspex:backup", "expect": { "writePub": "w1", "seq": 2, "updatedAt": 2001 } },
+        { "expire": 20000, "expect": 0 },
+        { "slot": "l1", "kind": "haruspex:backup", "expect": null },
+        { "bindAndPut": { "kind": "haruspex:backup", "suite": "key-1", "slot": "latest", "payload": "new", "target": "l1", "handedBy": "p2", "expiresAt": 30000, "receivedAt": 20001 }, "proof": { "writePub": "w2", "seq": 1 }, "expect": { "kind": "stored" } }
       ]
     }
   ]

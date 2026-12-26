@@ -9,7 +9,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "edit the draft in the preview. submit only logs the action; it does not send, queue or clear the message." } },
-    haruspex: { flow: "F6", previewOnly: true, needs: ["peer.sendMessage"] },
+    haruspex: { flow: "F6", needs: ["peer.sendMessage"] },
   },
   args: {
     draft: "",

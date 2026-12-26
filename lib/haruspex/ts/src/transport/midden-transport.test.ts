@@ -48,6 +48,7 @@ class FakeNode implements MiddenNodeLike {
   remote!: FakeNode;
   lastAddress = "";
   lastStream?: FakeStream;
+  freeCalls = 0;
 
   constructor(readonly id: string) {}
   node_id(): string { return this.id; }
@@ -62,6 +63,10 @@ class FakeNode implements MiddenNodeLike {
     return local;
   }
   accept(): Promise<FakeStream | null> { return this.incoming.take(); }
+  free(): void {
+    this.freeCalls++;
+    this.incoming.push(null);
+  }
 }
 
 function pair() {
@@ -95,6 +100,18 @@ describe("midden transport", () => {
     expect(receiver.status?.()).toBe("offline");
     expect(changes).toEqual(["online", "offline"]);
     b.incoming.push(null);
+  });
+
+  it("frees the node on idempotent shutdown with an accept pending", async () => {
+    const { a, keyA } = pair();
+    const transport = createMiddenTransport({ node: a, self: keyA });
+    transport.onStream(() => undefined);
+
+    await transport.shutdown?.();
+    await transport.shutdown?.();
+
+    expect(a.freeCalls).toBe(1);
+    expect(transport.status?.()).toBe("offline");
   });
 
   it("authenticates the sender and exchanges message frames in both directions", async () => {

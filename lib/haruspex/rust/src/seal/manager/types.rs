@@ -463,3 +463,32 @@ mod b64_seed {
             .map_err(|_| D::Error::custom("a seed is 32 bytes"))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::TicketBundle;
+    use serde_json::Value;
+
+    #[test]
+    fn resync_is_omitted_when_empty_and_keeps_the_group_id() {
+        let bundle = TicketBundle {
+            v: 1,
+            device: "device-1".into(),
+            identity: "alice".into(),
+            created_at: 1,
+            tickets: Vec::new(),
+            key_statements: Vec::new(),
+            resync: Vec::new(),
+        };
+        let encoded: Value = serde_json::to_value(&bundle).unwrap();
+        assert!(encoded.get("resync").is_none());
+
+        let mut resync = bundle;
+        resync.resync = vec!["0123456789abcdef0123456789abcdef".into()];
+        let encoded: Value = serde_json::to_value(&resync).unwrap();
+        assert_eq!(
+            encoded["resync"],
+            serde_json::json!(["0123456789abcdef0123456789abcdef"]),
+        );
+    }
+}

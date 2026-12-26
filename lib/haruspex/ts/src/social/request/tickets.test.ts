@@ -22,12 +22,20 @@ type Bundle = { device: string; tickets: { bytes: string }[] };
 
 describe("seal ticket bundles on friend messages", () => {
   it("the inline rule matches the fixture", () => {
+    expect(FRIEND_TICKETS_MAX_BYTES).toBe(16 * 1024);
     for (const test of fixture.inline) {
       const inlined = inlineTickets(fixture.bundles, test.current_suite, test.room) as Bundle[];
       const got = Object.fromEntries(inlined.map((bundle) => [bundle.device, bundle.tickets.map(({ bytes }) => bytes)]));
       expect(got, test.name).toEqual(test.expect);
       expect(new TextEncoder().encode(JSON.stringify(inlined)).length, test.name).toBeLessThanOrEqual(test.room);
     }
+  });
+
+  it("measures the exact UTF-8 byte boundary before inlining", () => {
+    const bundle = { device: "d1", identity: "álîce", tickets: [{ bytes: "PN1", kind: "normal", suite: "mls-pq-1" }], v: 1 };
+    const size = new TextEncoder().encode(JSON.stringify([bundle])).length;
+    expect(inlineTickets([bundle], "mls-pq-1", size)).toEqual([bundle]);
+    expect(inlineTickets([bundle], "mls-pq-1", size - 1)).toEqual([]);
   });
 
   it("the carrier check matches the fixture", () => {

@@ -7,7 +7,7 @@ type PreviewArgs = { audience: keyof typeof audiencePreviews };
 const meta = {
   title: "Components/Profile/Profile view",
   tags: ["autodocs"],
-  parameters: { castFrame: "nancy", haruspex: { flow: "F5", previewOnly: true } },
+  parameters: { castFrame: "nancy", haruspex: { flow: "F5" } },
   args: { audience: "me" },
   argTypes: { audience: { control: "select", options: Object.keys(audiencePreviews) } },
   render: args => <main><ProfileView profile={audiencePreviews[args.audience]} /></main>,

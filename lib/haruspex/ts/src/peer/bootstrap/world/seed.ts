@@ -158,6 +158,7 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
   Pick<PeerOptions, "limits"> & {
   readonly storage: "memory" | "indexeddb";
   transport(key: P2PIdentity): Transport | Promise<Transport>;
+  chat?(material: BootstrapMaterial<P2PIdentity>): PeerOptions["chat"];
 }): BootstrapPorts<P2PIdentity> {
   if (runtime.storage !== "memory") throw new SeedBootstrapError("persistent_seed", "a seed requires memory storage");
 
@@ -294,6 +295,7 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
         store: social, devices: { identity: material.identity, ops },
         transport, signer, clock, ids, limits: runtime.limits,
         directory: { nameOf: key => peers.get(key) },
+        chat: runtime.chat?.(material),
       };
       const staging = new CoreContext(options, createTrace(clock));
       const tx = await staging.store.begin();

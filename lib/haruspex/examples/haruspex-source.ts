@@ -17,3 +17,5 @@ export const haruspexSource = Object.entries(exports).map(([subpath, target]) =>
     replacement: existsSync(ts) ? ts : source,
   };
 });
+
+export const haruspexWasmAssets = ["**/*.wasm"];

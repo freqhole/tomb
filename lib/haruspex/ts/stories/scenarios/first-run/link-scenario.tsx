@@ -151,7 +151,7 @@ function LinkTourReady(props: {
   };
   return (
     <>
-      <div class="sb-scenario-surface sb-scenario-surface--padded">
+      <div class="sb-scenario-surface">
         <FirstRunFlow bootstrap={props.scenario.bootstrap}>{peer => <SocialPanel peer={peer} />}</FirstRunFlow>
       </div>
       <Portal mount={props.actionsMount}>

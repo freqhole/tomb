@@ -189,6 +189,8 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
 
   return {
     device,
+    status: () => "ready",
+    start: () => Promise.resolve(),
     offer: (now) => locked(async () => {
       await step(now, () => manager.call("tick", { now }));
       return [manager.call("bundle", { now })];

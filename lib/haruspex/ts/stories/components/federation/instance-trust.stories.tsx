@@ -8,7 +8,7 @@ const meta = {
   title: "Components/Federation/Instance trust",
   component: InstanceTrust,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F20", previewOnly: true, needs: ["peer.instanceTrust"] } },
+  parameters: { haruspex: { flow: "F20", needs: ["peer.instanceTrust"] } },
   args: { model: { rules: [{ ...rule, id: "rule-0" }] }, groups, issuers, onSave: fn(), onRemove: fn() },
   render: args => {
     const [rules, setRules] = createSignal<InstanceTrustView["rules"]>(args.model.rules);

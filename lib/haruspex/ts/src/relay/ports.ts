@@ -57,7 +57,7 @@ export type RelayPutResult =
   | { readonly kind: "stored" | "duplicate" }
   | { readonly kind: "refused"; readonly reason: RelayRefusal };
 
-/** a backup slot bound to a write key: the first accepted put names the key, every later one needs a higher seq. */
+/** a backup slot bound to a write key until retention ends; later puts and retracts need a higher seq. */
 export interface RelaySlotBinding {
   readonly kind: RelayKind;
   readonly locator: RelayLocator;
@@ -108,6 +108,8 @@ export interface RelayStore {
    * then requires the bound key and a higher seq, and replaces the slot whoever hands it over.
    */
   bindAndPut(item: RelayItem, proof: RelayVerifiedProof, policy: RelayPolicy): Promise<RelayPutResult>;
+  /** atomically consumes a verified seq and removes the slot item; stale or mismatched bindings remove nothing. */
+  retractSlot(kind: RelayKind, locator: RelayLocator, slot: string, expectedWritePub: PeerKey, seq: number, now: UnixMillis): Promise<number>;
   slot(kind: RelayKind, locator: RelayLocator): Promise<RelaySlotBinding | undefined>;
 }
 

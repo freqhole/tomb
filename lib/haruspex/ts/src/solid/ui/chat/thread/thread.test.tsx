@@ -141,7 +141,7 @@ describe("chat thread", () => {
     thread.layout.scrollTo(thread.viewport, 20);
     expect(onScrollPositionChange).toHaveBeenLastCalledWith("sluggo", 20);
     expect(onLoadOlder).toHaveBeenCalledTimes(1);
-    expect(thread.host.querySelector('[data-edge="loading"]')?.textContent).toBe("loading older messages");
+    await vi.waitFor(() => expect(thread.host.querySelector('[data-edge="loading"] [data-hxp="loading"]')).not.toBeNull());
     batch(() => {
       setGroups(day([...many(50, 50), ...many(30, 100)]));
       setLoading(false);

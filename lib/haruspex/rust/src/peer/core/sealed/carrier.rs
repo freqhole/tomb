@@ -8,16 +8,16 @@ use async_trait::async_trait;
 use crate::{
     identity::PeerKey,
     protocol::{RelayMessage, RelayWireItem},
-    relay::{relay_kind, RelayTarget},
+    relay::{RelayTarget, relay_kind},
     seal::{HeldItem, MLS_KIND},
 };
 
 use super::{
     super::{
-        chat::{unframe, CarrierReceipt, ChatCarrierEnvelope, CiphertextCarrier},
-        frame::{self, WireMessage},
-        relay::{self, hand_off_item, PreparedItem},
         Context, PeerError,
+        chat::{CarrierReceipt, ChatCarrierEnvelope, CiphertextCarrier, unframe},
+        frame::{self, WireMessage},
+        relay::{self, PreparedItem, hand_off_item},
     },
     greet,
 };
@@ -77,11 +77,48 @@ async fn direct(ctx: &Context, device: &PeerKey, item: &HeldItem) -> Result<bool
         }],
     };
     stream.0.send(relay::encode(&message)?).await?;
-    Ok(match stream.0.next_frame().await? {
-        None => true,
-        Some(reply) => matches!(
-            frame::decode_wire(&reply)?,
-            WireMessage::Relay(RelayMessage::Taken { .. })
-        ),
-    })
+    let reply = stream.0.next_frame().await?;
+    let decoded = reply.as_deref().map(frame::decode_wire).transpose()?;
+    Ok(direct_receipt(decoded.as_ref(), &item.id))
+}
+
+fn direct_receipt(reply: Option<&WireMessage>, item_id: &str) -> bool {
+    matches!(
+        reply,
+        Some(WireMessage::Relay(RelayMessage::Taken { ids, .. }))
+            if ids.iter().any(|taken| taken == item_id)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn taken(ids: &[&str]) -> WireMessage {
+        WireMessage::Relay(RelayMessage::Taken {
+            v: 1,
+            ids: ids.iter().map(|id| (*id).to_owned()).collect(),
+        })
+    }
+
+    #[test]
+    fn a_closed_stream_is_not_a_direct_delivery_receipt() {
+        assert!(!direct_receipt(None, "ciphertext-id"));
+    }
+
+    #[test]
+    fn a_taken_receipt_must_name_the_ciphertext() {
+        assert!(!direct_receipt(
+            Some(&taken(&["different-item"])),
+            "ciphertext-id"
+        ));
+    }
+
+    #[test]
+    fn a_taken_receipt_for_the_ciphertext_confirms_direct_delivery() {
+        assert!(direct_receipt(
+            Some(&taken(&["ciphertext-id"])),
+            "ciphertext-id"
+        ));
+    }
 }

@@ -24,6 +24,7 @@ pub struct MemoryRelayStore {
 struct Held {
     items: HashMap<(RelayTarget, String), RelayItem>,
     slots: HashMap<(String, [u8; 32]), SlotBinding>,
+    slot_expiries: HashMap<(String, [u8; 32]), UnixMillis>,
 }
 
 impl Held {
@@ -49,16 +50,10 @@ impl Held {
         result
     }
 
-    /// deletes the matching items, then every binding whose last item went with them.
+    /// deletes the matching items; slot bindings outlive their items until expiry.
     fn delete(&mut self, gone: impl Fn(&RelayItem) -> bool) -> u64 {
         let before = self.items.len();
         self.items.retain(|_, held| !gone(held));
-        let items = &self.items;
-        self.slots.retain(|(kind, locator), _| {
-            items
-                .values()
-                .any(|held| &held.kind == kind && held.target == RelayTarget::Locator(*locator))
-        });
         (before - self.items.len()) as u64
     }
 
@@ -145,7 +140,19 @@ impl RelayStore for MemoryRelayStore {
     }
 
     async fn expire(&self, now: UnixMillis) -> Result<u64, StoreError> {
-        Ok(self.held().delete(|held| held.expires_at <= now))
+        let mut held = self.held();
+        let removed = held.delete(|item| item.expires_at <= now);
+        let expired: Vec<_> = held
+            .slot_expiries
+            .iter()
+            .filter(|(_, expires_at)| **expires_at <= now)
+            .map(|(key, _)| key.clone())
+            .collect();
+        for key in expired {
+            held.slots.remove(&key);
+            held.slot_expiries.remove(&key);
+        }
+        Ok(removed)
     }
 
     async fn bind_and_put(
@@ -157,6 +164,14 @@ impl RelayStore for MemoryRelayStore {
         let locator = bound_locator(item)?;
         let mut held = self.held();
         let key = (item.kind.clone(), locator);
+        if held
+            .slot_expiries
+            .get(&key)
+            .is_some_and(|expires_at| *expires_at <= item.received_at)
+        {
+            held.slots.remove(&key);
+            held.slot_expiries.remove(&key);
+        }
         let binding = check_binding(held.slots.get(&key), proof, item, policy);
         let result = held.put(item, policy, binding.as_ref().err().copied(), true);
         if let (RelayPutResult::Stored, Ok(write_pub)) = (result, binding) {
@@ -168,8 +183,44 @@ impl RelayStore for MemoryRelayStore {
                 updated_at: item.received_at,
             };
             held.slots.insert(key, binding);
+            held.slot_expiries
+                .insert((item.kind.clone(), locator), held_expiry(item, policy));
         }
         Ok(result)
+    }
+
+    async fn retract_slot(
+        &self,
+        kind: &str,
+        locator: &[u8; 32],
+        slot: &str,
+        expected_write_pub: &PeerKey,
+        seq: u64,
+        now: UnixMillis,
+    ) -> Result<u64, StoreError> {
+        let mut held = self.held();
+        let key = (kind.to_owned(), *locator);
+        if held
+            .slot_expiries
+            .get(&key)
+            .is_some_and(|expires_at| *expires_at <= now)
+        {
+            held.slots.remove(&key);
+            held.slot_expiries.remove(&key);
+            return Ok(0);
+        }
+        let Some(binding) = held.slots.get_mut(&key) else {
+            return Ok(0);
+        };
+        if expected_write_pub != &binding.write_pub || seq <= binding.seq {
+            return Ok(0);
+        }
+        binding.seq = seq;
+        Ok(held.delete(|item| {
+            item.kind == kind
+                && item.target == RelayTarget::Locator(*locator)
+                && item.slot.as_deref() == Some(slot)
+        }))
     }
 
     async fn slot(

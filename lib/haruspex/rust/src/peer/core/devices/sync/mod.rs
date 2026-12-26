@@ -8,9 +8,9 @@ mod storage;
 mod tests;
 
 pub(in crate::peer::core) use storage::ignored_since;
-pub(in crate::peer) use storage::write_ignored_identity;
 #[cfg(feature = "iroh")]
 pub(in crate::peer) use storage::write_chat_read;
+pub(in crate::peer) use storage::write_ignored_identity;
 
 use std::{
     collections::HashSet,
@@ -76,6 +76,14 @@ impl Drop for SyncState {
 }
 
 impl PeerCore {
+    pub(in crate::peer) async fn prime_profile_sync(&self) -> Result<(), PeerError> {
+        if self.inner.sync_options().is_some() {
+            let rows = self.inner.capture_sync().await?;
+            self.inner.queue_sync(rows);
+        }
+        Ok(())
+    }
+
     pub async fn sync_devices(&self) -> Result<(), PeerError> {
         let ctx = &self.inner;
         if ctx.sync_options().is_none() {

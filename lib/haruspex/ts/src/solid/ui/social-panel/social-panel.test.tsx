@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
+import { stubListLayout } from "../list/test-layout.js";
 import type { Peer, PeerSnapshot } from "../../../peer/api.js";
 import { createRemotePeer } from "../../../peer/remote.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
@@ -31,6 +32,177 @@ const snapshot = {
   reachability: "friends",
   findings: [],
 };
+
+it("reads remote group history in the same thread view without offering group sending", async () => {
+  const layout = stubListLayout({ viewportHeight: 300, rowHeight: () => 48 });
+  const members = ["ba987654", "aabbccdd"].map(hex => `ed25519-v1:${hex.repeat(8)}`);
+  const thread = { id: "thread", members, unread: 1, createdAt: 1, lastActivityAt: 3 };
+  const call = vi.fn((request: { method: string }) => ({
+    ok: true as const,
+    value: request.method === "chat_messages" ? {
+      items: [{ id: "incoming", threadId: thread.id, author: members[0], sentAt: 3, text: "sealed history", contentType: "haruspex:chat" }],
+    } : { ...snapshot, chat: [thread] },
+  }));
+  const peer = createRemotePeer(createLoopbackChannel(call));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} open chat="tab" route={{ tab: "conversations" }} />, host);
+  try {
+    const row = await vi.waitFor(() => {
+      const button = host.querySelector<HTMLButtonElement>(".hx-chat-conversation [data-row-trigger]");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    row.click();
+    await vi.waitFor(() => expect(host.querySelector(".hx-chat-thread")?.textContent).toContain("sealed history"));
+    expect(host.querySelector("textarea")?.disabled).toBe(true);
+    expect(host.textContent).toContain("group sealing is not available yet");
+    host.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+    expect(call.mock.calls.map(([request]) => request.method)).not.toContain("chat_send");
+  } finally {
+    dispose();
+    host.remove();
+    layout.restore();
+  }
+});
+
+it.each([false, true])("selects a %s existing chat from the picker and returns to the list", async existing => {
+  const layout = stubListLayout({ viewportHeight: 300, rowHeight: () => 48 });
+  const self = { id: snapshot.key, name: "nancy", initials: "N", tone: "pink", description: "" };
+  const person = { ...self, id: `ed25519-v1:${"abcd1234".repeat(8)}`, name: "sluggo" };
+  const offline = { ...self, id: `ed25519-v1:${"abcd5678".repeat(8)}`, name: "fritzi" };
+  const group = { id: "club", name: "record club", owner: self, members: [], pendingInvites: [] };
+  const thread = { id: "thread", members: [person], unread: 0, createdAt: 1, lastActivityAt: 1 };
+  const history = vi.fn(async () => ({ items: [] }));
+  const peer = {
+    key: self.id,
+    snapshot: async () => ({
+      self, connection: "online", friends: { groups: [{ id: "all", heading: "all", friends: [
+        { person, presence: "online", tags: ["friends"] }, { person: offline, presence: "offline" },
+      ] }] },
+      chat: { threads: existing ? [thread] : [], unreadTotal: 0, sealStatus: "unavailable", sealed: [] },
+      requests: { pendingCount: 0, incoming: [], outgoing: [] },
+      groups: { owned: [group], memberOf: [], invites: [] },
+    } as unknown as PeerSnapshot),
+    subscribe: () => () => {},
+    chat: { subscribe: () => () => {}, messages: () => ({ before: history }) },
+  } as unknown as Peer;
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} open chat="tab" route={{ tab: "conversations" }} />, host);
+  try {
+    const newChat = await vi.waitFor(() => {
+      const button = existing ? host.querySelector<HTMLButtonElement>('[data-search-action] button')
+        : host.querySelector<HTMLButtonElement>('[data-hxp="empty-state"] button');
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    const originalSearch = host.querySelector<HTMLInputElement>('input[type="search"]');
+    if (originalSearch) {
+      originalSearch.value = "sluggo";
+      originalSearch.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    }
+    newChat.click();
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    if (existing) expect(search).toBe(originalSearch);
+    await vi.waitFor(() => expect(document.activeElement).toBe(search));
+    expect(search.placeholder).toBe("search friends");
+    expect(search.value).toBe("");
+    expect(host.querySelector(".hx-people-row--group")).toBeNull();
+    expect(host.querySelector('[data-hx-pattern="pill-bar"]')).toBeNull();
+    expect(host.querySelector(".hx-people-row--friend")?.textContent).toContain("fritzi");
+    search.value = "missing";
+    search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    expect(host.querySelector(".hx-people-row--friend")).toBeNull();
+    expect(host.textContent).toContain("no friends match");
+    search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector(existing
+      ? '[data-search-action] button' : '[data-hxp="empty-state"] button')));
+    if (existing) expect(originalSearch?.value).toBe("sluggo");
+    (document.activeElement as HTMLButtonElement).click();
+    const again = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    again.value = "slug";
+    again.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    host.querySelector<HTMLElement>(".hx-people-row--friend")!.closest<HTMLElement>('[role="listitem"]')!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(host.querySelector(".hx-chat-view")?.textContent).toContain("sluggo");
+    if (existing) await vi.waitFor(() => expect(history).toHaveBeenCalled());
+    host.querySelector<HTMLButtonElement>(".hx-chat-view [data-back]")!.click();
+    expect(host.querySelector(".hx-chat-conversations")).not.toBeNull();
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector(existing
+      ? '[data-search-action] button' : '[data-hxp="empty-state"] button')));
+  } finally {
+    dispose();
+    host.remove();
+    layout.restore();
+  }
+});
+
+it.each([false, true])("opens a friend's chat from their detail with host override %s", async hosted => {
+  const self = { id: snapshot.key, name: "nancy", initials: "N", tone: "pink", description: "" };
+  const person = { ...self, id: `ed25519-v1:${"abcd1234".repeat(8)}`, name: "sluggo" };
+  const peer = {
+    key: self.id,
+    snapshot: async () => ({
+      self, connection: "online", friends: { groups: [{ id: "all", heading: "all", friends: [{ person, presence: "online" }] }] },
+      chat: { threads: [], unreadTotal: 0, sealStatus: "unavailable", sealed: [] },
+      requests: { pendingCount: 0, incoming: [], outgoing: [] }, groups: { owned: [], memberOf: [], invites: [] },
+    } as unknown as PeerSnapshot),
+    subscribe: () => () => {},
+    chat: { subscribe: () => () => {} },
+  } as unknown as Peer;
+  const onStartConversation = vi.fn();
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} open chat="tab" onStartConversation={onStartConversation}
+    conversations={hosted ? <p data-host-chat>host chat</p> : undefined} />, host);
+  try {
+    const row = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLButtonElement>(".hx-people-row--friend [data-row-trigger]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    row.click();
+    const action = Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-friend-detail button"))
+      .find(button => button.textContent === "start conversation")!;
+    action.click();
+    expect(onStartConversation).toHaveBeenCalledWith(person.id);
+    if (hosted) expect(host.querySelector("[data-host-chat]")?.textContent).toBe("host chat");
+    else expect(host.querySelector(".hx-chat-view")?.textContent).toContain("sluggo");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("opens the group detail instead of a fabricated inline conversation", async () => {
+  const self = { id: snapshot.key, name: "nancy", initials: "N", tone: "pink", description: "" };
+  const group = { id: "club", name: "record club", owner: self, members: [], pendingInvites: [] };
+  const peer = {
+    snapshot: async () => ({
+      self, connection: "online", friends: { groups: [] },
+      chat: { threads: [], unreadTotal: 0, sealStatus: "unavailable", sealed: [] },
+      requests: { pendingCount: 0, incoming: [], outgoing: [] },
+      groups: { owned: [group], memberOf: [], invites: [] },
+    } as unknown as PeerSnapshot),
+    subscribe: () => () => {},
+    groups: {},
+  } as unknown as Peer;
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} open />, host);
+  try {
+    const row = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLButtonElement>(".hx-people-row--group [data-row-trigger]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    row.click();
+    expect(host.querySelector(".hx-group-panel__detail")).not.toBeNull();
+    expect(host.querySelector(".hx-chat-thread")).toBeNull();
+    expect(Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-group-panel__detail button"))
+      .find(button => button.textContent === "group chats are not available yet")?.disabled).toBe(true);
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
 
 it("requests a single back step without changing the controlled route", async () => {
   const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
@@ -325,6 +497,7 @@ it("combines the tab badges, caps the trigger, and reacts to a config change", a
       self,
       connection: "online",
       friends: { groups: [] },
+      chat: { threads: [], unreadTotal: 0, sealStatus: "unavailable", sealed: [] },
       requests: { pendingCount: 2, incoming: [], outgoing: [] },
       groups: { owned: [], memberOf: [], invites: [{ id: "one", group: { name: "sample group", owner: self } }] },
       limits: { effective: { notificationDisplay: 17 }, current: {} },

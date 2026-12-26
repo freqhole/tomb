@@ -8,7 +8,7 @@ import { club } from "./fixtures";
 
 const meta = {
   title: "Components/Federation/Group admin",
-  parameters: { haruspex: { flow: "F20", previewOnly: true, needs: ["peer.groupAccess", "peer.accessRequests", "peer.grantLifetime"] } },
+  parameters: { haruspex: { flow: "F20", needs: ["peer.groupAccess", "peer.accessRequests", "peer.grantLifetime"] } },
   args: { screen: "manage", onCreate: fn(), onOpen: fn(), onAction: fn(), onMemberAction: fn(), onRoleChange: fn(), onLifetimeChange: fn(), onDecision: fn() },
   render: args => {
     const [group, setGroup] = createSignal<GroupDetailView | undefined>(args.screen === "create" || args.screen === "failed" ? undefined : club);

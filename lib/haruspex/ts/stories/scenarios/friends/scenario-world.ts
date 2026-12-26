@@ -6,22 +6,25 @@ import { setNancyAvatar } from "../../_data/cast";
 const names = ["nancy", "sluggo", "fritzi", "rollo", "butch", "irma"] as const;
 const scenario = { ...parseScenario(JSON.parse(friendRequest)), cast: names };
 
-export type SocialScenarioWorld = ReturnType<typeof buildScenarioWorld>;
+export type SocialScenarioWorld = ReturnType<typeof buildScenarioWorld> & { dispose?: () => void };
 export type SocialScenarioSeed = "empty" | "friends" | "reachability";
 
 export async function closeSocialScenarioWorld(world: SocialScenarioWorld) {
-  await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+  try {
+    await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+  } finally {
+    world.dispose?.();
+  }
 }
 
-/** `profileDisclosure` is the app policy every peer runs with, e.g. to show app namespaces to friends. */
 export async function createSocialScenarioWorld(
   seed: SocialScenarioSeed,
   extraCast: readonly (keyof typeof cast)[] = [],
-  options?: Pick<PeerOptions, "profileDisclosure">,
+  options?: Pick<PeerOptions, "profileDisclosure"> | ((name: keyof typeof cast) => Pick<PeerOptions, "profileDisclosure" | "chat">),
 ) {
   const declared = { ...scenario, cast: [...new Set([...scenario.cast, ...extraCast])] };
   const world: SocialScenarioWorld = options
-    ? buildAddressWorld(declared.cast, previousPeers(declared), declared.peers, () => options)
+    ? buildAddressWorld(declared.cast, previousPeers(declared), declared.peers, typeof options === "function" ? options : () => options)
     : buildScenarioWorld(declared);
   try {
     await setNancyAvatar(world.peers.nancy);

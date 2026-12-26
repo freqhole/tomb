@@ -45,7 +45,7 @@ export function createScenarioPeer<Name extends CastAddress>(
   seedChat?: (history: ChatHistorySeed) => Promise<void>,
   sealedChat?: SealedChatWorld,
 ): ScenarioPeer<Name> {
-  const chat = createChatScenario(peer, keyOf, nameOf, seedChat, sealedChat);
+  const chat = createChatScenario(peer, keyOf, nameOf, seedChat, sealedChat, castAddressSigner(name).key, deviceName);
   const backup = createBackupScenario(name, peer, keyOf, nameOf);
   return {
     name,

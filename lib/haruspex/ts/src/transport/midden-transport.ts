@@ -59,6 +59,7 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
   let registration: { handler: Parameters<Transport["onStream"]>[0] } | undefined;
   let accepting = false;
   let ended = false;
+  let nodeFreed = false;
   let status: TransportStatus = "connecting";
   const statusListeners = new Set<(status: TransportStatus) => void>();
 
@@ -99,8 +100,8 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
         });
       }
     } catch (error) {
+      if (!ended) console.error("midden accept failed", error);
       ended = true;
-      console.error("midden accept failed", error);
     } finally {
       accepting = false;
       setStatus(ended || !registration ? "offline" : "connecting");
@@ -149,6 +150,14 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
           setStatus("offline");
         }
       };
+    },
+    async shutdown() {
+      if (nodeFreed) return;
+      nodeFreed = true;
+      ended = true;
+      registration = undefined;
+      setStatus("offline");
+      node.free?.();
     },
   };
 }

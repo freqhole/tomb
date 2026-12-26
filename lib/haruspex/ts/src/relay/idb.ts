@@ -8,13 +8,15 @@ import type {
 
 // version 1: the relay_items store keyed by id, with indexes for target order, handing peer and
 // expiry. version 2: relay_items keyed by [target, id] with suite and slot, and relay_slots, the
-// write-key bindings keyed by [kind, locator]. a later version adds its own block in
+// write-key bindings keyed by [kind, locator]. version 3 retains bindings until item expiry.
+// a later version adds its own block in
 // onupgradeneeded, keyed on event.oldVersion.
-const RELAY_DATABASE_VERSION = 2;
+const RELAY_DATABASE_VERSION = 3;
 const ITEMS = "relay_items";
 const SLOTS = "relay_slots";
 
 type ItemKey = [RelayTarget, string];
+type StoredSlot = RelaySlotBinding & { readonly expiresAt: UnixMillis };
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -53,6 +55,27 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
         };
         db.createObjectStore(SLOTS, { keyPath: ["kind", "locator"] });
       }
+      if (event.oldVersion < 3) {
+        const slots = req.transaction!.objectStore(SLOTS);
+        slots.createIndex("expiresAt", "expiresAt");
+        if (event.oldVersion >= 2) {
+          const items = req.transaction!.objectStore(ITEMS);
+          const cursor = slots.openCursor();
+          cursor.onsuccess = () => {
+            const row = cursor.result;
+            if (row === null) return;
+            const binding = row.value as RelaySlotBinding;
+            const held = items.index("target").getAll(targetRange(binding.locator));
+            held.onsuccess = () => {
+              const expiresAt = (held.result as RelayItem[])
+                .filter((item) => item.kind === binding.kind)
+                .reduce((latest, item) => Math.max(latest, item.expiresAt), 0);
+              row.update({ ...binding, expiresAt });
+              row.continue();
+            };
+          };
+        }
+      }
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -84,25 +107,23 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
     return request<RelayItem[]>(tx.objectStore(ITEMS).index("target").getAll(targetRange(target)));
   }
 
-  /** deletes `gone`, then every binding whose last item went with them; returns how many items went. */
-  async function drop(items: IDBObjectStore, slots: IDBObjectStore, gone: readonly ItemKey[]): Promise<number> {
+  /** deletes items without removing their retained bindings. */
+  function drop(items: IDBObjectStore, gone: readonly ItemKey[]): number {
     for (const key of gone) items.delete(key);
-    for (const { kind, locator } of await request(slots.getAll()) as RelaySlotBinding[]) {
-      const held = await request(items.index("target").getAll(targetRange(locator))) as RelayItem[];
-      if (!held.some((item) => item.kind === kind)) slots.delete([kind, locator]);
-    }
     return gone.length;
   }
 
   const dropWhere = (index: string, query: IDBValidKey | IDBKeyRange, gone: (held: RelayItem) => boolean) =>
-    write(async (items, slots) => {
+    write(async (items) => {
       const held = await request(items.index(index).getAll(query)) as RelayItem[];
-      return drop(items, slots, held.filter(gone).map(keyOf));
+      return drop(items, held.filter(gone).map(keyOf));
     });
 
   const sweep = <T>(now: UnixMillis, result: (keys: ItemKey[]) => T) => write(async (items, slots) => {
     const keys = await request(items.index("expiresAt").getAllKeys(IDBKeyRange.upperBound(now))) as ItemKey[];
-    await drop(items, slots, keys);
+    drop(items, keys);
+    const expired = await request(slots.index("expiresAt").getAllKeys(IDBKeyRange.upperBound(now)));
+    for (const key of expired) slots.delete(key);
     return result(keys);
   });
 
@@ -133,8 +154,8 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
       const start = held.findIndex((item) => item.id === after) + 1;
       return held.slice(start, start + Math.max(limit, 0));
     },
-    remove: (target, ids) => write(async (items, slots) => {
-      await drop(items, slots, ids.map((id): ItemKey => [target, id]));
+    remove: (target, ids) => write(async (items) => {
+      drop(items, ids.map((id): ItemKey => [target, id]));
     }),
     retract: (handedBy, ids) => dropWhere("handedBy", handedBy, (held) => ids.includes(held.id)),
     purge: ({ target, handedBy }) =>
@@ -143,20 +164,41 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
     expireIds: (now) => sweep(now, (keys) => keys.map(([, id]) => id)),
     bindAndPut: (item, proof, policy) => write(async (items, slots) => {
       const locator = boundLocator(item);
-      const bound = await request(slots.get([item.kind, locator])) as RelaySlotBinding | undefined;
+      let bound = await request(slots.get([item.kind, locator])) as StoredSlot | undefined;
+      if (bound !== undefined && bound.expiresAt <= item.receivedAt) {
+        slots.delete([item.kind, locator]);
+        bound = undefined;
+      }
       const binding = checkBinding(bound, proof, item, policy);
       const result = await putIn(items, item, policy, "refused" in binding ? binding.refused : undefined, true);
       if (result.kind === "stored" && "writePub" in binding) {
-        const updated: RelaySlotBinding = {
+        const updated: StoredSlot = {
           kind: item.kind, locator, writePub: binding.writePub, seq: proof.seq, updatedAt: item.receivedAt,
+          expiresAt: heldExpiry(item, policy),
         };
         slots.put(updated);
       }
       return result;
     }),
+    retractSlot: (kind, locator, slot, expectedWritePub, seq, now) => write(async (items, slots) => {
+      const key = [kind, locator];
+      const bound = await request(slots.get(key)) as StoredSlot | undefined;
+      if (bound === undefined) return 0;
+      if (bound.expiresAt <= now) {
+        slots.delete(key);
+        return 0;
+      }
+      if (bound.writePub !== expectedWritePub || seq <= bound.seq) return 0;
+      slots.put({ ...bound, seq });
+      const held = await request(items.index("target").getAll(targetRange(locator))) as RelayItem[];
+      return drop(items, held.filter((item) => item.kind === kind && item.slot === slot).map(keyOf));
+    }),
     async slot(kind, locator) {
       const tx = (await open()).transaction(SLOTS, "readonly");
-      return request<RelaySlotBinding | undefined>(tx.objectStore(SLOTS).get([kind, locator]));
+      const bound = await request<StoredSlot | undefined>(tx.objectStore(SLOTS).get([kind, locator]));
+      if (bound === undefined) return undefined;
+      const { expiresAt: _, ...binding } = bound;
+      return binding;
     },
   };
 }

@@ -10,7 +10,7 @@ const meta = {
   title: "Scenarios/Devices/Offline first, link later",
   parameters: {
     docs: { description: { story: "with the laptop offline, start a fresh identity on nancy's phone. bring the laptop back, then review and consent on both sides. the record club role still needs its admin." } },
-    haruspex: { flow: "F17", previewOnly: true, needs: ["peer.identityMove"] },
+    haruspex: { flow: "F17", needs: ["peer.identityMove"] },
   },
   args: { onFirstRunAction: fn(), onNameChange: fn(), onReconnect: fn(), onMove: fn(), onPhoneDecision: fn(), onLaptopDecision: fn() },
   render: args => {

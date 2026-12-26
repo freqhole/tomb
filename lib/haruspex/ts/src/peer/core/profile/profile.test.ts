@@ -4,6 +4,7 @@ import { DEFAULT_RECORD_LIMITS } from "../../../record/extra.js";
 import { RecordIdSchema } from "../../../social/core/primitives.js";
 import { settleScenario } from "../../../testing/peer/scenario.js";
 import { buildWorld } from "../../../testing/peer/world.js";
+import { decodeWire, encodeWire } from "../relay/session.js";
 
 const picture = "data:image/png;base64,AA==";
 
@@ -49,6 +50,64 @@ it("a friend's card shows the changed name, bio and accent as it arrives", async
   expect(card.person.ext).toBeUndefined();
   expect(changed).toHaveBeenCalled();
   await Promise.all([peers.nancy.close(), peers.sluggo.close()]);
+});
+
+it("retries a refused catch-up on the next bare heartbeat and remembers the received revision", async () => {
+  let refuse = false;
+  let replies = 0;
+  const { peers, env, network } = buildWorld(["nancy", "sluggo"], (transport, name) => ({
+    ...transport,
+    subscribeReachable: undefined,
+    onStream: (handler) => transport.onStream((peer, stream) => handler(peer, {
+      ...stream,
+      send(frame) {
+        if (name === "nancy" && decodeWire(frame)?.type === "profile-response") {
+          replies++;
+          if (refuse) return stream.send(encodeWire({ type: "error", v: 1, code: "refused", message: "not now" }));
+        }
+        return stream.send(frame);
+      },
+    })),
+  }));
+  const { nancy, sluggo } = peers;
+  const frames = network.tap();
+  const name = async () => (await sluggo.snapshot()).friends.groups[0].friends[0].person.name;
+  const tick = async () => { env.clock.advance(30_000); await settleScenario(env); };
+  try {
+    await nancy.profile.update({ name: "old name", bio: "old bio", status: { text: "away" } });
+    await nancy.addFriend(sluggo.key);
+    await settleScenario(env);
+    await sluggo.respondToRequest((await sluggo.snapshot()).requests.incoming[0].id, "accept");
+    await settleScenario(env);
+    expect(frames.map(decodeWire)).toContainEqual(expect.objectContaining({
+      type: "hello-ok", nodeId: nancy.key,
+      capabilities: expect.objectContaining({
+        profileRevision: "a5014d1fb21a1859bc88e817e550b35bd9d59802e9ef29ae627611300d6f5013",
+      }),
+    }));
+    network.setOnline(sluggo.key, false);
+    await nancy.profile.update({ name: "while offline" });
+    await settleScenario(env);
+    network.setOnline(sluggo.key, true);
+    refuse = true;
+    replies = 0;
+    await tick();
+    expect(replies).toBeGreaterThan(0);
+    expect(await name()).not.toBe("while offline");
+    refuse = false;
+    await tick();
+    expect(await name()).toBe("while offline");
+    const caughtUp = replies;
+    await tick();
+    expect(replies).toBe(caughtUp);
+    await nancy.profile.update({ name: "while online" });
+    await settleScenario(env);
+    await tick();
+    expect(await name()).toBe("while online");
+    expect(replies).toBe(caughtUp);
+  } finally {
+    await Promise.all([nancy.close(), sluggo.close()]);
+  }
 });
 
 it("writes the clear of a status when its time passes, and on start when it passed while closed", async () => {

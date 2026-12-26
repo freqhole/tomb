@@ -117,6 +117,22 @@ it("shows the empty state and reveals a long list in chunks", async () => {
   await vi.waitFor(() => expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(30));
 });
 
+it("offers the new-chat action in the empty state and beside search, without replacing no-match", () => {
+  const onNew = vi.fn();
+  const empty = mount(() => <ChatConversationList conversations={[]} onOpen={() => {}} onNew={onNew} />);
+  expect(empty.querySelector('input[type="search"]')).toBeNull();
+  empty.querySelector<HTMLButtonElement>('[data-hxp="empty-state"] button')!.click();
+  expect(onNew).toHaveBeenCalledOnce();
+  cleanup?.();
+  const host = mount(() => <ChatConversationList conversations={[sluggo]} onOpen={() => {}} onNew={onNew} />);
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  search.value = "missing";
+  search.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  expect(host.textContent).toContain("no chats match");
+  host.querySelector<HTMLButtonElement>('[data-search-action] button')!.click();
+  expect(onNew).toHaveBeenCalledTimes(2);
+});
+
 it("opens the direct person's profile card beside the back control", () => {
   const onBack = vi.fn();
   const onOpenPerson = vi.fn();

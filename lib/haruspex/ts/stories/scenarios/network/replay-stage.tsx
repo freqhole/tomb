@@ -1,4 +1,4 @@
-import { FriendList, NetworkPlayer, RequestList, useT } from "@freqhole/haruspex/solid/ui";
+import { FriendList, Loading, NetworkPlayer, RequestList, useT } from "@freqhole/haruspex/solid/ui";
 import { buildScenarioWorld, cast, createScenarioStepper, settleScenario, type DeclaredScenario } from "@freqhole/haruspex/testing";
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { people } from "../../_data/cast";
@@ -31,7 +31,7 @@ function PeerPane(props: { name: keyof typeof people; peer: ReplayWorld["peers"]
   return (
     <Pane cast={props.relay ? undefined : props.name} name={people[props.name].name}>
       <Show when={snapshot.error} fallback={
-        <Show when={snapshot.latest} fallback={<p>{t("network-pane-loading")}</p>}>{view => (
+        <Show when={snapshot.latest} fallback={<Loading variant="skeleton" rows={3} />}>{view => (
           <><RequestList model={view().requests} /><FriendList model={view().friends} /></>
         )}</Show>
       }>{error => <p role="alert">{t("network-failed", { error: String(error()) })}</p>}</Show>

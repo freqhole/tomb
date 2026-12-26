@@ -12,7 +12,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     castFrame: "nancy",
-    haruspex: { flow: "settings", previewOnly: true, needs: ["peer.relayPolicy", "peer.relayList"] },
+    haruspex: { flow: "settings", needs: ["peer.relayPolicy", "peer.relayList"] },
   },
   args: {
     ...relayView,

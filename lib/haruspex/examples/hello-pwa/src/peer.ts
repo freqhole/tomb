@@ -2,8 +2,8 @@ import { MiddenNode, MiddenNodeOptions } from "@freqhole/midden";
 import { openWebBootstrap } from "@freqhole/haruspex/peer";
 
 // 1. store uses IndexedDB for persistent runs.
-// 2. generate creates the midden node and secret key after name confirmation.
-// 3. start runs the existing peer assembly steps with that saved key.
+// 2. generate creates the local secret key after name confirmation.
+// 3. transport startup follows the first local snapshot.
 // 4. exclusive uses navigator.locks to serialize identity creation across tabs.
 export const bootstrap = openWebBootstrap({
   appName: "hello-pwa",

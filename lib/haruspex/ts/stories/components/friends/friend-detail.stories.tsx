@@ -17,7 +17,7 @@ const meta = {
   parameters: {
     castFrame: "person",
     docs: { description: { component: "the details page for one friend: alias, peer id, tags, when they were added and a two-step remove. tags are the person's own private labels; a friend can have many. every edit is reported to the host; nothing is saved here." } },
-    haruspex: { flow: "F4", previewOnly: true },
+    haruspex: { flow: "F4" },
   },
   args: {
     person: people.rollo,

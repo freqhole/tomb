@@ -3,7 +3,7 @@
 import { createSignal, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
-import { BadgeCount, Button, TextField } from "./index.js";
+import { BadgeCount, Button, Loading, TextField } from "./index.js";
 
 let dispose: (() => void) | undefined;
 function mount(view: () => JSX.Element) {
@@ -31,6 +31,16 @@ it("blocks form submissions during loading without moving focus", () => {
   button.click();
   expect(submit).toHaveBeenCalledOnce();
   expect(button.hasAttribute("aria-busy")).toBe(false);
+});
+
+it("shows nothing for 150 ms, then renders inline or skeleton loading", () => {
+  vi.useFakeTimers();
+  const host = mount(() => <><Loading /><Loading variant="skeleton" rows={4} /></>);
+  expect(host.querySelector('[data-hxp="loading"]')).toBeNull();
+  vi.advanceTimersByTime(150);
+  expect(host.querySelectorAll('[data-hxp="loading"][data-variant="inline"]')).toHaveLength(1);
+  expect(host.querySelectorAll('[data-hxp="loading"][data-variant="skeleton"] > span')).toHaveLength(4);
+  vi.useRealTimers();
 });
 
 it("caps badge count visually but exposes the exact count and hides zero", () => {

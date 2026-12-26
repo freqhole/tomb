@@ -58,14 +58,43 @@
   background: var(--hx-surface-panel);
   color: var(--hx-text-muted);
 }
-[data-hxp="button"][aria-busy="true"]::after {
-  content: "";
+[data-hxp="loading"][data-variant="inline"] {
+  display: inline-grid;
+  place-items: center;
   inline-size: var(--hx-gap-md);
   block-size: var(--hx-gap-md);
+  flex: none;
+}
+[data-hxp="loading"][data-variant="inline"] > span {
+  inline-size: 100%;
+  block-size: 100%;
   border: var(--hx-border-focus) dotted currentColor;
   border-radius: var(--hx-radius-full);
+  animation: hx-loading-spin var(--hx-motion-loading) linear infinite;
 }
-[data-hxp="button"][data-icon-only][aria-busy="true"] svg { display: none; }
+[data-hxp="loading"][data-variant="skeleton"] {
+  display: grid;
+  gap: var(--hx-gap-sm);
+  min-block-size: 100%;
+  padding: var(--hx-inset-md);
+}
+[data-hxp="loading"][data-variant="skeleton"] > span {
+  display: block;
+  block-size: var(--hx-control-size);
+  border-radius: var(--hx-radius-sm);
+  background: var(--hx-surface-raised);
+  animation: hx-loading-pulse var(--hx-motion-loading) ease-in-out infinite alternate;
+}
+@keyframes hx-loading-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes hx-loading-pulse {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-hxp="loading"] > span { animation: none; }
+}
 [data-hxp="button"]:focus-visible,
 [data-hxp] :is(input, button):focus-visible {
   outline: var(--hx-border-focus) solid var(--hx-focus);

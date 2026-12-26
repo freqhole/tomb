@@ -227,7 +227,7 @@ impl PeerCore {
         }
         ctx.remember(&mut state, peer.clone()).await?;
         ctx.capture_local_change(&state).await;
-        ctx.sweep_avatars(&state).await?;
+        ctx.sweep_avatars(&mut state).await?;
         ctx.reconcile(&mut state).await
     }
 
@@ -253,7 +253,7 @@ impl PeerCore {
             .remove_friend(peer, &ctx.scope([peer]), ctx.options.clock.now())
             .await?;
         ctx.capture_local_change(&state).await;
-        ctx.sweep_avatars(&state).await?;
+        ctx.sweep_avatars(&mut state).await?;
         ctx.reconcile(&mut state).await
     }
 

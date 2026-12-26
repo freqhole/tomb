@@ -10,6 +10,7 @@ export { Heading, type HeadingProps } from "./heading/index.jsx";
 export { Icon, type IconName, type IconProps } from "./icon/index.jsx";
 export { IconButton, type IconButtonProps } from "./icon-button/index.jsx";
 export { Inline, type InlineProps } from "./inline/index.jsx";
+export { Loading, type LoadingProps } from "./loading/index.jsx";
 export { Pill, type PillProps } from "./pill/index.jsx";
 export { RadioList, type RadioListProps } from "./radio-list/index.jsx";
 export { SegmentedControl, type SegmentedControlProps } from "./segmented-control/index.jsx";

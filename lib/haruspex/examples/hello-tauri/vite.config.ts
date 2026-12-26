@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
-import { haruspexSource } from "../haruspex-source";
+import { haruspexSource, haruspexWasmAssets } from "../haruspex-source";
 
 export default defineConfig(({ command }) => ({
   base: "./",
@@ -11,5 +11,5 @@ export default defineConfig(({ command }) => ({
     port: 5174,
     strictPort: true,
   },
-  build: { target: "esnext", outDir: "dist", emptyOutDir: true },
+  build: { target: "esnext", outDir: "dist", emptyOutDir: true, assetsInclude: haruspexWasmAssets },
 }));

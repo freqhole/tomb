@@ -1,4 +1,4 @@
-//! the relay store over sqlite (`relay_items` and `relay_slots`, migrations 0017 and 0023).
+//! the relay store over sqlite (`relay_items` and `relay_slots`, migrations 0017, 0023 and 0024).
 
 use async_trait::async_trait;
 use sqlx::query::Query;
@@ -18,11 +18,6 @@ use crate::social::UnixMillis;
 const COLUMNS: &str =
     "id, kind, target, author, payload, expires_at, handed_by, received_at, suite, slot";
 
-/// the bindings whose last item is gone; run after every delete.
-const DROP_ORPHAN_SLOTS: &str = "DELETE FROM relay_slots WHERE NOT EXISTS (
-     SELECT 1 FROM relay_items
-     WHERE relay_items.target = relay_slots.target AND relay_items.kind = relay_slots.kind)";
-
 #[derive(Debug, Clone)]
 pub struct SqliteRelayStore {
     pool: SqlitePool,
@@ -33,7 +28,7 @@ impl SqliteRelayStore {
         Self { pool }
     }
 
-    /// deletes the rows `filter` selects (a `WHERE` clause body), then the orphaned bindings.
+    /// deletes the rows `filter` selects (a `WHERE` clause body).
     async fn delete(
         &self,
         filter: impl FnOnce(&mut QueryBuilder<Sqlite>),
@@ -42,7 +37,6 @@ impl SqliteRelayStore {
         filter(&mut query);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let done = query.build().execute(&mut *tx).await?;
-        sqlx::query(DROP_ORPHAN_SLOTS).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(done.rows_affected())
     }
@@ -329,10 +323,16 @@ impl RelayStore for SqliteRelayStore {
     }
 
     async fn expire(&self, now: UnixMillis) -> Result<u64, StoreError> {
-        self.delete(|query| {
-            query.push("expires_at <= ").push_bind(now.get());
-        })
-        .await
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut query = QueryBuilder::new("DELETE FROM relay_items WHERE ");
+        query.push("expires_at <= ").push_bind(now.get());
+        let done = query.build().execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM relay_slots WHERE expires_at <= ?")
+            .bind(now.get())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(done.rows_affected())
     }
 
     async fn bind_and_put(
@@ -343,13 +343,20 @@ impl RelayStore for SqliteRelayStore {
     ) -> Result<RelayPutResult, StoreError> {
         let locator = bound_locator(item)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("DELETE FROM relay_slots WHERE kind = ? AND target = ? AND expires_at <= ?")
+            .bind(&item.kind)
+            .bind(item.target.to_string())
+            .bind(item.received_at.get())
+            .execute(&mut *tx)
+            .await?;
         let bound = binding(&mut tx, &item.kind, &locator).await?;
         let checked = check_binding(bound.as_ref(), proof, item, policy);
         let result = put_in(&mut tx, item, policy, checked.as_ref().err().copied(), true).await?;
         if let (RelayPutResult::Stored, Ok(write_pub)) = (result, checked) {
             sqlx::query(
-                "INSERT OR REPLACE INTO relay_slots (kind, target, write_pub, seq, updated_at)
-                 VALUES (?, ?, ?, ?, ?)",
+                "INSERT OR REPLACE INTO relay_slots
+                 (kind, target, write_pub, seq, updated_at, expires_at)
+                 VALUES (?, ?, ?, ?, ?, ?)",
             )
             .bind(&item.kind)
             .bind(item.target.to_string())
@@ -359,11 +366,59 @@ impl RelayStore for SqliteRelayStore {
                     .map_err(|_| StoreError::Conflict("slot seq out of range".to_owned()))?,
             )
             .bind(item.received_at.get())
+            .bind(held_expiry(item, policy).get())
             .execute(&mut *tx)
             .await?;
         }
         tx.commit().await?;
         Ok(result)
+    }
+
+    async fn retract_slot(
+        &self,
+        kind: &str,
+        locator: &[u8; 32],
+        slot: &str,
+        expected_write_pub: &PeerKey,
+        seq: u64,
+        now: UnixMillis,
+    ) -> Result<u64, StoreError> {
+        let seq = match i64::try_from(seq) {
+            Ok(seq) => seq,
+            Err(_) => return Ok(0),
+        };
+        let target = RelayTarget::Locator(*locator).to_string();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("DELETE FROM relay_slots WHERE kind = ? AND target = ? AND expires_at <= ?")
+            .bind(kind)
+            .bind(&target)
+            .bind(now.get())
+            .execute(&mut *tx)
+            .await?;
+        let changed = sqlx::query(
+            "UPDATE relay_slots SET seq = ? WHERE kind = ? AND target = ? AND write_pub = ?
+             AND seq < ?",
+        )
+        .bind(seq)
+        .bind(kind)
+        .bind(&target)
+        .bind(peer_text(expected_write_pub)?)
+        .bind(seq)
+        .execute(&mut *tx)
+        .await?;
+        let removed = if changed.rows_affected() == 1 {
+            sqlx::query("DELETE FROM relay_items WHERE target = ? AND kind = ? AND slot = ?")
+                .bind(&target)
+                .bind(kind)
+                .bind(slot)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected()
+        } else {
+            0
+        };
+        tx.commit().await?;
+        Ok(removed)
     }
 
     async fn slot(
@@ -377,8 +432,31 @@ impl RelayStore for SqliteRelayStore {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::SqliteRelayStore;
+    use crate::identity::PeerKey;
+    use crate::relay::{
+        RelayItem, RelayPolicy, RelayPutResult, RelayStore, RelayTarget, VerifiedProof,
+    };
+    use crate::social::UnixMillis;
     use crate::testing::open_in_memory;
+
+    fn millis(value: i64) -> UnixMillis {
+        UnixMillis::new(value).unwrap()
+    }
+
+    struct RemoveDatabase(PathBuf);
+
+    impl Drop for RemoveDatabase {
+        fn drop(&mut self) {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let mut path = self.0.as_os_str().to_os_string();
+                path.push(suffix);
+                let _ = std::fs::remove_file(PathBuf::from(path));
+            }
+        }
+    }
 
     #[tokio::test]
     async fn sqlite_relay_store_conformance() {
@@ -386,5 +464,86 @@ mod tests {
             Box::new(SqliteRelayStore::new(open_in_memory().await)) as _
         })
         .await;
+    }
+
+    #[tokio::test]
+    async fn sqlite_relay_slot_tombstone_survives_store_reopen() {
+        let database = RemoveDatabase(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("hp11-{}.sqlite", uuid::Uuid::new_v4())),
+        );
+        let pool = crate::sqlite::open_at(&database.0).await.unwrap();
+        let locator = [9; 32];
+        let target = RelayTarget::Locator(locator);
+        let key = PeerKey::parse(
+            "ed25519-v1:1111111111111111111111111111111111111111111111111111111111111111",
+        )
+        .unwrap();
+        let item = |payload: &[u8], received_at| {
+            let mut item = RelayItem::new(
+                "haruspex:backup",
+                target.clone(),
+                key.clone(),
+                payload.to_vec(),
+                millis(100_000),
+                key.clone(),
+                millis(received_at),
+            );
+            item.slot = Some("bundle".to_owned());
+            item
+        };
+        let policy = RelayPolicy {
+            max_ttl_ms: 5000,
+            slot_floor_ms: Some(0),
+            ..RelayPolicy::default()
+        };
+        let store = SqliteRelayStore::new(pool.clone());
+        assert_eq!(
+            store
+                .bind_and_put(
+                    &item(b"first", 1000),
+                    &VerifiedProof::new(Some(key.clone()), 1),
+                    &policy,
+                )
+                .await
+                .unwrap(),
+            RelayPutResult::Stored
+        );
+        assert_eq!(
+            store
+                .retract_slot("haruspex:backup", &locator, "bundle", &key, 2, millis(2000),)
+                .await
+                .unwrap(),
+            1
+        );
+        drop(store);
+        pool.close().await;
+
+        let reopened_pool = crate::sqlite::open_at(&database.0).await.unwrap();
+        let reopened = SqliteRelayStore::new(reopened_pool.clone());
+        assert_eq!(
+            reopened
+                .slot("haruspex:backup", &locator)
+                .await
+                .unwrap()
+                .unwrap()
+                .seq,
+            2
+        );
+        assert_eq!(
+            reopened
+                .bind_and_put(
+                    &item(b"replayed", 2001),
+                    &VerifiedProof::new(Some(key), 1),
+                    &policy,
+                )
+                .await
+                .unwrap(),
+            RelayPutResult::Refused {
+                reason: crate::relay::RelayRefusal::SlotConflict,
+            }
+        );
+        drop(reopened);
+        reopened_pool.close().await;
     }
 }

@@ -155,6 +155,7 @@
   --hx-motion-none: 0ms;
   --hx-motion-normal: 200ms;
   --hx-motion-slow: 320ms;
+  --hx-motion-loading: 1.2s;
 }
 
 [data-theme="light"] {
@@ -187,6 +188,7 @@
     --hx-motion-fast: var(--hx-motion-none);
     --hx-motion-normal: var(--hx-motion-none);
     --hx-motion-slow: var(--hx-motion-none);
+    --hx-motion-loading: var(--hx-motion-none);
   }
 }
 

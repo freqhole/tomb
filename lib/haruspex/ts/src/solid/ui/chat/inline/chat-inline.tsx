@@ -8,6 +8,7 @@ import { PersonProfileRef } from "../../people/person-profile-ref.jsx";
 import { PresenceDot } from "../../people/presence-dot.jsx";
 import { BadgeCount, Button, Text } from "../../primitives/index.js";
 import { ChatComposer, type ChatComposerProps } from "../composer/composer.jsx";
+import { PeerChatThread, type PeerChatBinding } from "../peer-chat.jsx";
 import { ChatThread, type ChatThreadProps } from "../thread/thread.jsx";
 import type { ChatConversation } from "../types.js";
 
@@ -34,6 +35,7 @@ type Target =
 
 export function InlineChat(props: {
   data?: InlineChatData;
+  live?: PeerChatBinding;
   children: (rows: PeopleRows) => JSX.Element;
 }) {
   const t = useT();
@@ -42,7 +44,11 @@ export function InlineChat(props: {
   let returnFocus: HTMLElement | undefined;
   let people: HTMLDivElement | undefined;
   let screen: HTMLDivElement | undefined;
-  const activity = (kind: Target["kind"], id: string) => props.data?.[kind]?.[id]?.lastActivityAt;
+  const direct = createMemo(() => new Map(props.live?.snapshot.chat.threads.flatMap(thread =>
+    thread.members.length === 1 ? [[thread.members[0].id, thread] as const] : []) ?? []));
+  const preview = (kind: Target["kind"], id: string) => props.data?.[kind]?.[id];
+  const activity = (kind: Target["kind"], id: string) =>
+    preview(kind, id)?.lastActivityAt ?? (kind === "direct" ? direct().get(id)?.lastActivityAt : undefined);
   const open = (next: Target) => {
     const active = document.activeElement;
     returnFocus = active instanceof HTMLElement ? active : undefined;
@@ -68,11 +74,11 @@ export function InlineChat(props: {
   const rows: PeopleRows = {
     activity,
     metadata(kind, id) {
-      const conversation = () => props.data?.[kind]?.[id];
-      const unread = () => conversation()?.unread ?? 0;
+      const thread = () => kind === "direct" ? direct().get(id) : undefined;
+      const unread = () => preview(kind, id)?.unread ?? thread()?.unread ?? 0;
       return {
         get preview() {
-          return conversation()?.lastMessage;
+          return preview(kind, id)?.lastMessage ?? thread()?.lastMessage?.text;
         },
         get time() {
           const at = activity(kind, id);
@@ -99,7 +105,7 @@ export function InlineChat(props: {
       };
     },
     openFriend: (friend, profile, groups) => open({ kind: "direct", friend, profile, groups }),
-    openGroup: (group, detail) => open({ kind: "group", group, detail }),
+    openGroup: (group, detail) => props.live ? detail() : open({ kind: "group", group, detail }),
   };
 
   return (
@@ -160,7 +166,7 @@ export function InlineChat(props: {
                   }}
                 </Show>
               );
-            return (
+            const render = (body: JSX.Element, composer: JSX.Element) => (
               <Screen
                 class={`hx-chat-inline hx-chat-inline--${current.kind}`}
                 title={title()}
@@ -179,17 +185,16 @@ export function InlineChat(props: {
                     </Button>
                   )
                 }
-                stickyBottom={
-                  <Show
-                    when={!conversation()?.blocked}
-                    fallback={<Text as="p">{t("chat-inline-blocked")}</Text>}
-                  >
-                    <Show when={conversation()?.composer}>
-                      {(composer) => <ChatComposer {...composer()} />}
-                    </Show>
-                  </Show>
-                }
+                stickyBottom={composer}
               >
+                {body}
+              </Screen>
+            );
+            if (current.kind === "direct" && props.live) {
+              return <PeerChatThread peer={props.live!.peer} snapshot={props.live!.snapshot}
+                friend={friend()?.person} thread={direct().get(id() ?? "")}>{render}</PeerChatThread>;
+            }
+            return render(
                 <Show
                   when={conversation()?.thread}
                   fallback={
@@ -203,8 +208,15 @@ export function InlineChat(props: {
                   }
                 >
                   {(thread) => <ChatThread {...thread()} />}
-                </Show>
-              </Screen>
+                </Show>,
+                <Show
+                    when={!conversation()?.blocked}
+                    fallback={<Text as="p">{t("chat-inline-blocked")}</Text>}
+                  >
+                    <Show when={conversation()?.composer}>
+                      {(composer) => <ChatComposer {...composer()} />}
+                    </Show>
+                </Show>,
             );
           }}
         </Show>

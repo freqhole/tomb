@@ -16,6 +16,7 @@ export function SettingsTab(props: {
   profile: () => JSX.Element;
   connections?: SettingsHubProps["connections"];
   danger?: SettingsHubProps["danger"];
+  backup?: SettingsHubProps["backup"];
   update: (patch: SettingsPatch) => void;
 }) {
   const [screen, setScreen] = createSignal<SettingsHubScreen | null>(null);
@@ -76,6 +77,7 @@ export function SettingsTab(props: {
           requests={privacy().requests}
           connections={props.connections}
           security={props.panel.security}
+          backup={props.backup}
           danger={props.danger}
         />
       </div>

@@ -9,6 +9,7 @@ import type { Peer, PresenceAudience, Reachability, RequestsAnswer, SettingsPatc
 import { createLinkHost, type LinkHost, type LinkHostOptions } from "../link-host.js";
 import { createPeerFromLink, type PeerFromLinkOptions } from "../assemble.js";
 import type { Cancel, Clock, IdSource } from "../ports.js";
+import type { ProfilePatch } from "../core/profile/rules.js";
 
 export interface CreateIdentityInput {
   readonly name: string;
@@ -118,7 +119,7 @@ export interface Bootstrap {
   capabilities(): { readonly connectExisting: boolean; readonly restore: false };
   open(): Promise<BootstrapResult>;
   createIdentity(input: CreateIdentityInput): Promise<BootstrapResult>;
-  connectExisting(): Promise<BootstrapResult<string>>;
+  connectExisting(draft?: Omit<ProfilePatch, "ext">): Promise<BootstrapResult<string>>;
   confirmLink(accepted: boolean): Promise<BootstrapResult>;
   cancel(): Promise<BootstrapResult>;
 }
@@ -128,6 +129,9 @@ const busy = { ok: false, reason: "busy" } as const;
 const exists = { ok: false, reason: "identity_exists" } as const;
 const failed = (cause: unknown): BootstrapError =>
   ({ ok: false, reason: "failed", detail: cause instanceof Error ? cause.message : String(cause) });
+
+const hasProfile = ({ name, bio, avatar, accent, status }: Omit<ProfilePatch, "ext">) =>
+  !!(name?.trim() || bio?.trim() || avatar || accent != null || status);
 
 export function createBootstrap<Key>(ports: BootstrapPorts<Key>): Bootstrap {
   const rules = ports.rules ?? new ProfileRules();
@@ -224,7 +228,7 @@ export function createBootstrap<Key>(ports: BootstrapPorts<Key>): Bootstrap {
         return ok;
       });
     },
-    async connectExisting() {
+    async connectExisting(draft) {
       if (active || state.phase === "checking") return busy;
       if (state.phase === "ready") return exists;
       const link = ports.link;
@@ -291,6 +295,10 @@ export function createBootstrap<Key>(ports: BootstrapPorts<Key>): Bootstrap {
           const options = await link.options(material);
           const peer = await createPeerFromLink(host, { ...options, ids: ports.ids });
           try {
+            if (draft && hasProfile(draft) && !hasProfile(await peer.profile.get())) {
+              const written = await peer.profile.update(draft);
+              if (!written.ok) throw new Error(`could not adopt the first-run profile: ${written.reason}`);
+            }
             await peer.snapshot();
           } catch (cause) {
             await peer.close();

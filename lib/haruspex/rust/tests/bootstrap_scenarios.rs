@@ -234,12 +234,15 @@ enum Action {
     },
     Connect {
         result: String,
+        draft: Option<haruspex::peer::ProfilePatch>,
     },
     Cancel {
         result: String,
     },
     CompleteLink {
         result: String,
+        #[serde(rename = "existingName")]
+        existing_name: Option<String>,
     },
 }
 
@@ -302,6 +305,7 @@ async fn run(fixture: Fixture) {
                         let snapshot = peer.snapshot().await.unwrap();
                         actual["name"] = json!(snapshot.profile.card.name);
                         actual["bio"] = json!(snapshot.profile.card.bio);
+                        actual["accent"] = json!(snapshot.profile.card.accent);
                         actual["reachability"] = json!(snapshot.reachability);
                         actual["presenceAudience"] = json!(snapshot.audience);
                         actual["requests"] = json!(snapshot.settings.requests);
@@ -345,8 +349,10 @@ async fn run(fixture: Fixture) {
                 results.sort();
                 assert_eq!(actual.as_slice(), results, "{at}");
             }
-            Step::Action(Action::Connect { result }) => {
-                let outcome = bootstrap.connect_existing().await;
+            Step::Action(Action::Connect { result, draft }) => {
+                let outcome = bootstrap
+                    .connect_existing_with_profile(draft.unwrap_or_default())
+                    .await;
                 assert_eq!(reason(&outcome), result, "{at}");
                 offer = outcome.ok();
             }
@@ -365,8 +371,16 @@ async fn run(fixture: Fixture) {
                     );
                 }
             }
-            Step::Action(Action::CompleteLink { result }) => {
+            Step::Action(Action::CompleteLink {
+                result,
+                existing_name,
+            }) => {
                 let old = world.peer(&world.existing, None).await;
+                if let Some(name) = existing_name {
+                    let mut patch = haruspex::peer::ProfilePatch::default();
+                    patch.name = Some(name);
+                    old.profile_update(patch).await.unwrap();
+                }
                 let accepting = old
                     .link_new_device(offer.as_deref().unwrap(), None)
                     .unwrap();
@@ -427,7 +441,7 @@ async fn shared_bootstrap_scenarios() {
         .map(|entry| entry.unwrap().path())
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 10);
+    assert_eq!(paths.len(), 12);
     for path in paths {
         let stem = path.file_stem().unwrap().to_str().unwrap();
         let fixture: Fixture = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();

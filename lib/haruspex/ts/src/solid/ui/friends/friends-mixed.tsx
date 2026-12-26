@@ -40,9 +40,12 @@ const alphabetical = (a: string, b: string) => a.localeCompare(b) || (a < b ? -1
 const tagId = (tag: string) => `tag:${tag}`;
 
 export interface FriendsMixedProps extends FriendListProps {
+  /** externally searched, flat friend rows without the panel's filter controls. */
+  query?: string;
   groupList?: readonly PanelGroup[];
   selectedGroupId?: string;
   onOpenGroup?: (id: string) => void;
+  groupUnavailable?: string;
   onOpenProfile?: (id: string) => void;
   friendMenu?: (friend: FriendView) => readonly MenuAction[];
   groupMenu?: (group: PanelGroup) => readonly MenuAction[];
@@ -78,7 +81,7 @@ export function FriendsMixed(props: FriendsMixedProps) {
     ...(props.groupList?.length ? [{ id: "groups", label: t("groups-list") }] : []),
     ...(friends().some(friend => !live(friend)) ? [{ id: "offline", label: t("friends-list-offline") }] : []),
   ]);
-  const needle = () => query().trim().toLocaleLowerCase();
+  const needle = () => (props.query ?? query()).trim().toLocaleLowerCase();
   const selected = createMemo(() => {
     const available = new Set(options().map(option => option.id));
     return new Set(pills().filter(id => available.has(id)));
@@ -107,6 +110,9 @@ export function FriendsMixed(props: FriendsMixedProps) {
   });
   const groups = createMemo(() => matchingGroups(props.groupList ?? [], needle(), props.presentation));
   const rows = createMemo<Item[]>(() => {
+    if (props.query !== undefined) return friends()
+      .filter(friend => !needle() || [friend.alias, friend.person.name].some(name => name?.toLocaleLowerCase().includes(needle())))
+      .map(friend => ({ kind: "friend", friend }));
     const result: Item[] = [];
     const section = (id: string, label: string, items: Item[], defaultOpen = true) => {
       if (!items.length) return;
@@ -126,7 +132,7 @@ export function FriendsMixed(props: FriendsMixedProps) {
   const source = memorySource(rows);
 
   return <section class={joinClasses("hx-friend-list", props.class)} aria-label={label()}>
-    <Show when={!empty()}>
+    <Show when={!empty() && props.query === undefined}>
       <div class="hx-friend-list__tools">
         <SearchField value={query()} onValueChange={setQuery} label={t("friends-list-search")} action={props.searchAction} />
         <Show when={options().length}>
@@ -146,6 +152,7 @@ export function FriendsMixed(props: FriendsMixedProps) {
             onExpandedChange={value => setExpanded(previous => new Map(previous).set(item.id, value))} />;
           if (item.kind === "group") return <GroupRow {...item.entry}
             selected={props.selectedGroupId === item.entry.group.id} onOpen={id => props.onOpenGroup?.(id)}
+            unavailable={props.groupUnavailable}
             menu={props.groupMenu?.(item.entry)}
             metadata={props.presentation?.metadata("group", item.entry.group.id)} />;
           const { friend, tag } = item;

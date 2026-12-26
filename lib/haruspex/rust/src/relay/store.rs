@@ -73,7 +73,7 @@ impl RelayItem {
 }
 
 /// a backup slot bound to a write key: the first accepted put names the key, and every later
-/// put must carry a higher `seq`. deleted with the last item it covers.
+/// put or retract must carry a higher `seq`. retained until the covered class retention ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SlotBinding {
@@ -246,6 +246,17 @@ pub trait RelayStore: Send + Sync {
         proof: &VerifiedProof,
         policy: &RelayPolicy,
     ) -> Result<RelayPutResult, StoreError>;
+    /// consumes a verified retract sequence and removes that slot's item atomically. a missing,
+    /// expired, mismatched or stale binding removes nothing.
+    async fn retract_slot(
+        &self,
+        kind: &str,
+        locator: &[u8; 32],
+        slot: &str,
+        expected_write_pub: &PeerKey,
+        seq: u64,
+        now: UnixMillis,
+    ) -> Result<u64, StoreError>;
     async fn slot(&self, kind: &str, locator: &[u8; 32])
         -> Result<Option<SlotBinding>, StoreError>;
 }

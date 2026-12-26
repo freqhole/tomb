@@ -1,6 +1,7 @@
 import { Match, Show, Switch } from "solid-js";
 import type { BackupRecoveryView } from "../../../panel/view-models/devices.js";
 import { useT } from "../i18n/context.jsx";
+import { Loading } from "../primitives/loading/index.js";
 
 export function BackupRecovery(props: {
   model: BackupRecoveryView;
@@ -8,11 +9,13 @@ export function BackupRecovery(props: {
   onCopy: (code: string) => void;
   onRestore: (code: string) => void;
   copyStatus?: string;
+  /** open a backup for review without applying it. */
+  previewOnly?: boolean;
 }) {
   const t = useT();
   return (
     <section class="hx-flow" aria-label={t("devices-backup-region")}>
-      <h2>{t("devices-backup-title")}</h2>
+      <Show when={!props.previewOnly}><h2>{t("devices-backup-title")}</h2></Show>
       <Switch>
         <Match when={props.model.status === "missing" || props.model.status === "create-failed"}>
           <p>{t("devices-backup-intro")}</p>
@@ -37,7 +40,7 @@ export function BackupRecovery(props: {
         )}</Match>
         <Match when={props.model.status === "saved"}><p role="status">{t("devices-backup-saved")}</p></Match>
         <Match when={props.model.status === "restore" || props.model.status === "restore-failed"}>
-          <p>{t("devices-backup-restore-intro")}</p>
+          <p>{t(props.previewOnly ? "backup-preview-intro" : "devices-backup-restore-intro")}</p>
           <Show when={props.model.status === "restore-failed" && props.model}>{model => <p role="alert">{model().detail}</p>}</Show>
           <form onSubmit={event => {
             event.preventDefault();
@@ -52,11 +55,11 @@ export function BackupRecovery(props: {
             </label>
             <div class="hx-actions">
               <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onAction("cancel-restore")}>{t("devices-backup-cancel")}</button>
-              <button type="submit" class="hx-button hx-button--primary">{t("devices-backup-restore")}</button>
+              <button type="submit" class="hx-button hx-button--primary">{t(props.previewOnly ? "backup-preview-open" : "devices-backup-restore")}</button>
             </div>
           </form>
         </Match>
-        <Match when={props.model.status === "restoring"}><p role="status">{t("devices-backup-restoring")}</p></Match>
+        <Match when={props.model.status === "restoring"}><Show when={props.previewOnly} fallback={<p role="status">{t("devices-backup-restoring")}</p>}><Loading /></Show></Match>
         <Match when={props.model.status === "restored"}><p role="status">{t("devices-backup-restored")}</p></Match>
       </Switch>
     </section>

@@ -6,7 +6,7 @@ import { AppConnectionsScenario } from "./app-connections-scenario";
 
 const meta = {
   title: "Scenarios/Apps/App connections",
-  parameters: { haruspex: { flow: "F8", previewOnly: true, needs: ["peer.appConsent"] } },
+  parameters: { haruspex: { flow: "F8", needs: ["peer.appConsent"] } },
   render: () => {
     const [status, setStatus] = createSignal("the sample is ready.");
     return (

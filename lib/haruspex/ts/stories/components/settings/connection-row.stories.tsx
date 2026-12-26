@@ -8,7 +8,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "the peer endpoint status with a single start or stop control." } },
-    haruspex: { flow: "settings", previewOnly: true, needs: ["peer.connectionControl"] },
+    haruspex: { flow: "settings", needs: ["peer.connectionControl"] },
   },
   args: {
     status: "online",

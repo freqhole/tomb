@@ -1,13 +1,18 @@
-import type { ComponentProps, JSX } from "solid-js";
-import type { Peer, PeerResult, PeerSnapshot } from "../../../peer/api.js";
+import { createSignal, Show, type ComponentProps, type JSX } from "solid-js";
+import { chatConversation } from "../../../panel/view-models/chat.js";
+import type { FriendView } from "../../../panel/view-models/friend-list.js";
+import type { LocalPeer, Peer, PeerResult, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
 import type { MessageKey } from "../../../i18n/generated.js";
 import { InlineChat, type InlineChatData } from "../chat/inline/chat-inline.jsx";
+import { PeerChatThread } from "../chat/peer-chat.jsx";
 import { ChatConversationList } from "../chat/tab/conversation-list.jsx";
+import { ChatConversationView } from "../chat/tab/conversation-view.jsx";
 import type { AppDirectory } from "../apps/app-directory.js";
 import type { ConnectedApps } from "../consent/app-consent.jsx";
 import type { SecurityDevicesSectionProps } from "../devices/security-devices.jsx";
 import type { PeopleRows } from "../friends/people-rows.js";
+import { FriendsMixed } from "../friends/friends-mixed.jsx";
 import type { ShareListProps } from "../inbox/share-list.jsx";
 import type { IconName } from "../primitives/index.js";
 import { FriendsTab } from "./friends-tab.jsx";
@@ -46,11 +51,14 @@ export interface SocialPanelConfig {
 }
 
 interface TabContext {
-  panel: SocialPanelConfig & ComponentProps<typeof SettingsTab>["panel"] & { peer: Peer | RemotePeer };
+  panel: SocialPanelConfig & ComponentProps<typeof SettingsTab>["panel"] & { peer: (Peer | RemotePeer) & Partial<Pick<LocalPeer, "backup">> };
   snapshot: PeerSnapshot;
   friends: ComponentProps<typeof FriendsTab>;
   profile: () => JSX.Element;
   conversations: JSX.Element;
+  conversation?: { id: string; friend?: FriendView };
+  onConversation: (selection?: TabContext["conversation"]) => void;
+  friend: (id: string) => FriendView | undefined;
   run: (command: () => Promise<PeerResult>) => Promise<boolean>;
 }
 
@@ -65,16 +73,62 @@ const requests = ["accept", "decline", "block"] as const;
 const invitations = (snapshot: BadgeSnapshot) => snapshot.groups.invites.length;
 const isInline = (config: SocialPanelConfig) => (config.chat ?? "inline") === "inline";
 
-function peopleView(config: SocialPanelConfig, render: (rows?: PeopleRows) => JSX.Element) {
-  return isInline(config) ? <InlineChat data={config.inlineChat}>{render}</InlineChat> : render();
+function peopleView(props: TabContext, render: (rows?: PeopleRows) => JSX.Element) {
+  return isInline(props.panel) ? <InlineChat data={props.panel.inlineChat} live={props.panel.inlineChat ? undefined : {
+    get peer() { return props.panel.peer; }, get snapshot() { return props.snapshot; },
+  }}>{render}</InlineChat> : render();
 }
 
-export function panelUnreadMessages(config: SocialPanelConfig) {
+export function panelUnreadMessages(config: SocialPanelConfig, count: number) {
   if (config.chat === "off") return 0;
   if (config.unreadMessages !== undefined) return config.unreadMessages;
-  if (!isInline(config)) return 0;
+  if (!isInline(config) || !config.inlineChat) return count;
   return (["direct", "group"] as const).reduce((total, kind) =>
     Object.values(config.inlineChat?.[kind] ?? {}).reduce((sum, row) => sum + (row.unread ?? 0), total), 0);
+}
+
+function PeerConversations(props: TabContext) {
+  const [picking, setPicking] = createSignal(false);
+  let root: HTMLDivElement | undefined;
+  const pick = (open: boolean) => {
+    setPicking(open);
+    queueMicrotask(() => root?.querySelector<HTMLElement>(open
+      ? 'input[type="search"]' : '[data-search-action] button, [data-hxp="empty-state"] button')?.focus());
+  };
+  const threads = () => props.snapshot.chat.threads;
+  const presence = (id: string) => props.friend(id)?.presence;
+  const select = (selection?: TabContext["conversation"]) => {
+    props.onConversation(selection);
+    queueMicrotask(() => root?.querySelector<HTMLElement>(selection
+      ? ".hx-chat-view [data-back]" : '[data-search-action] button, [data-hxp="empty-state"] button')?.focus());
+  };
+  return <div ref={element => { root = element; }}><Show when={props.conversation} keyed fallback={
+    <ChatConversationList conversations={threads().map(thread => chatConversation(thread, presence))}
+      onOpen={id => select({ id })} onNew={() => pick(true)}
+      picker={{ get active() { return picking(); }, onCancel: () => pick(false), render: query =>
+        <FriendsMixed model={props.snapshot.friends} query={query} onOpen={id => {
+          const friend = props.friend(id);
+          if (friend) { setPicking(false); select({ id, friend }); }
+        }} />
+      }} />
+  }>{selection => {
+    const friend = () => selection.friend && props.friend(selection.id);
+    const thread = () => threads().find(thread => selection.friend
+      ? thread.members.length === 1 && thread.members[0].id === selection.id : thread.id === selection.id);
+    const conversation = () => {
+      const current = thread();
+      if (current) return chatConversation(current, presence);
+      const person = friend() ?? selection.friend;
+      if (person) return { ...person.person, kind: "direct" as const, presence: person.presence };
+    };
+    return <Show when={conversation()}>
+      {view => <PeerChatThread peer={props.panel.peer} snapshot={props.snapshot} thread={thread()} friend={friend()?.person ?? selection.friend?.person}>
+        {(body, composer) => <ChatConversationView conversation={view()} composer={composer} onBack={() => select()}>
+          {body}
+        </ChatConversationView>}
+      </PeerChatThread>}
+    </Show>;
+  }}</Show></div>;
 }
 
 export const panelTabs = [
@@ -83,14 +137,14 @@ export const panelTabs = [
     label: "friends-list-title",
     // unread chats only land here when there is no chats tab to carry them.
     badge: (snapshot, config) => config.chat === "tab" ? 0 : snapshot.unreadMessages,
-    component: props => peopleView(props.panel, rows => <FriendsTab {...props.friends} rows={rows} />),
+    component: props => peopleView(props, rows => <FriendsTab {...props.friends} rows={rows} />),
     enabled: () => true,
   },
   {
     id: "conversations",
     label: "chat-conversations",
     badge: snapshot => snapshot.unreadMessages,
-    component: props => props.conversations ?? <ChatConversationList conversations={[]} onOpen={() => {}} />,
+    component: props => props.conversations ?? <PeerConversations {...props} />,
     enabled: config => config.chat === "tab",
   },
   {
@@ -100,9 +154,11 @@ export const panelTabs = [
     component: props => {
       const { peer } = props.panel;
       return "groups" in peer
-        ? peopleView(props.panel, rows => <GroupsTab snapshot={props.snapshot.groups} friends={props.snapshot.friends}
+        ? peopleView(props, rows => <GroupsTab snapshot={props.snapshot.groups} friends={props.snapshot.friends}
           groups={peer.groups} rows={rows} selectedId={props.friends.selectedGroupId} limits={props.snapshot.limits}
-          onSelectedIdChange={props.friends.onSelectedGroupChange} />)
+          onSelectedIdChange={props.friends.onSelectedGroupChange} showChatUnavailable={props.friends.groupChatUnavailable}
+          canOpenChat={props.friends.canOpenGroupChat}
+          onOpenChat={group => rows?.openGroup(group, () => props.friends.onSelectedGroupChange(group.id))} />)
         : undefined;
     },
     enabled: config => config.groups === "tab",
@@ -123,7 +179,9 @@ export const panelTabs = [
     icon: "cog",
     badge: snapshot => snapshot.protection
       ? Number(!snapshot.protection.hasSecondDevice) + Number(!snapshot.protection.hasSecurityKey) : 0,
-    component: props => <SettingsTab view={props.snapshot} panel={props.panel} profile={props.profile} update={patch => { void props.run(() => props.panel.peer.settings.update(patch)); }} />,
+    component: props => <SettingsTab view={props.snapshot} panel={props.panel} profile={props.profile}
+      backup={props.panel.peer.backup}
+      update={patch => { void props.run(() => props.panel.peer.settings.update(patch)); }} />,
     enabled: () => true,
   },
 ] as const satisfies readonly {

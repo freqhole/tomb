@@ -36,14 +36,14 @@ pub use outbox::{
 };
 
 #[cfg(feature = "iroh")]
-pub(super) use devices::sync::write_ignored_identity;
-#[cfg(feature = "iroh")]
 pub(super) use devices::sync::write_chat_read;
+#[cfg(feature = "iroh")]
+pub(super) use devices::sync::write_ignored_identity;
 
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex, Weak,
     },
 };
@@ -66,7 +66,7 @@ use crate::{
 
 use super::{
     avatar::{AvatarStore, MemoryAvatarStore},
-    Cancel, Clock, DialError, IdSource, Transport,
+    Cancel, Clock, DialError, IdSource, Transport, TransportStatus,
 };
 
 pub use access::{
@@ -79,16 +79,17 @@ pub use backup::{
     BackupEnabled, BackupReason, BackupRestored, BackupState, BackupStatus, PeerBackup,
     PeerBackupError, PrfUnavailable,
 };
-pub use chat::{
-    CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatError, ChatErrorCode, ChatEvent,
-    ChatListener, ChatMessageStatus, ChatPage, ChatReceiver, Ciphertext, CiphertextCarrier,
-    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealPort, SealedState,
-    SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE, CHAT_UNREAD_SCAN,
-};
 #[cfg(feature = "seal")]
 pub use chat::ManagedSeal;
 #[cfg(any(test, feature = "test-utils", feature = "iroh"))]
 pub(crate) use chat::{write_chat_history, ThreadRecord};
+pub use chat::{
+    CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatError, ChatErrorCode, ChatEvent,
+    ChatListener, ChatMessageStatus, ChatPage, ChatReceiver, Ciphertext, CiphertextCarrier,
+    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealPort, SealStatus,
+    SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
+    CHAT_UNREAD_SCAN,
+};
 pub use devices::link::host::{
     LinkBundleImport, LinkHost, LinkHostError, LinkHostOptions, LinkHostResult, LinkOfferOptions,
     LinkRequestHook, NewDeviceLink,
@@ -99,16 +100,14 @@ pub use devices::sync::{DevicePlatform, PeerSyncOptions};
 pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};
 pub use groups::{GroupCreateOptions, GroupError, GroupErrorCode, PeerGroupsSnapshot};
 pub use notifications::{InboxUndo, PeerInbox, PeerNotifications};
-pub use shares::{PeerShares, ShareCounts, ShareDraft, ShareFailure, ShareFilter};
 pub use profile::{AvatarView, PeerProfile, ProfilePatch, ProfileUpdateError};
 pub use reachability::version::VersionNotice;
-pub use relay::{
-    PreparedItem, RelayConnection, RelayConnections, RelaySettingsError, RelayUse,
-};
+pub use relay::{PreparedItem, RelayConnection, RelayConnections, RelaySettingsError, RelayUse};
 pub use settings::{
     BackupExportError, KnockAudience, PeerSettings, RequestsAnswer, SettingLock, SettingLocks,
     SettingName, SettingsPatch,
 };
+pub use shares::{PeerShares, ShareCounts, ShareDraft, ShareFailure, ShareFilter};
 
 pub const PEER_CORE_APP: &str = "haruspex.peer-core";
 
@@ -293,6 +292,7 @@ pub struct PeerFinding {
 pub struct PeerSnapshot {
     /// the current display name of this peer.
     pub name: String,
+    pub connection: TransportStatus,
     pub social: SocialSnapshot,
     pub findings: Vec<PeerFinding>,
     pub audience: PresenceAudience,
@@ -336,6 +336,7 @@ pub struct PeerCore {
     inner: Arc<Context>,
     subscription: Cancel,
     reachable: Cancel,
+    status_subscription: Cancel,
 }
 
 struct Context {
@@ -346,6 +347,8 @@ struct Context {
     group_lock: AsyncMutex<()>,
     findings: Mutex<Vec<PeerFinding>>,
     requests_suppressed: AtomicUsize,
+    network_started: AtomicBool,
+    network_stopped: AtomicBool,
     inbound_budget: Mutex<reachability::Budget>,
     tasks: Mutex<JoinSet<()>>,
     outbox: outbox::Outbox,
@@ -354,7 +357,8 @@ struct Context {
     /// relays that refused a kind for good this run: (relay, kind).
     relay_refused: Mutex<HashSet<(PeerKey, String)>>,
     relay_watch: Mutex<Option<Cancel>>,
-    avatar_exchanges: Mutex<HashSet<PeerKey>>,
+    avatar_exchanges: Mutex<HashMap<PeerKey, bool>>,
+    profile_fetches: Mutex<HashSet<PeerKey>>,
     weak: Weak<Self>,
     versions: reachability::version::Versions,
     directory: devices::Directory,
@@ -377,6 +381,8 @@ struct State {
     timers: timers::Timers,
     presence: presence::Presence,
     rejected_avatars: HashSet<(PeerKey, String)>,
+    verified_avatars: HashMap<PeerKey, String>,
+    received_profile_revisions: HashMap<PeerKey, String>,
 }
 
 impl PeerCore {
@@ -387,7 +393,10 @@ impl PeerCore {
         use crate::peer::admin::{AdminError, PeerAdmin};
         let options = &self.inner.options;
         PeerAdmin::open(
-            options.admin_authority.clone().ok_or(AdminError::NotAdmin)?,
+            options
+                .admin_authority
+                .clone()
+                .ok_or(AdminError::NotAdmin)?,
             options.signer.key().clone(),
             options.clock.clone(),
             resource,
@@ -415,6 +424,8 @@ impl PeerCore {
             inbox_events: notifications::Events::default(),
             findings: Mutex::default(),
             requests_suppressed: AtomicUsize::default(),
+            network_started: AtomicBool::default(),
+            network_stopped: AtomicBool::default(),
             inbound_budget: Mutex::default(),
             tasks: Mutex::default(),
             outbox: outbox::Outbox::with_kinds([
@@ -430,6 +441,7 @@ impl PeerCore {
             relay_refused: Mutex::default(),
             relay_watch: Mutex::default(),
             avatar_exchanges: Mutex::default(),
+            profile_fetches: Mutex::default(),
             weak: weak.clone(),
             versions: reachability::version::Versions::default(),
             directory: devices::Directory::default(),
@@ -446,6 +458,9 @@ impl PeerCore {
             .transport
             .on_reachable(Arc::new(move |target| {
                 if let Some(ctx) = weak.upgrade() {
+                    if let Some(peer) = &target {
+                        ctx.start_avatar_exchange(peer, profile::AvatarExchange::Reachable);
+                    }
                     ctx.fire(timers::Timer::OutboxReachable(target, None));
                 }
             }));
@@ -465,6 +480,14 @@ impl PeerCore {
                     Ok(())
                 })
             }));
+        let weak = Arc::downgrade(&inner);
+        let status_subscription = inner.options.transport.subscribe_status(Arc::new(move |_| {
+            if let Some(ctx) = weak.upgrade() {
+                if let Some(changed) = &ctx.options.on_change {
+                    changed();
+                }
+            }
+        }));
         inner.start_presence();
         inner.start_relay_watch();
         inner.start_sync();
@@ -476,11 +499,13 @@ impl PeerCore {
             inner,
             subscription,
             reachable,
+            status_subscription,
         };
         chat::watch(&core);
         Ok(core)
     }
 
+    /// builds local state first, then starts the transport in a task that the snapshot never awaits.
     pub async fn snapshot(&self) -> Result<PeerSnapshot, PeerError> {
         self.inner.ensure_hydrated().await?;
         let state = self.inner.state.lock().await;
@@ -530,9 +555,13 @@ impl PeerCore {
         };
         let (inbox, shares) = self.inner.inbox_counts(&social).await?;
         let (knocks_in, knocks_out) = self.inner.knock_records().await?;
-        Ok(PeerSnapshot {
+        let snapshot = PeerSnapshot {
             name: profile.card.name.clone(),
-            avatars: self.inner.avatar_views(&social, &profile.card).await?,
+            connection: self.inner.options.transport.status(),
+            avatars: self
+                .inner
+                .avatar_views(&state, &social, &profile.card)
+                .await?,
             group_avatars: self.inner.group_avatar_views().await?,
             friend_profile_ext: self.inner.friend_ext_versions(&social).await?,
             friend_status: self.inner.friend_statuses(&social).await?,
@@ -557,7 +586,30 @@ impl PeerCore {
             online: state.presence.online(),
             #[cfg(feature = "test-utils")]
             presence_transitions: state.presence.transitions.clone(),
-        })
+        };
+        if !self
+            .inner
+            .network_started
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            let transport = self.inner.options.transport.clone();
+            let context = Arc::downgrade(&self.inner);
+            self.inner.runtime.spawn(async move {
+                let Some(context) = context.upgrade() else {
+                    return;
+                };
+                if context
+                    .network_stopped
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    return;
+                }
+                if let Err(error) = transport.start().await {
+                    tracing::warn!(%error, "peer transport startup failed");
+                }
+            });
+        }
+        Ok(snapshot)
     }
 
     /// waits for timer work; the host transport is responsible for draining its own streams.
@@ -576,11 +628,15 @@ impl PeerCore {
 
     /// stops inbound work and closes the transport.
     pub async fn shutdown(&self) -> std::io::Result<()> {
+        self.inner
+            .network_stopped
+            .store(true, std::sync::atomic::Ordering::Release);
         if let Some(link) = self.device_link() {
             link.cancel();
         }
         self.subscription.cancel();
         self.reachable.cancel();
+        self.status_subscription.cancel();
         self.inner.outbox.close();
         self.inner.tasks.lock().unwrap().abort_all();
         self.inner.options.transport.shutdown().await
@@ -601,6 +657,7 @@ impl Drop for PeerCore {
         }
         self.subscription.cancel();
         self.reachable.cancel();
+        self.status_subscription.cancel();
         self.inner.outbox.close();
         self.inner.tasks.lock().unwrap().abort_all();
     }
@@ -642,7 +699,7 @@ impl Context {
             settings::project_request_answer_store(self, lock.value, self.options.clock.now())
                 .await?;
         }
-        self.sweep_avatars(&state).await?;
+        self.sweep_avatars(&mut state).await?;
         self.start_retention(&mut state).await;
         self.prime_inbox(&state).await;
         state.hydrated = true;

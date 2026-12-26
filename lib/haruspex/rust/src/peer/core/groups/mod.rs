@@ -27,8 +27,8 @@ use super::{
 };
 use store::{GroupRecords, Membership, MembershipStatus, OwnedGroup, PendingInvite};
 
-pub use store::PeerGroupsSnapshot;
 pub(super) use store::put as put_record;
+pub use store::PeerGroupsSnapshot;
 
 pub(super) const GROUP_OUTBOX: &str = "group-invite";
 pub(super) struct GroupOutbox;
@@ -702,9 +702,13 @@ pub(super) async fn receive(
                 deleted,
             )
             .await?;
-            let mut row = super::notifications::entry("system",
-                &format!("group:{}:{}", entry.row.id.as_str(), entry.row.revision + 1), at.get(),
-                Some(super::notifications::person(from, None)), "inbox-notification-system");
+            let mut row = super::notifications::entry(
+                "system",
+                &format!("group:{}:{}", entry.row.id.as_str(), entry.row.revision + 1),
+                at.get(),
+                Some(super::notifications::person(from, None)),
+                "inbox-notification-system",
+            );
             row.target.id = frame.group_id.clone();
             notice_entry = Some(row);
             true
@@ -787,12 +791,12 @@ async fn put_with_picture(
     picture: Option<&str>,
     previous: Option<&OpaqueSocialRecord>,
 ) -> Result<(), GroupError> {
-    let state = ctx.state.lock().await;
+    let mut state = ctx.state.lock().await;
     if let Some(picture) = picture {
         body.card.avatar = Some(ctx.put_avatar(picture).await.map_err(failed)?);
     }
     put_owned(ctx, body, previous, false).await?;
-    ctx.sweep_avatars(&state).await.map_err(failed)
+    ctx.sweep_avatars(&mut state).await.map_err(failed)
 }
 
 /// the picture hashes of owned and joined groups, or only of the groups `owner` owns.
@@ -865,26 +869,43 @@ async fn current(ctx: &Context) -> Result<GroupRecords, PeerError> {
     records
 }
 
-pub(super) async fn inbox_invites(ctx: &Context) -> Result<Vec<crate::inbox::read_model::InboxEntry>, PeerError> {
+pub(super) async fn inbox_invites(
+    ctx: &Context,
+) -> Result<Vec<crate::inbox::read_model::InboxEntry>, PeerError> {
     use super::notifications::{entry, invite_actions, person, resolve};
     use crate::inbox::read_model::InboxEntryState::Resolved;
 
     let now = ctx.options.clock.now();
-    Ok(current(ctx).await?.all_memberships.into_iter().map(|item| {
-        let mut row = entry("group-invite", item.row.id.as_str(), item.row.updated_at,
-            Some(person(&item.body.owner, None)), "inbox-summary-group");
-        row.target.id = item.body.invite_id;
-        let how = if item.body.status == MembershipStatus::Member { Some("accepted") }
-            else if item.row.deleted_at.is_some() { Some("declined") }
-            else if item.body.expires_at.is_some_and(|at| at <= now) { Some("expired") }
-            else { None };
-        if let Some(how) = how {
-            resolve(&mut row, Resolved, how, item.row.updated_at);
-        } else {
-            row.actions = invite_actions();
-        }
-        row
-    }).collect())
+    Ok(current(ctx)
+        .await?
+        .all_memberships
+        .into_iter()
+        .map(|item| {
+            let mut row = entry(
+                "group-invite",
+                item.row.id.as_str(),
+                item.row.updated_at,
+                Some(person(&item.body.owner, None)),
+                "inbox-summary-group",
+            );
+            row.target.id = item.body.invite_id;
+            let how = if item.body.status == MembershipStatus::Member {
+                Some("accepted")
+            } else if item.row.deleted_at.is_some() {
+                Some("declined")
+            } else if item.body.expires_at.is_some_and(|at| at <= now) {
+                Some("expired")
+            } else {
+                None
+            };
+            if let Some(how) = how {
+                resolve(&mut row, Resolved, how, item.row.updated_at);
+            } else {
+                row.actions = invite_actions();
+            }
+            row
+        })
+        .collect())
 }
 
 async fn active(ctx: &Context) -> Result<(), GroupError> {

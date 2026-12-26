@@ -40,8 +40,8 @@ describe("shared access scenarios", () => {
 
 describe.skipIf(!inject("sealWasm"))("shared sealed chat scenarios through the real seal manager", () => {
   it.each(files("chat/sealed"))("%s", async (file) => {
-    const scenario = parseScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
-    const world = await buildSealedChatWorld(scenario.cast, previousPeers(scenario), scenario.peers);
+    const scenario = parseDeviceScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
+    const world = await buildSealedChatWorld(scenario);
     try {
       expectScenarioPasses(await runScenario(scenario, world.env));
     } finally {

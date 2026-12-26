@@ -297,6 +297,9 @@ async fn build_world(
                     alters: setup.and_then(|setup| setup.alters),
                     wrong_avatar: name == CastName::Nancy
                         && scenario.name == "avatar-hash-mismatch-dropped",
+                    delayed_avatar: (name == CastName::Nancy
+                        && scenario.name == "avatar-replacement-keeps-old-bytes")
+                        .then(|| clock.clone()),
                     previous: setup
                         .is_some_and(|setup| setup.previous == Some(true))
                         .then(|| (name, clock.clone())),

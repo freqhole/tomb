@@ -10,7 +10,7 @@ const meta = {
   title: "Scenarios/Chat/Conversation",
   parameters: {
     docs: { description: { story: "nancy and sluggo in one conversation. send in either pane: the message shows as queued, then sent, then appears on the other side, and a read receipt comes back once that side is at the latest message. reactions show on both sides. the delivery is faked in the story." } },
-    haruspex: { flow: "F6", previewOnly: true, needs: ["peer.sendMessage", "peer.reactions", "peer.chatDelivery", "peer.readMarkers"] },
+    haruspex: { flow: "F6", needs: ["peer.sendMessage", "peer.reactions", "peer.chatDelivery", "peer.readMarkers"] },
   },
   args: {
     "nancy.composer.onDraftChange": fn(),
@@ -72,7 +72,7 @@ export const Group: StoryObj<typeof meta> = {
     return (
       <>
         <GroupConversationScenario onStatus={setStatus} />
-        <p role="status" style={{ "font-family": "var(--hx-font)", color: "var(--hx-text-muted)" }}>{status()}</p>
+        <p role="status" aria-label="demo activity" style={{ "font-family": "var(--hx-font)", color: "var(--hx-text-muted)" }}>{status()}</p>
       </>
     );
   },
@@ -86,6 +86,6 @@ export const Group: StoryObj<typeof meta> = {
       return element;
     };
     await waitFor(() => expect(row().querySelector("[data-status]")?.getAttribute("data-status")).toBe("delivered"), { timeout: 3000 });
-    await waitFor(() => expect(canvas.getByRole("status")).toHaveTextContent(/replied|reacted|nobody answered/), { timeout: 4000 });
+    await waitFor(() => expect(canvas.getByRole("status", { name: "demo activity" })).toHaveTextContent(/replied|reacted|nobody answered/), { timeout: 4000 });
   },
 };

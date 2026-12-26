@@ -6,8 +6,8 @@ use crate::{
         kinds::avatar::AvatarMessage, negotiate, CoreMessage, RelayMessage, GROUPS_FEATURE,
     },
     social::{
-        decision_ids_for, friend_outcome_body, Admission, ContactProfile, DeltaOperation,
-        DirectEvent, FriendOutcome, FriendRequestStatus, OriginProofError, Reachability, RecordId,
+        decision_ids_for, friend_outcome_body, Admission, DeltaOperation, DirectEvent,
+        FriendOutcome, FriendRequestStatus, OriginProofError, Reachability, RecordId,
         RelayDelivery, RelayEvent, SocialDelta, SocialError, SocialLimitName, SocialRecordKind,
     },
 };
@@ -136,11 +136,15 @@ impl Context {
         if matches!(&wire, WireMessage::Core(message)
             if matches!(message.as_ref(), CoreMessage::KnockRequest { .. } | CoreMessage::KnockOutcome { .. }))
         {
-            let WireMessage::Core(message) = wire else { unreachable!() };
+            let WireMessage::Core(message) = wire else {
+                unreachable!()
+            };
             if let Sender::Friend(from) = sender {
                 let request = matches!(*message, CoreMessage::KnockRequest { .. });
                 if self.knock_admitted(&from, request).await?
-                    && !self.refuses_version(&from, message.message_type(), stream, false).await
+                    && !self
+                        .refuses_version(&from, message.message_type(), stream, false)
+                        .await
                     && self.receive_knock(&from, *message, stream).await?
                 {
                     return Ok(None);
@@ -208,9 +212,17 @@ impl Context {
                 return Ok(None);
             }
         }
-        self.dispatch(&from, device, stream, wire, (silent, quiet), session)
-            .await
-            .map(|admitted| admitted.then_some(from))
+        let friend = matches!(&sender, Sender::Friend(peer) if peer == &from) && !silent;
+        self.dispatch(
+            &from,
+            device,
+            stream,
+            wire,
+            (silent, quiet, friend),
+            session,
+        )
+        .await
+        .map(|admitted| admitted.then_some(from))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -220,7 +232,7 @@ impl Context {
         device: &PeerKey,
         stream: &dyn Stream,
         wire: WireMessage,
-        (silent, quiet): (bool, bool),
+        (silent, quiet, friend): (bool, bool, bool),
         session: &mut Session,
     ) -> Result<bool, PeerError> {
         let sibling = from == self.key() && self.options.devices.is_some();
@@ -315,31 +327,21 @@ impl Context {
             CoreMessage::ProfileRequest { .. } if !silent => {
                 self.reply_profile(from, stream).await?;
             }
-            CoreMessage::ProfileResponse {
-                username,
-                bio,
-                avatar_data_url,
-                accent_color,
-                ext,
-                status,
-                ..
-            } => {
-                self.receive_profile(
-                    from,
-                    ContactProfile {
-                        name: username,
-                        bio: Some(bio),
-                        avatar: Some(avatar_data_url),
-                        accent: accent_color,
-                    },
-                    ext,
-                    status,
-                )
-                .await?;
+            response @ CoreMessage::ProfileResponse { .. } if friend => {
+                self.receive_profile(from, device, response, None).await?;
             }
             CoreMessage::Heartbeat { .. } => {
-                self.receive_presence(from, device).await?;
-                self.start_avatar_exchange(from, AvatarExchange::Arrival);
+                let arrival = self.receive_presence(from, device).await?;
+                if friend {
+                    self.start_avatar_exchange(
+                        from,
+                        if arrival {
+                            AvatarExchange::Arrival
+                        } else {
+                            AvatarExchange::Learned
+                        },
+                    );
+                }
             }
             CoreMessage::Hello {
                 capabilities,
@@ -353,13 +355,18 @@ impl Context {
                 session.avatar_agreed = agrees_on_avatar(&capabilities.features);
                 #[cfg(feature = "seal")]
                 {
-                    session.sealed_agreed = self.options.chat.is_some()
-                        && super::sealed::agrees(&capabilities);
+                    session.sealed_agreed =
+                        self.options.chat.is_some() && super::sealed::agrees(&capabilities);
                     if session.sealed_agreed && (!silent || sibling) {
                         super::sealed::start_sync(self, from);
                     }
                 }
-                let local = super::relay::local_capabilities(self);
+                let local = self
+                    .profile_capabilities(
+                        super::relay::local_capabilities(self),
+                        friend.then_some(from),
+                    )
+                    .await?;
                 session.groups_agreed =
                     negotiate(Some(&local.features), Some(&capabilities.features))
                         .supports(GROUPS_FEATURE)
@@ -386,11 +393,18 @@ impl Context {
                 if session.avatar_agreed
                     && !silent
                     && self
-                        .learn_avatar(from, avatar_blob_id.as_deref())
+                        .learn_avatar(
+                            from,
+                            avatar_blob_id.as_deref(),
+                            capabilities.profile_revision.is_some(),
+                        )
                         .await?
                         .is_some()
                 {
                     self.start_avatar_exchange(from, AvatarExchange::Learned);
+                }
+                if friend {
+                    self.observe_profile_revision(from, device, &capabilities);
                 }
                 if session.avatar_agreed && !silent && !sibling {
                     self.start_group_pictures(from);
@@ -415,7 +429,9 @@ impl Context {
                 ..
             } => {
                 self.observe_version(from, &capabilities);
-                self.observe_avatar_reply(from, &capabilities, avatar_blob_id);
+                if friend {
+                    self.observe_avatar_reply(from, device, &capabilities, avatar_blob_id);
+                }
             }
             CoreMessage::FriendRequest {
                 request_id: None, ..

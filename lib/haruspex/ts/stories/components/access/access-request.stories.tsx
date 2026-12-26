@@ -8,7 +8,7 @@ import { Pane, Stage } from "../../_stage/stage";
 const meta = {
   title: "Components/Access/Knock and approval",
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F9", previewOnly: true, needs: ["peer.accessRequests"] } },
+  parameters: { haruspex: { flow: "F9", needs: ["peer.accessRequests"] } },
   args: {
     resource: "record club player", name: people.oona.name, status: "draft",
     onSubmit: fn(), onRoleChange: fn(), onLifetimeChange: fn(), onDecision: fn(), onSelect: fn(),
@@ -58,7 +58,7 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
-const approvalPreview = { haruspex: { previewOnly: true, needs: ["peer.accessRequests", "peer.grantLifetime"] } };
+const approvalPreview = { haruspex: { needs: ["peer.accessRequests", "peer.grantLifetime"] } };
 export const Ask: Story = { parameters: approvalPreview };
 export const AwaitingApproval: Story = { args: { status: "pending" }, parameters: approvalPreview };
 export const Approved: Story = { args: { status: "approved" }, parameters: approvalPreview };

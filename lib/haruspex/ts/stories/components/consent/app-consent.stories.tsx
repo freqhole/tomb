@@ -27,7 +27,7 @@ const meta = {
   title: "Components/Consent/App consent and connections",
   component: AppConsent,
   tags: ["autodocs"],
-  parameters: { haruspex: { flow: "F8", previewOnly: true, needs: ["peer.appConsent"] } },
+  parameters: { haruspex: { flow: "F8", needs: ["peer.appConsent"] } },
   args: { request: appConsentRequest, apps: [], onDecision: fn(), onRevoke: fn() },
   render: args => <AppConsentDemo {...args} />,
 } satisfies Meta<Parameters<typeof AppConsent>[0] & Parameters<typeof ConnectedApps>[0]>;

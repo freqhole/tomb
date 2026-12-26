@@ -1,0 +1,195 @@
+import { createEffect, createMemo, createResource, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import { parsePeerKey } from "../../../identity/index.js";
+import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import { chatMessage } from "../../../panel/view-models/chat.js";
+import type { Peer, PeerSnapshot } from "../../../peer/api.js";
+import type { ChatCursor, ChatThreadView, StoredChatMessage } from "../../../peer/chat.js";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
+import { Button } from "../primitives/index.js";
+import { Loading } from "../primitives/loading/index.js";
+import { ChatComposer } from "./composer/composer.jsx";
+import { isChatSealBlocked, type ChatSealStatus } from "./composer/seal-status.jsx";
+import { ChatThread } from "./thread/thread.jsx";
+import type { ChatMessage, ChatMessageDay } from "./types.js";
+
+export interface PeerChatBinding {
+  peer: Pick<Peer, "chat" | "outbox" | "subscribe"> & Partial<Pick<Peer, "key">>;
+  snapshot: PeerSnapshot;
+}
+
+const PAGE_SIZE = 40;
+const same = (cursor: ChatCursor | undefined, message: StoredChatMessage) =>
+  cursor?.at === message.sentAt && cursor.id === message.id;
+
+export function PeerChatThread(props: PeerChatBinding & {
+  thread?: ChatThreadView;
+  friend?: PersonView;
+  children: (body: JSX.Element, composer: JSX.Element) => JSX.Element;
+}) {
+  const t = useT();
+  const date = useDateFormatter();
+  const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+  const other = () => props.friend ?? props.thread?.members[0];
+  const key = createMemo(() => parsePeerKey(other()?.id ?? ""));
+  const seal = () => props.snapshot.chat.sealed.find(entry => entry.peer === other()?.id);
+  const group = () => !!props.thread && props.thread.members.length !== 1;
+  const isFriend = () => props.snapshot.friends.groups.some(section => section.friends.some(friend => friend.person.id === other()?.id));
+  // older bridges do not project seal status. opening a direct thread is their fail-closed capability check.
+  const [remoteOpen] = createResource(() => {
+    const person = key();
+    return props.snapshot.chat.sealStatus === "ready" && !props.peer.key && !seal() && !group()
+      && isFriend() && person.ok && person.peer_key;
+  }, async person => {
+    try {
+      return await props.peer.chat.open(person);
+    } catch (cause) {
+      console.error("could not open remote chat", cause);
+      return { ok: false, reason: "failed", detail: "" } as const;
+    }
+  });
+  const [opened, setOpened] = createSignal<string>();
+  const id = () => {
+    const remote = remoteOpen();
+    return props.thread?.id ?? opened() ?? (remote?.ok ? remote.value : undefined);
+  };
+  const [revision, refresh] = createSignal(0);
+  const [pages, setPages] = createSignal(1);
+  const [draft, setDraft] = createSignal("");
+  const [sending, setSending] = createSignal(false);
+  const [retrying, setRetrying] = createSignal<string>();
+  const [error, setError] = createSignal<string>();
+  const [refused, setRefused] = createSignal(false);
+  const sealStatus = (): ChatSealStatus => {
+    if (refused() || props.snapshot.chat.sealStatus === "unavailable") return "unavailable";
+    if (props.snapshot.chat.sealStatus === "loading") return "checking";
+    if (group() || !other()) return "group-unavailable";
+    if (!isFriend() || !key().ok) return "not-friends";
+    const current = seal();
+    if (!props.peer.key && !current) {
+      if (remoteOpen()?.ok) return "state-unreported";
+      return remoteOpen.loading ? "checking" : "unavailable";
+    }
+    if (!current || current.state === "waiting_for_device") return "waiting";
+    if (current.state === "catching_up") return "catching-up";
+    return current.classicalOnly ? "classical" : "ready";
+  };
+  const blocked = () => isChatSealBlocked(sealStatus());
+
+  let oldest: { thread: string; at: number; id: string } | undefined;
+  const [history] = createResource(() => {
+    const thread = id();
+    return thread ? { thread, pages: pages(), revision: revision() } : false;
+  }, async ({ thread, pages }) => {
+    try {
+      const query = props.peer.chat.messages(thread);
+      const items: StoredChatMessage[] = [];
+      const anchor = oldest?.thread === thread ? oldest : undefined;
+      let next: ChatCursor | undefined;
+      // keep paged-in history when a new message moves the latest page boundary.
+      for (let index = 0; index < pages || (anchor && next &&
+        (next.at > anchor.at || (next.at === anchor.at && next.id > anchor.id))); index++) {
+        const page = await query.before(next, PAGE_SIZE);
+        items.push(...page.items);
+        next = page.next;
+        if (!next) break;
+      }
+      return { thread, items: items.reverse(), next };
+    } catch (cause) {
+      console.error("could not read chat history", cause);
+      return { error: true } as const;
+    }
+  });
+  createEffect(() => {
+    const page = history.latest;
+    const first = page?.items?.[0];
+    if (first && page.thread) oldest = { thread: page.thread, at: first.sentAt, id: first.id };
+  });
+  const update = () => refresh(value => value + 1);
+  onCleanup(props.peer.chat.subscribe(event => { if (event.thread === id()) update(); }));
+  // remote peers may only forward a snapshot notification.
+  if (!props.peer.key) onCleanup(props.peer.subscribe(update));
+
+  const groups = createMemo(() => {
+    const items = history.latest?.items ?? [];
+    const groups: { date: string; label: string; messages: ChatMessage[] }[] = [];
+    const person = other();
+    const context = { self: props.snapshot.self.id, members: props.thread?.members ?? (person ? [person] : []), timeLabel: (at: number) => time.format(at) };
+    for (const item of items) {
+      const day = new Date(item.sentAt).toISOString().slice(0, 10);
+      if (groups.at(-1)?.date !== day) groups.push({ date: day, label: date(day, "day"), messages: [] });
+      groups.at(-1)!.messages.push(chatMessage(item, context));
+    }
+    return groups satisfies ChatMessageDay[];
+  });
+
+  const perform = async (action: () => Promise<{ ok: boolean; reason?: string }>, failure: string, disableOnUnavailable = false) => {
+    setError(undefined);
+    try {
+      const result = await action();
+      if (result.ok) return;
+      if (disableOnUnavailable && result.reason === "unavailable") setRefused(true);
+      setError(failure);
+    } catch (cause) {
+      console.error("chat action failed", cause);
+      setError(failure);
+    }
+  };
+  const send = async (text: string) => {
+    if (blocked() || sending() || !text.trim()) return;
+    setSending(true);
+    try {
+      await perform(async () => {
+        let thread = id();
+        const person = key();
+        if (!thread && person.ok) {
+          const result = await props.peer.chat.open(person.peer_key);
+          if (!result.ok) return result;
+          thread = result.value;
+          setOpened(thread);
+        }
+        if (!thread) return { ok: false, reason: "unavailable" };
+        const result = await props.peer.chat.send(thread, { text });
+        if (result.ok) { setDraft(""); update(); }
+        return result;
+      }, t("chat-send-failed"), true);
+    } finally {
+      setSending(false);
+    }
+  };
+  const read = (messageId: string) => {
+    const thread = id();
+    const message = history.latest?.items?.find(item => item.id === messageId);
+    if (thread && message && !same(props.thread?.readUpTo, message)) {
+      void perform(() => props.peer.chat.markRead(thread, { at: message.sentAt, id: message.id }), t("chat-read-failed"));
+    }
+  };
+  const retry = async (message: string) => {
+    const outbox = props.peer.outbox;
+    if (!outbox || retrying() || blocked()) return;
+    setRetrying(message);
+    try {
+      await perform(() => outbox.retry(message), t("chat-retry-failed"));
+      update();
+    } finally {
+      setRetrying(undefined);
+    }
+  };
+  const body = () => <Show when={!history.latest?.error} fallback={<p role="alert">{t("chat-history-failed")}</p>}>
+    <Show when={!id() || history.latest} fallback={<Loading variant="skeleton" rows={5} />}>
+      <ChatThread conversationId={id() ?? other()?.id ?? "unavailable"} groups={groups()}
+        hasOlder={!!history.latest?.next} loadingOlder={history.loading}
+        onLoadOlder={() => setPages(value => value + 1)}
+        lastReadId={props.thread?.readUpTo?.id} onReadUpTo={read}
+        renderExtras={message => <Show when={props.peer.outbox && message.direction === "own" && message.status === "failed"}>
+          <Button variant="ghost" disabled={!!retrying() || blocked()} onClick={() => void retry(message.id)}>
+            {t("chat-retry")}
+          </Button>
+        </Show>} />
+    </Show>
+  </Show>;
+  const composer = () => <ChatComposer draft={draft()} onDraftChange={setDraft} onSend={send}
+    state={sending() ? "sending" : !blocked() && props.snapshot.connection === "offline" ? "offline" : "ready"}
+    sealStatus={sealStatus()} maxLength={props.snapshot.limits?.effective.chatText}
+    panel={!refused() && error() ? <p role="alert">{error()}</p> : undefined} />;
+  return props.children(body(), composer());
+}

@@ -204,10 +204,19 @@ impl Context {
         &self,
         identity: &PeerKey,
     ) -> Result<Box<dyn Stream>, PeerError> {
+        self.dial_identity_device(identity)
+            .await
+            .map(|(_, stream)| stream)
+    }
+
+    pub(super) async fn dial_identity_device(
+        &self,
+        identity: &PeerKey,
+    ) -> Result<(PeerKey, Box<dyn Stream>), PeerError> {
         let mut error = PeerError::Invalid("identity has no active devices");
         for key in self.active_devices(identity).await? {
             match self.options.transport.dial(&key).await {
-                Ok(stream) => return Ok(stream),
+                Ok(stream) => return Ok((key, stream)),
                 Err(failed) => error = failed.into(),
             }
         }

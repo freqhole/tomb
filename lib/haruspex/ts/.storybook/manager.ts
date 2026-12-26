@@ -11,7 +11,6 @@ addons.setConfig({
         case "scenarios": return "scenarioz";
         case "welcome--docs": return "welcome";
         case "tour--docs": return "tour";
-        case "gaps--docs": return "gaps";
         default: return item.name;
       }
     },

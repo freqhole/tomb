@@ -17,6 +17,7 @@ import type { Stream } from "../../../transport/ports.js";
 import type { CoreContext, RelayExchange } from "../context.js";
 import { dialDevice, dialIdentity } from "../devices/dial.js";
 import { GROUP_FEATURES, GROUP_KINDS, type GroupMessage } from "../groups/wire.js";
+import { advertiseProfileRevision, observeProfileRevision } from "../profile/index.js";
 
 const KINDS = [...RELAY_ITEM_KINDS, ...DEVICE_OPS_KINDS, ...AVATAR_MESSAGE_KINDS, ...GROUP_KINDS, ...SEAL_TICKETS_KINDS];
 type RegisteredMessage = RelayMessage | DeviceOpsMessage | AvatarMessage | GroupMessage | SealTicketsMessage;
@@ -51,18 +52,21 @@ export function isRelayMessage(message: WireMessage): message is RelayMessage {
   return message.type.startsWith("haruspex:relay-");
 }
 
-export async function hello(ctx: CoreContext, type: AvatarHello["type"], device: PeerKey, pull = false): Promise<AvatarHello> {
+export async function hello(ctx: CoreContext, type: AvatarHello["type"], device: PeerKey,
+  { pull = false, profileOnly = false } = {}): Promise<AvatarHello> {
   const features = {
     ...ctx.relay.features,
     ...AVATAR_FEATURES,
     ...GROUP_FEATURES,
     ...(ctx.devices && { [DEVICE_OPS_FEATURE]: DEVICE_OPS_VERSION }),
-    ...(ctx.options.chat && { [SEAL_TICKETS_FEATURE]: SEAL_TICKETS_VERSION }),
+    ...(!profileOnly && ctx.options.chat && { [SEAL_TICKETS_FEATURE]: SEAL_TICKETS_VERSION }),
     ...(pull && { [RELAY_PULL_FEATURE]: 1 }),
   };
   const { agent } = ctx.versions;
-  return { type, v: 1, nodeId: ctx.key, capabilities: { browse: "knock", features, ...(agent && { agent }) },
-    ...await ctx.avatars.advertisement(device) };
+  const [profile, avatar] = await Promise.all([advertiseProfileRevision(ctx, device), ctx.avatars.advertisement(device)]);
+  return { type, v: 1, nodeId: ctx.key, capabilities: {
+    browse: "knock", features, ...(agent && { agent }), ...profile,
+  }, ...avatar };
 }
 
 export function agrees(ctx: CoreContext, remote: FeatureMap | undefined): boolean {
@@ -111,10 +115,11 @@ export async function openSession(
   let version: number | undefined;
   try {
     if (ctx.deviceExchange) await ctx.deviceExchange.announce(to, device, stream);
-    await stream.send(encodeWire(await hello(ctx, "hello", device, pulls !== undefined)));
+    await stream.send(encodeWire(await hello(ctx, "hello", device, { pull: pulls !== undefined })));
     const answer = await next();
     if (answer?.type === "hello-ok") {
       ctx.versions.observe(to, answer.capabilities);
+      ctx.track(observeProfileRevision(ctx, device, answer.capabilities.profileRevision));
       ctx.track(ctx.avatars.observe(device, answer));
       version = negotiate(ctx.relay.features, answer.capabilities.features).supports(RELAY_ITEMS_FEATURE);
     }

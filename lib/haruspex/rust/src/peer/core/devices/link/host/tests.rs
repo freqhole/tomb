@@ -179,11 +179,21 @@ async fn active_cancel_delivers_refused_and_leaves_no_ops() {
         wire::decode(&bounded(stream.next_frame()).await.unwrap().unwrap()).unwrap(),
         RegisteredMessage::Core(CoreMessage::HelloOk { .. })
     ));
-    let page = world.existing.inbox().list(Default::default()).await.unwrap();
-    let row = page.items.iter().find(|row| row.kind == "device-link").unwrap();
+    let page = world
+        .existing
+        .inbox()
+        .list(Default::default())
+        .await
+        .unwrap();
+    let row = page
+        .items
+        .iter()
+        .find(|row| row.kind == "device-link")
+        .unwrap();
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
         "../../../../../../fixtures/peer/notifications.json"
-    )).unwrap();
+    ))
+    .unwrap();
     assert_eq!(
         serde_json::json!({"kind": row.kind, "state": row.state, "actions": row.actions}),
         fixture["sources"]["deviceLink"]

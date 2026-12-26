@@ -19,8 +19,9 @@ export interface PeerDirectory {
 }
 
 /** what the projector reads; the remote peer builds it from the bridge snapshot. */
-export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity" | "groups" | "groupAvatars" | "limits" | "profiles" | "registeredApps" | "outbox" | "chat" | "inbox" | "shares" | "access"> & {
+export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity" | "groups" | "groupAvatars" | "limits" | "profiles" | "registeredApps" | "outbox" | "chat" | "sealStatus" | "inbox" | "shares" | "access"> & {
   readonly chat?: CoreSnapshot["chat"];
+  readonly sealStatus?: "ready" | "loading" | "unavailable";
   readonly profiles: Omit<CoreSnapshot["profiles"], "statuses"> & Partial<Pick<CoreSnapshot["profiles"], "statuses">>;
   readonly identity: Pick<CoreSnapshot["identity"], "key">;
   readonly snapshot: Pick<SocialSnapshot, "edges" | "pendingRequests" | "outboundRequests">;
@@ -57,7 +58,7 @@ function commonRequestStatus(status: string): "pending" | "accepted" | "declined
 }
 
 export function projectSnapshot(
-  { snapshot, avatars, profiles, identity, online, groups, groupAvatars, chat, sealed, registeredApps = [], audience, reachability, settings, limits, findings, devices, versionNotices, connection }: ProjectionInput,
+  { snapshot, avatars, profiles, identity, online, groups, groupAvatars, chat, sealed, sealStatus, registeredApps = [], audience, reachability, settings, limits, findings, devices, versionNotices, connection }: ProjectionInput,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -156,7 +157,7 @@ export function projectSnapshot(
     }] },
     requests: { incoming, outgoing, pendingCount: incoming.filter((request) => request.status === "pending").length },
     groups: projectGroups(groups, identity.key, (key) => friendCards.get(key) ?? person(key), groupAvatars),
-    chat: projectChat(chat, (key) => friendCards.get(key) ?? person(key), sealed),
+    chat: projectChat(chat, (key) => friendCards.get(key) ?? person(key), sealed, sealStatus),
     blocked: blocked.sort((a, b) => b.at - a.at).map((entry) => entry.person),
     presence: { audience },
     reachability,

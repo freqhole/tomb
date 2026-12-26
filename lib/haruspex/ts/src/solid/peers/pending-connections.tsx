@@ -3,6 +3,7 @@ import { Dynamic } from "solid-js/web";
 import type { PendingRemote, PendingRemoteStage } from "../../flows/add-peer/types.js";
 import type { MessageKey } from "../../i18n/index.js";
 import { useT } from "../ui/i18n/context.jsx";
+import { Loading } from "../ui/primitives/loading/index.jsx";
 
 const stageKeys = {
   testing: "peer-pending-testing",
@@ -185,12 +186,11 @@ export function PendingConnections(props: PendingConnectionsProps) {
                     )}
                     disabled={pending.stage === "testing"}
                   >
-                    <Dynamic
-                      component={props.icons?.retry ?? RetryIcon}
-                      pending={pending}
-                      class={pending.stage === "testing" ? "animate-spin" : undefined}
-                      style={{ "animation-direction": "reverse" }}
-                    />
+                    <Show when={pending.stage === "testing"} fallback={
+                      <Dynamic component={props.icons?.retry ?? RetryIcon} pending={pending} style={{}} />
+                    }>
+                      <Loading />
+                    </Show>
                   </button>
                   <button
                     type="button"

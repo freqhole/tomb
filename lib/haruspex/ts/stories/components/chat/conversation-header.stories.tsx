@@ -5,7 +5,7 @@ const meta = {
   title: "Components/Chat/Conversation header",
   component: ChatConversationHeader,
   tags: ["autodocs"],
-  parameters: { castFrame: "sluggo", haruspex: { flow: "F6", previewOnly: true } },
+  parameters: { castFrame: "sluggo", haruspex: { flow: "F6" } },
   args: { name: "sluggo", presence: "online" },
 } satisfies Meta<typeof ChatConversationHeader>;
 

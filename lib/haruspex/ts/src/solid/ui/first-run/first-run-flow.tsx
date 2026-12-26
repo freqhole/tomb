@@ -7,6 +7,7 @@ import { DEFAULT_PRESENCE_AUDIENCE } from "../../../social/profile/presence.js";
 import { accentFromHex } from "../../../state/accent-color.js";
 import { DeviceLink } from "../devices/device-link.jsx";
 import { useT } from "../i18n/context.jsx";
+import { Screen } from "../patterns/index.js";
 import type { ProfileDraft } from "../profile/profile-editor.jsx";
 import { FirstRun, type FirstRunAction, type FirstRunModel } from "./first-run.jsx";
 import { firstRunModelFromBootstrap } from "./bootstrap-model.js";
@@ -118,16 +119,20 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
         <Show when={readyPeer()}>{peer => props.children(peer())}</Show>
       </Match>
       <Match when={state().phase === "linking"}>
-        <Show when={linkOffer()} fallback={<>
-          <p role="status">{t("first-run-linking-detail")}</p>
-          <button type="button" class="hx-button hx-button--secondary" onClick={cancelLink}>{t("devices-link-cancel")}</button>
-        </>}>
-          {offer => <DeviceLink
-            offer={offer()}
-            onConfirm={accepted => { void props.bootstrap.confirmLink(accepted); }}
-            onCancel={cancelLink}
-          />}
-        </Show>
+        <Screen class="hx-first-run" title={t("first-run-choice-title")}>
+          <Show when={linkOffer()} fallback={
+            <div class="hx-flow">
+              <p role="status">{t("first-run-linking-detail")}</p>
+              <button type="button" class="hx-button hx-button--secondary" onClick={cancelLink}>{t("devices-link-cancel")}</button>
+            </div>
+          }>
+            {offer => <DeviceLink
+              offer={offer()}
+              onConfirm={accepted => { void props.bootstrap.confirmLink(accepted); }}
+              onCancel={cancelLink}
+            />}
+          </Show>
+        </Screen>
       </Match>
       <Match when={state().phase !== "ready" && state().phase !== "linking"}>
         <FirstRun

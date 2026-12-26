@@ -104,6 +104,8 @@ export interface ChatThreadView extends Omit<ThreadSummary, "members"> {
 export interface PeerChatSnapshot {
   readonly threads: readonly ChatThreadView[];
   readonly unreadTotal: number;
+  /** whether the real seal manager is ready, still loading, or deliberately disabled. */
+  readonly sealStatus: "ready" | "loading" | "unavailable";
   /** each friend's sealed thread: ready, waiting for a device, catching up, classical only. */
   readonly sealed: readonly SealedThread[];
 }
@@ -183,6 +185,10 @@ export interface SealedThread {
  * does not have.
  */
 export interface SealPort {
+  /** optional lazy implementation hook; called after the first core snapshot completes. */
+  start?(): Promise<void>;
+  /** optional startup state exposed by lazy or unavailable implementations. */
+  status?(): "ready" | "loading" | "unavailable";
   /** the items that carry `body` to every device of `to`; rejects when it cannot seal. */
   seal(to: PeerKey, contentType: string, body: Uint8Array, now: number): Promise<readonly ChatCarrierEnvelope[]>;
   /** how the carrier took item `out` (a reason when it could not); answers items released by it. */

@@ -10,7 +10,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "a labelled radio group drawn as joined segments; the host owns the selected value." } },
-    haruspex: { flow: "settings", previewOnly: true, needs: ["peer.settings"] },
+    haruspex: { flow: "settings", needs: ["peer.settings"] },
   },
   args: {
     label: "who can see your profile",

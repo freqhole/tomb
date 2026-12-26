@@ -10,7 +10,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "a radio group of round accent swatches. the host holds the selected value and saves it." } },
-    haruspex: { flow: "F5", previewOnly: true },
+    haruspex: { flow: "F5" },
   },
   args: {
     options: swatchOptions,

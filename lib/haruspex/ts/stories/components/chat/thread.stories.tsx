@@ -37,7 +37,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "the endless conversation scroller: grouped rows, day separators, paging on scroll up, the \"new\" line and read receipts. data is fixed; paging is simulated in the story." } },
-    haruspex: { flow: "F6", previewOnly: true, needs: ["peer.sendMessage"] },
+    haruspex: { flow: "F6", needs: ["peer.sendMessage"] },
   },
   decorators: [Story => <div style={frame}><Story /></div>],
   args: {

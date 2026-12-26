@@ -52,6 +52,15 @@ pub type StreamHandler = Arc<
 >;
 
 pub type ReachableHandler = Arc<dyn Fn(Option<PeerKey>) + Send + Sync>;
+pub type StatusHandler = Arc<dyn Fn(TransportStatus) + Send + Sync>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TransportStatus {
+    Online,
+    Connecting,
+    Offline,
+}
 
 /// a transport addresses a peer by identity key, not by an adapter-specific endpoint id.
 #[async_trait]
@@ -61,6 +70,19 @@ pub trait Transport: Send + Sync {
 
     /// opens a bidirectional stream to the given peer.
     async fn dial(&self, to: &PeerKey) -> Result<Box<dyn Stream>, DialError>;
+
+    /// starts network work; peers call this in the background after their first local snapshot.
+    async fn start(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn status(&self) -> TransportStatus {
+        TransportStatus::Online
+    }
+
+    fn subscribe_status(&self, _handler: StatusHandler) -> Cancel {
+        Cancel::new(|| {})
+    }
 
     /// registers for inbound streams with the remote key authenticated by the transport.
     fn on_stream(&self, handler: StreamHandler) -> Cancel;

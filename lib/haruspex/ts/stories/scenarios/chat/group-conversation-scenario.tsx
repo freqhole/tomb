@@ -49,6 +49,7 @@ export function GroupConversationScenario(props: {
           <ChatComposer
             draft={draft()}
             state="ready"
+            sealStatus="ready"
             onDraftChange={setDraft}
             onSend={value => {
               live.send(value.trim());

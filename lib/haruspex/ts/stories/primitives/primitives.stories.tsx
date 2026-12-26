@@ -1,5 +1,5 @@
 import {
-  ActionRow, BackButton, Badge, BadgeCount, Button, Checkbox, Divider, Heading, Icon, IconButton, Inline, Pill,
+  ActionRow, BackButton, Badge, BadgeCount, Button, Checkbox, Divider, Heading, Icon, IconButton, Inline, Loading, Pill,
   PrimitiveEmptyState, RadioList as List, SegmentedControl as Segments, Stack, Switch as Toggle, Text,
   TextField, Toast, Tooltip, useT, type IconName,
 } from "@freqhole/haruspex/solid/ui";
@@ -89,7 +89,7 @@ export const Buttons: StoryObj = {
       <Button variant="danger">{t("primitives-demo-remove")}</Button>
       <Button variant="ghost">{t("primitives-demo-long")}</Button>
       <Button disabled>{t("primitives-demo-disabled")}</Button>
-      <Button loading>{t("primitives-demo-loading")}</Button>
+      <Button loading>{t("ui-loading")}</Button>
     </Inline>;
   },
   play: async ({ canvasElement }) => {
@@ -109,11 +109,22 @@ export const IconButtons: StoryObj = {
     return <Inline>
       <IconButton icon="bell" label={t("primitives-demo-notifications")} aria-pressed={pressed()} onClick={() => setPressed(!pressed())} />
       <IconButton icon="close" label={t("primitives-demo-disabled")} disabled />
-      <IconButton icon="plus" label={t("primitives-demo-loading")} loading />
+      <IconButton icon="plus" label={t("ui-loading")} loading />
     </Inline>;
   },
   play: async ({ canvasElement }) => {
     await expect(await activate(canvasElement)).toHaveAttribute("aria-pressed", "true");
+  },
+};
+
+export const LoadingPattern: StoryObj = {
+  name: "Loading",
+  render: () => {
+    const t = useT();
+    return <Stack gap="lg">
+      <Inline><Text>{t("ui-loading")}</Text><Loading /></Inline>
+      <Loading variant="skeleton" rows={4} />
+    </Stack>;
   },
 };
 

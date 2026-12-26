@@ -8,7 +8,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "explains the identity backup and offers an export button with a status line." } },
-    haruspex: { flow: "settings", previewOnly: true, needs: ["peer.backupExport"] },
+    haruspex: { flow: "settings", needs: ["peer.backupExport"] },
   },
   args: {
     status: "idle",

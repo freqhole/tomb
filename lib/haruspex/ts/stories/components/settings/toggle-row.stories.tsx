@@ -9,7 +9,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "a labelled switch; the host owns the checked state." } },
-    haruspex: { flow: "settings", previewOnly: true, needs: ["peer.settings"] },
+    haruspex: { flow: "settings", needs: ["peer.settings"] },
   },
   args: {
     label: "message sounds",

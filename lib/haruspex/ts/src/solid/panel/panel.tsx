@@ -6,6 +6,7 @@ import {
   type InboxPanelInput,
   type PanelTab,
 } from "../../panel/view-model.js";
+import { Loading } from "../ui/primitives/loading/index.jsx";
 
 export interface InboxPanelProps {
   input: InboxPanelInput;
@@ -39,7 +40,7 @@ export function InboxPanel(props: InboxPanelProps) {
       </nav>
       <Switch fallback={<p>{t(`inbox-empty-${tab()}`)}</p>}>
         <Match when={props.loading}>
-          <p role="status">{t("inbox-loading")}</p>
+          <Loading variant="skeleton" rows={4} />
         </Match>
         <Match when={props.error}>
           <p role="alert">{props.error}</p>

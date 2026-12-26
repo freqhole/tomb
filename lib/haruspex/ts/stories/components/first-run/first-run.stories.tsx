@@ -1,7 +1,8 @@
-import { FirstRun } from "@freqhole/haruspex/solid/ui";
+import { FirstRun, useT } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
-import { fn } from "storybook/test";
+import { expect, fn } from "storybook/test";
+import { Pane, Stage } from "../../_stage/stage";
 import { firstRunFixtures as fixtures } from "./fixtures";
 
 const meta = {
@@ -10,24 +11,34 @@ const meta = {
   tags: ["autodocs"],
   parameters: { haruspex: { flow: "F1" } },
   args: { model: fixtures.welcome, onNameChange: fn(), onProfileChange: fn(), onAudienceChange: fn(), onRequestsChange: fn(), onAction: fn() },
+  play: async ({ canvasElement }) => {
+    const pane = canvasElement.querySelector(".sb-stage-pane");
+    const body = pane?.querySelector<HTMLElement>("[data-screen-body]");
+    await expect(pane).not.toBeNull();
+    await expect(body).not.toBeNull();
+    await expect(Number.parseFloat(getComputedStyle(body!).paddingInlineStart)).toBeGreaterThan(0);
+  },
   render: args => {
     const [, updateArgs] = useArgs();
+    const t = useT();
     return (
-      <main>
-        <FirstRun {...args} onAudienceChange={audience => {
-          args.onAudienceChange?.(audience);
-          if (args.model.step === "presence") updateArgs({ model: { ...args.model, audience } });
-        }} onRequestsChange={requests => {
-          args.onRequestsChange?.(requests);
-          if (args.model.step === "presence") updateArgs({ model: { ...args.model, requests } });
-        }} onProfileChange={(field, value) => {
-          args.onProfileChange?.(field, value);
-          if (args.model.step === "name") updateArgs({ model: { ...args.model, [field]: value } });
-        }} onNameChange={name => {
-          args.onNameChange(name);
-          if (args.model.step === "name") updateArgs({ model: { ...args.model, name } });
-        }} />
-      </main>
+      <Stage ariaLabel={t("first-run-story-stage")}>
+        <Pane name={t("first-run-choice-title")}>
+          <FirstRun {...args} onAudienceChange={audience => {
+            args.onAudienceChange?.(audience);
+            if (args.model.step === "presence") updateArgs({ model: { ...args.model, audience } });
+          }} onRequestsChange={requests => {
+            args.onRequestsChange?.(requests);
+            if (args.model.step === "presence") updateArgs({ model: { ...args.model, requests } });
+          }} onProfileChange={(field, value) => {
+            args.onProfileChange?.(field, value);
+            if (args.model.step === "name") updateArgs({ model: { ...args.model, [field]: value } });
+          }} onNameChange={name => {
+            args.onNameChange(name);
+            if (args.model.step === "name") updateArgs({ model: { ...args.model, name } });
+          }} />
+        </Pane>
+      </Stage>
     );
   },
 } satisfies Meta<typeof FirstRun>;
@@ -57,10 +68,10 @@ export const Fresh: Story = { args: { model: fixtures.fresh } };
 export const BackupReminder: Story = { args: { model: fixtures.backup } };
 export const Restoring: Story = {
   args: { model: fixtures.restoring },
-  parameters: { haruspex: { previewOnly: true, needs: ["identity.restore"] } },
+  parameters: { haruspex: {} },
 };
 export const RestoreError: Story = {
   args: { model: fixtures.error },
-  parameters: { haruspex: { previewOnly: true, needs: ["identity.restore"] } },
+  parameters: { haruspex: {} },
 };
 export const Done: Story = { args: { model: fixtures.done } };

@@ -297,6 +297,180 @@ where
             run_case(fresh().await.as_ref(), case, &names).await;
         }
     }
+    let fixture = fixtures();
+    let names = Names::new(&fixture[2].peers);
+    let store = fresh().await;
+    atomic_slot_operations(store.as_ref(), &names).await;
+}
+
+async fn atomic_slot_operations(store: &dyn RelayStore, names: &Names) {
+    let locator = names.locator("l2");
+    let policy = RelayPolicy {
+        max_ttl_ms: 5000,
+        ..RelayPolicy::default()
+    };
+    let item = |payload: &str, received_at| {
+        let mut item = RelayItem::new(
+            "haruspex:backup",
+            RelayTarget::Locator(locator),
+            names.peer("carol"),
+            payload.as_bytes().to_vec(),
+            millis(1_000_000),
+            names.peer("p1"),
+            millis(received_at),
+        );
+        item.slot = Some("bundle".to_owned());
+        item
+    };
+    let initial = item("initial", 1000);
+    assert_eq!(
+        store
+            .bind_and_put(
+                &initial,
+                &VerifiedProof::new(Some(names.peer("w1")), 1),
+                &policy,
+            )
+            .await
+            .unwrap(),
+        RelayPutResult::Stored
+    );
+    assert_eq!(
+        store
+            .retract_slot(
+                "haruspex:backup",
+                &locator,
+                "bundle",
+                &names.peer("w2"),
+                2,
+                millis(1001),
+            )
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        store
+            .slot("haruspex:backup", &locator)
+            .await
+            .unwrap()
+            .unwrap()
+            .seq,
+        1
+    );
+
+    let left = item("left", 1001);
+    let right = item("right", 1001);
+    let next = VerifiedProof::new(None, 2);
+    let (left, right) = tokio::join!(
+        store.bind_and_put(&left, &next, &policy),
+        store.bind_and_put(&right, &next, &policy),
+    );
+    let results = [left.unwrap(), right.unwrap()];
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| **result == RelayPutResult::Stored)
+            .count(),
+        1
+    );
+    assert_eq!(
+        results
+            .iter()
+            .filter(|result| {
+                **result
+                    == RelayPutResult::Refused {
+                        reason: crate::relay::RelayRefusal::SlotConflict,
+                    }
+            })
+            .count(),
+        1
+    );
+
+    let retract_seq = 3;
+    let expected_write_pub = names.peer("w1");
+    let (left, right) = tokio::join!(
+        store.retract_slot(
+            "haruspex:backup",
+            &locator,
+            "bundle",
+            &expected_write_pub,
+            retract_seq,
+            millis(2000),
+        ),
+        store.retract_slot(
+            "haruspex:backup",
+            &locator,
+            "bundle",
+            &expected_write_pub,
+            retract_seq,
+            millis(2000),
+        ),
+    );
+    assert_eq!(left.unwrap() + right.unwrap(), 1);
+    assert_eq!(
+        store
+            .slot("haruspex:backup", &locator)
+            .await
+            .unwrap()
+            .unwrap()
+            .seq,
+        3
+    );
+    assert!(store
+        .for_target(&RelayTarget::Locator(locator), usize::MAX)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        store
+            .bind_and_put(
+                &item("stale", 2001),
+                &VerifiedProof::new(Some(names.peer("w1")), 2),
+                &policy,
+            )
+            .await
+            .unwrap(),
+        RelayPutResult::Refused {
+            reason: crate::relay::RelayRefusal::SlotConflict,
+        }
+    );
+    assert_eq!(store.expire(millis(5999)).await.unwrap(), 0);
+    assert_eq!(
+        store
+            .slot("haruspex:backup", &locator)
+            .await
+            .unwrap()
+            .unwrap()
+            .seq,
+        3
+    );
+    assert_eq!(store.expire(millis(6000)).await.unwrap(), 0);
+    assert_eq!(
+        store
+            .slot("haruspex:backup", &locator)
+            .await
+            .unwrap()
+            .unwrap()
+            .seq,
+        3
+    );
+    assert_eq!(store.expire(millis(6001)).await.unwrap(), 0);
+    assert!(store
+        .slot("haruspex:backup", &locator)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store
+            .bind_and_put(
+                &item("new-retention", 6002),
+                &VerifiedProof::new(Some(names.peer("w2")), 1),
+                &policy,
+            )
+            .await
+            .unwrap(),
+        RelayPutResult::Stored
+    );
 }
 
 async fn run_case(store: &dyn RelayStore, case: &Case, names: &Names) {

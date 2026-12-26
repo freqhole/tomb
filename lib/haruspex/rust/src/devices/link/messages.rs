@@ -36,6 +36,12 @@ pub enum LinkFailure {
 pub struct LinkBundle {
     #[serde(deserialize_with = "nullable")]
     pub profile: Option<Map<String, Value>>,
+    #[serde(
+        default,
+        rename = "profileStatus",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub profile_status: Option<crate::social::ProfileStatus>,
     #[serde(rename = "friendEdges")]
     pub friend_edges: Vec<Map<String, Value>>,
     #[serde(deserialize_with = "nullable")]

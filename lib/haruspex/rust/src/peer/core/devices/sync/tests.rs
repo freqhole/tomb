@@ -9,7 +9,10 @@ use crate::{
         core::{PeerCore, PeerDeviceOptions, PeerOptions},
         Stream, Transport,
     },
-    social::{MemorySocialStore, SenderProfile, UnixMillis},
+    record::RecordLimits,
+    social::{
+        MemorySocialStore, OpaqueSocialRecord, RecordId, SenderProfile, SocialStore, UnixMillis,
+    },
     testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
 };
 
@@ -74,9 +77,28 @@ async fn push(stream: &dyn Stream, records: Value) {
     assert_eq!(read(stream).await["type"], "haruspex:sync-skew");
 }
 
+async fn empty_summary(stream: &dyn Stream, identity: &PeerKey) -> Value {
+    send(
+        stream,
+        json!({ "type": "haruspex:sync-ops", "v": 1, "ops": [] }),
+    )
+    .await;
+    send(
+        stream,
+        json!({
+            "type": "haruspex:sync-summary", "v": 1, "identity": text(identity),
+            "page": 0, "items": [], "more": false,
+        }),
+    )
+    .await;
+    assert_eq!(read(stream).await["type"], "haruspex:sync-ops");
+    read(stream).await
+}
+
 #[tokio::test]
 async fn a_version_2_sibling_gets_edges_without_label_clocks_and_its_edits_merge_back() {
     let network = LoopbackNetwork::default();
+    let tap = network.tap();
     let identity = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
     let sibling = Ed25519Signer::from_seed(&[2; 32]);
     let friend = Ed25519Signer::from_seed(&[3; 32]).key().clone();
@@ -97,6 +119,27 @@ async fn a_version_2_sibling_gets_edges_without_label_clocks_and_its_edits_merge
         vec![sibling.key().clone()],
         Default::default(),
     ));
+    let store = Arc::new(MemorySocialStore::new(identity.key().clone()).unwrap());
+    let id = RecordId::new("local").unwrap();
+    let row = OpaqueSocialRecord::new(
+        "backup_state".into(),
+        id.clone(),
+        0,
+        NOW as i64,
+        None,
+        1,
+        json!({
+            "control": { "write_seed": "test-write-seed" },
+            "key": "test-bundle-key",
+            "recovery_code": "test-recovery-code",
+        }),
+    )
+    .unwrap();
+    let mut tx = store.begin().await.unwrap();
+    tx.compare_exchange_opaque("backup_state", &id, None, row, RecordLimits::DEFAULT)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
     let mut options = PeerOptions::new(
         SenderProfile {
             name: "nancy".into(),
@@ -104,7 +147,7 @@ async fn a_version_2_sibling_gets_edges_without_label_clocks_and_its_edits_merge
             avatar: None,
             accent: None,
         },
-        Arc::new(MemorySocialStore::new(identity.key().clone()).unwrap()),
+        store,
         Arc::new(network.transport_for(identity.key().clone())),
         identity.clone(),
         Arc::new(ManualClock::default()),
@@ -131,21 +174,22 @@ async fn a_version_2_sibling_gets_edges_without_label_clocks_and_its_edits_merge
     let stream = dial().await;
     let stream = stream.as_ref();
     hello(stream, sibling.key(), 2).await;
-    send(
-        stream,
-        json!({ "type": "haruspex:sync-ops", "v": 1, "ops": [] }),
-    )
-    .await;
-    send(
-        stream,
-        json!({
-            "type": "haruspex:sync-summary", "v": 1, "identity": text(identity.key()),
-            "page": 0, "items": [], "more": false,
-        }),
-    )
-    .await;
-    assert_eq!(read(stream).await["type"], "haruspex:sync-ops");
-    let summary = read(stream).await;
+    let summary = empty_summary(stream, identity.key()).await;
+    assert!(summary["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| matches!(
+            item["kind"].as_str(),
+            Some(
+                "friend_edge"
+                    | "pending_request"
+                    | "outbound_request"
+                    | "own_profile"
+                    | "peer_settings"
+                    | "device_activity"
+            )
+        )));
     let item = summary["items"]
         .as_array()
         .unwrap()
@@ -192,6 +236,31 @@ async fn a_version_2_sibling_gets_edges_without_label_clocks_and_its_edits_merge
     )
     .await;
     stream.close();
+
+    // a current sibling does not receive the unprojected backup state either.
+    let stream = dial().await;
+    let stream = stream.as_ref();
+    hello(stream, sibling.key(), 6).await;
+    let summary = empty_summary(stream, identity.key()).await;
+    assert!(summary["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|item| item["kind"] != "backup_state"));
+    push(stream, json!([])).await;
+    send(
+        stream,
+        json!({ "type": "haruspex:sync-want", "v": 1, "items": [] }),
+    )
+    .await;
+    assert_eq!(read(stream).await["type"], "haruspex:sync-records");
+    send(
+        stream,
+        json!({ "type": "haruspex:sync-skew", "v": 1, "items": [] }),
+    )
+    .await;
+    stream.close();
+
     network.settle().await.unwrap();
     let snapshot = core.snapshot().await.unwrap();
     let held = snapshot
@@ -207,4 +276,10 @@ async fn a_version_2_sibling_gets_edges_without_label_clocks_and_its_edits_merge
         .iter()
         .all(|finding| finding.code != "sync_records_ignored"));
     core.shutdown().await.unwrap();
+    for frame in tap.lock().unwrap().iter() {
+        let frame = String::from_utf8_lossy(frame);
+        for secret in ["test-write-seed", "test-bundle-key", "test-recovery-code"] {
+            assert!(!frame.contains(secret));
+        }
+    }
 }

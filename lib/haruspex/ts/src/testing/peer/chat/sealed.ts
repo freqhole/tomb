@@ -1,22 +1,17 @@
-// a sealed chat world: every peer gets the real seal manager (its wasm build) over a memory seal
-// store, and a loopback carrier that moves only `ChatCarrierEnvelope` ciphertext between online
-// peers. the ticket exchange CHAT-1 puts on the wire is done here directly. the chat view then adds
-// the chat events each peer saw and `wire`: how many items crossed and whether any text a scenario
-// sent was readable in them (it never may be). the twin of rust's testing/peer/world/chat.rs.
+// a sealed chat world using the real wasm manager and the peer's own wire.
 
 import { blake3 } from "@noble/hashes/blake3.js";
+import { sha256 } from "@noble/hashes/sha256.js";
 
 import type { PeerKey } from "../../../identity/index.js";
-import {
-  CHAT_CONTENT_TYPE, type ChatCarrierEnvelope, type ChatEvent, type CiphertextCarrier, type PeerChat, type PeerChatOptions,
-} from "../../../peer/chat.js";
+import { fromBase64url } from "../../../identity/foundation/base64url.js";
+import type { ChatEvent, PeerChatOptions } from "../../../peer/chat.js";
 import { createManagedSeal, type ManagedSeal } from "../../../peer/core/chat/seal.js";
 import { createMemorySealStore } from "../../../seal/memory.js";
-import { cast } from "../cast.js";
-import type { PeerSetup } from "../declared.js";
-import type { Transport } from "../../../transport/ports.js";
-import { buildAddressWorld } from "../world.js";
-import type { CastName } from "../types.js";
+import { addressIdentity, cast, castAddressSigner } from "../cast.js";
+import type { DeclaredScenario } from "../declared.js";
+import { buildDeviceWorld } from "../device-world.js";
+import type { CastAddress } from "../types.js";
 
 const encoder = new TextEncoder();
 
@@ -28,7 +23,7 @@ export interface SealedChatWorld {
   sent(text: string): void;
   /** seals content the harness wrote with the sender's own seal and carries it like any item. */
   sendSealed(from: PeerKey, to: PeerKey, content: unknown, now: number): Promise<{ ok: true } | { ok: false; error: string }>;
-  view(key: PeerKey): { events: ChatEvent[]; wire: { items: number; plaintext: boolean } };
+  view(key: PeerKey): { events: ChatEvent[]; wire: { items: number; plaintext: boolean; ticketsTraded: boolean } };
 }
 
 function contains(haystack: Uint8Array, needle: Uint8Array): boolean {
@@ -43,94 +38,78 @@ function contains(haystack: Uint8Array, needle: Uint8Array): boolean {
 const derive = (purpose: string, name: string) => blake3(encoder.encode(`haruspex-cast-${purpose}:${name}`));
 
 /** a world of `names` whose peers chat through the real seal manager over the loopback network. */
-export async function buildSealedChatWorld(
-  names: readonly CastName[],
-  wrap?: (transport: Transport, name: CastName) => Transport,
-  setups?: Readonly<Partial<Record<CastName, PeerSetup>>>,
-) {
+export async function buildSealedChatWorld(scenario: DeclaredScenario<CastAddress>) {
+  const names = scenario.cast;
   const seals = new Map<PeerKey, ManagedSeal>();
-  const receivers = new Map<PeerKey, PeerChat>();
   const events = new Map<PeerKey, ChatEvent[]>();
-  const wire: Uint8Array[] = [];
   const texts: string[] = [];
-  let online: (key: PeerKey) => boolean = () => false;
+  let wire: Uint8Array[] = [];
   let clock: () => number = () => 0;
-
-  const carrierFor = (local: PeerKey): CiphertextCarrier => ({
-    async deliver(envelope: ChatCarrierEnvelope) {
-      const receiver = receivers.get(envelope.to);
-      if (!online(local) || !online(envelope.to) || !receiver) return { ok: false, reason: "unreachable" };
-      wire.push(envelope.sealed.slice());
-      const received = await receiver.receive(envelope.sealed);
-      return received.ok ? { ok: true, receipt: "delivered" } : { ok: false, reason: `${received.reason}: ${received.detail}` };
-    },
-  });
-
-  const options = new Map<CastName, PeerChatOptions>();
+  let send: SealedChatWorld["sendSealed"] = async () => ({ ok: false, error: "world not ready" });
+  const options = new Map<CastAddress, PeerChatOptions>();
   for (const name of names) {
-    const key = cast[name].key;
+    const key = castAddressSigner(name).key;
     const seal = await createManagedSeal({
       store: createMemorySealStore(),
-      me: { seed: derive("device", name), identity: key },
+      me: { seed: sha256(`haruspex-cast:${name.replace(".", ":")}`), identity: cast[addressIdentity(name)].key },
       options: { current_suite: "mls-1", tickets: { suites: ["mls-1"], per_suite: 2, last_resort: 1, refill_below: 1 } },
       rngSeed: derive("rng", name),
     });
     seals.set(key, seal);
-    options.set(name, { seal, carrier: carrierFor(key) });
+    options.set(name, { seal });
   }
 
   const chatWorld: SealedChatWorld = {
     now: () => clock(),
     sent: (text) => void texts.push(text),
-    async sendSealed(from, to, content, now) {
-      const seal = seals.get(from);
-      if (!seal) return { ok: false, error: "sendSealed needs a sealed peer" };
-      const carrier = carrierFor(from);
-      const queue = [...await seal.seal(to, CHAT_CONTENT_TYPE, encoder.encode(JSON.stringify(content)), now)];
-      while (queue.length > 0) {
-        const item = queue.shift()!;
-        const receipt = await carrier.deliver(item);
-        queue.push(...await seal.acked(item.out, receipt.ok ? receipt.receipt : { reason: receipt.reason }, now));
-        if (!receipt.ok) return { ok: false, error: receipt.reason };
-      }
-      return { ok: true };
-    },
+    sendSealed: (...args) => send(...args),
     view(key) {
       const readable = texts.map((text) => encoder.encode(text));
+      let items = 0;
+      let ticketsTraded = false;
+      let plaintext = false;
+      for (const frame of wire) {
+        try {
+          const message = JSON.parse(new TextDecoder().decode(frame)) as Record<string, unknown>;
+          if (message.type === "haruspex:seal-tickets") ticketsTraded = true;
+          const entries = message.type === "haruspex:relay-items" && Array.isArray(message.items) ? message.items
+            : message.type === "haruspex:relay-put" ? [message] : [];
+          for (const item of entries as Record<string, unknown>[]) {
+            if (item.kind !== "haruspex:mls") continue;
+            items++;
+            const payload = typeof item.payload === "string" ? fromBase64url(item.payload) : undefined;
+            if (payload && readable.some((text) => contains(payload, text))) plaintext = true;
+            delete item.payload;
+          }
+          if (readable.some((text) => contains(encoder.encode(JSON.stringify(message)), text))) plaintext = true;
+        } catch {
+          if (readable.some((text) => contains(frame, text))) plaintext = true;
+        }
+      }
       return {
         events: events.get(key) ?? [],
-        wire: { items: wire.length, plaintext: wire.some((item) => readable.some((text) => contains(item, text))) },
+        wire: { items, plaintext, ticketsTraded },
       };
     },
   };
 
-  const world = buildAddressWorld<CastName>(names, wrap, setups, (name) => ({ chat: options.get(name)! }), chatWorld);
-  online = (key) => world.network.isOnline(key);
+  const world = await buildDeviceWorld(scenario, (name) => options.get(name)!, chatWorld);
+  wire = world.network.tap();
   clock = () => world.clock.now();
+  send = async (from, to, content) => {
+    const name = names.find((address) => castAddressSigner(address).key === from);
+    if (!name) return { ok: false, error: "sendSealed needs a sealed peer" };
+    const result = await world.cores[name].sendSealedContent(to, encoder.encode(JSON.stringify(content)));
+    return result.ok ? result : { ok: false, error: result.reason };
+  };
   for (const name of names) {
     const peer = world.peers[name];
-    receivers.set(peer.key, peer.chat);
+    const device = castAddressSigner(name).key;
     peer.chat.subscribe((event) => {
-      const seen = events.get(peer.key) ?? [];
+      const seen = events.get(device) ?? [];
       seen.push(event);
-      events.set(peer.key, seen);
+      events.set(device, seen);
     });
-  }
-
-  // every device publishes a bundle; every other one learns it with the device list.
-  const now = world.clock.now();
-  const sealed = [...seals];
-  const bundles = [];
-  for (const [, seal] of sealed) {
-    const [bundle] = await seal.offer(now);
-    if (!bundle) throw new Error("a device published no tickets");
-    bundles.push(bundle);
-  }
-  for (const [, seal] of sealed) {
-    for (const [index, [other, theirs]] of sealed.entries()) {
-      // the manager names a device by its device key text, which is a peer key.
-      await seal.learn(other, [theirs.device as PeerKey], theirs === seal ? [] : [bundles[index]], now);
-    }
   }
 
   return {

@@ -1,4 +1,4 @@
-import { importLinkBundle } from "../../devices/link/bundle.js";
+import { importLinkBundle, linkedProfile } from "../../devices/link/bundle.js";
 import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import type { BootstrapMaterial, BootstrapPorts, BootstrapStore } from "../../peer/bootstrap/bootstrap.js";
 import { createPeerCoreStore } from "../../peer/core/ids.js";
@@ -38,7 +38,7 @@ export function createBootstrapTestPorts(address: CastAddress, options?: {
     const store = social ??= createPeerCoreStore(material.identity);
     if (!card) {
       const { profile } = await importLinkBundle(store, material.bundle, material.identity);
-      card = { displayName: profile?.name ?? "", bio: profile?.bio ?? "" };
+      card = linkedProfile(profile, material.bundle.profileStatus);
     }
     return { store, card };
   }

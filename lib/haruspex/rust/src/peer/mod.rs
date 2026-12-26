@@ -16,9 +16,9 @@ mod ports;
 pub use crate::inbox::read_model::{
     InboxActionResult, InboxActionRole, InboxCommandError, InboxCounts, InboxEntry,
     InboxEntryAction, InboxEntryState, InboxFilter, InboxKind, InboxKindCounts, InboxListOptions,
-    InboxMessage, InboxPage, InboxPerson, InboxResolution, InboxResult, InboxSelection, InboxTarget,
-    Notification, NotificationFilter, NotificationPolicy, NotificationPreview, NotificationSink,
-    NotificationUrgency, PeerEvent, PeerEventListener, QuietHours,
+    InboxMessage, InboxPage, InboxPerson, InboxResolution, InboxResult, InboxSelection,
+    InboxTarget, Notification, NotificationFilter, NotificationPolicy, NotificationPreview,
+    NotificationSink, NotificationUrgency, PeerEvent, PeerEventListener, QuietHours,
 };
 pub use crate::lychgate_admin::resource as admin;
 pub use crate::social::Reachability;
@@ -30,19 +30,37 @@ pub use clock::SystemClock;
 pub(crate) use core::proof::sign_for as sign_fixture_message_for;
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) use core::proof::sign_outbound as sign_fixture_message;
+#[cfg(feature = "seal")]
+pub use core::ManagedSeal;
 #[cfg(any(test, feature = "test-utils"))]
 pub(crate) use core::{write_chat_history, ThreadRecord};
 pub use core::{
-    AppError, AppExtensions, AppRegistration, AvatarView, ChangeHook, ConsentAccess, ConsentRequest,
-    ConsentScopes, DeviceChangeRefusal, DeviceLinkApproval, DeviceLinkError, DevicePlatform,
-    GroupCreateOptions, GroupError, GroupErrorCode, KnockAnswer, KnockAnswerOptions, KnockAudience,
-    KnockError, KnockErrorCode, LinkBundleImport, LinkHost, LinkHostError, LinkHostOptions,
-    LinkHostResult, LinkOfferOptions, LinkRequestHook, NewDeviceLink, PeerAccess, PeerApps,
-    PeerConsent, PeerCore, PeerDeviceLink, PeerDeviceOptions, PeerError, PeerFinding,
-    PeerGroupsSnapshot, PeerLimits, PeerOptions, PeerProfile, PeerRelayOptions, PeerSettings,
-    PeerSigner, PeerSnapshot, PeerSyncOptions, ProfilePatch, ProfileUpdateError, RequestsAnswer,
-    ScopedError, ScopedPeer, SettingLock, SettingLocks, SettingName, SettingsPatch, VersionNotice,
-    PEER_CORE_APP,
+    AppError, AppExtensions, AppRegistration, AvatarView, ChangeHook, ConsentAccess,
+    ConsentRequest, ConsentScopes, DeviceChangeRefusal, DeviceLinkApproval, DeviceLinkError,
+    DevicePlatform, GroupCreateOptions, GroupError, GroupErrorCode, KnockAnswer,
+    KnockAnswerOptions, KnockAudience, KnockError, KnockErrorCode, LinkBundleImport, LinkHost,
+    LinkHostError, LinkHostOptions, LinkHostResult, LinkOfferOptions, LinkRequestHook,
+    NewDeviceLink, PeerAccess, PeerApps, PeerConsent, PeerCore, PeerDeviceLink, PeerDeviceOptions,
+    PeerError, PeerFinding, PeerGroupsSnapshot, PeerLimits, PeerOptions, PeerProfile,
+    PeerRelayOptions, PeerSettings, PeerSigner, PeerSnapshot, PeerSyncOptions, ProfilePatch,
+    ProfileUpdateError, RequestsAnswer, ScopedError, ScopedPeer, SettingLock, SettingLocks,
+    SettingName, SettingsPatch, VersionNotice, PEER_CORE_APP,
+};
+#[cfg(feature = "backup")]
+pub use core::{
+    BackupEnabled, BackupReason, BackupRestored, BackupState, BackupStatus, PeerBackup,
+    PeerBackupError, PrfUnavailable,
+};
+pub use core::{
+    BackupExportError, PreparedItem, RelayConnection, RelayConnections, RelaySettingsError,
+    RelayUse,
+};
+pub use core::{
+    CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatError, ChatErrorCode, ChatEvent,
+    ChatListener, ChatMessageStatus, ChatPage, ChatReceiver, Ciphertext, CiphertextCarrier,
+    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealPort, SealStatus,
+    SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
+    CHAT_UNREAD_SCAN,
 };
 pub use core::{
     GroupInviteResult, OutboxChangeHook, OutboxChanged, OutboxCounts, OutboxDelivery, OutboxDraft,
@@ -51,23 +69,6 @@ pub use core::{
 };
 pub use core::{InboxUndo, PeerInbox, PeerNotifications};
 pub use core::{PeerShares, ShareCounts, ShareDraft, ShareFailure, ShareFilter};
-pub use core::{
-    BackupExportError, PreparedItem, RelayConnection, RelayConnections, RelaySettingsError,
-    RelayUse,
-};
-pub use core::{
-    CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatError, ChatErrorCode, ChatEvent,
-    ChatListener, ChatMessageStatus, ChatPage, ChatReceiver, Ciphertext, CiphertextCarrier,
-    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealPort, SealedState,
-    SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE, CHAT_UNREAD_SCAN,
-};
-#[cfg(feature = "seal")]
-pub use core::ManagedSeal;
-#[cfg(feature = "backup")]
-pub use core::{
-    BackupEnabled, BackupReason, BackupRestored, BackupState, BackupStatus, PeerBackup,
-    PeerBackupError, PrfUnavailable,
-};
 pub use ids::RandomIds;
 #[cfg(feature = "iroh")]
 pub use iroh_transport::{
@@ -75,6 +76,6 @@ pub use iroh_transport::{
     IrohTransport, IrohTransportRuntime,
 };
 pub use ports::{
-    Cancel, Clock, DialError, DialErrorKind, IdSource, ReachableHandler, Stream, StreamHandler,
-    Transport,
+    Cancel, Clock, DialError, DialErrorKind, IdSource, ReachableHandler, StatusHandler, Stream,
+    StreamHandler, Transport, TransportStatus,
 };

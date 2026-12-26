@@ -12,6 +12,7 @@ import type { TraceEvent } from "../../peer/trace.js";
 import { createMemoryRelayStore } from "../../relay/memory.js";
 import { DEFAULT_RELAY_POLICY, type RelayStore } from "../../relay/ports.js";
 import { createMemorySocialStore } from "../../social/store/memory.js";
+import type { SocialSnapshot, SocialStore } from "../../social/core/contracts.js";
 import type { Transport } from "../../transport/ports.js";
 import { addressIdentity, cast, castAddressSigner, castByKey, createSeqIds } from "./cast.js";
 import { createScenarioPeer } from "./adapter.js";
@@ -28,13 +29,13 @@ export const castDirectory = {
 
 const MONTH_MS = 30 * 86_400_000;
 
-function socialStore(name: CastName, setup: PeerSetup | undefined) {
+function socialStore(name: CastName, setup: PeerSetup | undefined, create: (snapshot: SocialSnapshot) => SocialStore) {
   const snapshot = peerCoreSnapshot(cast[name].key);
   const voucher = setup?.acceptsVouchedBy;
-  if (voucher === undefined) return createMemorySocialStore(snapshot);
+  if (voucher === undefined) return create(snapshot);
   const { policy } = snapshot;
   const rule = { when: { type: "vouched_by", source: cast[voucher].key }, then: "accept" } as const;
-  return createMemorySocialStore({
+  return create({
     ...snapshot,
     policy: { ...policy, accept: { ...policy.accept, rules: [rule, ...policy.accept.rules] } },
   });
@@ -65,10 +66,11 @@ export function buildAddressWorld<Name extends CastAddress>(
   setups?: Readonly<Partial<Record<Name, PeerSetup>>>,
   peerOptions?: (name: Name) => Pick<PeerOptions, "devices" | "sync" | "profileDisclosure" | "versionPolicy" | "notify" | "notifyPolicy" | "knockStore" | "extensions" | "unlisted" | "adminAuthority" | "chat">,
   chatWorld?: SealedChatWorld,
+  createStore: (snapshot: SocialSnapshot) => SocialStore = createMemorySocialStore,
 ) {
   const clock = createManualClock();
   const network = createLoopbackNetwork({ clock });
-  const stores = Object.fromEntries(names.map((name) => [name, socialStore(addressIdentity(name), setups?.[name])]));
+  const stores = Object.fromEntries(names.map((name) => [name, socialStore(addressIdentity(name), setups?.[name], createStore)]));
   const dials = Object.fromEntries(names.map((name) => [name, [] as string[]])) as Record<Name, string[]>;
   const held = Object.fromEntries(names.map((name) => [name, createMemoryRelayStore()])) as Record<Name, RelayStore>;
   const failures = Object.fromEntries(names.map((name) => [name, [] as OutboxFailure[]])) as Record<Name, OutboxFailure[]>;

@@ -18,6 +18,7 @@ export function FriendDetailPanel(props: {
   entry?: FriendDetailEntry;
   manage: (action: FriendAction, value?: string) => Promise<boolean>;
   onBack: () => void;
+  onChat?: () => void;
 }) {
   const t = useT();
   const formatDate = useDateFormatter();
@@ -51,6 +52,7 @@ export function FriendDetailPanel(props: {
       addedAt={props.friend.addedAt === undefined ? "" : new Date(props.friend.addedAt).toISOString()}
       removeStep={removeStep()}
       onBack={props.onBack}
+      onChat={props.onChat}
       onAliasEdit={() => setAliasDraft(friend().alias ?? "")}
       onAliasDraftChange={setAliasDraft}
       onAliasSave={() => {

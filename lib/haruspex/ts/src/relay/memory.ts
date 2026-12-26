@@ -13,6 +13,15 @@ const slotKey = (kind: string, locator: string) => `${kind} ${locator}`;
 export function createMemoryRelayStore(): RelayStore {
   const items = new Map<string, RelayItem>();
   const slots = new Map<string, RelaySlotBinding>();
+  const slotExpiries = new Map<string, UnixMillis>();
+
+  function expireSlot(key: string, now: UnixMillis) {
+    const expiresAt = slotExpiries.get(key);
+    if (expiresAt !== undefined && expiresAt <= now) {
+      slots.delete(key);
+      slotExpiries.delete(key);
+    }
+  }
 
   function put(item: RelayItem, policy: RelayPolicy, proof: RelayRefusal | undefined, anySender: boolean) {
     const result = checkRelayPut(item, policy, tallyRelayHeld(items.values(), item, anySender), proof);
@@ -23,7 +32,7 @@ export function createMemoryRelayStore(): RelayStore {
     return result;
   }
 
-  /** deletes the matching items, then every binding whose last item went with them. */
+  /** deletes matching items without removing their retained bindings. */
   function remove(gone: (held: RelayItem) => boolean): RelayItem[] {
     const removed: RelayItem[] = [];
     for (const [key, held] of items) {
@@ -32,15 +41,15 @@ export function createMemoryRelayStore(): RelayStore {
         removed.push(held);
       }
     }
-    for (const [key, { kind, locator }] of slots) {
-      if (![...items.values()].some((held) => held.kind === kind && held.target === locator)) slots.delete(key);
-    }
     return removed;
   }
 
   const heldFor = (target: RelayTarget) =>
     [...items.values()].filter((held) => held.target === target).sort(oldestFirst);
-  const sweep = (now: UnixMillis) => remove((held) => held.expiresAt <= now).map(({ id }) => id);
+  const sweep = (now: UnixMillis) => {
+    for (const key of slotExpiries.keys()) expireSlot(key, now);
+    return remove((held) => held.expiresAt <= now).map(({ id }) => id);
+  };
 
   return {
     put: async (item, policy) => put(item, policy, undefined, false),
@@ -62,12 +71,22 @@ export function createMemoryRelayStore(): RelayStore {
     async bindAndPut(item, proof, policy): Promise<RelayPutResult> {
       const locator = boundLocator(item);
       const key = slotKey(item.kind, locator);
+      expireSlot(key, item.receivedAt);
       const binding = checkBinding(slots.get(key), proof, item, policy);
       const result = put(item, policy, "refused" in binding ? binding.refused : undefined, true);
       if (result.kind === "stored" && "writePub" in binding) {
         slots.set(key, { kind: item.kind, locator, writePub: binding.writePub, seq: proof.seq, updatedAt: item.receivedAt });
+        slotExpiries.set(key, heldExpiry(item, policy));
       }
       return result;
+    },
+    async retractSlot(kind, locator, slot, expectedWritePub, seq, now) {
+      const key = slotKey(kind, locator);
+      expireSlot(key, now);
+      const bound = slots.get(key);
+      if (bound === undefined || bound.writePub !== expectedWritePub || seq <= bound.seq) return 0;
+      slots.set(key, { ...bound, seq });
+      return remove((held) => held.kind === kind && held.target === locator && held.slot === slot).length;
     },
     slot: async (kind, locator) => slots.get(slotKey(kind, locator)),
   };

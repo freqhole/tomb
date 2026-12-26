@@ -1,4 +1,5 @@
 import { splitProps, type JSX } from "solid-js";
+import { Loading } from "../loading/index.jsx";
 
 export interface ButtonProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonElement>, "onClick" | "type"> {
   type?: "button" | "submit" | "reset";
@@ -8,7 +9,7 @@ export interface ButtonProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonEle
 }
 
 export function Button(props: ButtonProps) {
-  const [local, rest] = splitProps(props, ["variant", "loading", "onClick"]);
+  const [local, rest] = splitProps(props, ["variant", "loading", "onClick", "children"]);
   return <button type="button" {...rest} data-hxp="button" data-variant={local.variant ?? "secondary"}
     aria-busy={local.loading || undefined} aria-disabled={local.loading || rest["aria-disabled"]}
     onClick={event => {
@@ -16,5 +17,5 @@ export function Button(props: ButtonProps) {
         event.preventDefault();
         event.stopPropagation();
       } else local.onClick?.(event);
-    }} />;
+    }}>{local.children}{local.loading ? <Loading /> : null}</button>;
 }

@@ -26,6 +26,10 @@ export type PeerOptions = Omit<CoreContextOptions, "onChange" | "onInboxEntry"> 
 export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: PeerCore } {
   const listeners = new Set<() => void>();
   let scheduled = false;
+  let closed = false;
+  let transportStartAttempted = false;
+  let transportStartTimer: ReturnType<typeof setTimeout> | undefined;
+  let closing: Promise<void> | undefined;
   const core = createPeerCore({
     ...options,
     onChange() {
@@ -115,7 +119,26 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     },
     async snapshot() {
       const current = await core.read();
-      return { ...projectSnapshot(current, options.directory), access: current.access, outbox: current.outbox, inbox: current.inbox, shares: current.shares };
+      void options.chat?.seal.start?.().catch((error: unknown) => {
+        console.error("seal initialization failed", error instanceof Error ? error.message : String(error));
+      });
+      const snapshot = {
+        ...projectSnapshot(current, options.directory), access: current.access, outbox: current.outbox,
+        inbox: current.inbox, shares: current.shares,
+      };
+      // the local snapshot is complete before transport startup is queued.
+      if (!closed && !transportStartAttempted && transportStartTimer === undefined) {
+        transportStartTimer = setTimeout(() => {
+          transportStartTimer = undefined;
+          if (closed || transportStartAttempted) return;
+          transportStartAttempted = true;
+          void Promise.resolve(options.transport.start?.()).catch((error: unknown) => {
+            if (closed) return;
+            console.error("transport startup failed", error instanceof Error ? error.message : String(error));
+          });
+        });
+      }
+      return snapshot;
     },
     subscribe(listener) {
       const subscription = () => listener();
@@ -146,7 +169,21 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     capabilities: () => capabilities,
     idle: () => core.idle(),
     restart: () => core.restart(),
-    close: () => core.close(),
+    close() {
+      closed = true;
+      if (transportStartTimer !== undefined) {
+        clearTimeout(transportStartTimer);
+        transportStartTimer = undefined;
+      }
+      closing ??= (async () => {
+        try {
+          await core.close();
+        } finally {
+          await options.transport.shutdown?.();
+        }
+      })();
+      return closing;
+    },
   };
   return { peer: facade, core };
 }

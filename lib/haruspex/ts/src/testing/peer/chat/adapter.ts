@@ -30,6 +30,7 @@ function cursor(value: unknown): ChatCursor | undefined {
 export function createChatScenario(
   peer: Peer, keyOf: (value: unknown) => PeerKey | undefined, nameOf: (id: string) => string,
   seed?: (history: ChatHistorySeed) => Promise<void>, sealed?: SealedChatWorld,
+  device: PeerKey = peer.key, deviceName: (id: string) => string = nameOf,
 ) {
   let page: ChatPage | undefined;
   const check = (result: ChatResult | ChatResult<string>, refused: unknown) => isRefusal(refused) ? matchRefusal(result, refused)
@@ -68,10 +69,13 @@ export function createChatScenario(
         const text = String(args.text ?? "");
         const now = sealed.now();
         sealed.sent(text);
-        return sealed.sendSealed(peer.key, to, {
+        const result = await sealed.sendSealed(device, to, {
           v: 1, threadId: args.threadId ?? "probe-thread", messageId: args.messageId ?? "probe-message",
           sentAt: args.sentAt ?? now, text,
         }, now);
+        const outcome = result.ok ? result : { ok: false, reason: result.error };
+        if (isRefusal(args.refused)) return matchRefusal(outcome, args.refused);
+        return result;
       }
       case "openChat": {
         const friend = keyOf(args.with);
@@ -106,6 +110,9 @@ export function createChatScenario(
         id, with: members.map(({ id: member }) => nameOf(member)), unread, last: lastMessage?.text ?? null, lastActivityAt,
       })),
       unreadTotal: chat.unreadTotal,
+      sealed: chat.sealed.map(({ peer, state, devices, classicalOnly }) => ({
+        with: nameOf(peer), state, devices: devices.map(deviceName), classicalOnly,
+      })),
       ...(page && {
         page: {
           items: page.items.map(({ id, author, text, sentAt, status }) => ({
@@ -116,7 +123,7 @@ export function createChatScenario(
           next: page.next ?? null,
         },
       }),
-      ...(sealed?.view(peer.key)),
+      ...(sealed?.view(device)),
     };
   }
 
