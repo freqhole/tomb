@@ -2528,6 +2528,17 @@ fn toml_value_to_edit_value(v: &toml::Value) -> toml_edit::Value {
     }
 }
 
+/// Response for config validation (CLI output)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigValidationResponse {
+    pub valid: bool,
+    pub config_path: String,
+    pub server_name: String,
+    pub server_version: String,
+    pub data_dir: String,
+    pub database_path: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3121,15 +3132,4 @@ mod tests {
         assert_eq!(prune_config_backups(&config_path, 1), 1);
         assert!(other.exists(), "unrelated config's backup must survive");
     }
-}
-
-/// Response for config validation (CLI output)
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ConfigValidationResponse {
-    pub valid: bool,
-    pub config_path: String,
-    pub server_name: String,
-    pub server_version: String,
-    pub data_dir: String,
-    pub database_path: String,
 }

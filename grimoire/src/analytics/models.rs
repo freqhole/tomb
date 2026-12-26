@@ -92,6 +92,14 @@ impl TryFrom<&str> for MediaEventType {
     }
 }
 
+impl std::str::FromStr for MediaEventType {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value)
+    }
+}
+
 /// Media event for analytics tracking
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaEvent {

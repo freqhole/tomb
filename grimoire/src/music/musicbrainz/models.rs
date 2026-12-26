@@ -592,6 +592,26 @@ where
     }
 }
 
+/// generic url-relation entry from `inc=url-rels`. each carries a `type`
+/// (e.g. "bandcamp", "discogs", "allmusic", "free streaming",
+/// "streaming", "wikidata", "last.fm") and a target url object. only
+/// the fields we actually consume are mapped.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Relation {
+    /// relation type label (e.g. "bandcamp", "discogs", "wikidata").
+    #[serde(rename = "type")]
+    pub relation_type: String,
+    /// the target url object. for url-rels this is always present and
+    /// carries `{ id, resource }`.
+    pub url: Option<RelationUrl>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RelationUrl {
+    pub id: Option<Uuid>,
+    pub resource: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,24 +719,4 @@ mod tests {
         assert_eq!(release_without_art.cover_art_count(), 0);
         assert!(!release_without_art.has_front_cover());
     }
-}
-
-/// generic url-relation entry from `inc=url-rels`. each carries a `type`
-/// (e.g. "bandcamp", "discogs", "allmusic", "free streaming",
-/// "streaming", "wikidata", "last.fm") and a target url object. only
-/// the fields we actually consume are mapped.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Relation {
-    /// relation type label (e.g. "bandcamp", "discogs", "wikidata").
-    #[serde(rename = "type")]
-    pub relation_type: String,
-    /// the target url object. for url-rels this is always present and
-    /// carries `{ id, resource }`.
-    pub url: Option<RelationUrl>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RelationUrl {
-    pub id: Option<Uuid>,
-    pub resource: String,
 }

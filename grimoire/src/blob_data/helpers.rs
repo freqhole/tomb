@@ -41,67 +41,6 @@ where
     generation.get_or_init(generate).await.clone()
 }
 
-#[cfg(test)]
-mod waveform_coordination_tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::sync::oneshot;
-
-    #[tokio::test]
-    async fn concurrent_generations_share_result_and_other_sources_do_not_wait() {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let (started_tx, started_rx) = oneshot::channel();
-        let (release_tx, release_rx) = oneshot::channel();
-        let first_calls = calls.clone();
-        let first = tokio::spawn(async move {
-            coalesce_waveform("coordination-source", || async move {
-                first_calls.fetch_add(1, Ordering::SeqCst);
-                started_tx.send(()).unwrap();
-                release_rx.await.unwrap();
-                GrimoireResponse::success("generated", "waveform-id".to_string())
-            })
-            .await
-        });
-        started_rx.await.unwrap();
-
-        let second_calls = calls.clone();
-        let second = coalesce_waveform("coordination-source", || async move {
-            second_calls.fetch_add(1, Ordering::SeqCst);
-            GrimoireResponse::success("generated", "unexpected-id".to_string())
-        });
-        tokio::pin!(second);
-        tokio::select! {
-            biased;
-            _ = &mut second => panic!("second request completed before generation"),
-            _ = tokio::task::yield_now() => {}
-        }
-
-        let other = coalesce_waveform("coordination-other-source", || async {
-            GrimoireResponse::success("generated", "other-id".to_string())
-        })
-        .await;
-        assert_eq!(other.data.as_deref(), Some("other-id"));
-        release_tx.send(()).unwrap();
-        assert_eq!(first.await.unwrap().data.as_deref(), Some("waveform-id"));
-        assert_eq!(second.await.data.as_deref(), Some("waveform-id"));
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn unsuccessful_generation_can_be_retried() {
-        let failed = coalesce_waveform("coordination-retry", || async {
-            GrimoireResponse::failure("failed", vec![])
-        })
-        .await;
-        assert!(!failed.success);
-        let retried = coalesce_waveform("coordination-retry", || async {
-            GrimoireResponse::success("generated", "waveform-id".to_string())
-        })
-        .await;
-        assert_eq!(retried.data.as_deref(), Some("waveform-id"));
-    }
-}
-
 /// get directory image blob IDs from scan cache (database-backed)
 async fn get_cached_directory_images(session_id: &str, dir_path: &str) -> Option<Vec<String>> {
     let pool = crate::database::connect().await.ok()?;
@@ -1008,5 +947,66 @@ async fn process_directory_image(
         Err(GrimoireError::ProcessingFailed {
             message: format!("failed to create blob: {}", blob_response.message),
         })
+    }
+}
+
+#[cfg(test)]
+mod waveform_coordination_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::oneshot;
+
+    #[tokio::test]
+    async fn concurrent_generations_share_result_and_other_sources_do_not_wait() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let first_calls = calls.clone();
+        let first = tokio::spawn(async move {
+            coalesce_waveform("coordination-source", || async move {
+                first_calls.fetch_add(1, Ordering::SeqCst);
+                started_tx.send(()).unwrap();
+                release_rx.await.unwrap();
+                GrimoireResponse::success("generated", "waveform-id".to_string())
+            })
+            .await
+        });
+        started_rx.await.unwrap();
+
+        let second_calls = calls.clone();
+        let second = coalesce_waveform("coordination-source", || async move {
+            second_calls.fetch_add(1, Ordering::SeqCst);
+            GrimoireResponse::success("generated", "unexpected-id".to_string())
+        });
+        tokio::pin!(second);
+        tokio::select! {
+            biased;
+            _ = &mut second => panic!("second request completed before generation"),
+            _ = tokio::task::yield_now() => {}
+        }
+
+        let other = coalesce_waveform("coordination-other-source", || async {
+            GrimoireResponse::success("generated", "other-id".to_string())
+        })
+        .await;
+        assert_eq!(other.data.as_deref(), Some("other-id"));
+        release_tx.send(()).unwrap();
+        assert_eq!(first.await.unwrap().data.as_deref(), Some("waveform-id"));
+        assert_eq!(second.await.data.as_deref(), Some("waveform-id"));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn unsuccessful_generation_can_be_retried() {
+        let failed = coalesce_waveform("coordination-retry", || async {
+            GrimoireResponse::failure("failed", vec![])
+        })
+        .await;
+        assert!(!failed.success);
+        let retried = coalesce_waveform("coordination-retry", || async {
+            GrimoireResponse::success("generated", "waveform-id".to_string())
+        })
+        .await;
+        assert_eq!(retried.data.as_deref(), Some("waveform-id"));
     }
 }
