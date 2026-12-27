@@ -4,7 +4,8 @@ import friendRequest from "../../../../rust/fixtures/scenarios/friend-request.js
 import { setNancyAvatar } from "../../_data/cast";
 
 const names = ["nancy", "sluggo", "fritzi", "rollo", "butch", "irma"] as const;
-const scenario = { ...parseScenario(JSON.parse(friendRequest)), cast: names };
+export const friendRequestScenario = parseScenario(JSON.parse(friendRequest));
+const scenario = { ...friendRequestScenario, cast: names };
 
 export type PersonaMode = Partial<Record<keyof typeof cast, "manual" | "persona">>;
 type PersonaHandle = ReturnType<typeof startPersona>;

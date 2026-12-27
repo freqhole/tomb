@@ -23,3 +23,12 @@
   flex-wrap: wrap;
   gap: var(--hx-space-2);
 }
+
+.sb-stage-strip {
+  padding: var(--hx-space-2) var(--hx-space-3);
+  margin-block-end: var(--hx-space-4);
+}
+
+.sb-stage-strip[open] > summary {
+  margin-block-end: var(--hx-space-2);
+}

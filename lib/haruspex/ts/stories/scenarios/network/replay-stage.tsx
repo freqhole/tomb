@@ -3,26 +3,11 @@ import { buildScenarioWorld, cast, createScenarioStepper, settleScenario, type D
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
+import { caption } from "../../_stage/stage-strip";
 import { closeSocialScenarioWorld, startStoryPersonas, type PersonaMode } from "../friends/scenario-world";
 
 type Controls = Pick<Parameters<typeof NetworkPlayer>[0], "onPlay" | "onPause" | "onStep" | "onReset" | "onAdvance">;
-type Step = DeclaredScenario["steps"][number];
 type ReplayWorld = ReturnType<typeof buildScenarioWorld> & { personas: ReturnType<typeof startStoryPersonas> };
-
-function caption(t: ReturnType<typeof useT>, step: Step) {
-  if ("do" in step) {
-    const actor = people[step.peer].name;
-    if (step.do === "addFriend" && typeof step.args?.to === "string") return t("network-step-send", { actor, target: step.args.to });
-    if (step.do === "acceptRequest" && typeof step.args?.from === "string") return t("network-step-accept", { actor, source: step.args.from });
-    return t("network-step-command", { actor, command: step.do });
-  }
-  if ("expect" in step) return t("network-step-expect", { actor: people[step.peer].name });
-  if ("offline" in step) return t("network-step-offline", { actor: people[step.offline].name });
-  if ("online" in step) return t("network-step-online", { actor: people[step.online].name });
-  if ("restart" in step) return t("network-step-restart", { actor: people[step.restart].name });
-  if ("advance" in step) return t("network-step-advance", { duration: step.advance });
-  return t("network-step-settle");
-}
 
 function PeerPane(props: { name: keyof typeof people; peer: ReplayWorld["peers"][keyof typeof people]; relay: boolean }) {
   const t = useT();

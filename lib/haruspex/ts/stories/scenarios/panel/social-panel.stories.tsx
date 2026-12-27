@@ -6,6 +6,8 @@ import { expect, fireEvent, waitFor, within } from "storybook/test";
 import { people, setNancyAvatar } from "../../_data/cast";
 import { Flyout, Stage, Pane } from "../../_stage/stage";
 import { storyTranslator } from "../../_support/pseudo";
+import { autoplay } from "../../_support/autoplay";
+import { friendRequestScenario } from "../friends/scenario-world";
 
 const names = ["nancy", "sluggo", "fritzi"] as const;
 type Name = typeof names[number];
@@ -105,7 +107,21 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Live: Story = {};
+export const Live: Story = {
+  parameters: { haruspex: { strip: friendRequestScenario } },
+  play: autoplay(async ({ canvasElement, globals, userEvent }) => {
+    const t = storyTranslator(globals.locale);
+    const strip = within(canvasElement.querySelector<HTMLElement>(".sb-stage-strip")!);
+    await userEvent.click(strip.getByText(t("network-player")));
+    const send = strip.getByRole("button", { name: t("network-step-send", { actor: people.nancy.name, target: "sluggo" }) });
+    const accept = strip.getByRole("button", { name: t("network-step-accept", { actor: people.sluggo.name, source: "nancy" }) });
+    await userEvent.click(send);
+    await waitFor(() => expect(send).toBeDisabled());
+    await userEvent.click(accept);
+    await waitFor(() => expect(accept).toBeDisabled());
+    await expect(strip.queryByRole("alert")).toBeNull();
+  }),
+};
 
 export const GroupLifecycle: Story = {
   render: (_args, { loaded }) => <LiveStage world={loaded.world as World} chat="off" />,

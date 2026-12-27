@@ -2,6 +2,7 @@ import { createSignal, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
+import { autoplay } from "../../_support/autoplay";
 import { closeSocialScenarioWorld, createSocialScenarioWorld, type SocialScenarioWorld } from "../friends/scenario-world";
 import { GroupScenario } from "./group-scenario";
 
@@ -33,11 +34,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const CreateAndInvite: Story = {};
-
-export const CreateAndInviteTest: Story = {
-  tags: ["!dev"],
-  play: async ({ canvasElement, userEvent }) => {
+export const CreateAndInvite: Story = {
+  play: autoplay(async ({ canvasElement, userEvent }) => {
     const canvas = within(canvasElement);
     await userEvent.type(await canvas.findByRole("textbox", { name: "group name" }), "listening club");
     await userEvent.click(canvas.getByRole("button", { name: "create group" }));
@@ -46,5 +44,5 @@ export const CreateAndInviteTest: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "invite someone" }));
     await userEvent.click(canvas.getByRole("button", { name: "send invite" }));
     await waitFor(() => expect(canvas.getByRole("status")).toHaveTextContent("sluggo was invited"));
-  },
+  }),
 };
