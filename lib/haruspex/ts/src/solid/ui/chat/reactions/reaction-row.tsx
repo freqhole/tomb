@@ -37,7 +37,8 @@ export function ChatReactionRow(props: ChatReactionRowProps) {
   };
 
   return (
-    <Show when={reactions().length > 0 || canAdd()}>
+    // with the shared overlay the hover bar already offers "add reaction": no empty row under every message.
+    <Show when={reactions().length > 0 || (canAdd() && !props.onOpenPicker)}>
       <div
         ref={element => (group = element)}
         class={joinClasses("hx-chat-reactions", props.class)}

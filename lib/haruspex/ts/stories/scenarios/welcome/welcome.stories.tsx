@@ -130,6 +130,13 @@ export const LocalProfile: Story = {
     await context.userEvent.type(panel.getByRole("searchbox", { name: t("friends-list-search") }), "slug");
     await context.userEvent.click(panel.getAllByRole("button", { name: /^sluggo\b/i }).find(button => button.hasAttribute("data-row-trigger"))!);
     await expect(await panel.findByRole("region", { name: "sluggo" })).toBeVisible();
+    await context.userEvent.type(panel.getByRole("textbox", { name: t("chat-message") }), "you there?{Enter}");
+    // sluggo's reply moves his read cursor to the message he answered, so the marker sits on it.
+    await waitFor(() => expect(within(within(panel.getByRole("region", { name: "sluggo" })).getByText("you there?").closest<HTMLElement>("[data-message-id]")!)
+      .getByRole("img", { name: t("chat-read-by", { name: "sluggo" }) })).toBeVisible(), { timeout: 5000 });
+    const heart = String.fromCodePoint(0x2764, 0xfe0f);
+    await context.userEvent.click(await panel.findByRole("button", { name: t("chat-reaction-count", { reaction: heart, count: 1 }) }));
+    await expect(await panel.findByRole("button", { name: t("chat-reaction-count", { reaction: heart, count: 2 }) })).toHaveAttribute("aria-pressed", "true");
     await context.userEvent.click(panel.getByRole("button", { name: t("chat-conversations-back") }));
     await expect(social.queryByRole("radio", { name: t("friends-view-groups") })).not.toBeInTheDocument();
     await context.userEvent.click(panel.getByRole("tab", { name: "settings" }));
@@ -180,9 +187,9 @@ export const LocalProfile: Story = {
     await expect(sent).toBeVisible();
     await waitFor(() => expect(sent.closest("[data-message-id]")?.querySelector('[data-status="delivered"]')).not.toBeNull());
     await context.userEvent.type(message, "/help{Enter}");
-    await expect(await panel.findByText("okay i understand: /help, /mode.", sentMessage)).toBeVisible();
+    await expect(await panel.findByText(/^okay i understand: \/help, \/mode, /, sentMessage, { timeout: 5000 })).toBeVisible();
     await context.userEvent.type(message, "/mode noreply{Enter}");
-    await expect(await panel.findByText("okay i switched to noreply.", sentMessage)).toBeVisible();
+    await expect(await panel.findByText("okay i switched to noreply.", sentMessage, { timeout: 5000 })).toBeVisible();
     await context.userEvent.click(trigger);
     await context.userEvent.click(trigger);
     const reopened = within(canvas.getByRole("region", { name: /nancy.*social panel/i }));

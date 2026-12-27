@@ -123,6 +123,20 @@ describe("chat thread", () => {
     expect(host.querySelector(".hx-chat-messages__unread")?.getAttribute("data-dismissed")).toBe("true");
   });
 
+  it("keeps the new line for catching up: none for a single unread message or for live arrivals", async () => {
+    const [groups, setGroups] = createSignal(day([...many(30), from("x", 1)]));
+    const thread = mount(() => (
+      <ChatThread conversationId="sluggo" groups={groups()} hasOlder={false} loadingOlder={false} onLoadOlder={() => {}} lastReadId="m29" />
+    ));
+    await settle();
+    expect(thread.host.querySelector(".hx-chat-messages__unread")).toBeNull();
+    thread.layout.scrollTo(thread.viewport, 20);
+    setGroups(day([...many(30), from("x", 1), from("y", 2), from("z", 3)]));
+    await settle();
+    expect(thread.host.querySelector(".hx-chat-messages__unread")).toBeNull();
+    expect(thread.host.querySelector(".hx-thread-list__jump")?.textContent?.replace(/[\u2068\u2069]/g, "")).toBe("2 new messages");
+  });
+
   it("opens a long thread with the new line at the top, or at the saved position", async () => {
     const groups = day([...many(150), from("x", 1), ...many(20, 200)]);
     const thread = mount(() => (

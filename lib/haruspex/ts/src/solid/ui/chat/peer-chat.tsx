@@ -16,11 +16,14 @@ import { ChatThreadMenu } from "./conversation-header.jsx";
 import type { ChatMessage, ChatMessageDay } from "./types.js";
 
 export interface PeerChatBinding {
-  peer: Pick<Peer, "chat" | "outbox" | "subscribe"> & Partial<Pick<Peer, "key">>;
+  peer: Pick<Peer, "chat" | "outbox" | "subscribe"> & Partial<Pick<Peer, "key" | "apps">>;
   snapshot: PeerSnapshot;
 }
 
 const PAGE_SIZE = 40;
+// the quick strip until hosts pick their own: fire, heart, thumbs up, laughing, crying, sparkles.
+const QUICK_REACTIONS = [[0x1f525], [0x2764, 0xfe0f], [0x1f44d], [0x1f602], [0x1f62d], [0x2728]]
+  .map(points => ({ key: String.fromCodePoint(...points) }));
 const same = (cursor: ChatCursor | undefined, message: StoredChatMessage) =>
   cursor?.at === message.sentAt && cursor.id === message.id;
 
@@ -119,11 +122,20 @@ export function PeerChatThread(props: PeerChatBinding & {
   // remote peers may only forward a snapshot notification.
   if (!props.peer.key) onCleanup(props.peer.subscribe(update));
 
+  // the names and icons of relaying apps, read once a message is held.
+  const [relays] = createResource(() => history.latest?.items?.some(item => item.heldBy?.length) && props.peer.apps, async apps => {
+    const listed = await apps.list();
+    return new Map(listed.ok ? listed.value.map(({ id, name, icon }) => [id, { id, name, ...(icon && { icon }) }]) : []);
+  });
+
   const groups = createMemo(() => {
     const items = history.latest?.items ?? [];
     const groups: { date: string; label: string; messages: ChatMessage[] }[] = [];
     const person = other();
-    const context = { self: props.snapshot.self.id, members: props.thread?.members ?? (person ? [person] : []), timeLabel: (at: number) => time.format(at) };
+    const context = {
+      self: props.snapshot.self.id, selfName: props.snapshot.self.name, members: props.thread?.members ?? (person ? [person] : []),
+      readBy: props.thread?.readBy, app: (id: string) => relays.latest?.get(id), timeLabel: (at: number) => time.format(at),
+    };
     for (const item of items) {
       const day = new Date(item.sentAt).toISOString().slice(0, 10);
       if (groups.at(-1)?.date !== day) groups.push({ date: day, label: date(day, "day"), messages: [] });
@@ -185,13 +197,19 @@ export function PeerChatThread(props: PeerChatBinding & {
       setRetrying(undefined);
     }
   };
+  const react = (on: boolean) => (message: string, key: string) => {
+    const thread = id();
+    const chat = props.peer.chat;
+    if (thread && chat.react) void perform(() => chat.react!(thread, message, key, on), t("chat-react-failed")).then(update);
+  };
   const body = () => <Show when={!history.latest?.error} fallback={<p role="alert">{t("chat-history-failed")}</p>}>
     <Show when={!id() || history.latest} fallback={<Loading variant="skeleton" rows={5} />}>
       <ChatThread conversationId={id() ?? other()?.id ?? "unavailable"} groups={groups()} self={props.snapshot.self}
         hasOlder={!!history.latest?.next} loadingOlder={history.loading}
         onLoadOlder={() => setPages(value => value + 1)}
         lastReadId={props.thread?.readUpTo?.id} onReadUpTo={read}
-        // reply, edit, delete and reactions wait for the facade. needs: peer.sendMessage (chat.send with replyTo, chat.edit, chat.remove), needs: peer.reactions (chat.react)
+        showReactions {...props.peer.chat.react && { quickReactions: QUICK_REACTIONS, onReact: react(true), onUnreact: react(false) }}
+        // reply, edit and delete wait for the facade. needs: peer.sendMessage (chat.send with replyTo, chat.edit, chat.remove)
         actions={{ onCopy: message => void globalThis.navigator?.clipboard?.writeText(message.text).catch(() => {}) }}
         renderExtras={message => <Show when={props.peer.outbox && message.direction === "own" && message.status === "failed"}>
           <Button variant="ghost" disabled={!!retrying() || blocked()} onClick={() => void retry(message.id)}>

@@ -579,6 +579,7 @@ chat-send-failed = could not queue this message. your draft was kept.
 chat-read-failed = could not save your place in the conversation.
 chat-retry = retry sending
 chat-retry-failed = could not retry sending this message.
+chat-react-failed = could not change your reaction.
 chat-start = this is the start of the conversation
 chat-jump-to-latest =
     { $count ->

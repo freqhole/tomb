@@ -214,7 +214,15 @@ describe("chat reaction overlay", () => {
       chips[1].click();
       expect(onUnreact).toHaveBeenCalledWith("m2", "+1");
       expect(onReact).toHaveBeenCalledWith("m2", "ha");
+    } finally {
+      dispose();
+    }
+  });
 
+  it("draws no row for a message without reactions when the shared overlay is used", () => {
+    const { host, dispose } = mount(() => <ChatReactionRow messageId="m3" onReact={vi.fn()} onOpenPicker={vi.fn()} />);
+    try {
+      expect(host.querySelector(".hx-chat-reactions")).toBeNull();
     } finally {
       dispose();
     }

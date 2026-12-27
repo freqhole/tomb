@@ -10,6 +10,7 @@ import { createSampleAppDirectory } from "../../_data/apps/sample-apps";
 import { connectedApps } from "../../_stage/app-consent-example";
 import { DeviceManagementScenario } from "../devices/device-management-scenario";
 import { startStoryPersonas } from "../friends/scenario-world";
+import { withSampleChatEvents } from "./sample-chat-events";
 import "./welcome.css";
 
 export async function createWelcomeDemoWorld() {
@@ -34,14 +35,18 @@ export async function createWelcomeDemoWorld() {
       name, name === "nancy" ? "manual" : "persona",
     ])), name => ({
         owner: cast.nancy.key,
+        replyAfterMs: 1200,
         hostControls: {
           pause: () => current.network.setOnline(cast[name].key, false),
           resume: () => current.network.setOnline(cast[name].key, true),
         },
       })).values());
+    // the sample world follows real time while shown, so persona pauses and delays play out.
+    const tick = setInterval(() => current.clock.advance(250), 250);
     return {
       ...current,
       async close() {
+        clearInterval(tick);
         try {
           await Promise.all(personas.map(persona => persona.close()));
         } finally {
@@ -81,8 +86,9 @@ function WelcomeDemo(props: { world: Awaited<ReturnType<typeof createWelcomeDemo
   // the sample world runs on its own clock, so dates like "today" read from it.
   const translate = useT();
   const Panel = props.workspace ? Workspace : SocialPanel;
+  const peer = withSampleChatEvents(props.world.peers.nancy, key => props.world.network.isOnline(key));
   return <UiI18nProvider translate={translate} now={() => props.world.env.clock.now()}>
-    <Panel peer={props.world.peers.nancy} chat="tab" devices={devices}
+    <Panel peer={peer} chat="tab" devices={devices}
     appDirectory={appDirectory}
     apps={{ apps: apps(), onRevoke: id => setApps(current => current.filter(app => app.id !== id)) }}
     shares={{ shares: shares(), onAction: (id, action) => {

@@ -17,7 +17,7 @@ import { isFriend } from "../devices/directory.js";
 import { text as applyText } from "./apply.js";
 import { encode, id as contentId, pairThread, textContent } from "./content.js";
 import {
-  CHAT_OUTBOX, listThreads, loadOut, loadThread, pairPeer, putMessage, putOut, putStatus, putThread,
+  CHAT_OUTBOX, listThreads, loadOut, MESSAGE_KIND, loadThread, pairPeer, putMessage, putOut, putStatus, putThread,
 } from "./records.js";
 
 export type Emit = (current: CoreContext, event: ChatEvent) => void;
@@ -91,7 +91,8 @@ async function pendingTo(current: CoreContext, friend: PeerKey): Promise<number>
 
 export async function sendText(current: CoreContext, emit: Emit, thread: string, text: string): Promise<ChatResult<string>> {
   const me = current.key;
-  const record = await reading(current.store, (tx) => loadThread(tx, thread));
+  const [record, newest] = await reading(current.store, async (tx) =>
+    [await loadThread(tx, thread), (await tx.pageOrdered(MESSAGE_KIND, thread, { limit: 1 }))[0]?.at] as const);
   if (!record) return chatFailure("not_found", "no such chat thread");
   const friend = pairPeer(record, me);
   if (!friend) return chatFailure("unavailable", "sealing needs a derived pair thread");
@@ -100,7 +101,9 @@ export async function sendText(current: CoreContext, emit: Emit, thread: string,
   if (refused) return refused;
   const limited = checkLimit(current.limits, "chatPending", await pendingTo(current, friend));
   if (limited) return limited;
-  const now = current.clock.now();
+  // a message sorts after everything its sender has seen, even in the same millisecond or on a
+  // clock that runs behind a peer's, so a reply never lands above what it answers.
+  const now = Math.max(current.clock.now(), (newest ?? -Infinity) + 1);
   // the id source is random in production and device-scoped in deterministic worlds.
   const nonce = contentId(current.options.signer.key, current.ids.next("chat-message"));
   const id = contentId(me, nonce);

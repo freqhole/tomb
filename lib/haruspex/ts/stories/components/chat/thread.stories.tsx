@@ -263,7 +263,11 @@ export const UnreadDismissal: Story = {
   name: "unread fades without moving messages",
   args: {
     conversationId: "unread-dismissal",
-    groups: byDay([...unreadThread.flatMap(day => day.messages), theirs("u16", people.sluggo, at(14, 15, 31), "can you let me in?")]),
+    groups: byDay([
+      ...unreadThread.flatMap(day => day.messages),
+      theirs("u16", people.sluggo, at(14, 15, 31), "can you let me in?"),
+      theirs("u17", people.sluggo, at(14, 16, 2), "it is cold out here"),
+    ]),
     lastReadId: "u15",
     unreadDismissMs: 1200,
   },
@@ -363,7 +367,7 @@ export const ReactionOverlayOpen: Story = {
   name: "reaction overlay open",
   args: { conversationId: "sluggo-reactions", groups: reactionThread, onReact: fn(), onUnreact: fn() },
   parameters: {
-    ...about("chips show counts and highlight the ones nancy added. the play step opens the shared overlay from the add chip on one of her messages; a long press on a message opens it too. reacting only logs an action."),
+    ...about("chips show counts and highlight the ones nancy added. the play step opens the shared overlay from the add chip on a message with reactions; a long press on a message opens it too. reacting only logs an action."),
     haruspex: { needs: ["peer.sendMessage", "peer.reactions"] },
   },
   render: args => <ReactionThread {...args} />,
@@ -378,7 +382,7 @@ export const ReactionVisibility: Story = {
   render: args => <ReactionThread {...args} />,
   play: async ({ canvasElement }) => {
     const row = await waitFor(() => {
-      const element = canvasElement.querySelector<HTMLElement>('[data-message-id="x3"]');
+      const element = canvasElement.querySelector<HTMLElement>('[data-message-id="x4"]');
       if (!element) throw new Error("message row missing");
       return element;
     });
@@ -396,7 +400,7 @@ export const ReactionVisibility: Story = {
 
 async function openReactionOverlay(canvasElement: HTMLElement, t: ReturnType<typeof storyTranslator>) {
   const row = await waitFor(() => {
-    const found = canvasElement.querySelector<HTMLElement>('[data-message-id="x3"]');
+    const found = canvasElement.querySelector<HTMLElement>('[data-message-id="x4"]');
     if (!found) throw new Error("message row missing");
     return found;
   });

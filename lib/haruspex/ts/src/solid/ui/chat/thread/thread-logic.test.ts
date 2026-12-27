@@ -9,10 +9,10 @@ const theirs = (id: string, readers?: ChatMessage["readers"]): ChatMessage => ({
 const own = (id: string, readers?: ChatMessage["readers"]): ChatMessage => ({ id, direction: "own", text: id, timeLabel: "6:00 pm", readers });
 
 describe("thread logic", () => {
-  it("puts the new line before the first message from someone else after the marker", () => {
+  it("puts the new line before the first message from someone else after the marker, only with more than one", () => {
     const messages = [theirs("a"), own("b"), own("c"), theirs("d"), theirs("e")];
     expect(findUnreadDividerId(messages, "a")).toBe("d");
-    expect(findUnreadDividerId(messages, "d")).toBe("e");
+    expect(findUnreadDividerId(messages, "d")).toBeUndefined();
     expect(findUnreadDividerId(messages, "e")).toBeUndefined();
     expect(findUnreadDividerId(messages, undefined)).toBeUndefined();
     expect(findUnreadDividerId(messages, "not loaded")).toBeUndefined();

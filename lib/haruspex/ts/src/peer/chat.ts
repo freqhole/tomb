@@ -30,6 +30,10 @@ export interface StoredChatMessage {
   readonly ext?: Readonly<Record<string, unknown>>;
   /** for a message this identity wrote: how far it got. absent on a message received. */
   readonly status?: ChatMessageStatus;
+  /** for a message this identity wrote and a relay holds: the relaying apps' ids, until the recipient has it. */
+  readonly heldBy?: readonly string[];
+  /** each reaction key on the message and who has it on, this identity included. */
+  readonly reactions?: readonly { readonly key: string; readonly by: readonly PeerKey[] }[];
 }
 
 export interface ThreadSummary {
@@ -42,6 +46,8 @@ export interface ThreadSummary {
   readonly lastActivityAt: number;
   /** where this identity has read up to, on any of its devices. */
   readonly readUpTo?: ChatCursor;
+  /** where each other member has read up to, from the read receipts they sent. */
+  readonly readBy?: Readonly<Record<PeerKey, ChatCursor>>;
   /** messages from others after the read marker, counted up to `CHAT_UNREAD_SCAN`. */
   readonly unread: number;
   /** whether this thread suppresses alerts on this identity's devices. */
@@ -95,6 +101,8 @@ export interface PeerChat {
    * stored when it is a chat message from a friend, dropped otherwise.
    */
   receive(sealed: Ciphertext): Promise<ChatResult>;
+  /** turns this identity's reaction `key` on a message on or off; absent until the core sends reactions. */
+  react?(thread: string, message: string, key: string, on: boolean): Promise<ChatResult>;
   subscribe(listener: (event: ChatEvent) => void): () => void;
 }
 

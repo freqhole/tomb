@@ -23,6 +23,8 @@ export interface PersonaStartOptions {
   readonly owner?: string;
   readonly cast?: readonly PersonaCastMember[];
   readonly director?: (author: PeerKey, target: string, command: string) => Promise<string | undefined>;
+  // a pause on the persona's clock before each chat answer, like a person typing; scenarios answer at once.
+  readonly replyAfterMs?: number;
 }
 type PersonaPeer = Pick<LocalPeer, "key" | "subscribe" | "respondToRequest" | "addFriend"> & {
   snapshot(): Promise<{ readonly requests: {
@@ -58,6 +60,7 @@ export function start(
   const requestWork = new Map<string, () => void>();
   const appUseWork = new Map<string, () => void>();
   const hostResumeWork = new Map<string, () => void>();
+  const replyWork = new Map<string, () => void>();
   const jobs = new Set<Promise<void>>();
   const failures: unknown[] = [];
   const counters = new Map<string, number>();
@@ -426,6 +429,16 @@ export function start(
   function onMessage(event: ChatEvent): void {
     if (event.type !== "chat.message" || handledMessages.has(event.message)) return;
     handledMessages.add(event.message);
+    const after = options.replyAfterMs ?? 0;
+    if (after <= 0) return answer(event);
+    const workId = ids.next("persona-reply");
+    replyWork.set(workId, clock.schedule(UnixMillisSchema.parse(clock.now() + after), () => {
+      replyWork.delete(workId);
+      answer(event);
+    }));
+  }
+
+  function answer(event: Extract<ChatEvent, { type: "chat.message" }>): void {
     runTask(async () => {
       const message = await findMessage(event);
       if (closed) return;
@@ -488,6 +501,8 @@ export function start(
       appUseWork.clear();
       for (const cancel of hostResumeWork.values()) cancel();
       hostResumeWork.clear();
+      for (const cancel of replyWork.values()) cancel();
+      replyWork.clear();
       while (jobs.size > 0) await Promise.all(jobs);
       if (failures.length > 0) throw failures[0];
     },

@@ -27,13 +27,15 @@ export function flattenMessageDays(groups: readonly ChatMessageDay[]): ChatMessa
   return groups.flatMap(group => group.messages);
 }
 
-// the "new" line goes before the first message from someone else after the stored last-read message.
-// without a marker, or when the marker is not loaded, there is no line.
+// the "new" line goes before the first message from someone else after the stored last-read message, and only
+// when there is catching up to do: more than one unread message from others. without a marker, or when the
+// marker is not loaded, there is no line.
 export function findUnreadDividerId(messages: readonly ChatMessage[], lastReadId: string | undefined): string | undefined {
   if (lastReadId === undefined) return undefined;
   const readIndex = messages.findIndex(message => message.id === lastReadId);
   if (readIndex < 0) return undefined;
-  return messages.slice(readIndex + 1).find(message => message.direction === "theirs")?.id;
+  const unread = messages.slice(readIndex + 1).filter(message => message.direction === "theirs");
+  return unread.length > 1 ? unread[0].id : undefined;
 }
 
 // a reader can be listed on several messages; each one shows only on the latest message they have read.

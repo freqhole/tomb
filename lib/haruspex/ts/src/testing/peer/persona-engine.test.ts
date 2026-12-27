@@ -177,6 +177,22 @@ it("cancels delayed answers when closed", async () => {
   expect(fake.decisions).toEqual([]);
 });
 
+it("waits replyAfterMs on its clock before answering a chat, and drops the wait when closed", async () => {
+  const fake = makePeer();
+  const clock = createManualClock();
+  const options = { replyAfterMs: 1_200 };
+  const handle = start(fake.peer, persona({ chat: { behavior: "reply", replies: ["later"] } }), clock, createSeqIds("persona-wait"), options);
+  fake.message("hello");
+  clock.advance(1_199);
+  expect(fake.sent).toEqual([]);
+  clock.advance(1);
+  await vi.waitFor(() => expect(fake.sent).toEqual(["later"]));
+  fake.message("again");
+  await handle.close();
+  clock.advance(1_200);
+  expect(fake.sent).toEqual(["later"]);
+});
+
 it("cycles through configured replies identically across runs", async () => {
   async function runCycle() {
     const fake = makePeer();

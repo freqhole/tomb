@@ -120,6 +120,34 @@ it("returns a pending message before an unreachable carrier finishes, then deliv
   }
 });
 
+it("stamps a sent message after the newest one in its thread, even on a clock that runs behind", async () => {
+  const chat: PeerChatOptions = {
+    seal: {
+      async seal(to) { return [{ to, device: "device", out: 1, sealed: ciphertextFromSealed(new Uint8Array([42])) }]; },
+      async acked() { return []; },
+      async open() { return { chats: [], carry: [], taken: false }; },
+    },
+    carrier: { async deliver() { return { ok: true, receipt: "delivered" }; } },
+  };
+  const world = buildAddressWorld(["nancy", "sluggo"], undefined, undefined, (name) => name === "nancy" ? { chat } : {});
+  worlds.push(world);
+  const { nancy, sluggo } = world.peers;
+  await nancy.addFriend(sluggo.key);
+  await settleScenario(world.env);
+  await sluggo.respondToRequest((await sluggo.snapshot()).requests.incoming[0].id, "accept");
+  await settleScenario(world.env);
+  const thread = pairThread(nancy.key, sluggo.key);
+  const ahead = world.env.clock.now() + 5000;
+  await writeChatHistory(world.stores.nancy, {
+    thread: { threadId: thread, members: [nancy.key, sluggo.key], createdAt: ahead },
+    messages: [{ id: "from-sluggo", author: sluggo.key, sentAt: ahead, text: "/help" }],
+  });
+  const sent = await nancy.chat.send(thread, { text: "a reply" });
+  if (!sent.ok) throw new Error(sent.detail);
+  expect((await nancy.chat.messages(thread).before(undefined, 2)).items.map(({ id, sentAt }) => ({ id, sentAt })))
+    .toEqual([{ id: sent.value, sentAt: ahead + 1 }, { id: "from-sluggo", sentAt: ahead }]);
+});
+
 it("applies viewing context and mute to incoming chat notifications", async () => {
   let sender: PeerKey;
   const notify = vi.fn();

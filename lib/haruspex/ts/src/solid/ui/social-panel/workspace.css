@@ -161,7 +161,8 @@
 .hx-workspace__outlet { grid-area: 1 / 1; }
 .hx-workspace__detail-slot:empty { display: none; }
 
-.hx-workspace__frame :is(.hx-panel-popover__body, .hx-workspace__tab-list, .hx-peer-conversations,
+/* the popover and the workspace both keep the composer in view: the thread is what scrolls. */
+.hx-social-panel :is(.hx-panel-popover__body, .hx-workspace__tab-list, .hx-peer-conversations,
   .hx-workspace__detail-slot, .hx-workspace__detail-slot > div, .hx-workspace__detail,
   .hx-workspace__inline-screen, .hx-workspace__outlet, .hx-workspace__outlet > div):has(:is(.hx-chat-view, .hx-chat-inline)) {
   display: flex;
@@ -181,15 +182,15 @@
   border-radius: 0;
 }
 
-.hx-workspace__frame :is(.hx-chat-view, .hx-chat-inline) > [data-screen-body],
-.hx-workspace__frame :is(.hx-chat-thread, .hx-thread-list, .hx-thread-list__viewport) {
+.hx-social-panel :is(.hx-chat-view, .hx-chat-inline) > [data-screen-body],
+.hx-social-panel :is(.hx-chat-thread, .hx-thread-list, .hx-thread-list__viewport) {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-block-size: 0;
   max-block-size: none;
 }
-.hx-workspace__frame :is(.hx-chat-view, .hx-chat-inline) > [data-screen-body] { overflow: hidden; }
+.hx-social-panel :is(.hx-chat-view, .hx-chat-inline) > [data-screen-body] { overflow: hidden; }
 
 /* the sidebar head stays put while the sections below it scroll. */
 .hx-workspace__head {
