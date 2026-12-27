@@ -28,7 +28,7 @@ function harness() {
   const clock = createManualClock();
   const network = createLoopbackNetwork({ clock });
   const messages: string[] = [];
-  function ports(name: string, world: unknown = castWorld) {
+  function ports(name: string, world: unknown = castWorld, seed?: string) {
     return seedBootstrap(world, name, {
       clock, ids: createSeqIds(name), storage: "memory",
       transport({ node_id }) {
@@ -49,12 +49,12 @@ function harness() {
           },
         };
       },
-    });
+    }, seed);
   }
   return {
     clock, network, messages, ports,
-    async open(name: string, world?: unknown) {
-      const bootstrap = createBootstrap(ports(name, world));
+    async open(name: string, world?: unknown, seed?: string) {
+      const bootstrap = createBootstrap(ports(name, world, seed));
       const outcome = await bootstrap.open();
       const state = bootstrap.state();
       if (state.phase !== "ready") throw new Error(`seed did not open: ${JSON.stringify(outcome)}`);
@@ -67,6 +67,33 @@ function harness() {
 it("packages the shared world and scenario vocabulary without drift", () => {
   expect(castWorld).toEqual(fixture("world"));
   expect(personaCommandNames).toEqual(Object.keys(vocabulary().commands));
+});
+
+it("materializes the named welcome seed without changing the default world", async () => {
+  const { open, clock, ports } = harness();
+  clock.advance(castWorld.seeds.welcome.now - clock.now());
+  const nancy = await open("nancy", undefined, "welcome");
+  const butch = await open("butch", undefined, "welcome");
+  const view = await nancy.snapshot();
+  expect(view.friends.groups.flatMap(group => group.friends).map(friend => friend.person.name))
+    .toEqual(expect.arrayContaining(["sluggo", "fritzi", "rollo", "butch", "irma", "oona goosepimple", "phil fumble", "agnes"]));
+  expect(view.groups.owned.map(group => group.name)).toEqual(expect.arrayContaining(["record club", "neighbors"]));
+  expect(view.groups.invites.map(invite => invite.group.name)).toContain("friends of rollo");
+  expect((await butch.snapshot()).blocked.some(person => person.id === nancy.key)).toBe(true);
+  expect(() => ports("nancy", undefined, "missing")).toThrow("unknown world seed: missing");
+});
+
+it("rejects named seed state that refers to unknown people", () => {
+  const { ports } = harness();
+  const welcome = castWorld.seeds.welcome;
+  for (const [invalid, message] of [
+    [{ ...welcome, offline: ["missing"] }, "unknown seed person: missing"],
+    [{ ...welcome, apps: { missing: ["app"] } }, "unknown seed person: missing"],
+    [{ ...welcome, statuses: { missing: { text: "hello" } } }, "unknown seed person: missing"],
+    [{ ...welcome, blocks: [{ owner: "nancy", peer: "missing" }] }, "invalid seed block: nancy and missing"],
+  ] as const) {
+    expect(() => ports("nancy", { ...castWorld, seeds: { welcome: invalid } }, "welcome")).toThrow(message);
+  }
 });
 
 it("seeds two local shares addressed only to nancy", async () => {

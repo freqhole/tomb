@@ -2,9 +2,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { nancyAvatar } from "../../_data/cast";
 import { storyTranslator } from "../../_support/pseudo";
-import { closeSocialScenarioWorld } from "../friends/scenario-world";
-import { WelcomePanel } from "./welcome-panel";
-import { createWelcomeDemoWorld } from "./welcome-world";
+import { createWelcomeDemoWorld, WelcomePanel } from "./welcome-panel";
 
 const meta = {
   title: "Welcome",
@@ -177,6 +175,10 @@ export const LocalProfile: Story = {
     const sent = await panel.findByText("see you at the swap", sentMessage);
     await expect(sent).toBeVisible();
     await waitFor(() => expect(sent.closest("[data-message-id]")?.querySelector('[data-status="delivered"]')).not.toBeNull());
+    await context.userEvent.type(message, "/help{Enter}");
+    await expect(await panel.findByText("okay i understand: /help, /mode.", sentMessage)).toBeVisible();
+    await context.userEvent.type(message, "/mode noreply{Enter}");
+    await expect(await panel.findByText("okay i switched to noreply.", sentMessage)).toBeVisible();
     await context.userEvent.click(trigger);
     await context.userEvent.click(trigger);
     const reopened = within(canvas.getByRole("region", { name: /nancy.*social panel/i }));
@@ -245,10 +247,10 @@ export const FreshSample: Story = {
         expect((await second.peers.nancy.snapshot()).self.name).toBe("nancy");
         expect((await second.peers.butch.snapshot()).blocked.some(person => person.id === second.peers.nancy.key)).toBe(true);
       } finally {
-        await closeSocialScenarioWorld(second);
+        await second.close();
       }
     } finally {
-      await closeSocialScenarioWorld(first);
+      await first.close();
     }
   },
 };

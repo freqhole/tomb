@@ -12,6 +12,46 @@ use uuid::Uuid;
 
 use crate::error::StoreError;
 
+/// who may send a resource-qualified knock to this app.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceKnockPolicy {
+    Friends,
+    Anyone,
+    Off,
+}
+
+/// authority-local, versioned admission settings for one resource.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResourcePolicy {
+    pub v: u8,
+    pub knock: ResourceKnockPolicy,
+    pub member_invites: bool,
+}
+
+impl Default for ResourcePolicy {
+    fn default() -> Self {
+        Self {
+            v: 1,
+            knock: ResourceKnockPolicy::Friends,
+            member_invites: false,
+        }
+    }
+}
+
+impl ResourcePolicy {
+    pub fn validate(&self) -> Result<(), StoreError> {
+        if self.v != 1 {
+            return Err(StoreError::Conflict(format!(
+                "unsupported resource policy version: {}",
+                self.v
+            )));
+        }
+        Ok(())
+    }
+}
+
 /// the grantable role hierarchy. `Root` sits above `Admin` per
 /// PHASE_4_HARUSPEX_RUST.md's "freqhole adds root above admin as a
 /// constant" - the doc describes the grantable role table itself as
@@ -147,6 +187,13 @@ impl Resource {
         }
     }
 
+    pub fn app(id: impl Into<String>) -> Self {
+        Self {
+            kind: "app".to_string(),
+            id: id.into(),
+        }
+    }
+
     pub fn doc(id: impl Into<String>) -> Self {
         Self {
             kind: "doc".to_string(),
@@ -191,6 +238,37 @@ pub struct RoleGrant {
     pub removed_at: Option<i64>,
 }
 
+/// decision fields supplied when a resource grant and its knock receipt commit together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmissionReceipt {
+    pub knock_id: Uuid,
+    pub by_node_id: String,
+    pub at: i64,
+}
+
+#[async_trait]
+pub trait ResourceHost: Send + Sync {
+    /// returns `NotFound` when the resource is not registered at this authority.
+    async fn policy(&self, resource: &Resource) -> Result<ResourcePolicy, StoreError>;
+
+    /// the exact direct identity row, including blocked and removed standings.
+    async fn standing(
+        &self,
+        resource: &Resource,
+        identity: &crate::identity::PeerKey,
+    ) -> Result<Option<RoleGrant>, StoreError>;
+
+    /// atomically writes the app grant and finalizes its inbound knock receipt.
+    async fn admit(
+        &self,
+        resource: &Resource,
+        identity: &crate::identity::PeerKey,
+        role: Role,
+        expires_at: Option<i64>,
+        receipt: AdmissionReceipt,
+    ) -> Result<RoleGrant, StoreError>;
+}
+
 /// role-grant crud. one grant per (subject, resource) pair - granting again
 /// updates the existing row (role/granted_by/granted_at/expires_at/removed_at) rather
 /// than creating a second one, matching the upsert convention the other
@@ -207,7 +285,7 @@ pub trait GrantStore: Send + Sync {
 
 #[cfg(test)]
 mod role_tests {
-    use super::Role;
+    use super::{ResourceKnockPolicy, ResourcePolicy, Role};
 
     #[test]
     fn roles_order_from_viewer_up_to_root() {
@@ -233,6 +311,18 @@ mod role_tests {
             .filter(|role| role.is_assignable())
             .all(|role| *role >= Role::least_privileged()));
         assert!(!Role::Blocked.is_assignable() && !Role::Root.is_assignable());
+    }
+
+    #[test]
+    fn resource_admission_policy_defaults_and_versions_fail_closed() {
+        let defaults = ResourcePolicy::default();
+        assert_eq!(defaults.knock, ResourceKnockPolicy::Friends);
+        assert!(!defaults.member_invites);
+        defaults.validate().unwrap();
+
+        let unknown: ResourcePolicy =
+            serde_json::from_str(r#"{"v":2,"knock":"anyone","memberInvites":true}"#).unwrap();
+        assert!(unknown.validate().is_err());
     }
 
     /// a new variant makes this match non-exhaustive, pointing at `Role::ALL`.

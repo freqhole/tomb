@@ -41,7 +41,7 @@ pub struct HostControls {
 
 #[derive(Default)]
 pub struct PersonaOptions {
-    pub owner: Option<PeerKey>,
+    pub owners: HashSet<PeerKey>,
     pub app_actions: BTreeMap<String, BTreeMap<String, AppAction>>,
     pub host_controls: Option<HostControls>,
 }
@@ -617,7 +617,7 @@ impl Runtime {
                 .await;
         }
         if matches!(commands.scope, CastPersonaCommandScope::Owner)
-            && self.options.owner.as_ref() != Some(author)
+            && !self.options.owners.contains(author)
         {
             return self
                 .send(

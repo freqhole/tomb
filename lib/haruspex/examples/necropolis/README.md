@@ -1,23 +1,62 @@
 # necropolis
 
-necropolis runs the same in-memory cast through the web, desktop and terminal entry points. choose
-one of `nancy`, `sluggo`, `fritzi` or `rollo` with `NAME`; the cast data is shared from
-`rust/fixtures/world/world.json`. seeded keys are public demo keys, and no identity or app state is
-written to disk.
+necropolis uses the same cast from [the shared world](../../rust/fixtures/world/world.json).
+the web, desktop, and single-peer bridge demos use public seeded keys and in-memory state. the
+terminal cast host uses separate identities with persistent keys and stores.
 
 run `make -C lib/haruspex/examples install` once to install the example frontends.
 
 ```sh
 make -C lib/haruspex/examples necropolis NAME=sluggo
 make -C lib/haruspex/examples necropolis-tauri NAME=nancy
-make -C lib/haruspex/examples necropolis-cli NAME=rollo
+make -C lib/haruspex/examples necropolis-cli
 make -C lib/haruspex/examples necropolis-help
 ```
 
-`PORT` changes the web dev server port, and `RUST_LOG` defaults to `debug`. an unknown cast name
-shows the available names. the web entry point composes the Haruspex first-run flow and social
+`PORT` changes the web dev server port, and `RUST_LOG` defaults to `info`. the web entry point
+composes the Haruspex first-run flow and social
 panel directly; the desktop shell uses the generic `call`/`onEvent` bridge to the Rust
 `PeerBridge`.
+
+## friend the terminal cast
+
+```sh
+make -C lib/haruspex/examples necropolis-cli
+make -C lib/haruspex/examples necropolis-cli CAST=nancy,sluggo OWNER='<pwa peer key>,<tauri peer key>'
+make -C lib/haruspex/examples necropolis-cli OWNER=any
+```
+
+the first command hosts the whole cast. the second selects a subset and authorizes both hello
+identities to steer owner-only bots. copy the full peer ID from each profile; `OWNER` accepts one
+key or a comma-separated list. supplying a list replaces the saved set in `.data/cast/owner`;
+omit `OWNER` to reuse it. listed keys are also seeded as wall admins, as with a single key.
+`OWNER=any` lets anyone who friends a bot use its enabled commands for that run only. it prints
+a local-testing warning, leaves the saved set alone, and does not grant wall admin access to other
+peers. stop the first host before starting another with the same data.
+the equivalent direct command is `necropolis cast-links --cast nancy,sluggo --owner '<key1>,<key2>'`
+(or `cargo run --manifest-path lib/haruspex/examples/necropolis/cli/Cargo.toml -- cast-links` for the full cast).
+`cast-links` prints the name, iroh node ID, and friend link of each member and keeps hosting until
+you press Ctrl-C. it lists the separate wall app peer under `apps`, even in a subset run. the
+wall peer has its own persistent endpoint and no persona.
+
+in either hello-pwa or hello-tauri, finish first-run setup, then choose **friends → add people →
+add a friend**. paste the entire `friend link` value (`ed25519-v1:…`) into **their id** and choose
+**send request**. this link is the copyable peer ID accepted by both apps, not a browser URL; do not
+paste the bare node ID. nancy accepts and replies in chat. with the owner configured, send `/help`
+or `/mode cycle` once encrypted chat is ready; try `got a minute?` for a scripted reply.
+`/offline 10s` closes nancy's endpoint
+until the timer expires; `/online` can be sent when the bot is reachable. restarting the host or
+reopening an endpoint restores runtime persona defaults but keeps friendships and chat history.
+wall commands depend on the wall integration registering its actions.
+
+to check owner permissions, try `/help` from both listed hello identities and from an unlisted
+friend. only the listed identities should get nancy's command list. restart with `OWNER=any`
+and retry from the unlisted friend; then restart without `OWNER` and verify it is refused again.
+
+the host stores data at `.data/cast/`, with the wall peer under `.data/cast/apps/wall/`.
+to regenerate identities, stop the host and run
+`make -C lib/haruspex/examples necropolis-cast-reset`. this also removes the stored owner and
+cast history; old friend links will no longer reach the cast.
 
 ## smoke test
 

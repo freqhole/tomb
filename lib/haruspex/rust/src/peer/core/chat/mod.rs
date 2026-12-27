@@ -60,7 +60,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     identity::PeerKey,
-    social::{LimitReached, OrderedCursor, SocialLimitName, UnixMillis},
+    social::{LimitReached, OrderedCursor, UnixMillis},
 };
 
 use super::{
@@ -72,7 +72,7 @@ pub(super) use backlog::expire;
 pub(crate) use content::id as chat_id;
 #[cfg(any(test, feature = "test-utils", feature = "iroh"))]
 pub(crate) use content::pair_thread;
-use history::known_thread;
+pub use history::{ChatReply, ChatReplyState, ChatSendInput};
 pub(super) use receive::receive;
 #[cfg(any(test, feature = "test-utils", feature = "iroh"))]
 pub(crate) use records::{write_chat_history, ThreadRecord};
@@ -112,6 +112,8 @@ pub struct StoredChatMessage {
     pub text: String,
     pub content_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<ChatReply>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ext: Option<crate::record::Ext>,
     /// for a message this identity wrote: how far it got. absent on a message received.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -127,6 +129,7 @@ impl StoredChatMessage {
             sent_at,
             text: text.to_owned(),
             content_type: CHAT_CONTENT_TYPE.to_owned(),
+            reply: None,
             ext: None,
             status: None,
         }
@@ -270,6 +273,8 @@ impl From<PeerError> for ChatError {
 pub enum ChatEvent {
     #[serde(rename = "chat.message")]
     Message { thread: String, message: String },
+    #[serde(rename = "chat.changed")]
+    Changed { thread: String, message: String },
     #[serde(rename = "chat.status")]
     Status {
         thread: String,
@@ -501,31 +506,6 @@ impl PeerChat<'_> {
             return Err(ChatError::unavailable());
         }
         send::thread_with(ctx, friend).await
-    }
-
-    /// stores the message as pending and answers its id without waiting for delivery. the outbox
-    /// seals it and gives it to the carrier; an unreachable friend is not an error.
-    pub async fn send(&self, thread: &str, text: &str) -> Result<String, ChatError> {
-        known_thread(self.0, thread).await?;
-        if text.trim().is_empty() {
-            return Err(ChatError::new(
-                ChatErrorCode::InvalidText,
-                "a chat message needs text",
-            ));
-        }
-        let length = text.chars().count();
-        let max = self.0.options.limits.get(SocialLimitName::ChatText);
-        if length > max {
-            return Err(ChatError::limited(LimitReached {
-                limit: SocialLimitName::ChatText,
-                max,
-                current: length,
-            }));
-        }
-        if self.0.options.chat.is_none() {
-            return Err(ChatError::unavailable());
-        }
-        send::send(self.0, thread, text).await
     }
 
     /// a sealed item from the wire (a carrier or a relay hand-off calls this): opened by the seal,

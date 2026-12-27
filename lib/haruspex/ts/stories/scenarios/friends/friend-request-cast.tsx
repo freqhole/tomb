@@ -1,4 +1,4 @@
-import { cast, settleScenario } from "@freqhole/haruspex/testing";
+import { cast, expectScenarioPasses, runScenario, settleScenario } from "@freqhole/haruspex/testing";
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { createPanelScenarioControls } from "../panel/scenario-controls";
 import type { SocialScenarioWorld } from "./scenario-world";
@@ -54,6 +54,7 @@ export function FriendRequestCast(props: {
 }) {
   const [snapshot, setSnapshot] = createSignal<Snapshot>();
   const [selected, setSelected] = createSignal<Visitor>();
+  const [manualOutcome, setManualOutcome] = createSignal<"accepted" | "declined">();
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const { control, find, openAddFriend, openTab } = createPanelScenarioControls(props.panel, (element) =>
@@ -162,9 +163,11 @@ export function FriendRequestCast(props: {
         props.onStatus("sample requests are unavailable while reachability is set to nobody.");
         return;
       }
-      const result = await props.world.adapters[name].run("addFriend", { to: "nancy" });
-      if (!result.ok) throw new Error(result.error);
-      await settleScenario(props.world.env);
+      expectScenarioPasses(await runScenario({
+        name: `${name} sends a request`,
+        cast: [name, "nancy"],
+        steps: [{ peer: name, do: "addFriend", args: { to: "nancy" } }, { settle: true }],
+      }, props.world.env));
       if (signal.aborted) return;
       const current = await props.world.peers.nancy.snapshot();
       if (signal.aborted) return;
@@ -181,22 +184,25 @@ export function FriendRequestCast(props: {
     run(async (signal) => {
       await settleScenario(props.world.env);
       if (signal.aborted) return;
-      const result = await props.world.adapters[name].run(
-        response === "accept" ? "acceptRequest" : "declineRequest",
-        { from: "nancy" },
-      );
-      if (!result.ok) throw new Error(result.error);
-      await settleScenario(props.world.env);
+      expectScenarioPasses(await runScenario({
+        name: `${name} answers a request`,
+        cast: [name, "nancy"],
+        steps: [
+          { peer: name, do: response === "accept" ? "acceptRequest" : "declineRequest", args: { from: "nancy" } },
+          { settle: true },
+        ],
+      }, props.world.env));
       if (signal.aborted) return;
-      const current = await props.world.peers.nancy.snapshot();
+      const current = await props.world.peers[name].snapshot();
       const expected = response === "accept" ? "accepted" : "declined";
       if (
-        !current.requests.outgoing.some(
-          (request) => request.person.id === cast[name].key && request.status === expected,
+        !current.requests.incoming.some(
+          (request) => request.person.id === cast.nancy.key && request.status === expected,
         )
       ) {
-        throw new Error(`${name}'s response did not appear in the sample panel`);
+        throw new Error(`${name}'s response did not appear in their sample requests`);
       }
+      setManualOutcome(expected);
       await openTab("inbox", signal);
       props.onStatus(`${name} ${expected} nancy's request.`);
     });
@@ -224,7 +230,7 @@ export function FriendRequestCast(props: {
           when={props.mode === "incoming"}
           fallback={
             <Show
-              when={outgoing()?.status === "pending"}
+              when={outgoing()?.status === "pending" && !manualOutcome()}
               fallback={
                 <button
                   type="button"
@@ -232,8 +238,8 @@ export function FriendRequestCast(props: {
                   disabled={busy() || !snapshot() || requested()}
                   onClick={() => choose(name)}
                 >
-                  {outgoing()?.status
-                    ? `${name} ${outgoing()?.status}`
+                  {manualOutcome() || outgoing()?.status
+                    ? `${name} ${manualOutcome() ?? outgoing()?.status}`
                     : selected() === name
                       ? `send request to ${name}`
                       : name}

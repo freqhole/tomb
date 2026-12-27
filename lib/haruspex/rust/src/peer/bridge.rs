@@ -54,9 +54,9 @@
 //!   `settings_get`, `settings_update {patch}`, `profileUpdate {patch}`, `groupCreate`, `groupRename`, `groupSetAvatar`, `groupInvite`,
 //!   `groupRemoveMember`, `groupDelete`, `groupRespondToInvite`, `groupLeave`
 //! - `chat_threads`, `chat_messages {thread, before?, after?, limit}` (`{ items, next? }`, newest
-//!   first), `chat_mark_read {thread, upTo}`, `chat_open {friend}`, `chat_send {thread, text}`;
+//!   first), `chat_mark_read {thread, upTo}`, `chat_open {friend}`, `chat_send {thread, text, replyTo?}`;
 //!   the last two answer `unavailable` until a seal port is configured. events `chat.message` and
-//!   `chat.status` carry `{ thread, message, status? }` in `item`.
+//!   `chat.status` and `chat.changed` carry `{ thread, message, status? }` in `item`.
 //! - `snapshot` answers the raw records, not view-models: `{ key, name, edges, pendingRequests,
 //!   outboundRequests, online, connection, audience, reachability, settings, findings, profile, avatars,
 //!   friendProfileExt, versionNotices, groups, chat, devices, deviceOps, deviceLink, outbox, inbox,

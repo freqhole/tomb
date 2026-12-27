@@ -331,7 +331,7 @@ async fn shared_chat_cycle_triggers_and_owner_commands() {
     let mut persona = load_persona("nancy").unwrap();
     persona.friend_request = None;
     let options = PersonaOptions {
-        owner: Some(friend.clone()),
+        owners: [friend.clone()].into(),
         ..Default::default()
     };
     let engine = start_persona(
@@ -501,8 +501,11 @@ async fn owner_scope_and_injected_host_actions() {
         peer.clone(),
         persona.clone(),
         clock.clone(),
-        Arc::new(SeqIds::new("no-owner")),
-        PersonaOptions::default(),
+        Arc::new(SeqIds::new("unlisted-owner")),
+        PersonaOptions {
+            owners: [local.clone()].into(),
+            ..Default::default()
+        },
     )
     .await
     .unwrap();
@@ -556,7 +559,7 @@ async fn owner_scope_and_injected_host_actions() {
         }),
     };
     let options = PersonaOptions {
-        owner: Some(friend),
+        owners: [friend].into(),
         host_controls: Some(controls),
         app_actions: BTreeMap::from([(
             "wall-app".into(),

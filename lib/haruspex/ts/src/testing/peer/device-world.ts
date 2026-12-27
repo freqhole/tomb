@@ -1,6 +1,6 @@
 import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import type { DeviceOp, DeviceOpStatement } from "../../devices/ops.js";
-import { deriveDeviceSet } from "../../devices/replay/index.js";
+import { DeviceRulesTooNew, deriveDeviceSet } from "../../devices/replay/index.js";
 import { createAddKey, createGenesis, createIdentityRetired, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "../../devices/statement.js";
 import type { PeerKey } from "../../identity/index.js";
 import { deviceViews } from "../../panel/view-models/devices.js";
@@ -230,14 +230,21 @@ export async function buildDeviceWorld(
       },
       async view(): Promise<ScenarioView> {
         const { devices, connection, self } = await world.peers[name].snapshot();
-        const deviceSets: NonNullable<ScenarioView["deviceSets"]> = Object.fromEntries(
-          await Promise.all((await ops.identities()).map(async (ref) => {
-            const held = await ops.list(ref);
+        const deviceSets: Record<string, NonNullable<ScenarioView["deviceSets"]>[string]> = {};
+        const deviceSetsRulesTooNew: string[] = [];
+        const identities = await ops.identities();
+        const storedAuthority = identities.map(label);
+        for (const ref of identities) {
+          const held = await ops.list(ref);
+          try {
             const { devices, retired } = await deriveDeviceSet(ref, held);
             const keys = (wanted: string) => devices.filter(({ status }) => status === wanted).map(({ key }) => label(key));
-            return [label(ref), { active: keys("active"), suspended: keys("suspended"), removed: keys("removed"), storedOps: held.length, retired }];
-          })),
-        );
+            deviceSets[label(ref)] = { active: keys("active"), suspended: keys("suspended"), removed: keys("removed"), storedOps: held.length, retired };
+          } catch (error) {
+            if (!(error instanceof DeviceRulesTooNew)) throw error;
+            deviceSetsRulesTooNew.push(label(ref));
+          }
+        }
         const held = await Promise.all(names.map(async (ref) =>
           (await world.held[name].forTarget(key(ref), 1)).length ? [ref] : []));
         const presenceTransitions = world.trace[name].flatMap((event) =>
@@ -246,7 +253,7 @@ export async function buildDeviceWorld(
         const state = link?.state();
         return {
           ...await adapter.view(), connection, devices, profile: self, deviceViews: deviceViews(devices), wipes: wipes.get(name) ?? 0,
-          deviceSets, storedAuthority: Object.keys(deviceSets), presenceTransitions, relayHeldFor: held.flat(),
+          deviceSets, deviceSetsRulesTooNew, storedAuthority, presenceTransitions, relayHeldFor: held.flat(),
           ...(state && link && {
             link: { phase: state.phase, ...(state.phase === "failed" && { reason: state.reason }), words: link.words() ?? [] },
           }),

@@ -213,6 +213,29 @@ fn replay(identity: &PeerKey, ops: &[DeviceOp]) -> Result<DeviceSet, PeerError> 
 }
 
 impl Context {
+    pub(super) async fn registered_identity_for_device(
+        &self,
+        device: &PeerKey,
+    ) -> Result<Option<PeerKey>, PeerError> {
+        let Some(options) = &self.options.devices else {
+            return Ok(None);
+        };
+        for identity in options.ops.identities().await? {
+            let Some(set) = self.device_set(&identity).await? else {
+                continue;
+            };
+            if !set.retired
+                && set
+                    .devices
+                    .iter()
+                    .any(|entry| &entry.key == device && entry.status == DeviceStatus::Active)
+            {
+                return Ok(Some(identity));
+            }
+        }
+        Ok(None)
+    }
+
     pub(super) async fn device_set(
         &self,
         identity: &PeerKey,

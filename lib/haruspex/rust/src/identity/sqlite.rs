@@ -40,6 +40,29 @@ impl SqliteIdentityStore {
         ).bind(username).fetch_optional(&self.pool).await?;
         row.map(TryInto::try_into).transpose()
     }
+
+    pub async fn find_by_metadata_text(
+        &self,
+        key: &str,
+        value: &str,
+    ) -> Result<Option<Identity>, StoreError> {
+        let rows: Vec<IdentityRow> = sqlx::query_as(
+            "SELECT i.id, i.username, i.created_at, i.metadata, i.deleted_at \
+             FROM identityz AS i, json_each(i.metadata) AS item \
+             WHERE json_valid(i.metadata) AND json_type(i.metadata) = 'object' \
+             AND item.key = ?1 AND item.type = 'text' AND item.value = ?2 LIMIT 2",
+        )
+        .bind(key)
+        .bind(value)
+        .fetch_all(&self.pool)
+        .await?;
+        if rows.len() > 1 {
+            return Err(StoreError::Conflict(
+                "identity metadata is not unique".into(),
+            ));
+        }
+        rows.into_iter().next().map(TryInto::try_into).transpose()
+    }
 }
 
 #[derive(sqlx::FromRow)]

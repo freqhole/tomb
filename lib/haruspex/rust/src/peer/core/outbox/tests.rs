@@ -408,7 +408,7 @@ async fn chat_send_returns_before_the_delivery_attempt_finishes() {
         Duration::from_secs(3),
         bridge.call(
             "chat_send",
-            serde_json::json!({ "thread": thread, "text": "over bridge" }),
+            serde_json::json!({ "thread": thread, "text": "over bridge", "replyTo": id }),
         ),
     )
     .await
@@ -426,6 +426,9 @@ async fn chat_send_returns_before_the_delivery_attempt_finishes() {
         .unwrap();
     assert_eq!(page["items"][0]["id"], sent);
     assert_eq!(page["items"][0]["status"], "pending");
+    assert_eq!(page["items"][0]["reply"]["to"], id);
+    assert_eq!(page["items"][0]["reply"]["state"], "held");
+    assert!(page["items"][0]["reply"].get("quote").is_none());
     carrier.release.notify_one();
     bridge.shutdown().await.unwrap();
 }

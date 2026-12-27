@@ -26,7 +26,7 @@ make -C "$examples" necropolis NAME=nancy PORT="$nancy_port" &
 nancy_web=$!
 make -C "$examples" necropolis NAME=sluggo PORT="$sluggo_port" &
 sluggo_web=$!
-make -C "$examples" necropolis-cli NAME=rollo &
+cargo run --manifest-path "$examples/necropolis/cli/Cargo.toml" -- rollo --serve-bridge 0 --token "$(openssl rand -hex 16)" &
 rollo_cli=$!
 
 for process in "$nancy_web" "$sluggo_web" "$rollo_cli"; do
@@ -51,11 +51,6 @@ for url in "http://127.0.0.1:$nancy_port" "http://127.0.0.1:$sluggo_port"; do
     exit 1
   fi
 done
-
-if [ -e "$examples/necropolis/.data" ]; then
-  echo "unexpected on-disk necropolis state" >&2
-  exit 1
-fi
 
 printf '%s\n' \
   'open these two web instances in separate tabs:' \

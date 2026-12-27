@@ -20,6 +20,14 @@ use queries::{
 
 pub use journal::PendingDecisionState;
 
+pub(crate) async fn record_resource_receipt_on(
+    connection: &mut sqlx::SqliteConnection,
+    knock_id: Uuid,
+    decision: &KnockDecision,
+) -> Result<(), StoreError> {
+    journal::record_inbound_decision_on(connection, knock_id, decision).await
+}
+
 mod admin;
 mod journal;
 mod queries;

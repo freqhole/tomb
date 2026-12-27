@@ -3,10 +3,11 @@ import { buildScenarioWorld, cast, createScenarioStepper, settleScenario, type D
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
+import { closeSocialScenarioWorld, startStoryPersonas, type PersonaMode } from "../friends/scenario-world";
 
 type Controls = Pick<Parameters<typeof NetworkPlayer>[0], "onPlay" | "onPause" | "onStep" | "onReset" | "onAdvance">;
 type Step = DeclaredScenario["steps"][number];
-type ReplayWorld = ReturnType<typeof buildScenarioWorld>;
+type ReplayWorld = ReturnType<typeof buildScenarioWorld> & { personas: ReturnType<typeof startStoryPersonas> };
 
 function caption(t: ReturnType<typeof useT>, step: Step) {
   if ("do" in step) {
@@ -39,10 +40,18 @@ function PeerPane(props: { name: keyof typeof people; peer: ReplayWorld["peers"]
   );
 }
 
-export function ReplayStage(props: { scenario: DeclaredScenario; controls: Controls }) {
+export function ReplayStage(props: { scenario: DeclaredScenario; controls: Controls; personaModes?: PersonaMode }) {
   const t = useT();
   const relays = createMemo(() => new Set(Object.values(props.scenario.peers ?? {}).flatMap(setup => setup?.relays ?? [])));
-  const newWorld = (scenario: DeclaredScenario) => buildScenarioWorld(scenario);
+  const newWorld = (scenario: DeclaredScenario): ReplayWorld => {
+    const world = buildScenarioWorld(scenario);
+    try {
+      return { ...world, personas: startStoryPersonas(world, props.personaModes ?? {}) };
+    } catch (cause) {
+      void closeSocialScenarioWorld(world).catch(error => console.error("could not close replay world", error));
+      throw cause;
+    }
+  };
   const [world, setWorld] = createSignal(newWorld(props.scenario));
   const [revision, refresh] = createSignal(0);
   const [busy, setBusy] = createSignal(false);
@@ -62,7 +71,7 @@ export function ReplayStage(props: { scenario: DeclaredScenario; controls: Contr
     };
   });
 
-  const close = (current: ReplayWorld) => Promise.all(Object.values(current.peers).map(peer => peer.close()));
+  const close = closeSocialScenarioWorld;
   onCleanup(() => { void close(world()).catch(error => console.error("could not close replay world", error)); });
 
   async function doAction(action: () => Promise<void>) {

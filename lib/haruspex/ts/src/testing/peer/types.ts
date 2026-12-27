@@ -140,6 +140,7 @@ export interface ScenarioView {
   readonly deviceSets?: Readonly<Record<string, {
     active: readonly string[]; suspended: readonly string[]; removed: readonly string[]; storedOps?: number; retired?: boolean;
   }>>;
+  readonly deviceSetsRulesTooNew?: readonly string[];
   /** the identity labels whose device ops this peer has persisted (ts runner). */
   readonly storedAuthority?: readonly string[];
   readonly presenceTransitions?: readonly { peer: string; online: boolean }[];

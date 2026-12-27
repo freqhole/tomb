@@ -19,7 +19,8 @@ use crate::{
     identity::PeerKey,
     peer::{
         chat_id, pair_thread, write_chat_history, ChatCursor, ChatError, ChatMessageStatus,
-        PeerChatOptions, PeerChatSnapshot, PeerCore, StoredChatMessage, ThreadRecord,
+        ChatSendInput, PeerChatOptions, PeerChatSnapshot, PeerCore, StoredChatMessage,
+        ThreadRecord,
     },
     social::OrderedPage,
     testing::peer::{cast_key, loopback::Tap, CastName, Fields, LoopbackNetwork},
@@ -337,7 +338,11 @@ impl CoreScenarioPeer {
                     .lock()
                     .unwrap()
                     .push(text.to_owned());
-                check(chat.send(&thread, text).await, args)
+                let mut input = ChatSendInput::new(text);
+                if let Some(reply_to) = args.get("replyTo").and_then(Value::as_str) {
+                    input = input.with_reply_to(reply_to);
+                }
+                check(chat.send(&thread, input).await, args)
             }
             "sendSealed" => {
                 let to = cast(args.get("to")).ok_or("sendSealed needs a known peer")?;
@@ -500,6 +505,7 @@ impl CoreScenarioPeer {
                         "text": message.text,
                         "at": message.sent_at,
                         "status": message.status,
+                        "reply": message.reply,
                     }))
                 })
                 .collect::<Result<Vec<_>, String>>()?;

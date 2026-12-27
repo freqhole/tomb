@@ -9,6 +9,22 @@ use crate::{
 use super::*;
 use crate::peer::PeerOptions;
 
+fn permutations(
+    events: &mut [serde_json::Value],
+    start: usize,
+    visit: &mut impl FnMut(&[serde_json::Value]),
+) {
+    if start == events.len() {
+        visit(events);
+        return;
+    }
+    for index in start..events.len() {
+        events.swap(start, index);
+        permutations(events, start + 1, visit);
+        events.swap(start, index);
+    }
+}
+
 #[test]
 fn chat_id_vectors() {
     let vectors: serde_json::Value =
@@ -63,21 +79,12 @@ fn chat_content_vectors() {
 fn chat_apply_reaction_permutations() {
     use serde_json::{json, Value};
 
-    fn permutations(events: &mut [Value], start: usize, visit: &mut impl FnMut(&[Value])) {
-        if start == events.len() {
-            visit(events);
-            return;
-        }
-        for index in start..events.len() {
-            events.swap(start, index);
-            permutations(events, start + 1, visit);
-            events.swap(start, index);
-        }
-    }
-
     let cases: Vec<Value> =
         serde_json::from_str(include_str!("../../../../fixtures/chat/apply.json")).unwrap();
-    for case in cases {
+    for case in cases
+        .into_iter()
+        .filter(|case| case["name"].as_str().unwrap().starts_with("react-"))
+    {
         for copies in 1..=2 {
             let mut events = case["events"].as_array().unwrap().clone();
             if copies == 2 {
@@ -130,6 +137,144 @@ fn chat_apply_reaction_permutations() {
     }
 }
 
+#[tokio::test]
+async fn chat_apply_reply_permutations() {
+    use crate::social::SocialStore;
+    use serde_json::Value;
+
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../../../../fixtures/chat/apply.json")).unwrap();
+    for case in cases
+        .into_iter()
+        .filter(|case| case["name"].as_str().unwrap().starts_with("reply-"))
+    {
+        for copies in 1..=2 {
+            let mut events = case["events"].as_array().unwrap().clone();
+            if copies == 2 {
+                events.extend_from_within(..);
+            }
+            let mut orders = Vec::new();
+            permutations(&mut events, 0, &mut |events| orders.push(events.to_vec()));
+            for order in orders {
+                let owner = Ed25519Signer::from_seed(&[1; 32]).key().clone();
+                let store = MemorySocialStore::new(owner).unwrap();
+                let mut tx = store.begin().await.unwrap();
+                let now = UnixMillis::new(100).unwrap();
+                for event in order {
+                    let sender = PeerKey::parse(event["sender"].as_str().unwrap()).unwrap();
+                    let content::Parsed::Known(content) =
+                        content::parse(&serde_json::to_vec(&event["body"]).unwrap(), 4_000)
+                    else {
+                        panic!("invalid reply fixture: {}", case["name"]);
+                    };
+                    let id = content::id(&sender, &content.nonce).unwrap();
+                    let message = apply::text("thread", &id, sender, &content, now).unwrap();
+                    if records::put_message(tx.as_mut(), &message).await.unwrap() {
+                        if let content::Kind::Text { reply, .. } = &content.kind {
+                            records::remember_quote(
+                                tx.as_mut(),
+                                "thread",
+                                &id,
+                                reply.as_ref(),
+                                now,
+                            )
+                            .await
+                            .unwrap();
+                        }
+                        records::resolve_replies(tx.as_mut(), "thread", &id, now)
+                            .await
+                            .unwrap();
+                    }
+                }
+                let page = records::page_messages(
+                    tx.as_mut(),
+                    "thread",
+                    &OrderedPage::Before {
+                        cursor: None,
+                        limit: 50,
+                    },
+                )
+                .await
+                .unwrap();
+                let reply = page.iter().find(|message| message.text == "reply").unwrap();
+                assert_eq!(
+                    serde_json::to_value(&reply.reply).unwrap(),
+                    case["expect"]["reply"],
+                    "{}",
+                    case["name"]
+                );
+                let target = case["expect"]["reply"]["to"].as_str().unwrap();
+                let quotes = records::load_marks(tx.as_mut(), target)
+                    .await
+                    .unwrap()
+                    .map(|(marks, _)| marks.quotes)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(key, quote)| (key.strip_prefix("thread/").unwrap().to_owned(), quote))
+                    .collect::<std::collections::BTreeMap<_, _>>();
+                assert_eq!(
+                    serde_json::to_value(quotes).unwrap(),
+                    case["expect"]["quotes"],
+                    "{}",
+                    case["name"]
+                );
+                tx.rollback().await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn chat_resolve_replies_is_thread_scoped_and_includes_quoteless_replies() {
+    use crate::social::SocialStore;
+
+    let owner = Ed25519Signer::from_seed(&[1; 32]).key().clone();
+    let store = MemorySocialStore::new(owner).unwrap();
+    let mut tx = store.begin().await.unwrap();
+    let now = UnixMillis::new(100).unwrap();
+    let target = "7c190a4ce05ec275d0cb30efdeeff993";
+    let quoted = content::Reply {
+        to: target.into(),
+        quote: Some("untrusted".into()),
+    };
+    let unquoted = content::Reply {
+        to: target.into(),
+        quote: None,
+    };
+    records::remember_quote(tx.as_mut(), "first", "one", Some(&quoted), now)
+        .await
+        .unwrap();
+    records::remember_quote(tx.as_mut(), "first", "two", Some(&unquoted), now)
+        .await
+        .unwrap();
+    records::remember_quote(tx.as_mut(), "other", "three", Some(&quoted), now)
+        .await
+        .unwrap();
+    assert_eq!(
+        records::resolve_replies(tx.as_mut(), "first", target, now)
+            .await
+            .unwrap(),
+        ["one", "two"]
+    );
+    let (marks, _) = records::load_marks(tx.as_mut(), target)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(marks.quotes.len(), 1);
+    assert_eq!(marks.quotes["other/three"], "untrusted");
+    assert!(records::resolve_replies(tx.as_mut(), "first", target, now)
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        records::resolve_replies(tx.as_mut(), "other", target, now)
+            .await
+            .unwrap(),
+        ["three"]
+    );
+    tx.rollback().await;
+}
+
 #[test]
 fn chat_apply_reaction_register_cap_is_per_sender() {
     let first = Ed25519Signer::from_seed(&[1; 32]).key().clone();
@@ -170,6 +315,49 @@ fn chat_apply_reaction_register_cap_is_per_sender() {
         &second,
         &content("extra".into(), 1, true)
     ));
+}
+
+#[tokio::test]
+async fn chat_status_updates_preserve_other_marks() {
+    use crate::social::{RecordId, SocialStore};
+
+    let owner = Ed25519Signer::from_seed(&[1; 32]).key().clone();
+    let store = MemorySocialStore::new(owner).unwrap();
+    let mut tx = store.begin().await.unwrap();
+    let now = UnixMillis::new(1).unwrap();
+    let mut marks = records::Marks::default();
+    marks
+        .quotes
+        .insert("reply".into(), "untrusted quote".into());
+    records::put_marks(tx.as_mut(), "message", &marks, None, now)
+        .await
+        .unwrap();
+    assert!(
+        records::put_status(tx.as_mut(), "message", ChatMessageStatus::Sent, now)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !records::put_status(tx.as_mut(), "message", ChatMessageStatus::Sent, now)
+            .await
+            .unwrap()
+    );
+    let (marks, _) = records::load_marks(tx.as_mut(), "message")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(marks.status, Some(ChatMessageStatus::Sent));
+    assert_eq!(marks.quotes["reply"], "untrusted quote");
+    assert!(tx
+        .load_opaque(
+            "chat_status",
+            &RecordId::new("message").unwrap(),
+            crate::record::RecordLimits::DEFAULT,
+        )
+        .await
+        .unwrap()
+        .is_none());
+    tx.rollback().await;
 }
 
 async fn seeded() -> (PeerCore, PeerKey) {

@@ -318,7 +318,7 @@ export const SocialPolicyBodySchema = z.object({
 }).strict(), z.object({
   type: z.literal('has_access_elsewhere'),
   service: z.string(),
-  min_role: z.union([z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
+  min_role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
 }).strict(), z.object({
   type: z.literal('relayed_by'),
   kind: z.union([z.literal('hub'), z.literal('friend')])
@@ -453,7 +453,7 @@ export const SocialPolicyRecordSchema = z.intersection(z.intersection(z.object({
 }).strict(), z.object({
   type: z.literal('has_access_elsewhere'),
   service: z.string(),
-  min_role: z.union([z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
+  min_role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
 }).strict(), z.object({
   type: z.literal('relayed_by'),
   kind: z.union([z.literal('hub'), z.literal('friend')])

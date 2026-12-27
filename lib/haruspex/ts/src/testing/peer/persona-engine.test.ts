@@ -105,6 +105,20 @@ it("runs app-use actions through injected app handlers on the clock", async () =
   expect(paint).toHaveBeenCalledTimes(2);
 });
 
+it("skips app use without a host and rejects an incomplete host action map", async () => {
+  const fake = makePeer();
+  const clock = createManualClock();
+  const behavior = persona({ appUse: [{ app: "necropolis", action: "paint", every: "5m" }] });
+  const handle = start(fake.peer, behavior, clock, createSeqIds("no-app-host"));
+  expect(clock.pendingCount()).toBe(0);
+  clock.advance(5 * 60_000);
+  await handle.close();
+  expect(clock.pendingCount()).toBe(0);
+  expect(() => start(fake.peer, behavior, clock, createSeqIds("missing-app-action"), {
+    appActions: {},
+  })).toThrow("unknown persona app action: necropolis.paint");
+});
+
 it.each(["accept", "decline"] as const)("answers a delayed %s request only after clock advance", async (decision) => {
   const fake = makePeer();
   const clock = createManualClock();

@@ -91,9 +91,9 @@ pub(super) enum Kind {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Reply {
-    to: String,
+    pub(super) to: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    quote: Option<String>,
+    pub(super) quote: Option<String>,
 }
 
 impl Kind {
@@ -237,7 +237,7 @@ fn tag(value: &str) -> bool {
     (1..=CHAT_TAG_MAX).contains(&value.chars().count())
 }
 
-fn hex_id(value: &str) -> bool {
+pub(super) fn hex_id(value: &str) -> bool {
     value.len() == 32
         && value
             .bytes()

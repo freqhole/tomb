@@ -31,6 +31,9 @@ use ChatListener
 use ChatMessageStatus
 use ChatPage
 use ChatReceiver
+use ChatReply
+use ChatReplyState
+use ChatSendInput
 use Ciphertext
 use CiphertextCarrier
 use Clock

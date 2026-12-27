@@ -21,6 +21,10 @@ import { createManualClock } from "./clock.js";
 import type { PeerSetup } from "./declared.js";
 import { createLoopbackNetwork } from "./loopback.js";
 import { createProbe } from "./probe.js";
+import { seedBootstrap } from "../../peer/bootstrap/world/seed.js";
+import { world as castWorld } from "../../peer/bootstrap/world/world.generated.js";
+import { UnixMillisSchema } from "../../social/core/primitives.js";
+import { settleScenario } from "./scenario.js";
 import type { CastAddress, CastName, ScenarioEnv, ScenarioPeer } from "./types.js";
 
 export const castDirectory = {
@@ -52,12 +56,66 @@ function extendingExpiry(store: RelayStore): RelayStore {
   };
 }
 
+export type SeededWorldOptions = {
+  readonly seed?: string;
+  readonly peerOptions?: (name: CastName) => Pick<PeerOptions, "profileDisclosure" | "chat">;
+};
+export type SeededWorld = Awaited<ReturnType<typeof buildSeededWorld>>;
+
+export function buildWorld(names: readonly CastName[], options: SeededWorldOptions): ReturnType<typeof buildSeededWorld>;
+// eslint-disable-next-line no-redeclare
 export function buildWorld(
   names: readonly CastName[],
   wrap?: (transport: Transport, name: CastName) => Transport,
   setups?: Readonly<Partial<Record<CastName, PeerSetup>>>,
+): ReturnType<typeof buildAddressWorld<CastName>>;
+// eslint-disable-next-line no-redeclare
+export function buildWorld(
+  names: readonly CastName[],
+  wrapOrOptions?: ((transport: Transport, name: CastName) => Transport) | SeededWorldOptions,
+  setups?: Readonly<Partial<Record<CastName, PeerSetup>>>,
 ) {
-  return buildAddressWorld<CastName>(names, wrap, setups);
+  return typeof wrapOrOptions === "object"
+    ? buildSeededWorld(names, wrapOrOptions)
+    : buildAddressWorld<CastName>(names, wrapOrOptions, setups);
+}
+
+async function buildSeededWorld(names: readonly CastName[], options: SeededWorldOptions) {
+  const seeds: Readonly<Record<string, { readonly now: number; readonly offline: readonly string[] }>> = castWorld.seeds;
+  const seed = options.seed === undefined ? undefined : seeds[options.seed];
+  if (options.seed !== undefined && !seed) throw new Error(`unknown world seed: ${options.seed}`);
+  const clock = createManualClock(seed ? UnixMillisSchema.parse(seed.now - 5 * 60_000) : undefined);
+  const network = createLoopbackNetwork({ clock });
+  const peers = {} as Record<CastName, LocalPeer>;
+  try {
+    for (const name of names) {
+      const peerOptions = options.peerOptions?.(name);
+      const ports = seedBootstrap(castWorld, name, {
+        clock, ids: createSeqIds(name), storage: "memory",
+        transport: () => network.transportFor(cast[name].key),
+        profileDisclosure: peerOptions?.profileDisclosure,
+        chat: () => peerOptions?.chat,
+      }, options.seed);
+      const material = await ports.store.find();
+      if (!material) throw new Error(`missing seed material: ${name}`);
+      peers[name] = await ports.start(material);
+    }
+    const adapters = Object.fromEntries(names.map(name => [name, createScenarioPeer(name, peers[name])])) as Record<CastName, ScenarioPeer<CastName>>;
+    const env: ScenarioEnv<CastName> = { peers: adapters, clock, network };
+    await settleScenario(env);
+    for (const name of seed?.offline ?? []) {
+      const peer = peers[name as CastName];
+      if (peer) network.setOnline(peer.key, false);
+    }
+    if (seed) {
+      clock.advance(5 * 60_000);
+      await settleScenario(env);
+    }
+    return { clock, network, peers, adapters, env };
+  } catch (error) {
+    await Promise.all(Object.values(peers).map(peer => peer.close()));
+    throw error;
+  }
 }
 
 export function buildAddressWorld<Name extends CastAddress>(

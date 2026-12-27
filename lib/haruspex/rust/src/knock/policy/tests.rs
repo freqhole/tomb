@@ -44,6 +44,34 @@ fn knock(node_id: &str, scope: KnockScope) -> KnockRecord {
     }
 }
 
+async fn identity_with_devices(identities: &SqliteIdentityStore, node_ids: &[&str]) -> Uuid {
+    let identity_id = Uuid::new_v4();
+    identities
+        .upsert_identity(crate::identity::Identity {
+            id: identity_id,
+            username: None,
+            created_at: 1,
+            metadata: None,
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+    for node_id in node_ids {
+        identities
+            .add_device(crate::identity::DeviceNode {
+                identity_id,
+                node_id: (*node_id).to_string(),
+                instance_name: None,
+                created_at: 1,
+                last_seen_at: 1,
+                deleted_at: None,
+            })
+            .await
+            .unwrap();
+    }
+    identity_id
+}
+
 #[tokio::test]
 async fn root_grants_are_rejected_before_creating_an_identity() {
     let (identities, grants) = policy_stores().await;
@@ -168,6 +196,87 @@ async fn resource_scope_creates_an_anonymous_identity_on_first_knock() {
     let doc_grants = grants.grants_on(Resource::doc("canvas-1")).await.unwrap();
     assert_eq!(doc_grants.len(), 1);
     assert_eq!(doc_grants[0].role, Role::Member);
+}
+
+#[tokio::test]
+async fn resource_acceptance_cannot_overwrite_a_direct_block_or_removal() {
+    let (identities, grants) = policy_stores().await;
+    let identity_id = identity_with_devices(&identities, &["blocked-node"]).await;
+
+    let policy = GrantOnAcceptPolicy {
+        identities: &identities,
+        grants: &grants,
+        default_role: Role::Viewer,
+        granted_by: "admin-node".to_string(),
+    };
+
+    for (resource_id, role, removed_at) in [
+        ("blocked-resource", Role::Blocked, None),
+        ("removed-resource", Role::Member, Some(99)),
+    ] {
+        let resource = Resource::doc(resource_id);
+        let standing = RoleGrant {
+            subject: Subject::Identity { identity_id },
+            resource: resource.clone(),
+            role,
+            granted_by: "admin-node".to_string(),
+            granted_at: 1,
+            expires_at: None,
+            removed_at,
+        };
+        grants.grant(standing.clone()).await.unwrap();
+
+        let request = knock(
+            "blocked-node",
+            KnockScope::Resource {
+                resource_id: resource_id.to_string(),
+                requested_role: Some(Role::Viewer),
+            },
+        );
+        assert!(policy.on_accept(&request).await.is_err(), "{resource_id}");
+        assert_eq!(
+            grants.grants_on(resource).await.unwrap(),
+            vec![standing],
+            "{resource_id}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn resource_acceptance_keeps_the_identity_role_across_devices() {
+    let (identities, grants) = policy_stores().await;
+    let identity_id = identity_with_devices(&identities, &["first-device", "second-device"]).await;
+
+    let resource = Resource::doc("shared-resource");
+    let member = RoleGrant {
+        subject: Subject::Identity { identity_id },
+        resource: resource.clone(),
+        role: Role::Member,
+        granted_by: "admin-node".to_string(),
+        granted_at: 1,
+        expires_at: None,
+        removed_at: None,
+    };
+    grants.grant(member.clone()).await.unwrap();
+
+    let policy = GrantOnAcceptPolicy {
+        identities: &identities,
+        grants: &grants,
+        default_role: Role::Viewer,
+        granted_by: "admin-node".to_string(),
+    };
+    let request = knock(
+        "second-device",
+        KnockScope::Resource {
+            resource_id: "shared-resource".to_string(),
+            requested_role: Some(Role::Viewer),
+        },
+    );
+
+    let outcome = policy.on_accept(&request).await.unwrap();
+
+    assert_eq!(outcome.granted_role, Some(Role::Member));
+    assert_eq!(grants.grants_on(resource).await.unwrap(), vec![member]);
 }
 
 #[tokio::test]

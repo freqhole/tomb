@@ -68,6 +68,19 @@ it("loads and passes the connect fixture after settlement", async () => {
   expect(events).toEqual(["settle", ["nancy", "view"]]);
 });
 
+it("uses the default seed for a seeded scenario and rejects unsupported peer setup", async () => {
+  const scenario = parseScenario({ name: "default seed", cast: ["nancy", "sluggo"], steps: [] });
+  const world = await buildScenarioWorld(scenario, {});
+  try {
+    const snapshot = await world.peers.nancy.snapshot();
+    expect(snapshot.friends.groups.flatMap(group => group.friends).map(friend => friend.person.name)).toContain("sluggo");
+  } finally {
+    await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+  }
+  expect(() => buildScenarioWorld({ ...scenario, peers: { nancy: { reachability: "open" } } }, {}))
+    .toThrow("seeded scenario worlds do not support peer setup");
+});
+
 it.each(["memory", "indexeddb"] as const)("runs the shared friend request scenario with %s peers", async (adapter) => {
   const fixture = new URL("../../../../rust/fixtures/scenarios/friend-request.json", import.meta.url);
   const scenario = parseScenario(JSON.parse(readFileSync(fixture, "utf8")));

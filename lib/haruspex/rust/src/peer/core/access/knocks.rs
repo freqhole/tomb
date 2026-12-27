@@ -3,7 +3,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    acl::Role,
+    acl::{Resource, ResourceKnockPolicy, Role},
     error::StoreError,
     friend::FriendStatus,
     identity::PeerKey,
@@ -22,6 +22,7 @@ use super::super::{
 
 const MAX_PENDING: usize = 256;
 const MAX_PER_FRIEND: usize = 8;
+const MAX_PENDING_PER_APP: usize = 32;
 const MAX_MESSAGE: usize = 280;
 
 enum Exchange {
@@ -177,95 +178,196 @@ impl PeerAccess<'_> {
                 .ok_or(KnockError::new(NotFound, "pending knock not found"))?;
             let to = PeerKey::parse(&row.node_id)
                 .map_err(|_| KnockError::new(Refused, "invalid requester"))?;
-            let now = ctx.options.clock.now();
-            let accepted = match answer {
-                KnockAnswer::Ignore => {
-                    let mut tx = ctx.options.store.begin().await.map_err(PeerError::from)?;
-                    let marker = match sync::write_ignored_identity(
-                        tx.as_mut(),
-                        &to,
-                        ctx.options.signer.key(),
-                        now,
-                    )
-                    .await
-                    {
-                        Ok(marker) => marker,
-                        Err(error) => {
-                            tx.rollback().await;
-                            return Err(error.into());
-                        }
-                    };
-                    tx.commit().await.map_err(PeerError::from)?;
-                    ctx.queue_sync(vec![marker]);
-                    store.delete_knock(id).await?;
-                    return Ok(());
-                }
-                KnockAnswer::Accept => {
+            let app = row
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata["app"].as_str());
+            let resolved = if matches!(answer, KnockAnswer::Accept) {
+                if let Some(app) = app {
+                    if app.is_empty() || app.chars().count() > 256 {
+                        return Err(KnockError::new(Refused, "invalid app resource"));
+                    }
+                    let host = ctx
+                        .options
+                        .resource_host
+                        .as_deref()
+                        .ok_or(KnockError::new(Unavailable, "no resource host configured"))?;
+                    let resource = Resource::app(app);
+                    host.policy(&resource).await?;
+                    let identity_text = row
+                        .metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata["identity"].as_str())
+                        .ok_or(KnockError::new(Refused, "invalid requester identity"))?;
+                    let identity = PeerKey::parse(identity_text)
+                        .map_err(|_| KnockError::new(Refused, "invalid requester identity"))?;
+                    let standing = host.standing(&resource, &identity).await?;
+                    if standing.is_some_and(|grant| {
+                        grant.role == Role::Blocked || grant.removed_at.is_some()
+                    }) {
+                        return Err(KnockError::new(
+                            Refused,
+                            "blocked or removed identity cannot be admitted",
+                        ));
+                    }
                     let requested = match &row.scope {
                         KnockScope::Resource { requested_role, .. } => *requested_role,
                         _ => None,
                     };
-                    let role = options.role.or(requested);
-                    if role == Some(Role::Blocked) {
-                        return Err(KnockError::new(Refused, "a knock cannot grant blocked"));
+                    let role = options.role.or(requested).unwrap_or(Role::Viewer);
+                    if !role.is_assignable() {
+                        return Err(KnockError::new(Refused, "a knock cannot grant this role"));
                     }
-                    if matches!(role, Some(Role::Admin | Role::Root)) {
+                    if role.is_admin() {
                         return Err(KnockError::new(
                             StrongRequired,
                             "privileged grants require strong authorization",
                         ));
                     }
-                    if options.role.is_some()
-                        || options.expires_at.is_some()
-                        || matches!(row.scope, KnockScope::Resource { .. })
-                    {
+                    let now = ctx.options.clock.now().get() / 1000;
+                    if options.expires_at.is_some_and(|expires| expires <= now) {
                         return Err(KnockError::new(
-                            Unavailable,
-                            "no resource grant store configured",
+                            Refused,
+                            "grant expiry must be in the future",
                         ));
                     }
-                    true
-                }
-                KnockAnswer::Deny => false,
-            };
-            let decision = KnockDecision {
-                outcome: if accepted {
-                    KnockStatus::Accepted
+                    host.admit(
+                        &resource,
+                        &identity,
+                        role,
+                        options.expires_at,
+                        crate::acl::AdmissionReceipt {
+                            knock_id: id,
+                            by_node_id: text(ctx.key())?,
+                            at: now,
+                        },
+                    )
+                    .await?;
+                    Some(
+                        store
+                            .get_knock(id)
+                            .await?
+                            .ok_or(KnockError::new(NotFound, "pending knock not found"))?,
+                    )
                 } else {
-                    KnockStatus::Denied
-                },
-                by_node_id: text(ctx.key())?,
-                granted_role: None,
-                at: now.get() / 1000,
-            };
-            let resolved = if accepted {
-                let claim = store
-                    .claim_decision(id, decision)
-                    .await?
-                    .ok_or(KnockError::new(NotFound, "pending knock not found"))?;
-                if !store.start_accept_effect(id, claim).await? {
-                    return Err(KnockError::new(NotFound, "pending knock not found"));
+                    accept_existing_knock(store, id, &row, answer, options, ctx, &to).await?
                 }
-                store.complete_decision(id, claim, None).await?
             } else {
-                store
-                    .reject_decision(id, decision)
-                    .await?
-                    .ok_or(KnockError::new(NotFound, "pending knock not found"))?
+                accept_existing_knock(store, id, &row, answer, options, ctx, &to).await?
+            };
+            let Some(resolved) = resolved else {
+                return Ok(());
             };
             (to, outcome(&resolved))
         };
         if let Some(outcome) = outcome {
-            if let (Ok(true), Ok(body)) = (
-                ctx.knock_admitted(&to, false).await,
-                serde_json::to_value(outcome),
-            ) {
+            let app_qualified = matches!(&outcome, CoreMessage::KnockOutcome { app: Some(_), .. });
+            let admitted = app_qualified || ctx.knock_admitted(&to, false).await?;
+            if admitted {
+                let body = serde_json::to_value(outcome).map_err(PeerError::from)?;
                 // knock outcomes have no relay proof and are retried by the requester.
                 let _ = ctx.send(&to, body).await;
             }
         }
         Ok(())
     }
+}
+
+async fn accept_existing_knock(
+    store: &dyn KnockStore,
+    id: Uuid,
+    row: &KnockRecord,
+    answer: KnockAnswer,
+    options: KnockAnswerOptions,
+    ctx: &Context,
+    to: &PeerKey,
+) -> Result<Option<KnockRecord>, KnockError> {
+    let now = ctx.options.clock.now();
+    let accepted = match answer {
+        KnockAnswer::Ignore => {
+            let mut tx = ctx.options.store.begin().await.map_err(PeerError::from)?;
+            let ignored_identity = match row
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata["identity"].as_str())
+            {
+                Some(identity) => PeerKey::parse(identity)
+                    .map_err(|_| KnockError::new(Refused, "invalid requester identity"))?,
+                None => to.clone(),
+            };
+            let marker = match sync::write_ignored_identity(
+                tx.as_mut(),
+                &ignored_identity,
+                ctx.options.signer.key(),
+                now,
+            )
+            .await
+            {
+                Ok(marker) => marker,
+                Err(error) => {
+                    tx.rollback().await;
+                    return Err(error.into());
+                }
+            };
+            tx.commit().await.map_err(PeerError::from)?;
+            ctx.queue_sync(vec![marker]);
+            store.delete_knock(id).await?;
+            return Ok(None);
+        }
+        KnockAnswer::Accept => {
+            let requested = match &row.scope {
+                KnockScope::Resource { requested_role, .. } => *requested_role,
+                _ => None,
+            };
+            let role = options.role.or(requested);
+            if role == Some(Role::Blocked) {
+                return Err(KnockError::new(Refused, "a knock cannot grant blocked"));
+            }
+            if matches!(role, Some(Role::Admin | Role::Root)) {
+                return Err(KnockError::new(
+                    StrongRequired,
+                    "privileged grants require strong authorization",
+                ));
+            }
+            if options.role.is_some()
+                || options.expires_at.is_some()
+                || matches!(row.scope, KnockScope::Resource { .. })
+            {
+                return Err(KnockError::new(
+                    Unavailable,
+                    "no resource grant store configured",
+                ));
+            }
+            true
+        }
+        KnockAnswer::Deny => false,
+    };
+    let decision = KnockDecision {
+        outcome: if accepted {
+            KnockStatus::Accepted
+        } else {
+            KnockStatus::Denied
+        },
+        by_node_id: text(ctx.key())?,
+        granted_role: None,
+        at: now.get() / 1000,
+    };
+    let resolved = if accepted {
+        let claim = store
+            .claim_decision(id, decision)
+            .await?
+            .ok_or(KnockError::new(NotFound, "pending knock not found"))?;
+        if !store.start_accept_effect(id, claim).await? {
+            return Err(KnockError::new(NotFound, "pending knock not found"));
+        }
+        store.complete_decision(id, claim, None).await?
+    } else {
+        store
+            .reject_decision(id, decision)
+            .await?
+            .ok_or(KnockError::new(NotFound, "pending knock not found"))?
+    };
+    Ok(Some(resolved))
 }
 
 fn valid_scope(scope: &KnockScope) -> bool {
@@ -298,10 +400,82 @@ fn wire_id(row: &KnockRecord) -> Option<&str> {
 }
 
 fn outcome(row: &KnockRecord) -> Option<CoreMessage> {
-    encode_requester_knock_outcome_v1(wire_id(row)?, row.status.requester_status())
+    let mut outcome =
+        encode_requester_knock_outcome_v1(wire_id(row)?, row.status.requester_status())?;
+    if let CoreMessage::KnockOutcome { app, .. } = &mut outcome {
+        *app = row
+            .metadata
+            .as_ref()
+            .and_then(|metadata| metadata["app"].as_str())
+            .map(str::to_owned);
+    }
+    Some(outcome)
 }
 
 impl Context {
+    async fn resource_knock_identity(
+        &self,
+        from: &PeerKey,
+        app: &str,
+        is_friend: bool,
+    ) -> Result<Option<PeerKey>, PeerError> {
+        if app.is_empty()
+            || app.chars().count() > 256
+            || from == self.key()
+            || self.options.knock_store.is_none()
+            || self.options.resource_host.is_none()
+            || self.state.lock().await.reachability == Reachability::Nobody
+        {
+            return Ok(None);
+        }
+        let host = self
+            .options
+            .resource_host
+            .as_deref()
+            .expect("checked above");
+        let resource = Resource::app(app);
+        let policy = match host.policy(&resource).await {
+            Ok(policy) => policy,
+            Err(StoreError::NotFound) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        policy.validate()?;
+        if policy.knock == ResourceKnockPolicy::Off
+            || (policy.knock == ResourceKnockPolicy::Friends && !is_friend)
+        {
+            return Ok(None);
+        }
+        let identity = if is_friend {
+            if !self.knock_admitted(from, true).await? {
+                return Ok(None);
+            }
+            from.clone()
+        } else {
+            let Some(identity) = self.registered_identity_for_device(from).await? else {
+                return Ok(None);
+            };
+            identity
+        };
+        let standing = match host.standing(&resource, &identity).await {
+            Ok(standing) => standing,
+            Err(StoreError::NotFound) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if standing.is_some_and(|grant| grant.role == Role::Blocked || grant.removed_at.is_some()) {
+            return Ok(None);
+        }
+        let mut tx = self.options.store.begin().await?;
+        let ignored = self
+            .is_ignored_identity(tx.as_mut(), &identity, self.options.clock.now())
+            .await?;
+        tx.rollback().await;
+        if ignored {
+            self.request_suppressed();
+            return Ok(None);
+        }
+        Ok(Some(identity))
+    }
+
     fn knock_store(&self) -> Result<&dyn KnockStore, KnockError> {
         self.options
             .knock_store
@@ -368,6 +542,7 @@ impl Context {
     pub(in crate::peer::core) async fn receive_knock(
         &self,
         from: &PeerKey,
+        is_friend: bool,
         message: CoreMessage,
         stream: &dyn Stream,
     ) -> Result<bool, PeerError> {
@@ -375,9 +550,26 @@ impl Context {
             return Ok(false);
         };
         let _knocks = self.knock_lock.lock().await;
-        if !self
-            .knock_admitted(from, matches!(message, CoreMessage::KnockRequest { .. }))
-            .await?
+        let app_identity = match &message {
+            CoreMessage::KnockRequest {
+                v: 1,
+                app: Some(app),
+                scope: WireKnockScope::Resource { resource_id, .. },
+                ..
+            } if app == resource_id => self.resource_knock_identity(from, app, is_friend).await?,
+            _ => {
+                if !is_friend
+                    || !self
+                        .knock_admitted(from, matches!(message, CoreMessage::KnockRequest { .. }))
+                        .await?
+                {
+                    return Ok(false);
+                }
+                None
+            }
+        };
+        if matches!(&message, CoreMessage::KnockRequest { app: Some(_), .. })
+            && app_identity.is_none()
         {
             return Ok(false);
         }
@@ -388,9 +580,11 @@ impl Context {
                 knock_id,
                 scope,
                 message,
+                app,
                 ..
             } => {
                 let scope = scope.to_store();
+                let app_qualified = app.is_some();
                 if text(from)? != node_id
                     || knock_id.is_empty()
                     || knock_id.encode_utf16().count() > 256
@@ -411,6 +605,42 @@ impl Context {
                         return Ok(false);
                     }
                 } else {
+                    let app_identity_text = app_identity.as_ref().map(text).transpose()?;
+                    if let Some(app) = app.as_deref() {
+                        let identity = app_identity_text
+                            .as_deref()
+                            .ok_or(PeerError::Invalid("resource knock identity is missing"))?;
+                        let pending = store.list_pending().await?;
+                        if pending
+                            .iter()
+                            .filter(|row| {
+                                row.direction == KnockDirection::Inbound
+                                    && row
+                                        .metadata
+                                        .as_ref()
+                                        .and_then(|value| value["app"].as_str())
+                                        == Some(app)
+                            })
+                            .count()
+                            >= MAX_PENDING_PER_APP
+                            || pending.iter().any(|row| {
+                                row.direction == KnockDirection::Inbound
+                                    && row
+                                        .metadata
+                                        .as_ref()
+                                        .and_then(|value| value["app"].as_str())
+                                        == Some(app)
+                                    && row
+                                        .metadata
+                                        .as_ref()
+                                        .and_then(|value| value["identity"].as_str())
+                                        == Some(identity)
+                                    && row.status == KnockStatus::Pending
+                            })
+                        {
+                            return Ok(false);
+                        }
+                    }
                     let now = self.options.clock.now().get() / 1000;
                     let inserted = store
                         .merge_knock(KnockRecord {
@@ -424,7 +654,11 @@ impl Context {
                             processed_at: None,
                             processed_by: None,
                             decisions: Vec::new(),
-                            metadata: Some(json!({ "peerWireId": knock_id })),
+                            metadata: Some(json!({
+                                "peerWireId": knock_id,
+                                "app": app.clone(),
+                                "identity": app_identity_text,
+                            })),
                         })
                         .await;
                     match inserted {
@@ -456,7 +690,7 @@ impl Context {
                         self.knock_overflow(overflow);
                     }
                 }
-                if !self.knock_admitted(from, true).await? {
+                if !app_qualified && !self.knock_admitted(from, true).await? {
                     return Ok(false);
                 }
                 let reply = existing
@@ -570,7 +804,8 @@ impl Context {
                 }
                 let request = CoreMessage::KnockRequest {
                     v: 1, knock_id: request_id.clone(), node_id: text(self.key())?, username: None,
-                    message: row.message.clone(), scope: WireKnockScope::from_store(row.scope.clone()), ext: None,
+                    message: row.message.clone(), scope: WireKnockScope::from_store(row.scope.clone()),
+                    app: None, ext: None,
                 };
                 stream.send(frame::encode(&FriendzMessage::Core(request))?).await?;
                 let to_text = text(to)?;

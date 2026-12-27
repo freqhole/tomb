@@ -6,7 +6,7 @@ use crate::{identity::PeerKey, social::UnixMillis};
 
 use super::{
     content::{ChatContent, Kind, CHAT_REGISTERS_PER_SENDER},
-    StoredChatMessage,
+    ChatReply, StoredChatMessage,
 };
 
 const CHAT_CLOCK_SKEW_MS: i64 = 120_000;
@@ -68,7 +68,7 @@ pub(super) fn text(
     content: &ChatContent,
     now: UnixMillis,
 ) -> Option<StoredChatMessage> {
-    let Kind::Text { text, .. } = &content.kind else {
+    let Kind::Text { text, reply } = &content.kind else {
         return None;
     };
     let at = if content.at > now.get().saturating_add(CHAT_CLOCK_SKEW_MS) {
@@ -78,5 +78,10 @@ pub(super) fn text(
     };
     let mut message = StoredChatMessage::new(id, conversation, sender, at, text);
     message.ext.clone_from(&content.ext);
+    message.reply = reply.as_ref().map(|reply| ChatReply {
+        to: reply.to.clone(),
+        quote: None,
+        state: None,
+    });
     Some(message)
 }

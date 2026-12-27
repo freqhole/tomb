@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
-    peer::{ChatCursor, ChatError, PeerCore},
+    peer::{ChatCursor, ChatError, ChatSendInput, PeerCore},
     social::OrderedPage,
 };
 
@@ -89,14 +89,24 @@ pub(super) async fn open(core: &PeerCore, value: Value) -> Result<Value, BridgeE
 
 pub(super) async fn send(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
     #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct Params {
         thread: String,
         text: String,
+        reply_to: Option<String>,
     }
-    let Params { thread, text } = params(value)?;
+    let Params {
+        thread,
+        text,
+        reply_to,
+    } = params(value)?;
+    let mut input = ChatSendInput::new(&text);
+    if let Some(reply_to) = &reply_to {
+        input = input.with_reply_to(reply_to);
+    }
     Ok(json!(core
         .chat()
-        .send(&thread, &text)
+        .send(&thread, input)
         .await
         .map_err(chat_error)?))
 }

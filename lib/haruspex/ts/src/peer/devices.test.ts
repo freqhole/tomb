@@ -79,6 +79,7 @@ const scenarios: readonly DeclaredScenario<CastAddress>[] = [
       { peer: "nancy", expect: {
         devices: { frozen: true, rulesTooNew: true, entries: { $length: 0 } },
         deviceViews: { rulesTooNew: true, frozen: null },
+        deviceSetsRulesTooNew: ["nancy"], storedAuthority: ["nancy"],
       } },
       { peer: "nancy", do: "removeDevice", args: { device: "nancy.phone", refused: "not_active" } },
     ],

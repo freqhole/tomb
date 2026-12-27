@@ -24,6 +24,7 @@ pub fn encode_requester_knock_outcome_v1(knock_id: &str, status: &str) -> Option
         granted_role: None,
         granted_resource_ids: Vec::new(),
         by_node_id: None,
+        app: None,
     })
 }
 

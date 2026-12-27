@@ -10,22 +10,54 @@ use crate::peer::core::{
 };
 use crate::{
     identity::PeerKey,
-    social::{SocialLimitName, SocialTransaction},
+    social::{LimitReached, SocialLimitName, SocialTransaction},
 };
 
 use super::{
     apply,
-    content::{id, pair_thread, ChatContent},
+    content::{hex_id, id, pair_thread, ChatContent, Kind, Reply, CHAT_QUOTE_MAX},
     friend_check,
+    history::known_thread,
     records::{
-        list_threads, load_out, load_thread, put_message, put_out, put_status, put_thread, OutBody,
-        ThreadRecord,
+        find_message, list_threads, load_out, load_thread, put_message, put_out, put_status,
+        put_thread, resolve_replies, OutBody, ThreadRecord,
     },
     CarrierReceipt, ChatCarrierEnvelope, ChatError, ChatErrorCode, ChatEvent, ChatMessageStatus,
-    CiphertextCarrier, PeerChatOptions, CHAT_CONTENT_TYPE,
+    ChatSendInput, CiphertextCarrier, PeerChat, PeerChatOptions, CHAT_CONTENT_TYPE,
 };
 
 pub(crate) const CHAT_OUTBOX: &str = "chat-message";
+
+impl PeerChat<'_> {
+    /// stores a message and queues it for sealed delivery.
+    pub async fn send<'a>(
+        &self,
+        thread: &str,
+        input: impl Into<ChatSendInput<'a>>,
+    ) -> Result<String, ChatError> {
+        let input = input.into();
+        known_thread(self.0, thread).await?;
+        if input.text.trim().is_empty() {
+            return Err(ChatError::new(
+                ChatErrorCode::InvalidText,
+                "a chat message needs text",
+            ));
+        }
+        let length = input.text.chars().count();
+        let max = self.0.options.limits.get(SocialLimitName::ChatText);
+        if length > max {
+            return Err(ChatError::limited(LimitReached {
+                limit: SocialLimitName::ChatText,
+                max,
+                current: length,
+            }));
+        }
+        if self.0.options.chat.is_none() {
+            return Err(ChatError::unavailable());
+        }
+        send(self.0, thread, input).await
+    }
+}
 
 macro_rules! retry_write {
     ($ctx:expr, |$tx:ident| $work:expr) => {{
@@ -109,7 +141,7 @@ pub(super) async fn thread_with(ctx: &Context, friend: &PeerKey) -> Result<Strin
 pub(super) async fn send(
     ctx: &Arc<Context>,
     thread: &str,
-    text: &str,
+    input: ChatSendInput<'_>,
 ) -> Result<String, ChatError> {
     let me = ctx.key();
     let record =
@@ -137,34 +169,56 @@ pub(super) async fn send(
     let seed = ctx.options.ids.next("chat-message");
     let nonce = id(ctx.options.signer.key(), &seed)?;
     let id = id(me, &nonce)?;
-    let content = ChatContent::text(nonce, now.get(), text);
+    let reply = if let Some(target) = input.reply_to {
+        if !hex_id(target) {
+            return Err(ChatError::new(
+                ChatErrorCode::NotFound,
+                "no such chat message",
+            ));
+        }
+        let parent = in_tx!(ctx, |tx| find_message(tx, thread, target).await)?
+            .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "no such chat message"))?;
+        Some(Reply {
+            to: target.to_owned(),
+            quote: Some(parent.text.chars().take(CHAT_QUOTE_MAX).collect()),
+        })
+    } else {
+        None
+    };
+    let mut content = ChatContent::text(nonce, now.get(), input.text);
+    if let Kind::Text { reply: field, .. } = &mut content.kind {
+        *field = reply;
+    }
     content.encode()?;
     let mut message = apply::text(thread, &id, me.clone(), &content, now)
         .ok_or(PeerError::Invalid("expected chat text"))?;
     message.status = Some(ChatMessageStatus::Pending);
     ctx.outbox_start().await?;
-    let inserted: Result<OutboxItem, PeerError> = in_tx!(ctx, |tx| {
+    let inserted: Result<(OutboxItem, Vec<String>), PeerError> = in_tx!(ctx, |tx| {
         if !put_message(tx, &message).await? {
             return Err(PeerError::Invalid("chat message id already exists"));
         }
+        let changed = resolve_replies(tx, thread, &id, now).await?;
         let body = OutBody::Plain {
             conversation: thread.to_owned(),
             content,
         };
         put_out(tx, &id, Some(&body), None, now).await?;
-        ctx.outbox_insert(
-            tx,
-            OutboxDraft {
-                id: id.clone(),
-                kind: CHAT_OUTBOX.to_owned(),
-                target: friend.clone(),
-                payload_ref: id.clone(),
-                expires_at: None,
-            },
-        )
-        .await
+        let item = ctx
+            .outbox_insert(
+                tx,
+                OutboxDraft {
+                    id: id.clone(),
+                    kind: CHAT_OUTBOX.to_owned(),
+                    target: friend.clone(),
+                    payload_ref: id.clone(),
+                    expires_at: None,
+                },
+            )
+            .await?;
+        Ok((item, changed))
     });
-    let item = inserted.map_err(|error| match error {
+    let (item, changed) = inserted.map_err(|error| match error {
         PeerError::LimitReached(limited) => ChatError::limited(limited),
         error => error.into(),
     })?;
@@ -172,6 +226,12 @@ pub(super) async fn send(
         thread: thread.to_owned(),
         message: id.clone(),
     });
+    for message in changed {
+        ctx.chat_emit(ChatEvent::Changed {
+            thread: thread.to_owned(),
+            message,
+        });
+    }
     ctx.changed();
     let task = Arc::clone(ctx);
     ctx.tasks.lock().unwrap().spawn_on(

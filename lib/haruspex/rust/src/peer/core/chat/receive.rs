@@ -15,7 +15,7 @@ use super::{
     backlog::{self, Scope, Unknown, Waiting},
     content::{id, pair_thread, parse, Kind, Parsed},
     friend_check,
-    records::put_message,
+    records::{put_message, remember_quote, resolve_replies},
     send::{carry_all, ensure_pair},
     ChatError, ChatErrorCode, ChatEvent, Ciphertext, OpenedChat, CHAT_CONTENT_TYPE,
 };
@@ -189,6 +189,14 @@ async fn apply_parsed(
             Err(error) => return Err(error),
         };
         let inserted = available && put_message(tx, &message).await?;
+        let changed = if inserted {
+            if let Kind::Text { reply, .. } = &content.kind {
+                remember_quote(tx, thread, &message_id, reply.as_ref(), now).await?;
+            }
+            resolve_replies(tx, thread, &message_id, now).await?
+        } else {
+            Vec::new()
+        };
         let read = if inserted && !own && focused {
             write_chat_read(tx, ctx.options.signer.key(), thread, &message.cursor(), now).await?
         } else {
@@ -197,10 +205,10 @@ async fn apply_parsed(
         if let Some(row) = replay {
             backlog::clear(tx, row, now).await?;
         }
-        Ok((inserted, read))
+        Ok((inserted, read, changed))
     });
     drop(guard);
-    let (inserted, read) = stored?;
+    let (inserted, read, changed) = stored?;
     if !inserted {
         return Ok(());
     }
@@ -226,9 +234,15 @@ async fn apply_parsed(
         }
     }
     ctx.chat_emit(ChatEvent::Message {
-        thread: scope.conversation,
+        thread: scope.conversation.clone(),
         message: message_id,
     });
+    for message in changed {
+        ctx.chat_emit(ChatEvent::Changed {
+            thread: scope.conversation.clone(),
+            message,
+        });
+    }
     ctx.changed();
     Ok(())
 }

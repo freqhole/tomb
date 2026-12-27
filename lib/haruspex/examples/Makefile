@@ -4,6 +4,8 @@ PWA_PORT ?= $(if $(PORT),$(PORT),5173)
 NECROPOLIS_PORT ?= $(if $(PORT),$(PORT),5173)
 BRIDGE_PORT ?= 7357
 NAME ?=
+CAST ?=
+OWNER ?=
 INSTANCE_NAME = $(if $(NAME),$(NAME),default)
 CLI_COMMAND ?= help
 TAURI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-tauri/.data/$(INSTANCE_NAME))
@@ -11,7 +13,7 @@ CLI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-cli/.data/$(INSTANCE_
 RUST_LOG ?= info
 export RUST_LOG
 
-.PHONY: help install seal-wasm pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-rust necropolis-help check-necropolis-name
+.PHONY: help install seal-wasm pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-cast-reset necropolis-rust necropolis-help check-necropolis-name
 
 help:
 	@printf '%s\n' \
@@ -22,7 +24,8 @@ help:
 		'  make cli [CLI_COMMAND=whoami]         run one hello-cli command' \
 		'  make necropolis NAME=sluggo           start a seeded in-memory web cast member' \
 		'  make necropolis-tauri NAME=nancy      start the seeded desktop cast member' \
-		'  make necropolis-cli NAME=rollo        start the seeded terminal cast member' \
+		'  make necropolis-cli                    host everyone and print friend links' \
+		'  make necropolis-cast-reset            remove the hosted cast data only' \
 		'  make necropolis-help                  show necropolis run modes' \
 		'  make tauri-bin               build the Tauri release app' \
 		'  make clean-data [NAME=name]  remove new Tauri/CLI instance data'
@@ -64,8 +67,14 @@ necropolis: check-necropolis-name seal-wasm
 necropolis-tauri: check-necropolis-name seal-wasm
 	cd necropolis/shell && cargo tauri dev -- -- --name "$(NAME)"
 
-necropolis-cli: check-necropolis-name
-	cargo run --manifest-path necropolis/cli/Cargo.toml -- "$(NAME)"
+necropolis-cli:
+	cargo run --manifest-path necropolis/cli/Cargo.toml -- cast-links $(if $(CAST),--cast "$(CAST)") $(if $(OWNER),--owner "$(OWNER)")
+
+necropolis-cast-reset:
+	@if [ -L necropolis ] || [ -L necropolis/.data ] || [ -L necropolis/.data/cast ]; then \
+		echo "refusing to reset a symlinked cast path" >&2; exit 2; \
+	fi
+	rm -rf necropolis/.data/cast
 
 necropolis-rust: check-necropolis-name seal-wasm
 	cargo build --manifest-path necropolis/cli/Cargo.toml
@@ -80,9 +89,12 @@ necropolis-help:
 		'necropolis cast examples:' \
 		'  make necropolis NAME=sluggo [PORT=5173]   start the web app' \
 		'  make necropolis-tauri NAME=nancy          start the desktop app' \
-		'  make necropolis-cli NAME=rollo            start the terminal app' \
+		'  make necropolis-cli                     host everyone and print friend links' \
+		'    optional: CAST=nancy,sluggo limits the cast; OWNER=key1,key2 enables owner commands' \
+		'    OWNER=any opens bot commands for this run only (local testing)' \
+		'  make necropolis-cast-reset                remove hosted cast data after stopping the CLI' \
 		'  make necropolis-rust NAME=nancy           start the web app on the rust peer [BRIDGE_PORT=7357]' \
-		'  NAME is required and selects a seeded cast member; all state is in memory'
+		'  NAME selects a seeded member for the web, desktop and bridge modes; those modes run in memory'
 
 tauri-bin:
 	cd hello-tauri && cargo tauri build --no-bundle

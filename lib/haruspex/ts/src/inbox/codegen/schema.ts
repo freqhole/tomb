@@ -23,7 +23,7 @@ export const InboxItemSchema = z.intersection(z.intersection(z.object({
   offer: z.union([z.object({
   kind: z.literal('resource'),
   resource: z.string(),
-  role: z.union([z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
+  role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
 }).passthrough(), z.object({
   kind: z.literal('group'),
   group: z.string()
@@ -51,7 +51,7 @@ export const InboxItemBodySchema = z.object({
   offer: z.union([z.object({
   kind: z.literal('resource'),
   resource: z.string(),
-  role: z.union([z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
+  role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
 }).passthrough(), z.object({
   kind: z.literal('group'),
   group: z.string()
@@ -79,7 +79,7 @@ export const InboxItemDeliverySchema = z.object({
   offer: z.union([z.object({
   kind: z.literal('resource'),
   resource: z.string(),
-  role: z.union([z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
+  role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
 }).passthrough(), z.object({
   kind: z.literal('group'),
   group: z.string()

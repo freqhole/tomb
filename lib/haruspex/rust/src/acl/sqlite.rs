@@ -10,11 +10,181 @@ use async_trait::async_trait;
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use super::{GrantStore, Resource, Role, RoleGrant, Subject};
+use super::{
+    AdmissionReceipt, GrantStore, Resource, ResourceHost, ResourcePolicy, Role, RoleGrant, Subject,
+};
 use crate::error::StoreError;
+use crate::identity::PeerKey;
 
 pub struct SqliteGrantStore {
     pool: SqlitePool,
+}
+
+/// host-side resource admission composed over the existing grant and knock tables.
+pub struct SqliteResourceHost {
+    pool: SqlitePool,
+}
+
+impl SqliteResourceHost {
+    pub fn new(pool: SqlitePool) -> Self {
+        Self { pool }
+    }
+
+    pub async fn set_policy(
+        &self,
+        resource: &Resource,
+        policy: &ResourcePolicy,
+    ) -> Result<(), StoreError> {
+        policy.validate()?;
+        sqlx::query(
+            r#"INSERT INTO resource_admission_policyz (resource_kind, resource_id, policy_json)
+               VALUES (?1, ?2, ?3)
+               ON CONFLICT(resource_kind, resource_id) DO UPDATE SET policy_json = excluded.policy_json"#,
+        )
+        .bind(&resource.kind)
+        .bind(&resource.id)
+        .bind(serde_json::to_string(policy)?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
+
+async fn identity_id_on(
+    connection: &mut SqliteConnection,
+    identity: &PeerKey,
+) -> Result<Uuid, StoreError> {
+    let node_id = identity
+        .canonical_text()
+        .map_err(|_| StoreError::NotFound)?;
+    let id: Option<String> = sqlx::query_scalar(
+        "SELECT identity_id FROM device_nodez WHERE node_id = ?1 AND deleted_at IS NULL",
+    )
+    .bind(node_id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    Uuid::parse_str(&id.ok_or(StoreError::NotFound)?)
+        .map_err(|error| StoreError::Conflict(format!("invalid identity id: {error}")))
+}
+
+async fn direct_standing_on(
+    connection: &mut SqliteConnection,
+    identity_id: Uuid,
+    resource: &Resource,
+) -> Result<Option<RoleGrant>, StoreError> {
+    let row: Option<GrantRow> = sqlx::query_as(
+        r#"SELECT subject_kind, subject_id, resource_kind, resource_id, role, granted_by,
+                  granted_at, expires_at, removed_at
+           FROM role_grantz
+           WHERE subject_kind = 'identity' AND subject_id = ?1
+             AND resource_kind = ?2 AND resource_id = ?3"#,
+    )
+    .bind(identity_id.to_string())
+    .bind(&resource.kind)
+    .bind(&resource.id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    row.map(TryInto::try_into).transpose()
+}
+
+#[async_trait]
+impl ResourceHost for SqliteResourceHost {
+    async fn policy(&self, resource: &Resource) -> Result<ResourcePolicy, StoreError> {
+        let value: Option<String> = sqlx::query_scalar(
+            "SELECT policy_json FROM resource_admission_policyz WHERE resource_kind = ?1 AND resource_id = ?2",
+        )
+        .bind(&resource.kind)
+        .bind(&resource.id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let policy: ResourcePolicy = serde_json::from_str(&value.ok_or(StoreError::NotFound)?)?;
+        policy.validate()?;
+        Ok(policy)
+    }
+
+    async fn standing(
+        &self,
+        resource: &Resource,
+        identity: &PeerKey,
+    ) -> Result<Option<RoleGrant>, StoreError> {
+        let mut connection = self.pool.acquire().await?;
+        let identity_id = identity_id_on(&mut connection, identity).await?;
+        direct_standing_on(&mut connection, identity_id, resource).await
+    }
+
+    async fn admit(
+        &self,
+        resource: &Resource,
+        identity: &PeerKey,
+        role: Role,
+        expires_at: Option<i64>,
+        receipt: AdmissionReceipt,
+    ) -> Result<RoleGrant, StoreError> {
+        if !role.is_assignable()
+            || role.is_admin()
+            || expires_at.is_some_and(|expires| expires <= receipt.at)
+        {
+            return Err(StoreError::Conflict(
+                "knock approval has an invalid role or expiry".to_string(),
+            ));
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let policy_json: Option<String> = sqlx::query_scalar(
+            "SELECT policy_json FROM resource_admission_policyz WHERE resource_kind = ?1 AND resource_id = ?2",
+        )
+        .bind(&resource.kind)
+        .bind(&resource.id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let policy: ResourcePolicy =
+            serde_json::from_str(&policy_json.ok_or(StoreError::NotFound)?)?;
+        policy.validate()?;
+        let identity_id = identity_id_on(&mut tx, identity).await?;
+        let existing = direct_standing_on(&mut tx, identity_id, resource).await?;
+        if let Some(existing) = &existing {
+            if existing.role == Role::Blocked || existing.removed_at.is_some() {
+                return Err(StoreError::Conflict(
+                    "blocked or removed identity cannot be admitted".to_string(),
+                ));
+            }
+        }
+        let grant = match existing.filter(|existing| {
+            existing
+                .expires_at
+                .is_none_or(|expires| expires > receipt.at)
+                && existing.role >= role
+        }) {
+            Some(existing) => existing,
+            None => {
+                grant_on(
+                    &mut tx,
+                    RoleGrant {
+                        subject: Subject::Identity { identity_id },
+                        resource: resource.clone(),
+                        role,
+                        granted_by: receipt.by_node_id.clone(),
+                        granted_at: receipt.at,
+                        expires_at,
+                        removed_at: None,
+                    },
+                )
+                .await?
+            }
+        };
+        crate::knock::sqlite::record_resource_receipt_on(
+            &mut tx,
+            receipt.knock_id,
+            &crate::knock::KnockDecision {
+                by_node_id: receipt.by_node_id,
+                outcome: crate::knock::KnockStatus::Accepted,
+                granted_role: Some(grant.role.as_str().to_string()),
+                at: receipt.at,
+            },
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(grant)
+    }
 }
 
 impl SqliteGrantStore {

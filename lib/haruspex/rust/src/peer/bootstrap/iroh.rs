@@ -645,6 +645,59 @@ struct CastWorld {
     shares: Vec<CastShare>,
     settings: BTreeMap<String, CastSettings>,
     personas: BTreeMap<String, CastPersona>,
+    #[serde(default)]
+    seeds: BTreeMap<String, CastNamedSeed>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastNamedSeed {
+    people: BTreeMap<String, CastPerson>,
+    personas: BTreeMap<String, CastPersona>,
+    #[serde(rename = "friends")]
+    _friends: Vec<CastFriend>,
+    #[serde(rename = "requests")]
+    _requests: Vec<CastRequest>,
+    #[serde(rename = "ignored")]
+    _ignored: Vec<CastIgnored>,
+    #[serde(rename = "groups")]
+    _groups: Vec<CastGroup>,
+    #[serde(rename = "chats")]
+    _chats: Vec<chat::CastChat>,
+    #[serde(rename = "shares")]
+    _shares: Vec<CastShare>,
+    #[serde(rename = "settings")]
+    _settings: BTreeMap<String, CastSettings>,
+    #[serde(rename = "blocks")]
+    _blocks: Vec<CastSeedBlock>,
+    #[serde(rename = "offline")]
+    _offline: Vec<String>,
+    #[serde(rename = "apps")]
+    _apps: BTreeMap<String, Vec<String>>,
+    #[serde(rename = "statuses")]
+    _statuses: BTreeMap<String, CastSeedStatus>,
+    #[serde(rename = "now")]
+    _now: i64,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastSeedBlock {
+    #[serde(rename = "owner")]
+    _owner: String,
+    #[serde(rename = "peer")]
+    _peer: String,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CastSeedStatus {
+    #[serde(rename = "text")]
+    _text: String,
+    #[serde(rename = "emoji", default)]
+    _emoji: Option<String>,
+    #[serde(rename = "clearAt", default)]
+    _clear_at: Option<i64>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -948,6 +1001,19 @@ fn parse_cast_world(world_json: &str, vocabulary_json: &str) -> Result<CastWorld
         ));
     }
     validate_cast_personas(&world, &vocabulary.commands)?;
+    for seed in world.seeds.values() {
+        if seed.people.len() != seed.personas.len()
+            || seed.people.keys().any(|name| {
+                world.people.contains_key(name) || !seed.personas.contains_key(name)
+            })
+        {
+            return Err(BootstrapError::failed("seed people and personas must match and be new"));
+        }
+        let mut combined = world.clone();
+        combined.people.extend(seed.people.clone());
+        combined.personas.extend(seed.personas.clone());
+        validate_cast_personas(&combined, &vocabulary.commands)?;
+    }
     Ok(world)
 }
 

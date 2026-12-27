@@ -46,7 +46,9 @@ this storybook has two purposes.
 
 # cast
 
-the same fictional people appear in every story. data lives in `stories/_data/cast.ts`; keys come from `castKey` in `@freqhole/haruspex/testing`.
+the fictional people are shared across stories. the canonical persona fixture is
+`rust/fixtures/world/world.json`, mirrored in `ts/src/peer/bootstrap/world/world.generated.ts`;
+story presentation data lives in `stories/_data/cast.ts`, and keys come from `castKey` in `@freqhole/haruspex/testing`.
 
 <table>
   <thead>

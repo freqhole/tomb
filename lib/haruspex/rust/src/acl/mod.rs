@@ -52,4 +52,7 @@ pub use caller::Caller;
 pub use evaluator::AclEvaluator;
 pub use resolver::RoleResolver;
 pub use scopes::{effective_scopes, ActionScope, ActionScopes, EffectiveAccess, MAX_ACTION_SCOPES};
-pub use store::{GrantStore, Resource, Role, RoleGrant, Subject};
+pub use store::{
+    AdmissionReceipt, GrantStore, Resource, ResourceHost, ResourceKnockPolicy, ResourcePolicy,
+    Role, RoleGrant, Subject,
+};

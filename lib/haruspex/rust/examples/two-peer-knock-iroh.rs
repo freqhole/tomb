@@ -189,6 +189,7 @@ impl iroh::protocol::ProtocolHandler for KnockResponder {
             granted_role,
             granted_resource_ids: Vec::new(),
             by_node_id: Some(self.local_node_id.clone()),
+            app: None,
         });
         codec::write_message(&mut send, &reply)
             .await
@@ -271,6 +272,7 @@ async fn main() {
         username: None,
         message: "let me edit shared-doc".to_string(),
         scope: WireKnockScope::from_store(scope),
+        app: None,
         ext: None,
     });
     codec::write_message(&mut send, &request_msg)

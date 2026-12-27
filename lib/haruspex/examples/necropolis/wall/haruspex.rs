@@ -2,16 +2,25 @@
 mod board;
 
 use std::{
+    path::Path,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use haruspex::{
-    acl::{AclEvaluator, ActionScope, ActionScopes, Caller, Resource, Role},
+    acl::{
+        AclEvaluator, ActionScope, ActionScopes, Caller, GrantStore, Resource, Role, RoleGrant,
+        Subject,
+    },
+    identity::{
+        lookup::active_identity_for_device, DeviceNode, Identity, IdentityStore,
+        IdentityUniqueMetadataStore, PeerKey,
+    },
     peer::{AppError, AppRegistration, PeerCore},
     social::{Scope, ScopedVerb, Verb},
 };
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
 pub use board::{Board, BoardError, Image};
 
@@ -63,6 +72,124 @@ pub async fn open(peer: &PeerCore) -> Result<WallAuthority, String> {
         .map_err(|error| format!("invalid wall board: {error:?}"))
 }
 
+pub struct WallHost {
+    pub authority: Arc<WallAuthority>,
+    identities: haruspex::identity::sqlite::SqliteIdentityStore,
+    grants: Arc<haruspex::acl::sqlite::SqliteGrantStore>,
+    commit_lock: Arc<Mutex<()>>,
+}
+
+impl WallHost {
+    pub async fn open(
+        peer: &PeerCore,
+        dir: &Path,
+    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
+        register(peer).await?;
+        // keep the example's grants and identity bindings in the app's own store.
+        let pool = haruspex::sqlite::open(dir).await?;
+        let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
+        let grants = Arc::new(haruspex::acl::sqlite::SqliteGrantStore::new(pool.clone()));
+        let groups = Arc::new(haruspex::group::sqlite::SqliteGroupStore::new(pool));
+        let commit_lock = Arc::new(Mutex::new(()));
+        let evaluator = AclEvaluator::new(grants.clone(), groups);
+        let authority = Arc::new(
+            WallAuthority::new(evaluator, commit_lock.clone())
+                .map_err(|error| format!("invalid wall board: {error:?}"))?,
+        );
+        Ok(Self {
+            authority,
+            identities,
+            grants,
+            commit_lock,
+        })
+    }
+
+    pub async fn seed(
+        &self,
+        key: &PeerKey,
+        device: Option<&PeerKey>,
+        role: Role,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        let _commit = self.commit_lock.lock().await;
+        let key = key.canonical_text()?;
+        let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
+        // use unique identity metadata rather than deriving an ACL id from a key.
+        let identity = match self
+            .identities
+            .find_by_metadata_text("peer_key", &key)
+            .await?
+        {
+            Some(identity) if identity.deleted_at.is_none() => identity,
+            Some(_) => return Err("wall identity is deleted".into()),
+            None => {
+                let identity = Identity {
+                    id: Uuid::new_v4(),
+                    username: None,
+                    created_at: now,
+                    metadata: Some(serde_json::json!({"peer_key": key})),
+                    deleted_at: None,
+                };
+                if !self
+                    .identities
+                    .compare_and_set_with_unique_metadata(None, identity.clone(), "peer_key")
+                    .await?
+                {
+                    return Err("could not seed wall identity".into());
+                }
+                identity
+            }
+        };
+        if let Some(device) = device {
+            // register only a host-known device as belonging to this identity.
+            self.identities
+                .add_device(DeviceNode {
+                    identity_id: identity.id,
+                    node_id: device.canonical_text()?,
+                    instance_name: None,
+                    created_at: now,
+                    last_seen_at: now,
+                    deleted_at: None,
+                })
+                .await?;
+        }
+        // seed the app resource role; the ACL evaluator remains the authority for operations.
+        self.grants
+            .grant(RoleGrant {
+                subject: Subject::Identity {
+                    identity_id: identity.id,
+                },
+                resource: resource(),
+                role,
+                granted_by: "necropolis".into(),
+                granted_at: now,
+                expires_at: None,
+                removed_at: None,
+            })
+            .await?;
+        Ok(())
+    }
+
+    pub async fn acl_identity(
+        &self,
+        from: &PeerKey,
+    ) -> Result<Option<Uuid>, haruspex::error::StoreError> {
+        let key = from
+            .canonical_text()
+            .map_err(|error| haruspex::error::StoreError::Conflict(error.to_string()))?;
+        // resolve an authenticated identity key or a known active device; refuse unknown senders.
+        if let Some(identity) = self
+            .identities
+            .find_by_metadata_text("peer_key", &key)
+            .await?
+        {
+            return Ok(identity.deleted_at.is_none().then_some(identity.id));
+        }
+        Ok(active_identity_for_device(&self.identities, &key)
+            .await?
+            .map(|identity| identity.id))
+    }
+}
+
 #[derive(Debug)]
 pub enum Operation {
     View,
@@ -72,10 +199,21 @@ pub enum Operation {
         y: usize,
         color: String,
     },
+    PaintBatch {
+        generation: u64,
+        cells: Vec<Paint>,
+    },
     Reset {
         generation: u64,
         image: Image,
     },
+}
+
+#[derive(Debug)]
+pub struct Paint {
+    pub x: usize,
+    pub y: usize,
+    pub color: String,
 }
 
 #[derive(Debug)]
@@ -149,19 +287,14 @@ impl WallAuthority {
                 x,
                 y,
                 color,
-            } => {
-                if !can_paint {
-                    return Err(Error::Denied);
-                }
-                let sequence = state
-                    .sequence
-                    .checked_add(1)
-                    .ok_or(Error::Board(BoardError::Sequence))?;
-                state
-                    .board
-                    .paint(generation, x, y, &color, sequence)
-                    .map_err(Error::Board)?;
-                state.sequence = sequence;
+            } => Self::paint(
+                &mut state,
+                generation,
+                vec![Paint { x, y, color }],
+                can_paint,
+            )?,
+            Operation::PaintBatch { generation, cells } => {
+                Self::paint(&mut state, generation, cells, can_paint)?;
             }
             Operation::Reset { generation, image } => {
                 if !can_reset {
@@ -179,6 +312,33 @@ impl WallAuthority {
             can_paint,
             can_reset,
         })
+    }
+
+    fn paint(
+        state: &mut State,
+        generation: u64,
+        cells: Vec<Paint>,
+        can_paint: bool,
+    ) -> Result<(), Error> {
+        if !can_paint {
+            return Err(Error::Denied);
+        }
+        if cells.is_empty() || cells.len() > state.board.cells.len() {
+            return Err(Error::Board(BoardError::Batch));
+        }
+        let mut board = state.board.clone();
+        let mut sequence = state.sequence;
+        for cell in cells {
+            sequence = sequence
+                .checked_add(1)
+                .ok_or(Error::Board(BoardError::Sequence))?;
+            board
+                .paint(generation, cell.x, cell.y, &cell.color, sequence)
+                .map_err(Error::Board)?;
+        }
+        state.board = board;
+        state.sequence = sequence;
+        Ok(())
     }
 }
 

@@ -1,0 +1,28 @@
+{
+  "name": "chat-reply-held-parent",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "seedChat", "args": { "thread": "reply", "with": ["nancy"], "messages": [
+      { "from": "nancy", "nonce": "00000000000000000000000000000001", "at": 1, "text": "the actual parent" }
+    ] } },
+    { "peer": "nancy", "do": "seedChat", "args": { "thread": "reply", "with": ["sluggo"], "messages": [
+      { "from": "nancy", "nonce": "00000000000000000000000000000001", "at": 1, "text": "the actual parent" }
+    ] } },
+    { "peer": "nancy", "do": "sendSealed", "args": { "to": "sluggo", "body": {
+      "v": 2, "kind": "text", "nonce": "00000000000000000000000000000002", "at": 2,
+      "text": "a reply", "reply": { "to": "7c190a4ce05ec275d0cb30efdeeff993", "quote": "untrusted quote" }
+    } } },
+    { "settle": true },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "sent reply", "replyTo": "7c190a4ce05ec275d0cb30efdeeff993" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "sluggo", "expect": { "chat": { "page": { "items": [
+      { "text": "a reply", "reply": { "to": "7c190a4ce05ec275d0cb30efdeeff993", "state": "held" } },
+      { "text": "sent reply", "reply": { "to": "7c190a4ce05ec275d0cb30efdeeff993", "state": "held" } }
+    ] } } } }
+  ]
+}

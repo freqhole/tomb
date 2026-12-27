@@ -153,10 +153,41 @@ impl<'a> GrantOnAcceptPolicy<'a> {
         let identity_id = self
             .resolve_or_create_identity(&knock.node_id, knock.created_at)
             .await?;
+        let resource = Resource::doc(resource_id);
+        let direct = self
+            .grants
+            .grants_on(resource.clone())
+            .await
+            .map_err(|error| PolicyError::new(format!("failed to read resource grants: {error}")))?
+            .into_iter()
+            .find(|grant| grant.subject == (Subject::Identity { identity_id }));
+        if let Some(grant) = direct {
+            if grant.role == Role::Blocked || grant.removed_at.is_some() {
+                return Err(PolicyError::new(
+                    "blocked or removed identities cannot be admitted by a knock",
+                ));
+            }
+            if grant.role == Role::Root {
+                return Err(PolicyError::new(
+                    "a knock cannot replace a structural root role",
+                ));
+            }
+            if grant
+                .expires_at
+                .is_none_or(|expires_at| expires_at > knock.created_at)
+            {
+                return Ok(KnockOutcome {
+                    status: KnockStatus::Accepted,
+                    granted_role: Some(grant.role),
+                    granted_resource_ids: Some(vec![resource_id.to_string()]),
+                    account: None,
+                });
+            }
+        }
         self.grants
             .grant(RoleGrant {
                 subject: Subject::Identity { identity_id },
-                resource: Resource::doc(resource_id),
+                resource,
                 role,
                 granted_by: self.granted_by.clone(),
                 granted_at: knock.created_at,

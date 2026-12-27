@@ -2,16 +2,72 @@ import { SocialPanel, Workspace, UiI18nProvider, useT } from "@freqhole/haruspex
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { shareItems } from "../../components/inbox/fixtures";
 import { richDevices } from "../../components/devices/fixtures";
-import { castKey } from "@freqhole/haruspex/testing";
-import { castNames, people } from "../../_data/cast";
+import { buildWorld, cast, castKey, castWorld, startPersona, type SeededWorld } from "@freqhole/haruspex/testing";
+import { createManagedSeal, createMemorySealStore, type ManagedSeal } from "@freqhole/haruspex/seal";
+import { sha256 } from "@noble/hashes/sha256.js";
+import { castNames, people, setNancyAvatar } from "../../_data/cast";
 import { createSampleAppDirectory } from "../../_data/apps/sample-apps";
 import { connectedApps } from "../../_stage/app-consent-example";
 import { DeviceManagementScenario } from "../devices/device-management-scenario";
-import { closeSocialScenarioWorld, type SocialScenarioWorld } from "../friends/scenario-world";
-import { createWelcomeDemoWorld } from "./welcome-world";
+import { startStoryPersonas } from "../friends/scenario-world";
 import "./welcome.css";
 
-function WelcomeDemo(props: { world: SocialScenarioWorld; workspace?: boolean }) {
+export async function createWelcomeDemoWorld() {
+  const seals = new Map<keyof typeof cast, ManagedSeal>();
+  const personas: ReturnType<typeof startPersona>[] = [];
+  let world: SeededWorld | undefined;
+  try {
+    for (const name of castNames) {
+      seals.set(name, await createManagedSeal({
+        store: createMemorySealStore(), me: { seed: sha256(`haruspex-cast:${name}`), identity: cast[name].key },
+      }));
+    }
+    const seed = castWorld.seeds.welcome;
+    const fields = [...new Set(Object.values(seed.apps).flat())].map(app => `ext:${app}` as const);
+    world = await buildWorld(castNames, {
+      seed: "welcome",
+      peerOptions: name => ({ profileDisclosure: { disclosure: [{ audience: "friend", fields }] }, chat: { seal: seals.get(name)! } }),
+    });
+    await setNancyAvatar(world.peers.nancy);
+    const current = world;
+    personas.push(...startStoryPersonas(current, Object.fromEntries(castNames.map(name => [
+      name, name === "nancy" ? "manual" : "persona",
+    ])), name => ({
+        owner: cast.nancy.key,
+        hostControls: {
+          pause: () => current.network.setOnline(cast[name].key, false),
+          resume: () => current.network.setOnline(cast[name].key, true),
+        },
+      })));
+    return {
+      ...current,
+      async close() {
+        try {
+          await Promise.all(personas.map(persona => persona.close()));
+        } finally {
+          try {
+            await Promise.all(Object.values(current.peers).map(peer => peer.close()));
+          } finally {
+            for (const seal of seals.values()) seal.free();
+          }
+        }
+      },
+    };
+  } catch (error) {
+    try {
+      await Promise.all(personas.map(persona => persona.close()));
+    } finally {
+      try {
+        if (world) await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+      } finally {
+        for (const seal of seals.values()) seal.free();
+      }
+    }
+    throw error;
+  }
+}
+
+function WelcomeDemo(props: { world: Awaited<ReturnType<typeof createWelcomeDemoWorld>>; workspace?: boolean }) {
   const [apps, setApps] = createSignal(connectedApps);
   // the sample apps speak in the world's identity ids, like the rest of the panel.
   const person = (name: keyof typeof people) => ({ ...people[name], id: castKey(name) });
@@ -38,12 +94,12 @@ function WelcomeDemo(props: { world: SocialScenarioWorld; workspace?: boolean })
 
 /** the welcome sample in the popover panel, or in the responsive workspace when `workspace` is set. */
 export function WelcomePanel(props: { workspace?: boolean }) {
-  const [world, setWorld] = createSignal<SocialScenarioWorld>();
+  const [world, setWorld] = createSignal<Awaited<ReturnType<typeof createWelcomeDemoWorld>>>();
   const [error, setError] = createSignal<string>();
   let disposed = false;
   onMount(() => {
     void createWelcomeDemoWorld().then(async current => {
-      if (disposed) await closeSocialScenarioWorld(current);
+      if (disposed) await current.close();
       else setWorld(current);
     }).catch(cause => {
       console.error("could not prepare welcome sample", cause);
@@ -53,7 +109,7 @@ export function WelcomePanel(props: { workspace?: boolean }) {
   onCleanup(() => {
     disposed = true;
     const current = world();
-    if (current) void closeSocialScenarioWorld(current).catch(cause => console.error("could not close welcome sample", cause));
+    if (current) void current.close().catch(cause => console.error("could not close welcome sample", cause));
   });
   return (
     <div class={props.workspace ? "sb-welcome sb-welcome--workspace" : "sb-welcome"}>

@@ -33,6 +33,7 @@ fn shared_persona_contract_parses_and_rejects_unknown_behavior_commands_and_dura
     let vocabulary_json = include_str!("../../../fixtures/world/vocabulary.json");
     let world = parse_cast_world(world_json, vocabulary_json).unwrap();
     assert_eq!(world.personas.len(), world.people.len());
+    assert_eq!(world.seeds["welcome"].people.len(), 5);
 
     assert!(world.personas["nancy"].chat.is_some());
 
@@ -74,6 +75,13 @@ fn shared_persona_contract_parses_and_rejects_unknown_behavior_commands_and_dura
     }));
     rejects(Box::new(|world| {
         world["personas"]["rollo"]["appUse"][0]["every"] = json!("999999999999999999d")
+    }));
+    rejects(Box::new(|world| {
+        world["seeds"]["welcome"]["personas"]["butch"]["friendRequest"] =
+            json!({ "answer": "unknown" });
+    }));
+    rejects(Box::new(|world| {
+        world["seeds"]["welcome"]["people"]["butch"]["unexpected"] = json!(true);
     }));
 }
 

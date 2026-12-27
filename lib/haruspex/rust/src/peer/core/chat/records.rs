@@ -1,8 +1,10 @@
 //! chat history at rest: a thread is an owner-bound opaque social record, its messages are one
 //! ordered stream (kind `chat_message`, stream = thread id), and the read marker is the synced
-//! `chat_read` record. an own message's delivery status (`chat_status`) and its sealed items
+//! `chat_read` record. an own message's delivery status (`chat_marks`) and its sealed items
 //! waiting to seal or to carry (`chat_out`) are opaque records keyed by message id.
 //! none of these leave the device except the read marker, to siblings.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -11,19 +13,21 @@ use crate::{
     record::RecordLimits,
     social::{
         OpaqueSocialRecord, OrderedEntry, OrderedPage, RecordId, SocialLimitName, SocialStore,
-        SocialStoreError, SocialTransaction, UnixMillis, MAX_GROUP_MEMBERS,
+        SocialStoreError, SocialTransaction, UnixMillis, MAX_GROUP_MEMBERS, ORDERED_PAGE_MAX,
     },
 };
 
 use super::{
-    content::{ChatContent, CHAT_EXT_MAX},
-    ChatCarrierEnvelope, ChatMessageStatus, Ciphertext, StoredChatMessage, CHAT_CONTENT_TYPE,
+    apply::ReactionRegister,
+    content::{ChatContent, Reply, CHAT_EXT_MAX},
+    ChatCarrierEnvelope, ChatMessageStatus, ChatReplyState, Ciphertext, StoredChatMessage,
+    CHAT_CONTENT_TYPE,
 };
 use crate::peer::core::{groups, PeerError};
 
 const THREAD_KIND: &str = "chat_thread";
 const MESSAGE_KIND: &str = "chat_message";
-const STATUS_KIND: &str = "chat_status";
+const MARKS_KIND: &str = "chat_marks";
 const OUT_KIND: &str = "chat_out";
 // one carrier item per device, plus the seal's control items.
 const OUT_LIMITS: RecordLimits = RecordLimits::new(16 * 1024 * 1024, 10);
@@ -128,24 +132,128 @@ pub(super) async fn page_messages(
 ) -> Result<Vec<StoredChatMessage>, PeerError> {
     let mut messages = Vec::new();
     for entry in tx.page_ordered(MESSAGE_KIND, thread, page).await? {
-        let mut message = serde_json::from_value::<StoredChatMessage>(entry.value)
-            .ok()
-            .filter(|body| {
-                valid_message(body)
-                    && body.id == entry.id
-                    && body.sent_at == entry.at
-                    && body.thread_id == thread
-            })
-            .ok_or_else(|| corrupt(&entry.id, "invalid chat message record"))?;
+        let mut message = read_message(entry, thread)?;
         // a message is written once; how far an own one got lives beside it.
         if message.status.is_some() {
-            if let Some((status, _)) = load_status(tx, &message.id).await? {
-                message.status = Some(status);
+            if let Some((marks, _)) = load_marks(tx, &message.id).await? {
+                if let Some(status) = marks.status {
+                    message.status = Some(status);
+                }
+            }
+        }
+        if let Some(reply) = &mut message.reply {
+            let held = find_message(tx, thread, &reply.to).await?.is_some();
+            reply.state = Some(if held {
+                ChatReplyState::Held
+            } else {
+                ChatReplyState::Missing
+            });
+            if !held {
+                if let Some((marks, _)) = load_marks(tx, &reply.to).await? {
+                    reply.quote = marks.quotes.get(&quote_key(thread, &message.id)).cloned();
+                }
             }
         }
         messages.push(message);
     }
     Ok(messages)
+}
+
+fn read_message(entry: OrderedEntry, thread: &str) -> Result<StoredChatMessage, PeerError> {
+    serde_json::from_value::<StoredChatMessage>(entry.value)
+        .ok()
+        .filter(|body| {
+            valid_message(body)
+                && body.id == entry.id
+                && body.sent_at == entry.at
+                && body.thread_id == thread
+        })
+        .ok_or_else(|| corrupt(&entry.id, "invalid chat message record"))
+}
+
+pub(super) async fn find_message(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    id: &str,
+) -> Result<Option<StoredChatMessage>, PeerError> {
+    let mut cursor = None;
+    loop {
+        let entries = tx
+            .page_ordered(
+                MESSAGE_KIND,
+                thread,
+                &OrderedPage::Before {
+                    cursor,
+                    limit: ORDERED_PAGE_MAX,
+                },
+            )
+            .await?;
+        let done = entries.len() < ORDERED_PAGE_MAX;
+        cursor = entries.last().map(|entry| super::ChatCursor {
+            at: entry.at,
+            id: entry.id.clone(),
+        });
+        for entry in entries {
+            let message = read_message(entry, thread)?;
+            if message.id == id {
+                return Ok(Some(message));
+            }
+        }
+        if done {
+            return Ok(None);
+        }
+    }
+}
+
+fn quote_key(thread: &str, reply: &str) -> String {
+    format!("{thread}/{reply}")
+}
+
+pub(super) async fn remember_quote(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    message: &str,
+    reply: Option<&Reply>,
+    at: UnixMillis,
+) -> Result<(), PeerError> {
+    let Some(reply) = reply else { return Ok(()) };
+    if find_message(tx, thread, &reply.to).await?.is_some() {
+        return Ok(());
+    }
+    let previous = load_marks(tx, &reply.to).await?;
+    let (mut marks, row) = match previous {
+        Some((marks, row)) => (marks, Some(row)),
+        None => (Marks::default(), None),
+    };
+    let waiting = marks.references.entry(thread.to_owned()).or_default();
+    if !waiting.iter().any(|id| id == message) {
+        waiting.push(message.to_owned());
+    }
+    if let Some(quote) = &reply.quote {
+        marks
+            .quotes
+            .insert(quote_key(thread, message), quote.clone());
+    }
+    put_marks(tx, &reply.to, &marks, row.as_ref(), at).await
+}
+
+pub(super) async fn resolve_replies(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    parent: &str,
+    at: UnixMillis,
+) -> Result<Vec<String>, PeerError> {
+    let Some((mut marks, row)) = load_marks(tx, parent).await? else {
+        return Ok(Vec::new());
+    };
+    let replies = marks.references.remove(thread).unwrap_or_default();
+    for reply in &replies {
+        marks.quotes.remove(&quote_key(thread, reply));
+    }
+    if !replies.is_empty() {
+        put_marks(tx, parent, &marks, Some(&row), at).await?;
+    }
+    Ok(replies)
 }
 
 /// stores one message in its thread's history; false when the thread already holds its id.
@@ -177,28 +285,48 @@ pub(super) async fn put_thread(
     groups::put_record(tx, THREAD_KIND, &thread.thread_id, thread, None, at, false).await
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct StatusBody {
-    status: ChatMessageStatus,
+pub(super) struct Marks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) status: Option<ChatMessageStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) reactions: Vec<ReactionRegister>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) quotes: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    references: BTreeMap<String, Vec<String>>,
 }
 
-async fn load_status(
+pub(super) async fn load_marks(
     tx: &mut dyn SocialTransaction,
     message: &str,
-) -> Result<Option<(ChatMessageStatus, OpaqueSocialRecord)>, PeerError> {
+) -> Result<Option<(Marks, OpaqueSocialRecord)>, PeerError> {
     let Ok(id) = RecordId::new(message) else {
         return Ok(None);
     };
     let Some(row) = tx
-        .load_opaque(STATUS_KIND, &id, RecordLimits::DEFAULT)
+        .load_opaque(MARKS_KIND, &id, RecordLimits::DEFAULT)
         .await?
     else {
         return Ok(None);
     };
-    let body: StatusBody = serde_json::from_value(row.value.clone())
-        .map_err(|_| corrupt(message, "invalid chat status record"))?;
-    Ok(Some((body.status, row)))
+    if row.v != 1 || row.deleted_at.is_some() {
+        return Err(corrupt(message, "unsupported or deleted chat marks record"));
+    }
+    let body = serde_json::from_value(row.value.clone())
+        .map_err(|_| corrupt(message, "invalid chat marks record"))?;
+    Ok(Some((body, row)))
+}
+
+pub(super) async fn put_marks(
+    tx: &mut dyn SocialTransaction,
+    message: &str,
+    marks: &Marks,
+    previous: Option<&OpaqueSocialRecord>,
+    at: UnixMillis,
+) -> Result<(), PeerError> {
+    groups::put_record(tx, MARKS_KIND, message, marks, previous, at, false).await
 }
 
 /// records how far an own message got; answers false when it already was there.
@@ -208,25 +336,19 @@ pub(super) async fn put_status(
     status: ChatMessageStatus,
     at: UnixMillis,
 ) -> Result<bool, PeerError> {
-    let previous = load_status(tx, message).await?;
+    let previous = load_marks(tx, message).await?;
     if previous
         .as_ref()
-        .is_some_and(|(current, _)| *current == status)
+        .is_some_and(|(current, _)| current.status == Some(status))
     {
         return Ok(false);
     }
-    let previous = previous.map(|(_, row)| row);
-    let body = StatusBody { status };
-    groups::put_record(
-        tx,
-        STATUS_KIND,
-        message,
-        &body,
-        previous.as_ref(),
-        at,
-        false,
-    )
-    .await?;
+    let (mut marks, previous) = match previous {
+        Some((marks, row)) => (marks, Some(row)),
+        None => (Marks::default(), None),
+    };
+    marks.status = Some(status);
+    put_marks(tx, message, &marks, previous.as_ref(), at).await?;
     Ok(true)
 }
 

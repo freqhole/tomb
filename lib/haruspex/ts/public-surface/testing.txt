@@ -9,6 +9,8 @@ PendingRemote
 PersonaAppAction
 PersonaStartOptions
 SavedRemote
+SeededWorld
+SeededWorldOptions
 addFriendStage
 addFriendStateFixtures
 buildAddressWorld
@@ -19,6 +21,7 @@ castByKey
 castDirectory
 castKey
 castSigner
+castWorld
 countingTransport
 createBootstrapTestPorts
 createHttpChannel
@@ -48,6 +51,7 @@ makePendingRemote
 makeSavedRemote
 parseDuration
 parseScenario
+personaSchema
 previousPeers
 runScenario
 settleScenario

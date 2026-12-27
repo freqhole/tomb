@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::Arc, time::Duration};
+use std::{collections::HashSet, io, sync::Arc, time::Duration};
 
 use haruspex::{
     peer::{
@@ -21,35 +21,55 @@ use tokio::{
 #[path = "../../wall/haruspex.rs"]
 mod wall;
 
+mod cast;
+
+type Error = Box<dyn std::error::Error + Send + Sync>;
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,haruspex=debug")),
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
+        .with_writer(io::stderr)
         .init();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.as_slice() == ["--chat-scenario"] {
-        if let Err(error) = chat_scenario().await {
-            eprintln!("chat scenario failed: {error}");
-            std::process::exit(1);
+    const USAGE: &str = "usage: necropolis [cast-links] [--cast nancy,sluggo] [--owner <key[,key...]|any>]\n       necropolis <cast-name> --serve-bridge <port> --token <token>\n       necropolis --chat-scenario";
+    let result = match args.as_slice() {
+        [help] if help == "--help" || help == "-h" => {
+            println!("{USAGE}");
+            Ok(())
         }
-        return;
+        [scenario] if scenario == "--chat-scenario" => chat_scenario().await,
+        [name, flags @ ..] if flags.iter().any(|flag| flag == "--serve-bridge") => {
+            serve_seeded(name, flags).await
+        }
+        _ => cast::run(&args).await,
+    };
+    if let Err(error) = result {
+        eprintln!("necropolis: {error}");
+        std::process::exit(1);
     }
+}
+
+async fn serve_seeded(name: &str, flags: &[String]) -> Result<(), Error> {
     let flag = |name: &str| {
-        let at = args.iter().position(|arg| arg == name)?;
-        args.get(at + 1).cloned()
+        let at = flags.iter().position(|arg| arg == name)?;
+        flags.get(at + 1).cloned()
     };
-    let Some(name) = args.first().cloned() else {
-        eprintln!("usage: necropolis-cli <cast-name> [--serve-bridge <port> --token <token>] | --chat-scenario");
-        std::process::exit(2);
-    };
+    let port = flag("--serve-bridge")
+        .ok_or("--serve-bridge needs a port number")?
+        .parse()
+        .map_err(|_| "--serve-bridge needs a port number")?;
+    let token = flag("--token")
+        .filter(|token| !token.is_empty())
+        .ok_or("--serve-bridge needs --token <token>")?;
     let (events, _) = broadcast::channel(64);
     let mut options = BootstrapOptions::new(".");
     options.memory = true;
-    options.seed = Some(name);
+    options.seed = Some(name.to_owned());
     let sender = events.clone();
     options.on_change = Some(Arc::new(move || {
         let _ = sender.send(changed_event());
@@ -73,31 +93,25 @@ async fn main() {
         }
     };
     let bridge = Arc::new(PeerBridge::from_bootstrap(bootstrap));
-    if let Some(port) = flag("--serve-bridge") {
-        let port: u16 = port.parse().expect("--serve-bridge needs a port number");
-        let token = flag("--token").unwrap_or_default();
-        let served = serve_bridge(bridge.clone(), events, ([127, 0, 0, 1], port).into(), token);
-        tokio::spawn(async move {
-            if let Err(error) = served.await {
-                eprintln!("dev bridge stopped: {error}");
-                std::process::exit(1);
+    let result = tokio::select! {
+        result = serve_bridge(bridge.clone(), events, ([127, 0, 0, 1], port).into(), token) => result,
+        result = tokio::signal::ctrl_c() => result,
+        _ = async {
+            loop {
+                match bridge.snapshot().await {
+                    Ok(snapshot) => print_friends(&snapshot),
+                    Err(error) => eprintln!("could not read peer snapshot: {error}"),
+                }
+                sleep(Duration::from_secs(3)).await;
             }
-        });
-    }
-
-    loop {
-        match bridge.snapshot().await {
-            Ok(snapshot) => print_friends(&snapshot),
-            Err(error) => eprintln!("could not read peer snapshot: {error}"),
-        }
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => break,
-            _ = sleep(Duration::from_secs(3)) => {}
-        }
-    }
+        } => unreachable!(),
+    };
+    bridge.shutdown().await?;
+    result?;
+    Ok(())
 }
 
-async fn chat_scenario() -> Result<(), Box<dyn std::error::Error>> {
+async fn chat_scenario() -> Result<(), Error> {
     let mut nancy_options = BootstrapOptions::new(".");
     nancy_options.memory = true;
     nancy_options.seed = Some("nancy".into());
@@ -124,7 +138,7 @@ async fn chat_scenario() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 sleep(Duration::from_millis(250)).await;
             }
-            Ok::<_, Box<dyn std::error::Error>>(())
+            Ok::<_, Error>(())
         })
         .await
         .map_err(|_| "timed out waiting for both peers to come online")??;
@@ -146,7 +160,7 @@ async fn chat_scenario() -> Result<(), Box<dyn std::error::Error>> {
         )
         .await?;
         println!("sealed chat scenario passed in both directions");
-        Ok::<_, Box<dyn std::error::Error>>(())
+        Ok::<_, Error>(())
     }
     .await;
     nancy.shutdown().await?;
@@ -160,7 +174,7 @@ async fn exchange(
     from: CastName,
     to: CastName,
     text: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), Error> {
     let outgoing = sender.chat().open(cast_key(to)).await?;
     let incoming = receiver.chat().open(cast_key(from)).await?;
     let id = sender.chat().send(&outgoing, text).await?;
@@ -179,7 +193,7 @@ async fn exchange(
             if page.items.iter().any(|message| {
                 message.id == id && message.author == *cast_key(from) && message.text == text
             }) {
-                return Ok::<_, Box<dyn std::error::Error>>(());
+                return Ok::<_, Error>(());
             }
             sleep(Duration::from_millis(250)).await;
         }

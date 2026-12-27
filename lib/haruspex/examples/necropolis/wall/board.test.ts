@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { applyPaint, createBoard, decodeSnapshot, encodeSnapshot, resetBoard } from "./board.ts";
+import { applyPaint, createBoard, decodeSnapshot, encodeSnapshot, packSnapshot, resetBoard, unpackSnapshot } from "./board.ts";
 import fixture from "./ops.json" with { type: "json" };
 import logo from "./logo.json" with { type: "json" };
 import type { InitialImage } from "./board.ts";
@@ -79,4 +79,22 @@ test("snapshots round trip and reject malformed data", () => {
   assert.throws(() => decodeSnapshot(JSON.stringify({ ...board, cells: board.cells.slice(1) })), /snapshot/);
   assert.throws(() => decodeSnapshot(JSON.stringify({ ...board, cells: [{ color: "red", seq: 0 }, ...board.cells.slice(1)] })), /cell/);
   assert.throws(() => decodeSnapshot(JSON.stringify({ ...board, cells: [{ color: "#123456", seq: -1 }, ...board.cells.slice(1)] })), /cell/);
+});
+
+test("packed snapshots preserve arbitrary colors below the app-data frame cap", () => {
+  let board = createBoard("logo", 2);
+  board = applyPaint(board, 2, { x: 63, y: 63, color: "#0123ab", seq: 27 });
+  const packed = packSnapshot(board);
+  assert.equal(packed.colors.length, 16_384);
+  assert.equal(packed.seq, 27);
+  assert.ok(Buffer.byteLength(JSON.stringify({ type: "wall:data", v: 1, body: packed })) < 64 * 1024);
+  const decoded = unpackSnapshot(packed);
+  assert.equal(decoded.generation, board.generation);
+  assert.deepEqual(decoded.cells.map(cell => cell.color), board.cells.map(cell => cell.color));
+  assert.ok(decoded.cells.every(cell => cell.seq === 27));
+  assert.throws(() => unpackSnapshot({ ...packed, colors: packed.colors.slice(1) }), /packed snapshot/);
+  assert.throws(() => unpackSnapshot({ ...packed, colors: "!".repeat(16_384) }), /packed snapshot/);
+  assert.throws(() => unpackSnapshot({ ...packed, seq: -1 }), /packed snapshot/);
+  const black = applyPaint(createBoard("black", 2), 2, { x: 0, y: 0, color: "#0123ab", seq: 27 });
+  assert.ok(packSnapshot(black).colors.startsWith("ASOr"));
 });

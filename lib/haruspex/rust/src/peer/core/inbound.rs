@@ -155,16 +155,28 @@ impl Context {
             let WireMessage::Core(message) = wire else {
                 unreachable!()
             };
-            if let Sender::Friend(from) = sender {
-                let request = matches!(*message, CoreMessage::KnockRequest { .. });
-                if self.knock_admitted(&from, request).await?
-                    && !self
-                        .refuses_version(&from, message.message_type(), stream, false)
-                        .await
-                    && self.receive_knock(&from, *message, stream).await?
+            let (from, is_friend) = match sender {
+                Sender::Friend(from) => Some((from, true)),
+                Sender::Unknown
+                    if matches!(
+                        message.as_ref(),
+                        CoreMessage::KnockRequest { app: Some(_), .. }
+                    ) =>
                 {
-                    return Ok(None);
+                    Some((device.clone(), false))
                 }
+                _ => None,
+            }
+            .unwrap_or_else(|| (self.key().clone(), false));
+            if from != *self.key()
+                && !self
+                    .refuses_version(&from, message.message_type(), stream, false)
+                    .await
+                && self
+                    .receive_knock(&from, is_friend, *message, stream)
+                    .await?
+            {
+                return Ok(None);
             }
             self.drop_frame(frame);
             stream.close();

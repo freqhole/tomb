@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::social::{
     OrderedCursor, OrderedPage, SocialLimitName, SocialTransaction, ORDERED_PAGE_MAX,
 };
@@ -11,6 +13,59 @@ use super::{
     ChatCursor, ChatError, ChatErrorCode, ChatPage, Context, PeerChat, PeerChatSnapshot, PeerError,
     SealStatus, StoredChatMessage, ThreadSummary, CHAT_UNREAD_SCAN,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ChatReply {
+    pub to: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<ChatReplyState>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum ChatReplyState {
+    Held,
+    Missing,
+    Deleted,
+}
+
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct ChatSendInput<'a> {
+    pub text: &'a str,
+    pub reply_to: Option<&'a str>,
+}
+
+impl<'a> ChatSendInput<'a> {
+    pub fn new(text: &'a str) -> Self {
+        Self {
+            text,
+            reply_to: None,
+        }
+    }
+
+    pub fn with_reply_to(mut self, reply_to: &'a str) -> Self {
+        self.reply_to = Some(reply_to);
+        self
+    }
+}
+
+impl<'a> From<&'a str> for ChatSendInput<'a> {
+    fn from(text: &'a str) -> Self {
+        Self::new(text)
+    }
+}
+
+impl<'a> From<&'a String> for ChatSendInput<'a> {
+    fn from(text: &'a String) -> Self {
+        Self::new(text)
+    }
+}
 
 async fn summaries(
     ctx: &Context,

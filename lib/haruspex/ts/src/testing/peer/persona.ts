@@ -27,7 +27,7 @@ export function start(
 ) {
   const persona = personaInput;
   for (const use of persona.appUse ?? []) {
-    if (!options.appActions?.[use.app]?.[use.action]) {
+    if (options.appActions && !options.appActions[use.app]?.[use.action]) {
       throw new Error(`unknown persona app action: ${use.app}.${use.action}`);
     }
   }
@@ -157,7 +157,7 @@ export function start(
     hostResumeWork.set(workId, cancel);
   }
 
-  // needs: peer.chat.react
+  // needs: peer.reactions
   async function reactOrSend(thread: string, emoji: string): Promise<void> {
     await send(thread, emoji);
   }
@@ -370,7 +370,9 @@ export function start(
 
   const cancelPeer = peer.subscribe(() => runTask(scanRequests));
   const cancelChat = peer.chat.subscribe(onMessage);
-  for (const use of persona.appUse ?? []) scheduleAppUse(use);
+  if (options.appActions) {
+    for (const use of persona.appUse ?? []) scheduleAppUse(use);
+  }
   runTask(scanRequests);
 
   return {

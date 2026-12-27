@@ -245,7 +245,8 @@ export const KnockOutcomeSchema = z.object({
   status: z.enum(['pending', 'accepted', 'denied']),
   grantedRole: z.preprocess((value) => value === null ? undefined : value, z.enum(['viewer', 'member', 'admin', 'root']).optional()),
   grantedResourceIds: z.array(z.string()).default([]),
-  byNodeId: z.preprocess((value) => value === null ? undefined : value, z.string().optional())
+  byNodeId: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
+  app: z.string().max(256).optional()
 });
 export type KnockOutcome = z.infer<typeof KnockOutcomeSchema>;
 
@@ -257,6 +258,7 @@ export const KnockRequestSchema = z.object({
   username: z.preprocess((value) => value === null ? undefined : value, z.string().optional()),
   message: z.string(),
   scope: WireKnockScopeSchema,
+  app: z.string().max(256).optional(),
   ext: ProfileExtSchema
 });
 export type KnockRequest = z.infer<typeof KnockRequestSchema>;

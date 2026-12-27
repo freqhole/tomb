@@ -12,7 +12,7 @@ export type AcceptKnockRequest = z.infer<typeof AcceptKnockRequestSchema>;
 export const AccountViewSchema = z.object({
   id: z.string(),
   username: z.string(),
-  role: z.union([z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')]),
+  role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')]),
   created_at: z.number(),
   deleted_at: z.number().nullish(),
   metadata: z.any().nullish()

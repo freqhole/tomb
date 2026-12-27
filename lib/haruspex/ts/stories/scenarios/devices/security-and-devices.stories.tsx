@@ -15,18 +15,74 @@ import {
   type RotationInterval,
   type SecurityDeviceItem,
 } from "@freqhole/haruspex/solid/ui";
-import { buildWorld } from "@freqhole/haruspex/testing";
+import { buildWorld, castWorld, createMemoryBootstrapStore, createSeqIds, personaSchema, startPersona } from "@freqhole/haruspex/testing";
+import { createBootstrap, type BootstrapMaterial, type BootstrapPorts } from "@freqhole/haruspex/peer/bootstrap";
+import { createPeer, createPeerSocialSnapshot } from "@freqhole/haruspex/peer";
+import { ed25519Signer, type P2PIdentity } from "@freqhole/haruspex/identity";
+import { createMemorySocialStore } from "@freqhole/haruspex/social";
+import { nodeIdFromPeerKey } from "@freqhole/haruspex/transport";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, userEvent, within } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
 import { setNancyAvatar } from "../../_data/cast";
-import { createWelcomeWorld, closeWelcomeWorld } from "../../_stage/welcome-world";
 import { storyTranslator } from "../../_support/pseudo";
 import { DeviceManagementScenario } from "./device-management-scenario";
 
 const panelNames = ["nancy"] as const;
 type PanelWorld = ReturnType<typeof buildWorld>;
 type FlowBootstrap = Parameters<typeof FirstRunFlow>[0]["bootstrap"];
+
+function createWelcomeWorld() {
+  const names = ["nancy", "sluggo", "fritzi", "rollo"] as const;
+  const world = buildWorld(names);
+  const ids = createSeqIds("welcome-local-user");
+  const ports = {
+    store: createMemoryBootstrapStore<P2PIdentity>(), clock: world.clock, ids,
+    async generate() {
+      const secret_key = crypto.getRandomValues(new Uint8Array(32));
+      const signer = ed25519Signer(secret_key);
+      const node_id = nodeIdFromPeerKey(signer.key);
+      if (!node_id) throw new Error("could not create the local peer node id");
+      return { key: { secret_key, node_id, created_at: world.clock.now() }, signer };
+    },
+    async start(material: BootstrapMaterial<P2PIdentity>) {
+      const signer = ed25519Signer(material.key.secret_key);
+      return createPeer({
+        identity: {
+          key: material.identity,
+          card: {
+            displayName: material.kind === "created" ? material.profile.name : "",
+            bio: material.kind === "created" ? (material.profile.bio ?? "") : "",
+          },
+        },
+        store: createMemorySocialStore(createPeerSocialSnapshot(material.identity)),
+        transport: world.network.transportFor(signer.key),
+        signer, clock: world.clock, ids,
+        reachability: material.kind === "created" ? material.profile.settings?.reachability : undefined,
+        presence: material.kind === "created" && material.profile.settings?.presenceAudience
+          ? { audience: material.profile.settings.presenceAudience } : undefined,
+      });
+    },
+    exclusive: <T,>(run: () => Promise<T>) => run(),
+  } satisfies BootstrapPorts<P2PIdentity>;
+  const bootstrap = createBootstrap(ports);
+  const personas = names.map(name => startPersona(
+    world.peers[name], personaSchema.parse(castWorld.personas[name]), world.clock, createSeqIds(`persona-${name}`),
+  ));
+  return { ...world, bootstrap, personas };
+}
+
+async function closeWelcomeWorld(world: ReturnType<typeof createWelcomeWorld>) {
+  try {
+    await Promise.all(world.personas.map(persona => persona.close()));
+  } finally {
+    const state = world.bootstrap.state();
+    await Promise.all([
+      ...(state.phase === "ready" ? [state.peer.close()] : []),
+      ...Object.values(world.peers).map(peer => peer.close()),
+    ]);
+  }
+}
 
 const sampleDevices: SecurityDeviceItem[] = [
   { id: "laptop", name: "nancy laptop", kind: "this-device", active: true, current: true },
@@ -226,7 +282,9 @@ function ProtectAccountStory(props: { world: ReturnType<typeof createWelcomeWorl
     onLostOrStolen: () => undefined,
     onAddSecurityKey: addKey,
   });
-  onCleanup(() => { void closeWelcomeWorld(props.world); });
+  onCleanup(() => {
+    void closeWelcomeWorld(props.world).catch(error => console.error("could not close first-run world", error));
+  });
   return (
     <Stage ariaLabel={t("devices-protect-title")}>
       <Pane name={t("first-run-story-device")}>

@@ -180,6 +180,269 @@ export const world = {
       "presenceAudience": "everyone"
     }
   },
+  "seeds": {
+    "welcome": {
+      "people": {
+        "butch": {
+          "name": "butch",
+          "bio": "can turn any afternoon into a pickup game.",
+          "accent": 4,
+          "seed": "butch"
+        },
+        "irma": {
+          "name": "irma",
+          "bio": "brings good stories and remembers the little things.",
+          "accent": 5,
+          "seed": "irma"
+        },
+        "oona": {
+          "name": "oona goosepimple",
+          "bio": "finds a little wonder in every ordinary day.",
+          "accent": 6,
+          "seed": "oona"
+        },
+        "phil": {
+          "name": "phil fumble",
+          "bio": "never lets a small mishap spoil a good laugh.",
+          "accent": 7,
+          "seed": "phil"
+        },
+        "agnes": {
+          "name": "agnes",
+          "bio": "keeps odd hours and always answers by morning.",
+          "accent": 0,
+          "seed": "agnes"
+        }
+      },
+      "personas": {
+        "butch": {},
+        "irma": {},
+        "oona": {},
+        "phil": {},
+        "agnes": {}
+      },
+      "friends": [
+        {
+          "from": "nancy",
+          "to": "sluggo",
+          "tags": [
+            "record club",
+            "neighbors"
+          ]
+        },
+        {
+          "from": "nancy",
+          "to": "fritzi",
+          "tags": []
+        },
+        {
+          "from": "nancy",
+          "to": "rollo",
+          "tags": [
+            "neighbors"
+          ]
+        },
+        {
+          "from": "nancy",
+          "to": "butch",
+          "tags": []
+        },
+        {
+          "from": "nancy",
+          "to": "irma",
+          "tags": [
+            "record club"
+          ]
+        },
+        {
+          "from": "nancy",
+          "to": "oona",
+          "tags": []
+        },
+        {
+          "from": "nancy",
+          "to": "phil",
+          "tags": []
+        },
+        {
+          "from": "nancy",
+          "to": "agnes",
+          "tags": []
+        }
+      ],
+      "requests": [],
+      "ignored": [],
+      "groups": [
+        {
+          "name": "friends of rollo",
+          "description": "a small welcome group",
+          "accent": 0,
+          "owner": "rollo",
+          "members": [],
+          "pendingInvitees": [
+            "nancy"
+          ],
+          "createdAt": 1798131600000
+        },
+        {
+          "name": "record club",
+          "description": "a sample group for record club",
+          "accent": 0,
+          "owner": "nancy",
+          "members": [
+            "fritzi",
+            "irma",
+            "oona"
+          ],
+          "pendingInvitees": [],
+          "createdAt": 1798131600000
+        },
+        {
+          "name": "neighbors",
+          "description": "a sample group for neighbors",
+          "accent": 0,
+          "owner": "nancy",
+          "members": [
+            "rollo",
+            "phil"
+          ],
+          "pendingInvitees": [],
+          "createdAt": 1798131600000
+        }
+      ],
+      "chats": [
+        {
+          "id": "chat-nancy-rollo",
+          "members": [
+            "nancy",
+            "rollo"
+          ],
+          "messages": [
+            {
+              "from": "nancy",
+              "text": "i found the tape",
+              "at": 1798131900000
+            }
+          ],
+          "readUpTo": {
+            "nancy": 1,
+            "rollo": 1
+          }
+        },
+        {
+          "id": "chat-nancy-sluggo",
+          "members": [
+            "nancy",
+            "sluggo"
+          ],
+          "messages": [
+            {
+              "from": "nancy",
+              "text": "are we still on for the record swap?",
+              "at": 1798131900000
+            },
+            {
+              "from": "sluggo",
+              "text": "yes! bring the crates",
+              "at": 1798131900001
+            }
+          ],
+          "readUpTo": {
+            "nancy": 1,
+            "sluggo": 2
+          }
+        }
+      ],
+      "shares": [],
+      "settings": {
+        "nancy": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "sluggo": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "fritzi": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "rollo": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "butch": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "irma": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "oona": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "phil": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "agnes": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        }
+      },
+      "blocks": [
+        {
+          "owner": "butch",
+          "peer": "nancy"
+        }
+      ],
+      "offline": [
+        "agnes",
+        "oona"
+      ],
+      "apps": {
+        "nancy": [
+          "freqhole",
+          "skein"
+        ],
+        "sluggo": [
+          "freqhole",
+          "record shelf",
+          "playlistz"
+        ],
+        "fritzi": [
+          "skein",
+          "canvas"
+        ],
+        "rollo": [
+          "freqhole"
+        ],
+        "agnes": [
+          "playlistz"
+        ]
+      },
+      "statuses": {
+        "rollo": {
+          "emoji": "🚲",
+          "text": "out riding",
+          "clearAt": 1798135500000
+        },
+        "irma": {
+          "emoji": "💿",
+          "text": "sorting the club crates",
+          "clearAt": 1798156740000
+        },
+        "fritzi": {
+          "emoji": "✈️",
+          "text": "visiting family",
+          "clearAt": 1798736700000
+        }
+      },
+      "now": 1798131900000
+    }
+  },
   "personas": {
     "nancy": {
       "friendRequest": {

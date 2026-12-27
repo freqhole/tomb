@@ -187,6 +187,7 @@ fn knock_request_resource_scope_round_trips() {
             resource_id: "doc-1".to_string(),
             requested_role: Some(Role::Member),
         },
+        app: None,
         ext: None,
     });
     let json = serde_json::to_string(&msg).unwrap();
@@ -198,6 +199,45 @@ fn knock_request_resource_scope_round_trips() {
 
     let back: FriendzMessage = serde_json::from_str(&json).unwrap();
     assert_eq!(back, msg);
+}
+
+#[test]
+fn app_qualified_knock_request_and_outcome_round_trip() {
+    let request = FriendzMessage::Core(CoreMessage::KnockRequest {
+        v: 1,
+        knock_id: "app-knock".to_string(),
+        node_id: "requester".to_string(),
+        username: None,
+        message: "request access".to_string(),
+        scope: WireKnockScope::Resource {
+            resource_id: "wall".to_string(),
+            requested_role: Some(Role::Viewer),
+        },
+        app: Some("wall".to_string()),
+        ext: None,
+    });
+    let encoded = serde_json::to_value(&request).unwrap();
+    assert_eq!(encoded["app"], "wall");
+    assert_eq!(
+        serde_json::from_value::<FriendzMessage>(encoded).unwrap(),
+        request
+    );
+
+    let outcome = FriendzMessage::Core(CoreMessage::KnockOutcome {
+        v: 1,
+        knock_id: Some("app-knock".to_string()),
+        status: KnockStatus::Accepted,
+        granted_role: None,
+        granted_resource_ids: Vec::new(),
+        by_node_id: None,
+        app: Some("wall".to_string()),
+    });
+    let encoded = serde_json::to_value(&outcome).unwrap();
+    assert_eq!(encoded["app"], "wall");
+    assert_eq!(
+        serde_json::from_value::<FriendzMessage>(encoded).unwrap(),
+        outcome
+    );
 }
 
 #[test]

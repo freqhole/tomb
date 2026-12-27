@@ -9,6 +9,7 @@ export type Cell = Readonly<{ color: string; seq: number }>;
 export type Board = Readonly<{ generation: number; cells: readonly Cell[] }>;
 export type PaintOp = Readonly<{ x: number; y: number; color: string; seq: number }>;
 export type InitialImage = "logo" | "black";
+export type PackedSnapshot = Readonly<{ generation: number; seq: number; colors: string }>;
 
 const validNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -48,6 +49,41 @@ export function applyPaint(board: Board, generation: number, op: PaintOp): Board
 
 export function encodeSnapshot(board: Board): string {
   return JSON.stringify(board);
+}
+
+export function packSnapshot(board: Board): PackedSnapshot {
+  if (!validNumber(board.generation) || board.cells.length !== CELL_COUNT ||
+      board.cells.some(cell => !validColor(cell.color) || !validNumber(cell.seq))) {
+    throw new Error("invalid board snapshot");
+  }
+  let bytes = "";
+  let seq = 0;
+  for (const cell of board.cells) {
+    const color = Number.parseInt(cell.color.slice(1), 16);
+    bytes += String.fromCharCode(color >> 16, (color >> 8) & 255, color & 255);
+    seq = Math.max(seq, cell.seq);
+  }
+  return { generation: board.generation, seq, colors: btoa(bytes) };
+}
+
+export function unpackSnapshot(value: PackedSnapshot): Board {
+  if (!value || !validNumber(value.generation) || !validNumber(value.seq) || typeof value.colors !== "string" ||
+      value.colors.length !== CELL_COUNT * 4) {
+    throw new Error("invalid packed snapshot");
+  }
+  let bytes: string;
+  try {
+    bytes = atob(value.colors);
+  } catch {
+    throw new Error("invalid packed snapshot");
+  }
+  if (bytes.length !== CELL_COUNT * 3 || btoa(bytes) !== value.colors) throw new Error("invalid packed snapshot");
+  const cells = Array.from({ length: CELL_COUNT }, (_, index) => {
+    const at = index * 3;
+    const rgb = (bytes.charCodeAt(at) << 16) | (bytes.charCodeAt(at + 1) << 8) | bytes.charCodeAt(at + 2);
+    return { color: `#${rgb.toString(16).padStart(6, "0")}`, seq: value.seq };
+  });
+  return { generation: value.generation, cells };
 }
 
 export function decodeSnapshot(encoded: string): Board {

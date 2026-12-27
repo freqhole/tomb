@@ -88,6 +88,7 @@ impl KnockPeer {
             username: None,
             message,
             scope: WireKnockScope::from_store(scope),
+            app: None,
             ext: None,
         });
         write_message(&mut self.stream, &msg).await?;
@@ -204,6 +205,7 @@ impl KnockPeer {
             granted_role,
             granted_resource_ids: Vec::new(),
             by_node_id: Some(self.node_id.clone()),
+            app: None,
         });
         write_message(&mut self.stream, &msg).await?;
         Ok(record)

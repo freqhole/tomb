@@ -251,6 +251,8 @@ define_core_messages! {
             granted_resource_ids: Vec<String> => ("grantedResourceIds", "z.array(z.string()).default([])"),
             #[serde(skip_serializing_if = "Option::is_none")]
             by_node_id: Option<String> => ("byNodeId", ZOD_OPTIONAL_STRING),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            app: Option<String> => ("app", "z.string().max(256).optional()"),
         },
 
         /// proactive identity update for established peers.
@@ -440,6 +442,8 @@ define_core_messages! {
             username: Option<String> => ("username", ZOD_OPTIONAL_STRING),
             message: String => ("message", "z.string()"),
             scope: WireKnockScope => ("scope", "WireKnockScopeSchema"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            app: Option<String> => ("app", "z.string().max(256).optional()"),
             #[serde(
                 default,
                 skip_serializing_if = "Option::is_none",

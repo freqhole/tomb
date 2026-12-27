@@ -90,7 +90,7 @@ pub use chat::ManagedSeal;
 pub(crate) use chat::{pair_thread, write_chat_history, ThreadRecord};
 pub use chat::{
     CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatError, ChatErrorCode, ChatEvent,
-    ChatListener, ChatMessageStatus, ChatPage, ChatReceiver, Ciphertext, CiphertextCarrier,
+    ChatListener, ChatMessageStatus, ChatPage, ChatReceiver, ChatReply, ChatReplyState, ChatSendInput, Ciphertext, CiphertextCarrier,
     OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealPort, SealStatus,
     SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
     CHAT_UNREAD_SCAN,
@@ -174,6 +174,8 @@ pub struct PeerOptions {
     pub unlisted_apps: crate::social::UnlistedAppPolicy,
     /// an isolated knock store for this identity; absent disables knock handling.
     pub knock_store: Option<Arc<dyn crate::knock::KnockStore>>,
+    /// authority-local resource admission; absent refuses resource-qualified knocks.
+    pub resource_host: Option<Arc<dyn crate::acl::ResourceHost>>,
     /// authority for resources owned by this host; no remote admin fallback.
     pub admin_authority: Option<Arc<dyn crate::peer::admin::LocalAdminAuthority>>,
     /// the host's deletion of this device's data; without one, `erase_device` is refused.
@@ -235,6 +237,7 @@ impl PeerOptions {
             app_extensions: None,
             unlisted_apps: crate::social::UnlistedAppPolicy::Prompt,
             knock_store: None,
+            resource_host: None,
             admin_authority: None,
             wipe: None,
         }

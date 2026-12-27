@@ -16,6 +16,36 @@ pub(super) fn new_identity(username: Option<&str>) -> Identity {
 }
 
 #[tokio::test]
+async fn metadata_lookup_is_identity_scoped_and_fails_closed_on_duplicates() {
+    let store = store().await;
+    let mut alice = new_identity(None);
+    alice.metadata = Some(serde_json::json!({"peer_key": "alice"}));
+    store
+        .compare_and_set_with_unique_metadata(None, alice.clone(), "peer_key")
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .find_by_metadata_text("peer_key", "alice")
+            .await
+            .unwrap(),
+        Some(alice.clone())
+    );
+    assert!(store
+        .find_by_metadata_text("peer_key", "missing")
+        .await
+        .unwrap()
+        .is_none());
+    let mut duplicate = new_identity(None);
+    duplicate.metadata = alice.metadata;
+    store.upsert_identity(duplicate).await.unwrap();
+    assert!(matches!(
+        store.find_by_metadata_text("peer_key", "alice").await,
+        Err(StoreError::Conflict(_))
+    ));
+}
+
+#[tokio::test]
 async fn hard_delete_cleans_only_identity_auth_state() {
     let pool = test_pool().await;
     let store = SqliteIdentityStore::new(pool.clone());

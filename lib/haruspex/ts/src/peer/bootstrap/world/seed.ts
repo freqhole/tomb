@@ -26,12 +26,13 @@ import { peerCoreSnapshot } from "../../core/ids.js";
 import { saveSettings } from "../../core/presence/settings.js";
 import { createTrace } from "../../core/trace.js";
 import type { BootstrapMaterial, BootstrapPorts } from "../bootstrap.js";
+import type { LocalPeer } from "../../api.js";
 import { personasSchema } from "./persona.js";
 import { seedSocial } from "./social.js";
 
 const name = z.string().regex(/^[a-z][a-z0-9-]*$/);
 const pair = { from: name, to: name };
-const worldSchema = z.strictObject({
+const baseWorldSchema = z.strictObject({
   version: z.literal(7),
   people: z.record(name, z.strictObject({
     name: z.string(), bio: z.string(), accent: z.int(), seed: name,
@@ -65,11 +66,29 @@ const worldSchema = z.strictObject({
     presenceAudience: z.enum(["friends", "everyone", "nobody"] satisfies readonly PresenceAudience[]),
   })),
   personas: personasSchema,
-}).superRefine((world, context) => {
+});
+const namedSeedSchema = baseWorldSchema.omit({ version: true }).extend({
+  blocks: z.array(z.strictObject({ owner: name, peer: name })),
+  offline: z.array(name),
+  apps: z.record(name, z.array(z.string().min(1))),
+  statuses: z.record(name, z.strictObject({
+    text: z.string(), emoji: z.string().optional(), clearAt: UnixMillisSchema.optional(),
+  })),
+  now: UnixMillisSchema,
+});
+const worldSchema = baseWorldSchema.extend({ seeds: z.record(name, namedSeedSchema).optional() }).superRefine((world, context) => {
   const people = Object.keys(world.people).sort();
   const personas = Object.keys(world.personas).sort();
   if (people.length !== personas.length || people.some((person, index) => person !== personas[index])) {
     context.addIssue({ code: "custom", path: ["personas"], message: "personas must match the people" });
+  }
+  for (const [seedName, seed] of Object.entries(world.seeds ?? {})) {
+    const additional = Object.keys(seed.people).sort();
+    const policies = Object.keys(seed.personas).sort();
+    if (additional.length !== policies.length || additional.some((person, index) =>
+      person !== policies[index] || Object.hasOwn(world.people, person))) {
+      context.addIssue({ code: "custom", path: ["seeds", seedName], message: "seed people and personas must match and be new" });
+    }
   }
 });
 
@@ -155,7 +174,7 @@ async function seedGroups(
 }
 
 export class SeedBootstrapError extends Error {
-  constructor(readonly code: "persistent_seed" | "seed_ports_override" | "unknown_cast_name", message: string) {
+  constructor(readonly code: "persistent_seed" | "seed_ports_override" | "unknown_cast_name" | "unknown_seed", message: string) {
     super(message);
     this.name = "SeedBootstrapError";
   }
@@ -170,14 +189,23 @@ const castSecret = (label: string) => sha256(`haruspex-cast:${label}`);
 
 /** prepares an isolated memory bootstrap. the host supplies transport, not storage. */
 export function seedBootstrap(input: unknown, name: string, runtime: Pick<BootstrapPorts<P2PIdentity>, "clock" | "ids"> &
-  Pick<PeerOptions, "limits"> & {
+  Pick<PeerOptions, "limits" | "profileDisclosure"> & {
   readonly storage: "memory" | "indexeddb";
   transport(key: P2PIdentity): Transport | Promise<Transport>;
   chat?(material: BootstrapMaterial<P2PIdentity>): PeerOptions["chat"];
-}): BootstrapPorts<P2PIdentity> {
+}, seedName?: string): Omit<BootstrapPorts<P2PIdentity>, "start"> & { start(material: BootstrapMaterial<P2PIdentity>): Promise<LocalPeer> } {
   if (runtime.storage !== "memory") throw new SeedBootstrapError("persistent_seed", "a seed requires memory storage");
 
-  const world = worldSchema.parse(input);
+  const parsed = worldSchema.parse(input);
+  const selected = seedName === undefined ? undefined : parsed.seeds?.[seedName];
+  if (seedName !== undefined && !selected) {
+    throw new SeedBootstrapError("unknown_seed", `unknown world seed: ${seedName}`);
+  }
+  const world = selected ? {
+    ...selected,
+    people: { ...parsed.people, ...selected.people },
+    personas: { ...parsed.personas, ...selected.personas },
+  } : parsed;
   const names = Object.keys(world.people);
   if (!Object.hasOwn(world.people, name)) {
     throw new SeedBootstrapError("unknown_cast_name", `unknown cast name ${JSON.stringify(name)}; available: ${names.join(", ")}`);
@@ -187,7 +215,8 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
     const person = world.people[key];
     const display = rules.validateDisplayName(person.name);
     const bio = rules.validateBio(person.bio);
-    const status = person.status === undefined ? undefined : rules.validateStatus(person.status);
+    const rawStatus = selected ? selected.statuses[key] : person.status;
+    const status = rawStatus === undefined ? undefined : rules.validateStatus(rawStatus);
     if (!display.ok || !display.value || !bio.ok || (status !== undefined && !status.ok)) {
       throw new Error(`invalid seed profile: ${key}`);
     }
@@ -200,6 +229,19 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
   }));
   if (new Set([...people.values()].map(({ signer }) => signer.key)).size !== people.size) {
     throw new Error("duplicate demo seed labels");
+  }
+  if (selected) {
+    for (const person of [...selected.offline, ...Object.keys(selected.apps), ...Object.keys(selected.statuses)]) {
+      if (!people.has(person)) throw new Error(`unknown seed person: ${person}`);
+    }
+    const blocks = new Set<string>();
+    for (const { owner, peer } of selected.blocks) {
+      const pair = `${owner}:${peer}`;
+      if (!people.has(owner) || !people.has(peer) || owner === peer || blocks.has(pair)) {
+        throw new Error(`invalid seed block: ${owner} and ${peer}`);
+      }
+      blocks.add(pair);
+    }
   }
   const relationships = [...world.friends, ...world.requests.map(request => ({ ...request, tags: undefined }))];
   const links = new Set<string>();
@@ -225,12 +267,12 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
         !Object.entries(chat.readUpTo).every(([member, count]) => members.has(member) && count <= chat.messages.length)) {
       throw new Error(`invalid seed chat: ${chat.id}`);
     }
-    const shareIds = new Set<string>();
-    for (const { id, from, to } of world.shares ?? []) {
-      const friends = world.friends.some(link => (link.from === from && link.to === to) || (link.from === to && link.to === from));
-      if (!friends || shareIds.has(id)) throw new Error(`invalid seed share: ${id}`);
-      shareIds.add(id);
-    }
+  }
+  const shareIds = new Set<string>();
+  for (const { id, from, to } of world.shares) {
+    const friends = world.friends.some(link => (link.from === from && link.to === to) || (link.from === to && link.to === from));
+    if (!friends || shareIds.has(id)) throw new Error(`invalid seed share: ${id}`);
+    shareIds.add(id);
   }
 
   const { clock, ids } = runtime;
@@ -311,7 +353,7 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
         store: social, devices: { identity: material.identity, ops },
         transport, signer, clock, ids, limits: runtime.limits,
         directory: { nameOf: key => peers.get(key) },
-        chat: runtime.chat?.(material),
+        chat: runtime.chat?.(material), profileDisclosure: runtime.profileDisclosure,
       };
       const staging = new CoreContext(options, createTrace(clock));
       const tx = await staging.store.begin();
@@ -337,10 +379,27 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
       for (const key of peers.keys()) await staging.remember(key);
       await saveSettings(staging, { reachability: settings.reachability, audience: settings.presenceAudience });
       const { peer } = assemblePeer(options);
-      const updated = await peer.profile.update(status === undefined ? { accent } : { accent, status });
+      const apps = selected?.apps[name];
+      const updated = await peer.profile.update({
+        accent, ...(status === undefined ? {} : { status }),
+        ...(apps ? { ext: Object.fromEntries(apps.map(app => [app, { v: 1 }])) } : {}),
+      });
       if (!updated.ok) {
         await peer.close();
         throw new Error(`could not seed profile: ${updated.reason}`);
+      }
+      for (const block of selected?.blocks ?? []) {
+        if (block.owner !== name) continue;
+        const target = people.get(block.peer);
+        if (!target) {
+          await peer.close();
+          throw new Error(`unknown seed block target: ${block.peer}`);
+        }
+        const blocked = await peer.manageFriend(target.signer.key, "block");
+        if (!blocked.ok) {
+          await peer.close();
+          throw new Error(`could not seed block: ${blocked.reason}`);
+        }
       }
       return peer;
     },

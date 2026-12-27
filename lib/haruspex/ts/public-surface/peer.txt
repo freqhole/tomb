@@ -1,3 +1,6 @@
+APP_DATA_MAX_BYTES
+APP_DATA_PER_SENDER_PER_MINUTE
+APP_DATA_SUBSCRIBERS_PER_APP
 AdminFailureReason
 AdminInvite
 AdminInviteOptions
@@ -9,8 +12,13 @@ AdminRequestFilter
 AdminRequestOutcome
 AdminResource
 AppConsent
+AppData
+AppDataListener
+AppDataPeer
 AppRegistration
 AppResult
+AppSend
+AppSubscription
 AvatarStore
 BackupEnabled
 BackupReason

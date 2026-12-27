@@ -1,3 +1,4 @@
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde_json::Value;
 
 const SIZE: usize = 64;
@@ -27,6 +28,7 @@ pub enum BoardError {
     Coordinates,
     Color,
     Sequence,
+    Batch,
     Logo,
 }
 
@@ -112,5 +114,33 @@ impl Board {
                 "seq": cell.seq
             })).collect::<Vec<_>>()
         })
+    }
+
+    pub fn packed_snapshot(&self) -> Result<Value, BoardError> {
+        if self.cells.len() != SIZE * SIZE || self.generation > MAX_SAFE_INTEGER {
+            return Err(BoardError::Generation);
+        }
+        let mut bytes = Vec::with_capacity(SIZE * SIZE * 3);
+        let mut sequence = 0;
+        for cell in &self.cells {
+            let color = cell.color.as_bytes();
+            if color.len() != 7 || color[0] != b'#' || !color[1..].iter().all(u8::is_ascii_hexdigit)
+            {
+                return Err(BoardError::Color);
+            }
+            if cell.seq > MAX_SAFE_INTEGER {
+                return Err(BoardError::Sequence);
+            }
+            for pair in color[1..].chunks_exact(2) {
+                let hex = std::str::from_utf8(pair).map_err(|_| BoardError::Color)?;
+                bytes.push(u8::from_str_radix(hex, 16).map_err(|_| BoardError::Color)?);
+            }
+            sequence = sequence.max(cell.seq);
+        }
+        Ok(serde_json::json!({
+            "generation": self.generation,
+            "seq": sequence,
+            "colors": STANDARD.encode(bytes),
+        }))
     }
 }
