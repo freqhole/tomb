@@ -7,12 +7,20 @@ mod cast;
 mod clock;
 mod format;
 mod loopback;
+#[cfg(feature = "iroh")]
+pub mod persona;
 mod runner;
 mod world;
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "iroh")]
+pub use crate::peer::bootstrap::iroh::{
+    CastPersona, CastPersonaAnswer, CastPersonaAppUse, CastPersonaChat, CastPersonaChatBehavior,
+    CastPersonaCommandScope, CastPersonaCommands, CastPersonaDecision, CastPersonaFriendRequest,
+    CastPersonaPresence, CastPersonaPresenceBehavior, CastPersonaTrigger,
+};
 pub use adapter::{
     FriendPresence, FriendStatus, FriendView, IncomingRequest, OutgoingRequest, ProbeView,
     RequestView, ScenarioPeer, ScenarioView,
@@ -24,6 +32,11 @@ pub use format::{
     ScenarioReachability, ScenarioStep, Sends, Settle, SyncSetup,
 };
 pub use loopback::LoopbackNetwork;
+#[cfg(feature = "iroh")]
+pub use persona::{
+    load_persona, start_persona, ActionFuture, AppAction, HostAction, HostControls, PersonaEngine,
+    PersonaOptions,
+};
 pub use runner::{
     run_scenario, ScenarioEnv, ScenarioError, ScenarioReport, ScenarioStepResult, ScenarioStepper,
 };

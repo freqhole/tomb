@@ -55,6 +55,17 @@ impl Context {
                         stream.close();
                         return;
                     }
+                    // the raw cap runs before any classification or json.
+                    if frame::check_size(&frame).is_err() {
+                        self.inbound_budget
+                            .lock()
+                            .unwrap()
+                            .drop_frame("frame_oversize");
+                        continue;
+                    }
+                    if self.app_data_oversize(&frame) {
+                        continue;
+                    }
                     let wire = match frame::decode_wire(&frame) {
                         Ok(wire) => wire,
                         Err(error) => {
@@ -312,6 +323,12 @@ impl Context {
                         Ok(false)
                     }
                 };
+            }
+            WireMessage::App { app, body } => {
+                if !silent {
+                    self.deliver_app_data(from, app, body);
+                }
+                return Ok(false);
             }
             WireMessage::Other | WireMessage::Devices(_) => {
                 self.finding("unsupported_message", "ignored an unsupported core frame");

@@ -20,7 +20,7 @@ import { parseSemver } from "../version/semver.js";
 import { GroupCardSchema } from "../protocol/codegen/schema.js";
 import { settingsFields } from "../sync/records.js";
 import type { InboxCounts } from "../inbox/read-model/contracts.js";
-import type { AppConsent, AppResult } from "./apps.js";
+import type { AppConsent, AppDataPeer, AppResult } from "./apps.js";
 import type { CoreSnapshot } from "./core/core.js";
 import type { GroupResult } from "./groups.js";
 import type { OutboxCounts, OutboxResult } from "./outbox.js";
@@ -33,6 +33,7 @@ import { listRequestOutbox, projectSnapshot } from "./snapshot.js";
 import { createRemoteChat, wireChatThread } from "./chat-remote.js";
 import { createRemoteNotifications, wireInboxCounts, wireShareCounts } from "./notifications-remote.js";
 import { createRemoteAccess, wireAccess } from "./access-remote.js";
+import { createRemoteAppData } from "./app-data-remote.js";
 import type { SettingsPatch } from "./core/settings/rules.js";
 
 export type { BridgeEvent, BridgeReply, BridgeRequest, Channel } from "./ports.js";
@@ -44,6 +45,8 @@ export type RemotePeer = Pick<Peer,
     readonly apps: Peer["apps"] & AppConsent;
     readonly settings: Peer["settings"] & { update(patch: Omit<SettingsPatch, "knocks"> & { knocks?: "friends" | "off" }): Promise<PeerResult> };
     snapshot(): Promise<PeerSnapshot & { readonly outbox: OutboxCounts; readonly inbox: InboxCounts; readonly shares: ShareCounts }>;
+    /** direct app data for `app`; scoped reads are not on the bridge. */
+    as(app: string): AppDataPeer;
   };
 
 const wireOutboxItem = z.object({
@@ -603,6 +606,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     },
     setReachability: (reachability) => command("setReachability", { reachability }),
     chat: createRemoteChat(channel, limitReached),
+    as: createRemoteAppData(channel),
     setPresenceAudience: (audience) => command("setPresenceAudience", { audience }),
     settings: {
       get: async () => wireSettings.parse(await read("settings_get")),

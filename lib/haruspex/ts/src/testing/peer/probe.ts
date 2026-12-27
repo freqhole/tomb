@@ -31,6 +31,17 @@ export function createProbe(transport: Transport) {
         stream.close();
       }
     },
+    /** writes one raw frame to `to` and closes the stream without reading a reply. */
+    async raw(to: PeerKey, frame: Uint8Array) {
+      const dial = await transport.dial(to);
+      if (!dial.ok) return { ok: false as const, error: `probe dial failed: ${dial.error.kind}` };
+      try {
+        await dial.stream.send(frame);
+        return { ok: true as const };
+      } finally {
+        dial.stream.close();
+      }
+    },
     async send(to: PeerKey, kind: unknown, frames: unknown) {
       if (kind !== "hello" && kind !== "relay-put" && kind !== "pull" && kind !== "device-link" && kind !== "knock") {
         return { ok: false as const, error: "unknown probe message" };

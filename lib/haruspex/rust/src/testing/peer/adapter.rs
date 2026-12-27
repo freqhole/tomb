@@ -53,6 +53,9 @@ pub struct ScenarioView {
     pub connections: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access: Option<Value>,
+    /// direct app data this peer's subscriptions received and the app data drop counts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app_data: Option<Value>,
     /// the limits in effect and how much of each is used.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limits: Option<Value>,

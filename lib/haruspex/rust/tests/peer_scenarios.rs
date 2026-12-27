@@ -21,6 +21,7 @@ async fn shared_peer_scenarios() {
     let mut paths: Vec<_> = [
         "",
         "access",
+        "app-data",
         "apps",
         "avatar",
         "chat",

@@ -83,8 +83,8 @@ pub struct PeerConsent<'a>(&'a Context);
 
 /// bound by the host to a local app principal, never derived from remote input.
 pub struct ScopedPeer<'a> {
-    core: &'a PeerCore,
-    app: Caller,
+    pub(in crate::peer::core) core: &'a PeerCore,
+    pub(in crate::peer::core) app: Caller,
 }
 
 impl PeerCore {

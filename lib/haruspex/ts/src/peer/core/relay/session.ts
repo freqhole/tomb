@@ -5,7 +5,9 @@ import { AVATAR_FEATURES, AVATAR_MESSAGE_KINDS, type AvatarHello, type AvatarMes
 import { DEVICE_OPS_FEATURE, DEVICE_OPS_KINDS, DEVICE_OPS_VERSION, type DeviceOpsMessage } from "../../../devices/messages.js";
 import { isBarred } from "../../../devices/resolve.js";
 import type { PeerKey } from "../../../identity/index.js";
-import { decodeWithRegistry, encodeMessageWithRegistry } from "../../../protocol/codec.js";
+import {
+  decodeWithRegistry, encodeMessageWithRegistry, FrameTooLargeError, MAX_FRAME_BYTES,
+} from "../../../protocol/codec.js";
 import { negotiate, type FeatureMap } from "../../../protocol/features.js";
 import type { CoreMessage } from "../../../protocol/messages.js";
 import { RELAY_ITEM_KINDS, RELAY_ITEMS_FEATURE, type RelayMessage } from "../../../relay/messages.js";
@@ -39,6 +41,7 @@ const decoder = new TextDecoder();
 
 /** a registered core message; undefined for an app extension or unsupported message. */
 export function decodeWire(frame: Uint8Array): WireMessage | undefined {
+  if (frame.byteLength > MAX_FRAME_BYTES) throw new FrameTooLargeError(frame.byteLength, MAX_FRAME_BYTES);
   const raw: unknown = JSON.parse(decoder.decode(frame));
   // tolerate a malformed optional advertisement so it cannot derail the handshake.
   if (typeof raw === "object" && raw !== null && "type" in raw &&

@@ -66,6 +66,8 @@ export {
   frameMessageWithRegistry,
   friendzMessageType,
   FrameReader,
+  FrameTooLargeError,
+  MAX_FRAME_BYTES,
 } from "./codec.js";
 export { isRequestWithRegistry } from "./registry.js";
 export { decodeMessageWithGossip, encodeRawGossipDigest } from "./gossip.js";

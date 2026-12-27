@@ -12,6 +12,7 @@ import type { TransportStatus } from "../../transport/ports.js";
 import type { groupScenarioView } from "./groups/adapter.js";
 import type { createChatScenario } from "./chat/adapter.js";
 import type { createBackupScenario } from "./backup/adapter.js";
+import type { createAppDataScenario } from "./app-data.js";
 
 export interface ManualClock extends Clock {
   /** moves time forward by `ms` and runs every callback that became due, in time order. */
@@ -79,6 +80,8 @@ export interface ScenarioView {
   readonly groups?: ReturnType<typeof groupScenarioView>;
   readonly chat?: Awaited<ReturnType<ReturnType<typeof createChatScenario>["view"]>>;
   readonly backup?: Awaited<ReturnType<ReturnType<typeof createBackupScenario>["view"]>>;
+  /** direct app data this peer's subscriptions received, with cast names, and the app data drop counts. */
+  readonly appData?: ReturnType<ReturnType<typeof createAppDataScenario>["view"]>;
   readonly friends: readonly {
     readonly peer: string;
     readonly status: "pending" | "accepted" | "allowed" | "blocked";

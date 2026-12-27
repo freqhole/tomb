@@ -700,21 +700,21 @@ struct CastSettings {
 }
 
 #[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CastPersona {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CastPersona {
     #[serde(default)]
-    pub(crate) friend_request: Option<CastPersonaFriendRequest>,
+    pub friend_request: Option<CastPersonaFriendRequest>,
     #[serde(default)]
-    pub(crate) chat: Option<CastPersonaChat>,
+    pub chat: Option<CastPersonaChat>,
     #[serde(default)]
-    pub(crate) presence: Option<CastPersonaPresence>,
+    pub presence: Option<CastPersonaPresence>,
     #[serde(default)]
-    pub(crate) app_use: Option<Vec<CastPersonaAppUse>>,
+    pub app_use: Option<Vec<CastPersonaAppUse>>,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum CastPersonaAnswer {
+pub enum CastPersonaAnswer {
     Accept,
     Decline,
     Never,
@@ -723,24 +723,24 @@ pub(crate) enum CastPersonaAnswer {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum CastPersonaDecision {
+pub enum CastPersonaDecision {
     Accept,
     Decline,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CastPersonaFriendRequest {
-    pub(crate) answer: CastPersonaAnswer,
+pub struct CastPersonaFriendRequest {
+    pub answer: CastPersonaAnswer,
     #[serde(default)]
-    pub(crate) decision: Option<CastPersonaDecision>,
+    pub decision: Option<CastPersonaDecision>,
     #[serde(default)]
-    pub(crate) after: Option<String>,
+    pub after: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum CastPersonaChatBehavior {
+pub enum CastPersonaChatBehavior {
     Reply,
     NoReply,
     Emoji,
@@ -749,62 +749,62 @@ pub(crate) enum CastPersonaChatBehavior {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum CastPersonaCommandScope {
+pub enum CastPersonaCommandScope {
     Anyone,
     Owner,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CastPersonaCommands {
-    pub(crate) scope: CastPersonaCommandScope,
-    pub(crate) enabled: Vec<String>,
+pub struct CastPersonaCommands {
+    pub scope: CastPersonaCommandScope,
+    pub enabled: Vec<String>,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CastPersonaChat {
-    pub(crate) behavior: CastPersonaChatBehavior,
+pub struct CastPersonaChat {
+    pub behavior: CastPersonaChatBehavior,
     #[serde(default)]
-    pub(crate) replies: Option<Vec<String>>,
+    pub replies: Option<Vec<String>>,
     #[serde(default)]
-    pub(crate) reactions: Option<Vec<String>>,
+    pub reactions: Option<Vec<String>>,
     #[serde(default)]
-    pub(crate) commands: Option<CastPersonaCommands>,
+    pub commands: Option<CastPersonaCommands>,
     #[serde(default)]
-    pub(crate) triggers: Option<Vec<CastPersonaTrigger>>,
+    pub triggers: Option<Vec<CastPersonaTrigger>>,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct CastPersonaTrigger {
-    pub(crate) phrase: String,
+pub struct CastPersonaTrigger {
+    pub phrase: String,
     #[serde(default)]
-    pub(crate) reply: Option<String>,
+    pub reply: Option<String>,
     #[serde(default)]
-    pub(crate) reaction: Option<String>,
+    pub reaction: Option<String>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum CastPersonaPresenceBehavior {
+pub enum CastPersonaPresenceBehavior {
     Flap,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct CastPersonaPresence {
-    pub(crate) behavior: CastPersonaPresenceBehavior,
-    pub(crate) online_for: String,
-    pub(crate) offline_for: String,
+pub struct CastPersonaPresence {
+    pub behavior: CastPersonaPresenceBehavior,
+    pub online_for: String,
+    pub offline_for: String,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct CastPersonaAppUse {
-    pub(crate) app: String,
-    pub(crate) action: String,
-    pub(crate) every: String,
+pub struct CastPersonaAppUse {
+    pub app: String,
+    pub action: String,
+    pub every: String,
 }
 
 #[derive(Deserialize)]
@@ -838,10 +838,15 @@ struct CastShare {
 }
 
 impl CastSeed {
+    #[cfg(feature = "test-utils")]
+    pub(crate) fn persona(&self) -> CastPersona {
+        self.world.personas[&self.name].clone()
+    }
+
     pub(crate) fn load(name: String) -> Result<Self, BootstrapError> {
         let world = parse_cast_world(
             include_str!("../../../fixtures/world/world.json"),
-            include_str!("../../../fixtures/scenarios/vocabulary.json"),
+            include_str!("../../../fixtures/world/vocabulary.json"),
         )?;
         let names: Vec<_> = world.people.keys().cloned().collect();
         if !world.people.contains_key(&name) {

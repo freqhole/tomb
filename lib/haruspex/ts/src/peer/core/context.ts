@@ -48,6 +48,7 @@ import { createDeviceDirectory } from "./devices/directory.js";
 import { createDeviceExchange } from "./devices/exchange.js";
 import type { createTrace } from "./trace.js";
 import { createInboundBudget, type InboundBudgetOptions } from "./reachability/budget.js";
+import { createAppData } from "./app-data.js";
 import { createSyncHandler, type DeviceSyncOptions, type SyncFinding } from "../../sync/handler.js";
 import { createSyncStore } from "../../sync/store.js";
 import { profileFields, settingsFields } from "../../sync/records.js";
@@ -238,6 +239,7 @@ export class CoreContext {
   readonly service: SocialService;
   readonly silentService: SocialService;
   readonly inboundBudget: ReturnType<typeof createInboundBudget>;
+  readonly appData: ReturnType<typeof createAppData>;
   readonly friends: FriendEdgeService;
   readonly intro: Introduction;
   readonly profile: SenderProfile;
@@ -368,6 +370,7 @@ export class CoreContext {
     this.service = this.createService(false);
     this.silentService = this.createService(true);
     this.inboundBudget = createInboundBudget(options.clock, options.inboundBudget);
+    this.appData = createAppData(options.clock);
     this.friends = new FriendEdgeService({ store: this.store, caller: PEER_CORE_CALLER });
   }
 

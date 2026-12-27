@@ -128,7 +128,7 @@ impl<'de> Deserialize<'de> for FrameType {
     }
 }
 
-fn class(frame: &[u8]) -> (MessageClass, &'static str) {
+pub(super) fn class(frame: &[u8]) -> (MessageClass, &'static str) {
     match serde_json::from_slice::<FrameType>(frame)
         .ok()
         .and_then(|frame| frame.0)
@@ -144,6 +144,9 @@ fn class(frame: &[u8]) -> (MessageClass, &'static str) {
         Some("haruspex:device-ops") => (MessageClass::Other, "device_ops"),
         Some("heartbeat") => (MessageClass::Heartbeat, "heartbeat"),
         Some("profile-request" | "profile-response") => (MessageClass::Profile, "profile"),
+        Some(kind) if super::access::app_data_addressed(kind).is_some() => {
+            (MessageClass::Other, "app_data")
+        }
         _ => (MessageClass::Other, "other"),
     }
 }

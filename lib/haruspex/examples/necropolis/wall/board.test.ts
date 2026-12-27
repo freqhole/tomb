@@ -1,6 +1,31 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { applyPaint, createBoard, decodeSnapshot, encodeSnapshot, resetBoard } from "./board.ts";
+import fixture from "./ops.json" with { type: "json" };
+import logo from "./logo.json" with { type: "json" };
+import type { InitialImage } from "./board.ts";
+
+test("shared ops fixture agrees on every cell", () => {
+  let board = createBoard(fixture.initial as InitialImage);
+  for (const step of fixture.steps) {
+    const run = () => {
+      if (step.op === "reset") return resetBoard(board, step.image as InitialImage);
+      return applyPaint(board, step.generation!, { x: step.x!, y: step.y!, color: step.color!, seq: step.seq! });
+    };
+    if (step.error) {
+      assert.throws(run, new RegExp(step.error));
+      continue;
+    }
+    board = run();
+    const expected = step.expect!;
+    const cells = Array.from({ length: 4096 }, (_, index) => ({
+      color: expected.base === "black" ? "#000000" : `#${logo[Math.floor(index / 64)].slice(index % 64 * 6, index % 64 * 6 + 6)}`,
+      seq: 0,
+    }));
+    for (const cell of expected.cells) cells[cell.y * 64 + cell.x] = { color: cell.color, seq: cell.seq };
+    assert.deepEqual(board, { generation: expected.generation, cells });
+  }
+});
 
 test("logo initialization is deterministic and black initialization is uniform", () => {
   const logo = createBoard("logo");

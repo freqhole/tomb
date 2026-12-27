@@ -59,6 +59,119 @@ fn chat_content_vectors() {
     }
 }
 
+#[test]
+fn chat_apply_reaction_permutations() {
+    use serde_json::{json, Value};
+
+    fn permutations(events: &mut [Value], start: usize, visit: &mut impl FnMut(&[Value])) {
+        if start == events.len() {
+            visit(events);
+            return;
+        }
+        for index in start..events.len() {
+            events.swap(start, index);
+            permutations(events, start + 1, visit);
+            events.swap(start, index);
+        }
+    }
+
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../../../../fixtures/chat/apply.json")).unwrap();
+    for case in cases {
+        for copies in 1..=2 {
+            let mut events = case["events"].as_array().unwrap().clone();
+            if copies == 2 {
+                events.extend_from_within(..);
+            }
+            permutations(&mut events, 0, &mut |events| {
+                let mut registers: Vec<apply::ReactionRegister> =
+                    serde_json::from_value(case["start"].clone()).unwrap();
+                for event in events {
+                    let sender = PeerKey::parse(event["sender"].as_str().unwrap()).unwrap();
+                    let body = json!({
+                        "v": 2, "kind": "react", "to": case["target"],
+                        "nonce": event["nonce"], "at": event["at"],
+                        "key": event["key"], "on": event["on"]
+                    });
+                    let content::Parsed::Known(content) =
+                        content::parse(&serde_json::to_vec(&body).unwrap(), 4_000)
+                    else {
+                        panic!("invalid reaction fixture: {}", case["name"]);
+                    };
+                    apply::reaction(&mut registers, &sender, &content);
+                }
+                let mut actual = serde_json::to_value(registers).unwrap();
+                actual.as_array_mut().unwrap().sort_by(|a, b| {
+                    (a["sender"].as_str(), a["key"].as_str())
+                        .cmp(&(b["sender"].as_str(), b["key"].as_str()))
+                });
+                assert_eq!(actual, case["expect"]["registers"], "{}", case["name"]);
+                let mut reactions = std::collections::BTreeMap::<String, Vec<String>>::new();
+                for register in actual.as_array().unwrap() {
+                    if register["on"].as_bool().unwrap() {
+                        reactions
+                            .entry(register["key"].as_str().unwrap().to_owned())
+                            .or_default()
+                            .push(register["sender"].as_str().unwrap().to_owned());
+                    }
+                }
+                let projection: Vec<_> = reactions
+                    .into_iter()
+                    .map(|(key, by)| json!({ "key": key, "by": by }))
+                    .collect();
+                assert_eq!(
+                    json!(projection),
+                    case["expect"]["reactions"],
+                    "{}",
+                    case["name"]
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn chat_apply_reaction_register_cap_is_per_sender() {
+    let first = Ed25519Signer::from_seed(&[1; 32]).key().clone();
+    let second = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+    let content = |key: String, at: i64, on: bool| {
+        let body = serde_json::json!({
+            "v": 2, "kind": "react", "to": "00000000000000000000000000000001",
+            "nonce": "00000000000000000000000000000002", "at": at,
+            "key": key, "on": on
+        });
+        let content::Parsed::Known(content) =
+            content::parse(&serde_json::to_vec(&body).unwrap(), 4_000)
+        else {
+            panic!("invalid reaction");
+        };
+        content
+    };
+    let mut registers = Vec::new();
+    for index in 0..content::CHAT_REGISTERS_PER_SENDER {
+        assert!(apply::reaction(
+            &mut registers,
+            &first,
+            &content(index.to_string(), 1, true)
+        ));
+    }
+    assert!(!apply::reaction(
+        &mut registers,
+        &first,
+        &content("extra".into(), 1, true)
+    ));
+    assert!(apply::reaction(
+        &mut registers,
+        &first,
+        &content("0".into(), 2, false)
+    ));
+    assert!(apply::reaction(
+        &mut registers,
+        &second,
+        &content("extra".into(), 1, true)
+    ));
+}
+
 async fn seeded() -> (PeerCore, PeerKey) {
     let network = LoopbackNetwork::default();
     let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));

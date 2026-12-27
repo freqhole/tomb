@@ -6,6 +6,8 @@ LychgateSelectionDoubleOptions
 MemoryGrantPreview
 MemoryStrongAuthorizer
 PendingRemote
+PersonaAppAction
+PersonaStartOptions
 SavedRemote
 addFriendStage
 addFriendStateFixtures
@@ -49,4 +51,5 @@ parseScenario
 previousPeers
 runScenario
 settleScenario
+startPersona
 storyPeople

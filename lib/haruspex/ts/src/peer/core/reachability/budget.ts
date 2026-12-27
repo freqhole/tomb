@@ -8,8 +8,9 @@ export interface InboundBudgetOptions {
   readonly sampleSize?: number;
 }
 
-/** what a dropped frame is counted as: its message class, or a link hello no open offer took. */
-export type DroppedClass = MessageClass | "unclassified" | "link_request";
+/** what a dropped frame is counted as: its message class, a link hello no open offer took, an over-cap frame, or an app data drop. */
+export type DroppedClass = MessageClass | "unclassified" | "link_request" | "frame_oversize" |
+  "app_data" | "app_data_oversize" | "app_data_unregistered" | "app_data_rate";
 
 export function createInboundBudget(clock: Clock, options: InboundBudgetOptions = {}) {
   const { perSender = 20, global = 200, sampleSize = 0 } = options;

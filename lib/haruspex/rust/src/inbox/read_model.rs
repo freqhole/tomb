@@ -302,4 +302,7 @@ pub enum PeerEvent {
     Notification { notification: Notification },
     #[serde(rename = "chat.sound")]
     ChatSound { notification: Notification },
+    /// app data for an app the bridge subscribed to; `item.from` is the authenticated sender.
+    #[serde(rename = "app.data")]
+    AppData { item: crate::peer::AppData },
 }

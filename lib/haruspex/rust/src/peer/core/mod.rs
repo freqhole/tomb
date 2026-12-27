@@ -71,8 +71,10 @@ use super::{
 };
 
 pub use access::{
-    AppExtensions, ConsentAccess, ConsentRequest, ConsentScopes, KnockAnswer, KnockAnswerOptions,
-    KnockError, KnockErrorCode, PeerAccess, PeerConsent, ScopedError, ScopedPeer,
+    AppData, AppDataListener, AppExtensions, AppSend, ConsentAccess, ConsentRequest, ConsentScopes,
+    KnockAnswer, KnockAnswerOptions, KnockError, KnockErrorCode, PeerAccess, PeerConsent,
+    ScopedError, ScopedPeer, APP_DATA_MAX_BYTES, APP_DATA_PER_SENDER_PER_MINUTE,
+    APP_DATA_SUBSCRIBERS_PER_APP,
 };
 pub use apps::{AppError, AppRegistration, PeerApps};
 #[cfg(feature = "backup")]
@@ -377,6 +379,7 @@ struct Context {
     link: Mutex<Option<PeerDeviceLink>>,
     chat: chat::ChatState,
     consent: access::ConsentState,
+    app_data: access::AppDataState,
     knock_lock: AsyncMutex<()>,
     knock_checking: Mutex<HashSet<uuid::Uuid>>,
 }
@@ -463,6 +466,7 @@ impl PeerCore {
             link: Mutex::default(),
             chat: chat::ChatState::default(),
             consent: access::ConsentState::default(),
+            app_data: access::AppDataState::default(),
             knock_lock: AsyncMutex::default(),
             knock_checking: Mutex::default(),
         });

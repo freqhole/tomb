@@ -6,7 +6,7 @@ import { isBarred } from "../../devices/resolve.js";
 import { DeviceOpsOverQuota } from "../../devices/store.js";
 import { fromBase64url } from "../../identity/foundation/base64url.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
-import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
+import { decodeFriendzMessage, encodeMessage, MAX_FRAME_BYTES } from "../../protocol/codec.js";
 import type {
   FriendAcceptMessage,
   FriendRejectMessage,
@@ -31,7 +31,9 @@ import { answerResolvedDuplicate } from "./outbound.js";
 import { outcomeEvent, requestEvent } from "./proof.js";
 import { observeProfileRevision, profileReply, receiveProfile } from "./profile/index.js";
 import { admitFrame, reachabilityFor } from "./reachability/inbound.js";
-import { frameClass, messageClass } from "./reachability/frame.js";
+import { frameClass, frameType, messageClass } from "./reachability/frame.js";
+import { APP_DATA_MAX_BYTES } from "../apps.js";
+import { addressedApp, decodeAppData } from "./app-data.js";
 import { hold, isRelayRequest, serve } from "./relay/hold.js";
 import { agreesSealed, isSealTickets, MLS_KIND } from "./sealed/service.js";
 import { refuses } from "./version/boundary.js";
@@ -275,7 +277,17 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         ctx.inboundBudget.drop(device, "unclassified");
         return;
       }
-      const kind = frameClass(frame);
+      if (frame.byteLength > MAX_FRAME_BYTES) {
+        ctx.inboundBudget.drop(device, "frame_oversize");
+        continue;
+      }
+      const type = frameType(frame);
+      const app = addressedApp(type);
+      if (app !== undefined && frame.byteLength > APP_DATA_MAX_BYTES) {
+        ctx.inboundBudget.drop(device, "app_data_oversize");
+        continue;
+      }
+      const kind = messageClass(type);
       const release = await orderCore(ctx, device, kind);
       const opening = firstFrame;
       const sync = opening ? ctx.sync : undefined;
@@ -330,6 +342,21 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         if (sibling && kind !== "device_ops" && kind !== "hello" && kind !== "profile"
             && kind !== "other" && kind !== "relay_items") return;
         if (resolved?.kind === "friend") from = resolved.identity;
+        if (app !== undefined) {
+          if (sibling) return;
+          if (await reachabilityFor(ctx, from, kind) !== "answer") {
+            ctx.inboundBudget.drop(device, "app_data");
+            return;
+          }
+          const data = decodeAppData(frame);
+          if (data === undefined) {
+            ctx.emergent("unsupported_message", "a frame that is not a supported core message was ignored", from);
+          } else {
+            const outcome = ctx.appData.deliver(from, app, data.body);
+            if (outcome !== "delivered") ctx.inboundBudget.drop(device, outcome);
+          }
+          continue;
+        }
         if (kind === "knock_request" || kind === "knock_outcome") {
           if (!await ctx.knocksAccess.admit(from, kind === "knock_request")) {
             ctx.inboundBudget.drop(device, kind);

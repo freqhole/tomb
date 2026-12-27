@@ -3,7 +3,7 @@
 
 mod file;
 #[cfg(feature = "iroh")]
-mod iroh;
+pub(crate) mod iroh;
 mod link;
 #[cfg(feature = "iroh")]
 mod sqlite;

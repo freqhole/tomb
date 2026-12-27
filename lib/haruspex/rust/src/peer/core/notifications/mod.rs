@@ -442,7 +442,7 @@ impl Events {
         self.events.add(listener)
     }
 
-    fn emit(&self, event: PeerEvent) {
+    pub(super) fn emit(&self, event: PeerEvent) {
         self.events.notify(|listener| listener(event.clone()));
     }
 

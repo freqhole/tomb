@@ -1,13 +1,65 @@
-//! pure text projection; the ordered store owns the first-write-wins check.
+//! pure chat projection; the ordered store owns the text first-write-wins check.
+
+use serde::{Deserialize, Serialize};
 
 use crate::{identity::PeerKey, social::UnixMillis};
 
 use super::{
-    content::{ChatContent, Kind},
+    content::{ChatContent, Kind, CHAT_REGISTERS_PER_SENDER},
     StoredChatMessage,
 };
 
 const CHAT_CLOCK_SKEW_MS: i64 = 120_000;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[allow(dead_code)]
+pub(super) struct ReactionRegister {
+    sender: PeerKey,
+    key: String,
+    on: bool,
+    at: i64,
+    nonce: String,
+}
+
+#[allow(dead_code)]
+pub(super) fn reaction(
+    registers: &mut Vec<ReactionRegister>,
+    sender: &PeerKey,
+    content: &ChatContent,
+) -> bool {
+    let Kind::React { key, on, .. } = &content.kind else {
+        return false;
+    };
+    if let Some(register) = registers
+        .iter_mut()
+        .find(|register| register.sender == *sender && register.key == *key)
+    {
+        if (content.at, &content.nonce) <= (register.at, &register.nonce) {
+            return false;
+        }
+        register.on = *on;
+        register.at = content.at;
+        register.nonce.clone_from(&content.nonce);
+    } else {
+        if registers
+            .iter()
+            .filter(|item| item.sender == *sender)
+            .count()
+            >= CHAT_REGISTERS_PER_SENDER
+        {
+            return false;
+        }
+        registers.push(ReactionRegister {
+            sender: sender.clone(),
+            key: key.clone(),
+            on: *on,
+            at: content.at,
+            nonce: content.nonce.clone(),
+        });
+    }
+    true
+}
 
 pub(super) fn text(
     conversation: &str,

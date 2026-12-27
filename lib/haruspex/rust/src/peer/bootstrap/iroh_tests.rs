@@ -30,7 +30,7 @@ fn shared_persona_contract_parses_and_rejects_unknown_behavior_commands_and_dura
     use serde_json::{json, Value};
 
     let world_json = include_str!("../../../fixtures/world/world.json");
-    let vocabulary_json = include_str!("../../../fixtures/scenarios/vocabulary.json");
+    let vocabulary_json = include_str!("../../../fixtures/world/vocabulary.json");
     let world = parse_cast_world(world_json, vocabulary_json).unwrap();
     assert_eq!(world.personas.len(), world.people.len());
 

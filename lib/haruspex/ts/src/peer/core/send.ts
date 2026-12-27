@@ -5,6 +5,8 @@ import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
 import { statementBytes } from "../../social/request/origin.js";
 import { claimedApps, type WireBody } from "../../social/request/wire.js";
 import type { Stream } from "../../transport/ports.js";
+import { APP_DATA_MAX_BYTES, type AppSend } from "../apps.js";
+import { APP_DATA_SUFFIX, APP_DATA_VERSION, validApp } from "./app-data.js";
 import type { CoreContext, Delivery } from "./context.js";
 import { dialDevice, targets } from "./devices/dial.js";
 import { bindingFor, type FriendProof } from "./proof.js";
@@ -71,4 +73,35 @@ export async function send(ctx: CoreContext, to: PeerKey, body: WireBody, explic
     return "direct";
   }
   return binding !== undefined && proof !== undefined && await ctx.relay.handOff(binding, proof) ? "relayed" : "failed";
+}
+
+const encoder = new TextEncoder();
+
+/** sends app data `body` to `app` on every active device of `to`, directly. */
+export async function sendAppData(ctx: CoreContext, app: string, to: PeerKey, body: unknown): Promise<AppSend> {
+  if (!validApp(app) || to === ctx.key) return "refused";
+  let frame: Uint8Array;
+  try {
+    const text = JSON.stringify({ type: `${app}${APP_DATA_SUFFIX}`, v: APP_DATA_VERSION, body });
+    if (text === undefined) return "refused";
+    frame = encoder.encode(text);
+  } catch {
+    return "refused";
+  }
+  if (frame.byteLength > APP_DATA_MAX_BYTES) return "refused";
+  let delivered = false;
+  const devices = await targets(ctx, to).catch(() => []);
+  for (const device of devices) {
+    const stream = await dialDevice(ctx, to, device).catch(() => undefined);
+    if (stream === undefined) continue;
+    try {
+      await stream.send(frame);
+      delivered = true;
+    } catch {
+      // an unreachable device; another may still take it.
+    } finally {
+      stream.close();
+    }
+  }
+  return delivered ? "delivered" : "unreachable";
 }

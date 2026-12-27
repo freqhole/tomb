@@ -25,8 +25,8 @@ import { id as chatId, pairThread } from "../../core/chat/content.js";
 import { peerCoreSnapshot } from "../../core/ids.js";
 import { saveSettings } from "../../core/presence/settings.js";
 import { createTrace } from "../../core/trace.js";
-import { personasSchema } from "../../../testing/peer/persona.js";
 import type { BootstrapMaterial, BootstrapPorts } from "../bootstrap.js";
+import { personasSchema } from "./persona.js";
 import { seedSocial } from "./social.js";
 
 const name = z.string().regex(/^[a-z][a-z0-9-]*$/);

@@ -37,6 +37,10 @@ pub use core::ManagedSeal;
 #[cfg(feature = "test-utils")]
 pub(crate) use core::{chat_id, pair_thread, write_chat_history, ThreadRecord};
 pub use core::{
+    AppData, AppDataListener, AppSend, APP_DATA_MAX_BYTES, APP_DATA_PER_SENDER_PER_MINUTE,
+    APP_DATA_SUBSCRIBERS_PER_APP,
+};
+pub use core::{
     AppError, AppExtensions, AppRegistration, AvatarView, ChangeHook, ConsentAccess,
     ConsentRequest, ConsentScopes, DeviceChangeRefusal, DeviceLinkApproval, DeviceLinkError,
     DevicePlatform, EraseNotice, EraseOutcome, EraseRecipient, EraseReport, EraseRetract,

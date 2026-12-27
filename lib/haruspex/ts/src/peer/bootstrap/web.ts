@@ -21,7 +21,7 @@ import type { Reachability } from "../../social/profile/reachability.js";
 import type { Peer } from "../api.js";
 import type { Bootstrap, BootstrapMaterial, BootstrapPorts, BootstrapStore } from "./bootstrap.js";
 import { createBootstrap } from "./bootstrap.js";
-import { world } from "../../testing/world/world.generated.js";
+import { world } from "./world/world.generated.js";
 import { seedBootstrap, SeedBootstrapError } from "./world/seed.js";
 import { createIndexedDbSealStore } from "../../seal/idb.js";
 import { createMemorySealStore } from "../../seal/memory.js";

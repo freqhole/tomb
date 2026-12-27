@@ -225,6 +225,17 @@ export function decodeMessageWithRegistry<M extends { type: string }>(
 // this workspace's existing length-delimited wire convention.
 // ---------------------------------------------------------------------------
 
+/** the largest frame payload any haruspex reader accepts, the rust `MAX_FRAME_BYTES` twin. */
+export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
+/** a frame longer than the reader's cap, refused before its bytes were buffered or parsed. */
+export class FrameTooLargeError extends Error {
+  constructor(readonly size: number, readonly max: number) {
+    super(`frame of ${size} bytes exceeds the ${max} byte cap`);
+    this.name = "FrameTooLargeError";
+  }
+}
+
 /** encode a message as one length-delimited frame: a 4-byte be length + payload. */
 export function frameMessage(msg: FriendzMessage): Uint8Array {
   return frameMessageWithRegistry<never>(msg, []);
@@ -245,12 +256,16 @@ export function frameMessageWithRegistry<M extends { type: string }>(
  * accumulates bytes fed via push() and yields fully-framed messages as
  * they complete - handles a message arriving split across multiple reads
  * (typical for a raw byte stream) or several messages arriving in one
- * chunk.
+ * chunk. a length prefix over `maxFrameBytes` throws `FrameTooLargeError`
+ * and clears the buffer, so pending bytes never exceed one capped frame.
  */
 export class FrameReader<M extends { type: string } = never> {
   private buffer = new Uint8Array(0);
 
-  constructor(private readonly additional: readonly KindEntry<M>[] = []) {
+  constructor(
+    private readonly additional: readonly KindEntry<M>[] = [],
+    private readonly maxFrameBytes = MAX_FRAME_BYTES,
+  ) {
     validateAdditionalKinds(additional);
   }
 
@@ -265,6 +280,10 @@ export class FrameReader<M extends { type: string } = never> {
     for (;;) {
       if (this.buffer.byteLength < 4) break;
       const length = new DataView(this.buffer.buffer, this.buffer.byteOffset).getUint32(0, false);
+      if (length > this.maxFrameBytes) {
+        this.buffer = new Uint8Array(0);
+        throw new FrameTooLargeError(length, this.maxFrameBytes);
+      }
       if (this.buffer.byteLength < 4 + length) break;
       const payload = this.buffer.subarray(4, 4 + length);
       const outcome = decodeMessageWithRegistry(payload, this.additional);

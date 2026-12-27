@@ -1,4 +1,4 @@
-// generated from rust/fixtures/world/world.json and rust/fixtures/scenarios/vocabulary.json; do not edit.
+// generated from rust/fixtures/world/world.json and rust/fixtures/world/vocabulary.json; do not edit.
 export const world = {
   "version": 7,
   "people": {

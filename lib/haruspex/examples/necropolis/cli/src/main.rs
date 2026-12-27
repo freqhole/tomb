@@ -17,6 +17,10 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+#[allow(dead_code)]
+#[path = "../../wall/haruspex.rs"]
+mod wall;
+
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()
@@ -54,6 +58,17 @@ async fn main() {
         Ok(bootstrap) => bootstrap,
         Err(error) => {
             eprintln!("{error}");
+            std::process::exit(1);
+        }
+    };
+    let BootstrapState::Ready { peer } = bootstrap.state() else {
+        eprintln!("seeded peer is not ready");
+        std::process::exit(1);
+    };
+    let _wall = match wall::open(&peer).await {
+        Ok(wall) => wall,
+        Err(error) => {
+            eprintln!("could not initialize wall: {error}");
             std::process::exit(1);
         }
     };

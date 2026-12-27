@@ -9,6 +9,7 @@ import { addressIdentity, cast, castAddressSigner, castByKey, isCastAddress } fr
 import { groupScenarioView, isGroupCommand, runGroupScenario } from "./groups/adapter.js";
 import { createChatScenario, isChatCommand, type SealedChatWorld } from "./chat/adapter.js";
 import { createBackupScenario, isBackupCommand } from "./backup/adapter.js";
+import { createAppDataScenario, isAppDataCommand } from "./app-data.js";
 import type { ChatHistorySeed } from "../../peer/core/chat/records.js";
 import type { createProbe } from "./probe.js";
 import { isRefusal, matchRefusal } from "./refusal.js";
@@ -46,6 +47,7 @@ export function createScenarioPeer<Name extends CastAddress>(
 ): ScenarioPeer<Name> {
   const chat = createChatScenario(peer, keyOf, nameOf, seedChat, sealedChat, castAddressSigner(name).key, deviceName);
   const backup = createBackupScenario(name, peer, keyOf, nameOf);
+  const appData = createAppDataScenario(peer, keyOf, nameOf, probe);
   // set by every change notice; `markNotified` clears it so a step can ask whether subscribers heard.
   let notified = false;
   peer.subscribe(() => { notified = true; });
@@ -55,6 +57,7 @@ export function createScenarioPeer<Name extends CastAddress>(
       if (isGroupCommand(command)) return runGroupScenario(command, args, peer, keyOf, castAddressSigner(name), probe);
       if (isChatCommand(command)) return chat.run(command, args);
       if (isBackupCommand(command)) return backup.run(command, args);
+      if (isAppDataCommand(command)) return appData.run(command, args);
       switch (command) {
         case "markNotified":
           // let a notice already on its way land first, so only later changes count.
@@ -243,6 +246,7 @@ export function createScenarioPeer<Name extends CastAddress>(
           inboxOutcomes: inbox.byKind["knock-outcome"]?.unread ?? 0,
         },
         apps: apps.ok ? apps.value : undefined,
+        appData: appData.view(findings),
         friends: edges.sort((a, b) => a.peer.localeCompare(b.peer)),
         groups: groupScenarioView(groups, nameOf, probe?.readAvatar()),
         chat: await chat.view(),

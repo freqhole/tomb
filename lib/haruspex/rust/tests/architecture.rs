@@ -763,8 +763,9 @@ fn plaintext_chat_findings(rel: &str, source: &str) -> Vec<String> {
     let code = code_only(source);
     let mut found = Vec::new();
     let sealers = ["peer/core/chat/seal.rs", "peer/core/chat/records.rs"];
-    // this test supplies fake sealed bytes to exercise outbox delivery and receive notifications.
-    let outbox_fixture = rel == "peer/core/outbox/tests.rs";
+    // these tests supply fake sealed bytes to exercise facade delivery and persona responses.
+    let outbox_fixture =
+        rel == "peer/core/outbox/tests.rs" || rel == "testing/peer/persona_tests.rs";
     if code.contains("Ciphertext::from_sealed(") && !sealers.contains(&rel) && !outbox_fixture {
         found.push(format!(
             "{rel}: wraps bytes as ciphertext outside the seal port"

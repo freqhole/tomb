@@ -52,7 +52,7 @@ describe.skipIf(!inject("sealWasm"))("shared sealed chat scenarios through the r
 });
 
 describe("shared scenarios through the peer facade", () => {
-  it.each([...files("."), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("outbox"), ...files("chat"), ...files("backup").filter((name) => name !== backupDevices), retry])("%s", async (file) => {
+  it.each([...files("."), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("app-data"), ...files("outbox"), ...files("chat"), ...files("backup").filter((name) => name !== backupDevices), retry])("%s", async (file) => {
     const scenario = parseScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
     const world = buildWorld(scenario.cast, previousPeers(scenario), scenario.peers);
     try {

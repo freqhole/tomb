@@ -21,6 +21,10 @@ pub(super) enum WireMessage {
     Devices(DeviceOpsMessage),
     Group(GroupMessage),
     SealTickets(SealTicketsMessage),
+    App {
+        app: String,
+        body: serde_json::Value,
+    },
     Other,
 }
 
@@ -33,7 +37,7 @@ impl WireMessage {
             Self::Devices(message) => Some(message.message_type()),
             Self::Group(message) => Some(message.message_type()),
             Self::SealTickets(message) => Some(message.message_type()),
-            Self::Other => None,
+            Self::App { .. } | Self::Other => None,
         }
     }
 }
@@ -46,6 +50,13 @@ pub(super) fn decode_wire(frame: &[u8]) -> Result<WireMessage, CodecError> {
     {
         // an invalid advertisement must not block the handshake or clear the last known hash.
         value["avatarBlobId"] = serde_json::Value::String(String::new());
+    }
+    if let Some(app) = value["type"]
+        .as_str()
+        .and_then(super::access::app_data_addressed)
+    {
+        let app = app.to_owned();
+        return Ok(super::access::app_data_decode(&app, value));
     }
     if avatar::KINDS.iter().any(|entry| value["type"] == entry.ty) {
         return Ok(match decode_with_registry(value, avatar::KINDS)? {

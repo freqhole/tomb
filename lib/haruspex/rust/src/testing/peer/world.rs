@@ -1,4 +1,5 @@
 mod access;
+mod app_data;
 #[cfg(feature = "backup")]
 mod backup;
 mod chat;
@@ -64,6 +65,7 @@ pub struct CoreScenarioPeer {
     sync_totals: Option<sync::SyncTotals>,
     /// the last page `pageMessages` read, for the chat view and a `next` cursor.
     chat_page: Mutex<Option<crate::peer::ChatPage>>,
+    app_data: app_data::Received,
 }
 
 struct CoreOptions {
@@ -396,6 +398,7 @@ async fn build_world(
             avatar_reply: Mutex::new(None),
             group_avatar_reply: Mutex::new(None),
             chat_page: Mutex::new(None),
+            app_data: app_data::Received::default(),
             profile_reply: Mutex::new(None),
             relay_reply: Mutex::new(None),
             device_world: device_world.clone(),
@@ -532,6 +535,13 @@ impl ScenarioPeer for CoreScenarioPeer {
         };
         if access::is_command(command) {
             return self.access_command(core, command, args, key).await;
+        }
+        if app_data::is_command(command) {
+            let local = self.options.signer.key();
+            return self
+                .app_data
+                .command(core, &self.network, local, command, args, key)
+                .await;
         }
         match command {
             "enqueueOutbox" | "retryOutbox" | "cancelOutbox" => {
@@ -967,6 +977,7 @@ impl ScenarioPeer for CoreScenarioPeer {
                 .and_then(|finding| finding.count)
                 .unwrap_or_default(),
         );
+        view.app_data = Some(self.app_data.view(&snapshot.findings));
         view.findings = snapshot
             .findings
             .into_iter()

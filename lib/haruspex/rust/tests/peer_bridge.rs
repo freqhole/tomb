@@ -603,6 +603,121 @@ async fn bridge_fixtures_match_a_scenario_run() {
 }
 
 #[tokio::test]
+async fn app_data_bridge_sends_direct_and_forwards_subscribed_frames() {
+    use haruspex::{
+        identity::{Ed25519Signer, PeerKey},
+        peer::{PeerCore, PeerOptions, Reachability},
+        social::{MemorySocialStore, SenderProfile},
+        testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+    };
+    use std::sync::{Arc, Mutex};
+
+    let network = LoopbackNetwork::default();
+    let open = |seed: u8, reachability: Reachability| {
+        let signer = Arc::new(Ed25519Signer::from_seed(&[seed; 32]));
+        let key = signer.key().clone();
+        let mut options = PeerOptions::new(
+            SenderProfile {
+                name: format!("peer {seed}"),
+                bio: None,
+                avatar: None,
+                accent: None,
+            },
+            Arc::new(MemorySocialStore::new(key.clone()).unwrap()),
+            Arc::new(network.transport_for(key.clone())),
+            signer,
+            Arc::new(ManualClock::default()),
+            Arc::new(SeqIds::new("app-data")),
+        );
+        options.reachability = reachability;
+        (key, PeerBridge::new(PeerCore::open(options).unwrap()))
+    };
+    let (sender_key, sender) = open(5, Reachability::default());
+    let (receiver_key, receiver) = open(6, Reachability::Open);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let forwarding = Arc::new(tokio::sync::Notify::new());
+    let forwarded = forwarding.clone();
+    let _events = receiver
+        .subscribe_events(move |event| {
+            if event["type"] == "app.data" {
+                captured.lock().unwrap().push(event);
+                forwarded.notify_one();
+            }
+        })
+        .unwrap();
+    let send = |app: &str, to: &PeerKey, body: Value| {
+        sender.call("app_send", json!({ "app": app, "to": to, "body": body }))
+    };
+
+    assert_eq!(
+        receiver
+            .call("app_subscribe", json!({ "app": "haruspex" }))
+            .await
+            .unwrap_err()
+            .code,
+        "refused",
+    );
+    assert_eq!(
+        receiver
+            .call("app_subscribe", json!({ "app": "wall" }))
+            .await
+            .unwrap(),
+        Value::Null,
+    );
+    assert_eq!(
+        send(
+            "wall",
+            &receiver_key,
+            json!({ "from": "someone else", "x": 1 })
+        )
+        .await
+        .unwrap(),
+        json!("delivered"),
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(5), forwarding.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![json!({
+            "type": "app.data",
+            "item": { "app": "wall", "from": sender_key, "body": { "from": "someone else", "x": 1 } },
+        })],
+    );
+    assert_eq!(
+        send("wall", &sender_key, json!(1)).await.unwrap(),
+        "refused",
+    );
+    assert_eq!(
+        send("wall", &receiver_key, json!("x".repeat(70_000)))
+            .await
+            .unwrap(),
+        "refused",
+    );
+    assert_eq!(
+        send("wall", cast_key(CastName::Rollo), json!(1))
+            .await
+            .unwrap(),
+        "unreachable",
+    );
+
+    assert_eq!(
+        receiver
+            .call("app_unsubscribe", json!({ "app": "wall" }))
+            .await
+            .unwrap(),
+        Value::Null,
+    );
+    assert_eq!(
+        send("wall", &receiver_key, json!(2)).await.unwrap(),
+        "delivered",
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(events.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn bridge_ignores_a_request_and_reports_suppressed_retries() {
     let scenario = parse_scenario(
         r#"{"name":"bridge-ignore","cast":["nancy","sluggo"],"steps":[

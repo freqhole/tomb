@@ -22,7 +22,11 @@
 //!   `consent_decline {id}`, `consent_revoke {app}` are for the trusted peer shell.
 //!   `snapshot.access` and `snapshot.registeredApps` are always present, including when empty, so
 //!   callers can distinguish supported empty app/access state from an older bridge. scoped app
-//!   data is not on this bridge: it requires a host-bound app principal.
+//!   reads are not on this bridge: they require a host-bound app principal.
+//! - `app_send {app, to, body}` sends direct app data and answers `"delivered"`, `"unreachable"`
+//!   or `"refused"`; `app_subscribe {app}` and `app_unsubscribe {app}` turn the event
+//!   `{ type: "app.data", item: { app, from, body } }` on and off, where `from` is the
+//!   transport-authenticated sender. the app is a namespace; the app checks access for `from`.
 //! - `outboxList {kind?, status?, target?, limit?, after?}` returns `{ items, next }`;
 //!   `outboxEnqueue {id, kind, target, payloadRef, expiresAt?}`, `outboxRetry {id}` and
 //!   `outboxCancel {id}` return the item. an `outbox.changed` event includes the changed `item`.
@@ -120,6 +124,7 @@
 use std::{future::Future, pin::Pin};
 
 mod access;
+mod app_data;
 mod chat;
 mod notifications;
 mod shares;
@@ -366,6 +371,15 @@ const METHODS: &[(&str, Method)] = &[
     }),
     ("chat_send", |core, params| {
         Box::pin(chat::send(core, params))
+    }),
+    ("app_send", |core, params| {
+        Box::pin(app_data::send(core, params))
+    }),
+    ("app_subscribe", |core, params| {
+        Box::pin(app_data::subscribe(core, params, true))
+    }),
+    ("app_unsubscribe", |core, params| {
+        Box::pin(app_data::subscribe(core, params, false))
     }),
 ];
 

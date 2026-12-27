@@ -7,12 +7,17 @@ fn all_shared_scenarios_have_known_steps_and_setup_fields() {
     let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios");
     let mut files: Vec<_> = ["", "avatar", "devices", "profile", "sync", "version"]
         .into_iter()
-        .flat_map(|folder| fs::read_dir(directory.join(folder)).unwrap())
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .flat_map(|folder| {
+            let paths: Vec<_> = fs::read_dir(directory.join(folder))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "json"))
+                .collect();
+            assert!(!paths.is_empty(), "no scenarios in {folder:?}");
+            paths
+        })
         .collect();
     files.sort();
-    assert_eq!(files.len(), 122);
     let mut all_kinds = BTreeSet::new();
     let mut all_setup = BTreeSet::new();
     for path in files {

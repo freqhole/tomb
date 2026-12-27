@@ -1,3 +1,4 @@
+import type { PeerKey } from "../identity/index.js";
 import type { AppDisplayError } from "../inbox/app-display.js";
 import type { AppEntry, AppPatch, InboxStore, RegistryError } from "../inbox/model.js";
 import { compareInboxIds } from "../inbox/state.js";
@@ -27,10 +28,48 @@ export type ScopedResult<T = void> =
   | { ok: false; decision: "needs_prompt" | "deny" }
   | { ok: false; reason: "unavailable" | "failed" };
 
-export interface ScopedPeer {
+export interface ScopedPeer extends AppDataPeer {
   readDataset(name: string): Promise<ScopedResult<unknown>>;
   readExt(namespace: string): Promise<ScopedResult<unknown>>;
   writeExt(namespace: string, value: unknown): Promise<ScopedResult>;
+}
+
+/** the largest app data frame, checked before it is decoded; the `haruspex:app` relay item cap. */
+export const APP_DATA_MAX_BYTES = 64 * 1024;
+/** app data frames one sender identity may deliver per minute, over all its devices and apps. */
+export const APP_DATA_PER_SENDER_PER_MINUTE = 10;
+/** live subscribers one app may hold on this peer. */
+export const APP_DATA_SUBSCRIBERS_PER_APP = 8;
+
+/** one app data frame as its subscribers see it; `from` is the transport-authenticated sender. */
+export interface AppData {
+  readonly app: string;
+  readonly from: PeerKey;
+  readonly body: unknown;
+}
+
+export type AppDataListener = (data: AppData) => void;
+
+/**
+ * how a direct send ended: handed to a live stream of the recipient, no device of the recipient
+ * could be reached, or refused here before anything was sent (an invalid app, an oversize or
+ * unencodable body, or this peer itself as the recipient).
+ */
+export type AppSend = "delivered" | "unreachable" | "refused";
+
+export type AppSubscription =
+  | { readonly ok: true; readonly value: () => void }
+  | { readonly ok: false; readonly reason: "invalid_app" | "limit_reached" | "failed" };
+
+/**
+ * direct app data between the same app on two peers. the core only authenticates, bounds and
+ * delivers: the app checks the sender's effective access itself, and decides on any retry.
+ */
+export interface AppDataPeer {
+  /** sends `body` to this app on every active device of `to`, directly: no queue, no relay. */
+  send(to: PeerKey, body: unknown): Promise<AppSend>;
+  /** `listener` receives each frame for this app until the returned function is called. */
+  subscribe(listener: AppDataListener): Promise<AppSubscription>;
 }
 
 export type AppRegistration = { id: string } & Pick<AppEntry, "name" | "description" | "icon" | "visibility">;

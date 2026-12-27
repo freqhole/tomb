@@ -6,7 +6,7 @@ import { createLoopbackNetwork } from "../../../testing/peer/loopback.js";
 import { peerKeyFromNodeId } from "../../../transport/node-key.js";
 import type { Peer } from "../../api.js";
 import { createBootstrap } from "../bootstrap.js";
-import { personaCommandNames, world as castWorld } from "../../../testing/world/world.generated.js";
+import { personaCommandNames, world as castWorld } from "./world.generated.js";
 import { seedBootstrap } from "./seed.js";
 import { pairThread } from "../../core/chat/content.js";
 import type { PeerKey } from "../../../identity/index.js";
@@ -16,7 +16,7 @@ function fixture(file: string): unknown {
 }
 
 function vocabulary(): { commands: Record<string, unknown> } {
-  return JSON.parse(readFileSync(new URL("../../../../../rust/fixtures/scenarios/vocabulary.json", import.meta.url), "utf8"));
+  return JSON.parse(readFileSync(new URL("../../../../../rust/fixtures/world/vocabulary.json", import.meta.url), "utf8"));
 }
 
 const opened: Peer[] = [];

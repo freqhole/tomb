@@ -343,6 +343,49 @@ it("mirrors outbox pages, typed errors, events and queued group invites", async 
   expect(changed.mock.calls).toEqual([[{ type: "outbox.changed", item }]]);
 });
 
+it("sends app data over the bridge and shares one bridge subscription per app", async () => {
+  const to = KEYS.sluggo as PeerKey;
+  const call = vi.fn(({ method, params }: BridgeRequest): BridgeReply => {
+    switch (method) {
+      case "app_send": return { ok: true, value: params?.body === "big" ? "refused" : "delivered" };
+      case "app_subscribe": return params?.app === "haruspex"
+        ? { ok: false, error: { code: "refused", message: "app operation invalid_app" } } : { ok: true, value: null };
+      case "app_unsubscribe": return { ok: true, value: null };
+      default: return { ok: false, error: { code: "unknown_method", message: method } };
+    }
+  });
+  const channel = createLoopbackChannel(call);
+  const wall = createRemotePeer(channel).as("wall");
+  await expect(wall.send(to, { x: 1 })).resolves.toBe("delivered");
+  await expect(wall.send(to, "big")).resolves.toBe("refused");
+  await expect(createRemotePeer(channel).as("haruspex").subscribe(() => undefined))
+    .resolves.toEqual({ ok: false, reason: "invalid_app" });
+
+  const first = vi.fn();
+  const second = vi.fn();
+  const one = await wall.subscribe(first);
+  const two = await wall.subscribe(second);
+  if (!one.ok || !two.ok) throw new Error("expected both subscriptions");
+  const item = { app: "wall", from: KEYS.nancy, body: { paint: "red" } };
+  channel.emit({ type: "app.data", item: { ...item, from: "forged" } });
+  channel.emit({ type: "app.data", item: { ...item, app: "chess" } });
+  channel.emit({ type: "app.data", item });
+  one.value();
+  channel.emit({ type: "app.data", item });
+  two.value();
+  two.value();
+  channel.emit({ type: "app.data", item });
+  expect(first.mock.calls).toEqual([[item]]);
+  expect(second.mock.calls).toEqual([[item], [item]]);
+  expect(call.mock.calls.map(([request]) => request)).toEqual([
+    { method: "app_send", params: { app: "wall", to, body: { x: 1 } } },
+    { method: "app_send", params: { app: "wall", to, body: "big" } },
+    { method: "app_subscribe", params: { app: "haruspex" } },
+    { method: "app_subscribe", params: { app: "wall" } },
+    { method: "app_unsubscribe", params: { app: "wall" } },
+  ]);
+});
+
 const notificationFixture = fixture("notifications.json") as {
   bridge: { entry: InboxEntry; notification: Notification; undoMs: number; open: unknown };
   sync: { policyWrite: { record: { notification_policy: NotificationPolicy } } };

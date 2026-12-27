@@ -14,6 +14,8 @@ export type {
 } from "./api.js";
 export type { AppRegistration, AppResult, PeerApps } from "./apps.js";
 export type { AppConsent, ScopedPeer, ScopedResult } from "./apps.js";
+export type { AppData, AppDataListener, AppDataPeer, AppSend, AppSubscription } from "./apps.js";
+export { APP_DATA_MAX_BYTES, APP_DATA_PER_SENDER_PER_MINUTE, APP_DATA_SUBSCRIBERS_PER_APP } from "./apps.js";
 export type { PeerAccess, KnockFailure, KnockResult } from "./access.js";
 export { PeerAdminError } from "./admin.js";
 export type {

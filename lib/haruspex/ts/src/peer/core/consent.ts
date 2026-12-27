@@ -7,6 +7,7 @@ import type { DeltaOperation } from "../../social/core/contracts.js";
 import { RecordIdSchema } from "../../social/core/primitives.js";
 import type { AppConsent, AppResult, ConsentOptions, ScopedPeer, ScopedResult } from "../apps.js";
 import type { CoreContext } from "./context.js";
+import { sendAppData } from "./send.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 
 const MAX_PENDING = 256;
@@ -136,6 +137,20 @@ export function createConsent(
         await options.extensions.write(namespace, value);
         return { ok: true };
       }),
+      send: async (to, body) => {
+        try {
+          return await sendAppData(await context(), app, to, body);
+        } catch {
+          return "unreachable";
+        }
+      },
+      subscribe: async (listener) => {
+        try {
+          return (await context()).appData.subscribe(app, listener);
+        } catch {
+          return { ok: false, reason: "failed" };
+        }
+      },
     };
   };
   return {
