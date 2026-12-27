@@ -12,9 +12,12 @@
 // clipboard or browser history. decoding also recognizes the legacy token
 // shapes below, none of which carry a wire version of their own that lines
 // up with this codec's, so they are told apart by their field shape.
+// node keys accept bare iroh ids and prefixed keys; encoded and decoded
+// payloads use canonical prefixed keys.
 
 import { z } from "zod";
 import { assertUnreachable } from "../exhaustive.js";
+import { parsePeerKey } from "../identity/foundation/peer-key.js";
 
 /** a bare node reference: "come dial this peer", nothing else. */
 export interface NodeSharePayload {
@@ -73,18 +76,25 @@ export type ShareTokenPayload = NodeSharePayload | DocSharePayload | EntityShare
 
 const CURRENT_WIRE_VERSION = 2;
 
+const nodeKey = z.string().transform((text, ctx) => {
+  const parsed = parsePeerKey(text);
+  if (parsed.ok) return parsed.peer_key;
+  ctx.addIssue({ code: "custom", message: "invalid peer key" });
+  return z.NEVER;
+});
+
 // wire schema (short keys - these end up in url bars).
 const NodeWireSchema = z.object({
   v: z.literal(CURRENT_WIRE_VERSION),
   k: z.literal("node"),
-  n: z.string().min(1),
+  n: nodeKey,
   t: z.string().optional(),
 });
 
 const DocWireSchema = z.object({
   v: z.literal(CURRENT_WIRE_VERSION),
   k: z.literal("doc"),
-  n: z.string().min(1),
+  n: nodeKey,
   d: z.string().min(1),
   t: z.string().optional(),
   m: z.enum(["public", "knock"]).optional(),
@@ -93,7 +103,7 @@ const DocWireSchema = z.object({
 const EntityWireSchema = z.object({
   v: z.literal(CURRENT_WIRE_VERSION),
   k: z.literal("entity"),
-  sn: z.string().optional(),
+  sn: nodeKey.optional(),
   sh: z.string().optional(),
   ek: z.string().min(1),
   i: z.string().min(1),
@@ -113,7 +123,7 @@ type Wire = z.infer<typeof WireSchema>;
 // unified codec existed keep working.
 const DocLegacyV1Schema = z.object({
   v: z.literal(1),
-  n: z.string().min(1),
+  n: nodeKey,
   d: z.string().min(1),
   t: z.string().optional(),
   m: z.enum(["public", "knock"]).optional(),
@@ -121,7 +131,7 @@ const DocLegacyV1Schema = z.object({
 
 const EntityLegacyV1Schema = z.object({
   v: z.literal(1),
-  s: z.object({ n: z.string().optional(), h: z.string().optional() }),
+  s: z.object({ n: nodeKey.optional(), h: z.string().optional() }),
   k: z.string().min(1),
   i: z.string().min(1),
   p: z.string().optional(),
@@ -132,11 +142,11 @@ const EntityLegacyV1Schema = z.object({
 
 // bare node id + doc id, no version marker at all.
 const DocBareLegacySchema = z.object({
-  n: z.string().min(1),
+  n: nodeKey,
   d: z.string().min(1),
 });
 
-function toWire(payload: ShareTokenPayload): Wire {
+function toWire(payload: ShareTokenPayload): z.input<typeof WireSchema> {
   switch (payload.kind) {
     case "node":
       return { v: CURRENT_WIRE_VERSION, k: "node", n: payload.nodeId, t: payload.title };
@@ -221,7 +231,7 @@ function stripUndefined(value: Record<string, unknown>): Record<string, unknown>
 
 /** encode a share payload as a base64url token (no padding). */
 export function encodeShareToken(payload: ShareTokenPayload): string {
-  const wire = stripUndefined(toWire(payload) as unknown as Record<string, unknown>);
+  const wire = stripUndefined(WireSchema.parse(toWire(payload)));
   const json = JSON.stringify(wire);
   return base64UrlEncode(new TextEncoder().encode(json));
 }

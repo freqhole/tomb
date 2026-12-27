@@ -3,6 +3,7 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import QrScannerLib from "qr-scanner";
 import { debug } from "../../utils/logger";
+import { extractAddRemoteValue } from "../../utils/addRemoteLink";
 import "./QrScanner.css";
 
 export interface QrScannerProps {
@@ -17,30 +18,7 @@ export interface QrScannerProps {
 // - URL like https://spume.freqhole.net?r=<node_id>
 function extractPeerValue(text: string): string {
   const trimmed = text.trim();
-
-  // check if it's a URL with ?r= param
-  try {
-    const url = new URL(trimmed);
-    const rParam = url.searchParams.get("r");
-    if (rParam) {
-      debug("QrScanner", `extracted node_id from URL param: ${rParam.slice(0, 16)}...`);
-      return rParam;
-    }
-  } catch {
-    // not a URL, continue
-  }
-
-  // check if it's a URL without scheme (like spume.freqhole.net/?r=abc)
-  if (trimmed.includes("?r=")) {
-    const match = trimmed.match(/[?&]r=([a-fA-F0-9]{64})/);
-    if (match) {
-      debug("QrScanner", `extracted node_id from query string: ${match[1].slice(0, 16)}...`);
-      return match[1];
-    }
-  }
-
-  // return as-is (might be bare node_id or JSON)
-  return trimmed;
+  return extractAddRemoteValue(trimmed) ?? trimmed;
 }
 
 export function QrScanner(props: QrScannerProps) {

@@ -7,6 +7,7 @@ import { createGenesis } from "../../devices/statement.js";
 import { ed25519Signer } from "../../identity/ed25519.js";
 import type { P2PIdentity } from "../../identity/types.js";
 import { createMemoryRelayStore } from "../../relay/memory.js";
+import { castSeed } from "../../testing/world/seed.js";
 import type { BootstrapMaterial } from "./bootstrap.js";
 import { openWebBootstrap } from "./web.js";
 
@@ -374,7 +375,7 @@ it("opens directly as a cast member without accessing IndexedDB", async () => {
     if (!seed) throw new Error("expected a derived seed");
     return fakeNode(seed);
   });
-  const bootstrap = openWebBootstrap({ seed: "nancy", middenFactory });
+  const bootstrap = openWebBootstrap({ seed: castSeed("nancy"), middenFactory });
   expect(middenFactory).not.toHaveBeenCalled();
   expect(await bootstrap.open()).toEqual({ ok: true });
   const state = bootstrap.state();
@@ -390,14 +391,52 @@ it("opens directly as a cast member without accessing IndexedDB", async () => {
   }
 });
 
+it("opens with an injected seed before starting the transport", async () => {
+  const secret = new Uint8Array(32).fill(42);
+  const finish = vi.fn(async () => {});
+  const populate = vi.fn(async () => ({ finish }));
+  const middenFactory = vi.fn(() => fakeNode(secret));
+  const bootstrap = openWebBootstrap({
+    seed: { secret: () => secret, profile: () => ({ name: "custom" }), populate },
+    middenFactory,
+    chat: false,
+  });
+  expect(await bootstrap.open()).toEqual({ ok: true });
+  expect(populate).toHaveBeenCalledOnce();
+  expect(finish).toHaveBeenCalledOnce();
+  expect(middenFactory).not.toHaveBeenCalled();
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("expected a ready peer");
+  expect((await state.peer.profile.get()).name).toBe("custom");
+  await state.peer.close();
+});
+
+it("reopens a seeded peer without replacing its social state", async () => {
+  const bootstrap = openWebBootstrap({ seed: castSeed("nancy"), chat: false, middenFactory: (secret) => fakeNode(secret!) });
+  expect(await bootstrap.open()).toEqual({ ok: true });
+  const first = bootstrap.state();
+  if (first.phase !== "ready") throw new Error("expected a ready peer");
+  const friend = (await first.peer.snapshot()).friends.groups[0].friends[0];
+  expect(await first.peer.manageFriend(friend.person.id, "alias", "a friend")).toEqual({ ok: true });
+  const removed = (await first.peer.snapshot()).friends.groups[0].friends[1];
+  expect(await first.peer.manageFriend(removed.person.id, "remove")).toEqual({ ok: true });
+  const before = await first.peer.snapshot();
+  await first.peer.close();
+  expect(await bootstrap.open()).toEqual({ ok: true });
+  const reopened = bootstrap.state();
+  if (reopened.phase !== "ready") throw new Error("expected a reopened peer");
+  expect((await reopened.peer.snapshot()).friends).toEqual(before.friends);
+  await reopened.peer.close();
+});
+
 it("refuses persistent storage and injected bootstrap ports before any writes or node startup", () => {
   const middenFactory = vi.fn();
   const write = vi.fn();
   const find = vi.fn();
-  expect(() => openWebBootstrap({ seed: "nancy", storage: "indexeddb", middenFactory })).toThrow(
+  expect(() => openWebBootstrap({ seed: castSeed("nancy"), storage: "indexeddb", middenFactory })).toThrow(
     expect.objectContaining({ code: "persistent_seed" }),
   );
-  expect(() => openWebBootstrap({ seed: "nancy", middenFactory, ports: { store: { find, createIfAbsent: write } } })).toThrow(
+  expect(() => openWebBootstrap({ seed: castSeed("nancy"), middenFactory, ports: { store: { find, createIfAbsent: write } } })).toThrow(
     expect.objectContaining({ code: "seed_ports_override" }),
   );
   expect(middenFactory).not.toHaveBeenCalled();
@@ -406,7 +445,7 @@ it("refuses persistent storage and injected bootstrap ports before any writes or
 });
 
 it("lists cast names in the typed unknown-name error", () => {
-  expect(() => openWebBootstrap({ seed: "nobody" })).toThrow(expect.objectContaining({
+  expect(() => castSeed("nobody")).toThrow(expect.objectContaining({
     code: "unknown_cast_name", message: expect.stringContaining("nancy, sluggo, fritzi, rollo"),
   }));
 });

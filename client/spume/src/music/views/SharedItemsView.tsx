@@ -11,6 +11,7 @@ import { getDefaultRoute } from "../utils/routing";
 import { setHighlightedSongId } from "../state/highlightedSong";
 import { startSharedRadioStation } from "../../components/share/startSharedRadioStation";
 import { getLocalNodeId } from "../../app/services/charnel";
+import { extractNodeIdStrict } from "../../app/services/remotes/peerAddr";
 import { showShareModal } from "../hooks/modals";
 import { decodeShareToken } from "../../utils/permalink";
 import type { ShareTarget } from "../../components/share/types";
@@ -121,7 +122,7 @@ export function SharedItemsView() {
 
   const openRemoteItem = async (item: SharedItemEntry) => {
     if (item.kind === "radio_station") {
-      if (!item.source_node_id) {
+      if (!item.source_node_id || !extractNodeIdStrict(item.source_node_id)) {
         openShare(item.token);
         return;
       }
@@ -144,10 +145,15 @@ export function SharedItemsView() {
     // from its own point of view), so getRemoteByPeerAddr can never find
     // it. check that case first instead of falling through to the
     // "unresolved" openShare path (same fix as ResolveShareModal.tsx).
+    const nodeId = extractNodeIdStrict(item.source_node_id);
+    if (!nodeId) {
+      openShare(item.token);
+      return;
+    }
     const remote =
-      item.source_node_id === getLocalNodeId()
+      nodeId === getLocalNodeId()
         ? await getTauriManagedRemote()
-        : await getRemoteByPeerAddr(item.source_node_id);
+        : await getRemoteByPeerAddr(nodeId);
     if (!remote) {
       openShare(item.token);
       return;
@@ -207,11 +213,12 @@ export function SharedItemsView() {
     void (async () => {
       // same local-node-id check as openRemoteItem/ResolveShareModal above -
       // the local charnel-managed remote has no peer_addr row to match.
+      const nodeId = payload.s.n ? extractNodeIdStrict(payload.s.n) : null;
       const remote =
-        payload.s.n && payload.s.n === getLocalNodeId()
+        nodeId && nodeId === getLocalNodeId()
           ? await getTauriManagedRemote()
-          : payload.s.n
-            ? await getRemoteByPeerAddr(payload.s.n)
+          : nodeId
+            ? await getRemoteByPeerAddr(nodeId)
             : payload.s.h
               ? await getRemoteByUrl(payload.s.h)
               : null;

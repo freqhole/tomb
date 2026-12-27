@@ -34,6 +34,7 @@ describe("extractNodeId", () => {
   it("reads node_id or id out of a json endpoint blob", () => {
     expect(extractNodeId(JSON.stringify({ node_id: NODE_ID, relay_url: "x" }))).toBe(NODE_ID);
     expect(extractNodeId(JSON.stringify({ id: NODE_ID }))).toBe(NODE_ID);
+    expect(extractNodeId(JSON.stringify({ id: ` ed25519-v1:${NODE_ID.toUpperCase()} ` }))).toBe(NODE_ID);
   });
 
   it("falls back to the raw value when unparseable", () => {
@@ -46,10 +47,10 @@ describe("extractNodeId", () => {
 describe("buildNodeShareUrl", () => {
   it("uses the extracted node id and configured web host", () => {
     expect(buildNodeShareUrl(NODE_ID, "https://share.example")).toBe(
-      `https://share.example/?r=${NODE_ID}`,
+      `https://share.example/?r=ed25519-v1:${NODE_ID}`,
     );
     expect(buildNodeShareUrl(JSON.stringify({ node_id: NODE_ID }), "https://share.example")).toBe(
-      `https://share.example/?r=${NODE_ID}`,
+      `https://share.example/?r=ed25519-v1:${NODE_ID}`,
     );
   });
 });
@@ -60,9 +61,17 @@ describe("parsePeerAddress", () => {
     expect(parsePeerAddress(`ed25519-v1:${NODE_ID.toUpperCase()}`)).toEqual({ type: "p2p", peerAddr: NODE_ID });
   });
 
+  it("does not interpret other peer-key schemes as iroh or HTTP", () => {
+    expect(parsePeerAddress("future-v1:abcd")).toBeNull();
+    expect(parsePeerAddress(JSON.stringify({ id: "future-v1:abcd" }))).toBeNull();
+    expect(parsePeerAddress(JSON.stringify({ id: "z".repeat(64) }))).toBeNull();
+  });
+
   it("classifies a json endpoint blob as p2p, keeping the blob intact", () => {
     const blob = JSON.stringify({ id: NODE_ID, relay_url: "https://r.example" });
     expect(parsePeerAddress(blob)).toEqual({ type: "p2p", peerAddr: blob });
+    const padded = JSON.stringify({ id: ` ed25519-v1:${NODE_ID.toUpperCase()} `, relay_url: "https://r.example" });
+    expect(parsePeerAddress(padded)).toEqual({ type: "p2p", peerAddr: blob });
   });
 
   it("json without an id field falls through to http", () => {

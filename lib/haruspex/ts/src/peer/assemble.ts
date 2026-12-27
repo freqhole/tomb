@@ -72,9 +72,12 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     }
   }
 
-  const changeDevice = (kind: "removeDevice" | "restoreDevice", key: LocalPeer["key"]): Promise<PeerResult> =>
+  const changeDevice = (kind: "removeDevice" | "restoreDevice", text: string): Promise<PeerResult> =>
     options.devices
-      ? run(() => ({ kind, key }))
+      ? run(() => {
+        const key = parsePeerKey(text);
+        return key.ok ? { kind, key: key.peer_key } : undefined;
+      })
       : Promise.resolve({ ok: false, reason: "not_implemented", capability: "deviceOps" });
 
   const capabilities = new Set(

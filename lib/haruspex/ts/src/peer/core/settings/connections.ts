@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { peerKeyText } from "../../../devices/wire.js";
-import type { PeerKey } from "../../../identity/index.js";
+import { parsePeerKey } from "../../../identity/index.js";
 import type { PeerResult } from "../../api.js";
 import type { CoreContext } from "../context.js";
 import { saveSettings } from "../presence/settings.js";
@@ -10,8 +10,8 @@ const relayUse = z.enum(["use", "off"]);
 const relayList = z.array(z.strictObject({ key: peerKeyText, policy: relayUse }));
 
 export type RelayChange =
-  | { kind: "addRelay" | "removeRelay"; key: PeerKey }
-  | { kind: "setRelayPolicy"; key: PeerKey; policy: RelayUse }
+  | { kind: "addRelay" | "removeRelay"; key: string }
+  | { kind: "setRelayPolicy"; key: string; policy: RelayUse }
   | { kind: "setRelayHolding"; holdFor: RelayConnections["holding"]["holdFor"] };
 
 export function loadRelayList(ctx: CoreContext, stored: unknown): void {
@@ -29,10 +29,11 @@ export async function changeRelay(ctx: CoreContext, change: RelayChange): Promis
     if (change.holdFor !== ctx.relayPolicy.holdFor) await ctx.writeRelayPolicy({ ...ctx.relayPolicy, holdFor: change.holdFor });
     return { ok: true };
   }
-  const { key } = change;
-  if (!peerKeyText.safeParse(key).success || key === ctx.key || key === ctx.options.transport.self) {
+  const parsed = parsePeerKey(change.key);
+  if (!parsed.ok || parsed.peer_key === ctx.key || parsed.peer_key === ctx.options.transport.self) {
     return { ok: false, reason: "refused", detail: "invalid relay key" };
   }
+  const key = parsed.peer_key;
   const current = ctx.configuredRelays.find(relay => relay.key === key);
   let relays: Array<RelayConnections["relays"][number]>;
   if (change.kind === "setRelayPolicy") {

@@ -39,6 +39,7 @@ describe("inbox generic record", () => {
     const data = fixture as Record<string, unknown>;
     expect(() => inboxItemFromWire({ ...data, expires_at: -1 })).toThrow();
     expect(() => inboxItemFromWire({ ...data, from: "invalid" })).toThrow();
+    expect(() => inboxItemFromWire({ ...data, from: "ab".repeat(32) })).toThrow();
     expect(() => inboxItemFromWire({
       ...data, offer: { kind: "resource", resource: "x", role: "owner" },
     })).toThrow();

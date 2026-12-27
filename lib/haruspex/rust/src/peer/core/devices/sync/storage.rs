@@ -291,7 +291,7 @@ fn requester_id(requester: &PeerKey) -> Result<RecordId, PeerError> {
     RecordId::new(key).map_err(PeerError::Invalid)
 }
 
-pub(in crate::peer) async fn write_ignored_identity(
+pub(crate) async fn write_ignored_identity(
     tx: &mut dyn SocialTransaction,
     requester: &PeerKey,
     device: &PeerKey,
@@ -316,7 +316,7 @@ pub(in crate::peer) async fn write_ignored_identity(
 }
 
 /// moves a thread's read marker forward in `tx`; `None` when the held marker is already as far.
-pub(in crate::peer) async fn write_chat_read(
+pub(crate) async fn write_chat_read(
     tx: &mut dyn SocialTransaction,
     device: &PeerKey,
     thread: &str,

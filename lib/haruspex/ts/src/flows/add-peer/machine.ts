@@ -576,10 +576,8 @@ export function transition(ctx: AddPeerContext, event: AddPeerEvent): Transition
         );
         return { ...result, ctx: { ...result.ctx, input } };
       }
-      const target = parsePeerAddress(pending.peer_addr) ?? {
-        type: "p2p" as const,
-        peerAddr: pending.peer_addr,
-      };
+      const target = parsePeerAddress(pending.peer_addr);
+      if (!target) return noop({ ...ctx, error: "please enter a server url or peer id" });
       return {
         ctx: {
           ...ctx,

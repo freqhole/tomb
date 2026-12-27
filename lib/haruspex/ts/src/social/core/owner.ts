@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { parsePeerKey, type PeerKey } from "../../identity/index.js";
+import { parsePeerKey } from "../../identity/index.js";
 
 const accountIdSchema = z.string()
   .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
@@ -24,9 +24,12 @@ function isWellFormedUnicode(value: string): boolean {
 const socialOwnerSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("peer"),
-    peer: z.custom<PeerKey>((value) =>
-      typeof value === "string" && parsePeerKey(value).ok
-    ),
+    peer: z.string().transform((value, ctx) => {
+      const parsed = parsePeerKey(value);
+      if (parsed.ok) return parsed.peer_key;
+      ctx.addIssue({ code: "custom", message: "invalid owner peer key" });
+      return z.NEVER;
+    }),
   }),
   z.strictObject({
     kind: z.literal("account"),
@@ -41,7 +44,7 @@ const socialOwnerSchema = z.discriminatedUnion("kind", [
 
 export type SocialOwner = z.output<typeof socialOwnerSchema>;
 
-export function parseSocialOwner(owner: SocialOwner): SocialOwner {
+export function parseSocialOwner(owner: z.input<typeof socialOwnerSchema>): SocialOwner {
   return Object.freeze(socialOwnerSchema.parse(owner));
 }
 
@@ -51,7 +54,7 @@ function hex(value: string): string {
   ).join("");
 }
 
-export function socialOwnerKey(owner: SocialOwner): string {
+export function socialOwnerKey(owner: z.input<typeof socialOwnerSchema>): string {
   const parsed = parseSocialOwner(owner);
   switch (parsed.kind) {
     case "peer":

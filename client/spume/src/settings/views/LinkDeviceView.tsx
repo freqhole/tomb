@@ -19,7 +19,8 @@
 
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { createLinkDeviceFlow } from "@freqhole/haruspex/flows";
-import { decodeLinkPayload } from "@freqhole/haruspex/share";
+import { parsePeerKey } from "@freqhole/haruspex/identity";
+import { decodeLinkPayload, parsePeerAddress } from "@freqhole/haruspex/share";
 import {
   registerWithWebauthnP2P,
   loginWithWebauthnP2P,
@@ -28,6 +29,7 @@ import { getClientForRemote, getLocalNodeId } from "../../app/api/client";
 import { debug } from "../../utils/logger";
 import { truncateMiddle } from "../../utils/truncate";
 import { MediaImage } from "../../components/media/MediaImage";
+import { extractNodeIdStrict } from "../../app/services/remotes/peerAddr";
 
 export function LinkDeviceView() {
   const raw = new URLSearchParams(window.location.search).get("link") ?? "";
@@ -38,7 +40,15 @@ export function LinkDeviceView() {
 
   const peerAddr = () => {
     if (!payload) throw new Error("invalid or missing link payload");
-    return payload.peer_addr;
+    if (payload.peer_addr.trim().startsWith("{")) {
+      if (!extractNodeIdStrict(payload.peer_addr)) throw new Error("link address is not an iroh endpoint");
+      const target = parsePeerAddress(payload.peer_addr);
+      if (target?.type !== "p2p") throw new Error("invalid link address");
+      return target.peerAddr;
+    }
+    const nodeId = extractNodeIdStrict(payload.peer_addr);
+    if (!nodeId && parsePeerKey(payload.peer_addr).ok) throw new Error("link address is not an iroh node id");
+    return nodeId ?? payload.peer_addr;
   };
   const remoteClient = () =>
     getClientForRemote({ transport: "wasm" as const, peer_addr: peerAddr() });
@@ -55,7 +65,9 @@ export function LinkDeviceView() {
         }
       },
       linkNode: async (nodeId) => {
-        const result = await (await remoteClient()).auth.linkNode({ node_id: nodeId });
+        const irohId = extractNodeIdStrict(nodeId);
+        if (!irohId) throw new Error("link node id is not an iroh node id");
+        const result = await (await remoteClient()).auth.linkNode({ node_id: irohId });
         if (!result.success) throw new Error(result.error.message);
         debug("link-device", "linked external node_id:", nodeId);
       },

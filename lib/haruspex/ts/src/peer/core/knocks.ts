@@ -54,7 +54,7 @@ export function createKnocks(ctx: CoreContext): KnockService {
       for await (const frame of stream.frames()) {
         if (!available() || !ctx.inboundBudget.allow(device)) break;
         const reply = decodeWire(frame);
-        if (reply?.type === "knock-ack" && reply.knockId === request.knockId && reply.ackerNodeId === to) return reply;
+        if (reply?.type === "knock-ack" && reply.knockId === request.knockId && reply.ackerNodeId === key.peer_key) return reply;
         if (reply?.type === "knock-outcome" && reply.knockId === request.knockId) {
           const outcome = decodeRequesterKnockOutcomeV1(reply);
           if (outcome) return outcome;
@@ -80,10 +80,12 @@ export function createKnocks(ctx: CoreContext): KnockService {
   };
 
   const api: PeerAccess = {
-    async knock(to, scope, message = "") {
+    async knock(text, scope, message = "") {
       if (!store) return failure("unavailable", "no knock store configured");
-      if (!parsePeerKey(to).ok || to === ctx.key || !WireKnockScopeSchema.safeParse(scope).success ||
+      const key = parsePeerKey(text);
+      if (!key.ok || key.peer_key === ctx.key || !WireKnockScopeSchema.safeParse(scope).success ||
           typeof message !== "string" || [...message].length > MESSAGE_LIMIT) return failure("refused", "invalid knock");
+      const to = key.peer_key;
       try {
         if (!available() || !await friend(ctx, to)) return failure("unreachable", "direct friend transport is unavailable");
         const pending = (await store.listPending()).filter(({ direction }) => direction === "outbound");

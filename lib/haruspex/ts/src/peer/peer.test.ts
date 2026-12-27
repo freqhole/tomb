@@ -149,12 +149,14 @@ it("resumes offline friend requests, group invites and sealed chat from IndexedD
     await network.settle();
     await peer.idle();
     const group = await peer.groups.create("garden");
-    const thread = await peer.chat.open(peers.sluggo.key);
+    const sluggoBare = ` ${peers.sluggo.key.split(":")[1].toUpperCase()} `;
+    expect(await peer.chat.open("not-a-key")).toMatchObject({ ok: false });
+    const thread = await peer.chat.open(sluggoBare);
     if (!group.ok || !thread.ok) throw new Error("could not create group or chat");
     network.setOnline(peers.sluggo.key, false);
     network.setOnline(peers.fritzi.key, false);
     expect(await peer.addFriend(peers.fritzi.key)).toEqual({ ok: true });
-    expect(await peer.groups.invite(group.value, peers.sluggo.key)).toMatchObject({ ok: true, queued: true });
+    expect(await peer.groups.invite(group.value, sluggoBare)).toMatchObject({ ok: true, queued: true });
     expect(await peer.chat.send(thread.value, { text: "hello" })).toMatchObject({ ok: true });
     await peer.idle();
     expect((await peer.outbox.list({ status: "waiting" })).items.map((item) => item.kind).sort())
@@ -189,9 +191,14 @@ it("pages filtered outbox rows and gives a failed item one manual attempt withou
   const send = vi.fn(() => ({ status: "retry", reason: "offline" }) as const);
   nancy.registerOutboxKind("custom", { send, schedule: [2_000], maxAttempts: 2 });
   try {
-    await nancy.outbox.enqueue({ id: "a", kind: "custom", target: cast.sluggo.key, payloadRef: "payload-a" });
+    const bare = ` ${cast.sluggo.key.split(":")[1].toUpperCase()} `;
+    expect(await nancy.outbox.enqueue({ id: "bad", kind: "custom", target: "invalid", payloadRef: "payload" }))
+      .toMatchObject({ ok: false, reason: "invalid" });
+    expect(await nancy.outbox.enqueue({ id: "a", kind: "custom", target: bare, payloadRef: "payload-a" }))
+      .toMatchObject({ ok: true, value: { target: cast.sluggo.key } });
     await nancy.outbox.enqueue({ id: "b", kind: "custom", target: cast.sluggo.key, payloadRef: "payload-b" });
-    const first = await nancy.outbox.list({ target: cast.sluggo.key, status: "waiting", limit: 1 });
+    const first = await nancy.outbox.list({ target: bare, status: "waiting", limit: 1 });
+    await expect(nancy.outbox.list({ target: "invalid" })).rejects.toThrow("invalid outbox target");
     expect(first).toMatchObject({ items: [{ id: "a", nextAttemptAt: clock.now() + 2_000 }], next: "a" });
     expect(await nancy.outbox.list({ kind: "custom", after: first.next ?? undefined }))
       .toMatchObject({ items: [{ id: "b" }], next: null });

@@ -10,7 +10,7 @@ import { defaultSocialPolicy } from "../social/policy/validate.js";
 import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import type { AppGrantBody } from "../social/access/scope.js";
 import { dispatchInboxAuthorized, listInboxAuthorized } from "./access.js";
-import { runInboxStoreSuite } from "./memory.js";
+import { runInboxStoreSuite } from "../testing/conformance/inbox.js";
 import { inboxItemFromWire, inboxItemToWire } from "./record.js";
 import { createSocialInboxStore } from "./social-store.js";
 

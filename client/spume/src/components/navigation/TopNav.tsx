@@ -2,6 +2,7 @@ import { NavigationMenu as KobalteNav } from "@kobalte/core/navigation-menu";
 import { createEffect, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { Dynamic, Portal } from "solid-js/web";
 import { permissions, type UserRoleName } from "@freqhole/api-client";
+import { buildNodeShareUrl, extractNodeId } from "@freqhole/haruspex/share";
 import {
   getLocalNodeId,
   isAndroidTauri,
@@ -683,22 +684,6 @@ export function TopNav(props: TopNavProps) {
     closeAllDesktopFlyouts();
   };
 
-  // extract a usable node id from a peer_addr that may be a 64-hex string
-  // or a json blob containing { node_id, ... }
-  const extractNodeIdLocal = (peerAddr: string): string => {
-    const trimmed = peerAddr.trim();
-    if (/^[0-9a-f]{64}$/i.test(trimmed)) return trimmed;
-    try {
-      const parsed = JSON.parse(trimmed) as { node_id?: string };
-      if (parsed?.node_id && typeof parsed.node_id === "string") {
-        return parsed.node_id;
-      }
-    } catch {
-      // not json, fall through
-    }
-    return trimmed;
-  };
-
   const isAdminRole = (role: string | undefined): boolean => {
     if (!role) return false;
     try {
@@ -741,13 +726,13 @@ export function TopNav(props: TopNavProps) {
         icon: "share",
         onClick: () => {
           setQrPayload({
-            payload: `${DEFAULT_SHARE_WEB_HOST}/?r=${localNodeId}`,
+            payload: buildNodeShareUrl(localNodeId, DEFAULT_SHARE_WEB_HOST),
             name: remote.name,
           });
         },
       });
     } else if (remote.peerAddr) {
-      const nodeId = extractNodeIdLocal(remote.peerAddr);
+      const nodeId = extractNodeId(remote.peerAddr);
       actions.push({
         label: "copy node id",
         icon: "copy",
@@ -765,7 +750,7 @@ export function TopNav(props: TopNavProps) {
         icon: "share",
         onClick: () => {
           setQrPayload({
-            payload: `${DEFAULT_SHARE_WEB_HOST}/?r=${nodeId}`,
+            payload: buildNodeShareUrl(nodeId, DEFAULT_SHARE_WEB_HOST),
             name: remote.name,
           });
         },

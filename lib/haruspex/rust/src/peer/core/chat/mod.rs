@@ -69,13 +69,13 @@ use super::{
     Cancel, Context, PeerCore, PeerError,
 };
 pub(super) use backlog::expire;
-#[cfg(any(feature = "iroh", feature = "test-utils"))]
+#[cfg(feature = "world")]
 pub(crate) use content::id as chat_id;
-#[cfg(any(test, feature = "test-utils", feature = "iroh"))]
+#[cfg(any(test, feature = "world"))]
 pub(crate) use content::pair_thread;
 pub use history::{ChatReaction, ChatReply, ChatReplyState, ChatSendInput};
 pub(super) use receive::receive;
-#[cfg(any(test, feature = "test-utils", feature = "iroh"))]
+#[cfg(any(test, feature = "world"))]
 pub(crate) use records::{write_chat_history, ThreadRecord};
 #[cfg(feature = "seal")]
 pub use seal::ManagedSeal;

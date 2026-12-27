@@ -9,6 +9,7 @@ use haruspex::{
     testing::{
         peer::{cast_key, CastName},
         serve_bridge,
+        world::cast_seed,
     },
 };
 use serde_json::Value;
@@ -69,7 +70,7 @@ async fn serve_seeded(name: &str, flags: &[String]) -> Result<(), Error> {
     let (events, _) = broadcast::channel(64);
     let mut options = BootstrapOptions::new(".");
     options.memory = true;
-    options.seed = Some(name.to_owned());
+    options.seed = Some(cast_seed(name)?);
     let sender = events.clone();
     options.on_change = Some(Arc::new(move || {
         let _ = sender.send(changed_event());
@@ -114,10 +115,10 @@ async fn serve_seeded(name: &str, flags: &[String]) -> Result<(), Error> {
 async fn chat_scenario() -> Result<(), Error> {
     let mut nancy_options = BootstrapOptions::new(".");
     nancy_options.memory = true;
-    nancy_options.seed = Some("nancy".into());
+    nancy_options.seed = Some(cast_seed("nancy")?);
     let mut sluggo_options = BootstrapOptions::new(".");
     sluggo_options.memory = true;
-    sluggo_options.seed = Some("sluggo".into());
+    sluggo_options.seed = Some(cast_seed("sluggo")?);
     let nancy = open_bootstrap(nancy_options).await?;
     let sluggo = open_bootstrap(sluggo_options).await?;
     let result = async {

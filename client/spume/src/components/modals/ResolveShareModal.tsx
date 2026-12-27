@@ -25,6 +25,7 @@ import {
 import { getDefaultRoute } from "../../music/utils/routing";
 import { setHighlightedSongId } from "../../music/state/highlightedSong";
 import { getLocalNodeId, isCharnelMode } from "../../app/services/charnel";
+import { extractNodeIdStrict } from "../../app/services/remotes/peerAddr";
 import { debug } from "../../utils/logger";
 import { isIosUserAgent, tryOpenApp } from "../../utils/tryOpenApp";
 import {
@@ -71,7 +72,7 @@ export const ResolveShareModal: Component<ResolveShareModalProps> = (props) => {
       }
       // node-id match takes precedence — http origin matching could be a
       // future addition (would need to query remotes by base_url).
-      const nodeId = payload.s.n;
+      const nodeId = payload.s.n ? extractNodeIdStrict(payload.s.n) : null;
       if (nodeId) {
         // the node id in the link might be our OWN local node id (e.g. a
         // link generated from this same device's library) - the local
@@ -178,7 +179,7 @@ export const ResolveShareModal: Component<ResolveShareModalProps> = (props) => {
         <Show when={state()?.kind === "unmatched"}>
           {(_) => {
             const s = state() as Extract<ResolveState, { kind: "unmatched" }>;
-            const nodeId = s.payload.s.n;
+            const nodeId = s.payload.s.n ? extractNodeIdStrict(s.payload.s.n) : null;
             return (
               <>
                 <ShareEntityInfo payload={s.payload} />
@@ -213,7 +214,7 @@ export const ResolveShareModal: Component<ResolveShareModalProps> = (props) => {
                   <Button
                     variant="secondary"
                     onClick={() => {
-                      const id = s.payload.s.n!;
+                      const id = extractNodeIdStrict(s.payload.s.n!) ?? s.payload.s.n!;
                       props.onAddRemote(id);
                       props.onClose();
                     }}
@@ -292,7 +293,7 @@ function entityRouteFor(payload: SharePayloadV1, remoteId: string): string {
       // source identity is optional, but node id gives the radio view
       // enough context to discover the right peer automatically.
       if (payload.s.n) {
-        params.append("node_id", payload.s.n);
+        params.append("node_id", extractNodeIdStrict(payload.s.n) ?? payload.s.n);
       } else if (payload.s.h) {
         params.append("node_id", payload.s.h);
       }

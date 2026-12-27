@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // building a typescript program is slow under coverage instrumentation and parallel workers.
 const PROGRAM_TIMEOUT_MS = 30_000;
-const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./seal", "./share", "./sounds", "./transport", "./solid/panel", "./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker", "./testing", "./testing/vitest"] as const;
+const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./peer/bootstrap", "./seal", "./share", "./sounds", "./transport", "./solid/panel", "./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker", "./testing", "./testing/vitest"] as const;
 const packageJson: unknown = JSON.parse(readFileSync(join(PACKAGE_DIR, "package.json"), "utf8"));
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -176,6 +176,25 @@ describe("compareSurface", () => {
 });
 
 describe("source exports", () => {
+  it("builds without test sources while still typechecking every test", () => {
+    const config = (name: string) => {
+      const path = join(PACKAGE_DIR, name);
+      const read = ts.readConfigFile(path, ts.sys.readFile);
+      if (read.error) throw new Error(ts.flattenDiagnosticMessageText(read.error.messageText, "\n"));
+      const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, PACKAGE_DIR);
+      if (parsed.errors.length) throw new Error(ts.flattenDiagnosticMessageText(parsed.errors[0].messageText, "\n"));
+      return parsed;
+    };
+    const build = config("tsconfig.build.json");
+    const compiled = ts.createProgram(build.fileNames, build.options).getSourceFiles().map(file => file.fileName);
+    expect(compiled.filter(file => /(?:\.test\.|\.test-helpers\.|\.fixture\.)/.test(file))).toEqual([]);
+    const tests = config("tsconfig.tests.json");
+    const testFiles = ts.sys.readDirectory(join(PACKAGE_DIR, "src"), [".ts", ".tsx"])
+      .filter(file => /\.test\.tsx?$/.test(file));
+    expect(testFiles.length).toBeGreaterThan(0);
+    expect(testFiles.filter(file => !tests.fileNames.includes(file))).toEqual([]);
+  }, PROGRAM_TIMEOUT_MS);
+
   it("maps package exports to their actual source entries", () => {
     expect(sourceEntryFor("./protocol")).toBe(join(PACKAGE_DIR, "src/protocol/index.ts"));
     expect(sourceEntryFor("./testing")).toBe(join(PACKAGE_DIR, "src/testing/index.ts"));
@@ -214,6 +233,20 @@ describe("source exports", () => {
     expect(names).toEqual(expect.arrayContaining(["decodeFriendzMessage", "CoreMessage", "FriendzMessage"]));
     expect(names).toEqual([...names].sort());
     expect(new Set(names).size).toBe(names.length);
+  }, PROGRAM_TIMEOUT_MS);
+
+  it("keeps store conformance suites on the testing entry", () => {
+    for (const [subpath, name] of [
+      ["./seal", "runSealStoreSuite"],
+      ["./inbox", "runInboxStoreSuite"],
+    ]) {
+      const source = sourceEntryFor(subpath);
+      if (!source) throw new Error(`missing ${subpath} export`);
+      expect(exportedNames(source)).not.toContain(name);
+      const testing = sourceEntryFor("./testing");
+      if (!testing) throw new Error("missing testing export");
+      expect(exportedNames(testing)).toContain(name);
+    }
   }, PROGRAM_TIMEOUT_MS);
 });
 

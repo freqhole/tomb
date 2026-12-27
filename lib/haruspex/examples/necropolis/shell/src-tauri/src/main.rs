@@ -4,6 +4,7 @@ use haruspex::peer::{
     bootstrap::{open_bootstrap, BootstrapOptions},
     changed_event, ChangeHook, PeerBridge,
 };
+use haruspex::testing::world::cast_seed;
 use serde_json::{json, Value};
 use tauri::{Emitter, Manager, State};
 
@@ -65,7 +66,7 @@ fn main() {
                 Some(name) => {
                     let mut options = BootstrapOptions::new(".");
                     options.memory = true;
-                    options.seed = Some(name.clone());
+                    options.seed = Some(cast_seed(name.clone())?);
                     options
                 }
                 None => BootstrapOptions::new(match &data_dir {

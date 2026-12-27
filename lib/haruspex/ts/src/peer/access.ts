@@ -12,7 +12,7 @@ export interface KnockFailure {
 export type KnockResult<T = void> = ([T] extends [void] ? { ok: true } : { ok: true; value: T }) | KnockFailure;
 
 export interface PeerAccess {
-  knock(to: PeerKey, scope: KnockScope, message?: string): Promise<KnockResult<string>>;
+  knock(to: string, scope: KnockScope, message?: string): Promise<KnockResult<string>>;
   respondToKnock(id: string, decision: "accept" | "deny" | "ignore",
     options?: { role?: string; expiresAt?: number }): Promise<KnockResult>;
 }

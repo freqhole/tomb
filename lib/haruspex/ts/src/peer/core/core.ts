@@ -115,10 +115,6 @@ export interface PeerCore {
   refresh(): Promise<void>;
   /** testing: seals chat content the harness wrote and carries it like any item (rust's `send_content`). */
   sendSealedContent(to: PeerKey, body: Uint8Array): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
-  /** testing: replays kept chat content with a reader that also knows `future-text`. */
-  upgradeChatForScenario(): Promise<void>;
-  /** testing: kept unknown chat content and waiting chat content per target. */
-  chatBacklogForScenario(): Promise<{ readonly unknown: number; readonly targets: Readonly<Record<string, number>> }>;
   restart(): Promise<void>;
   /** removes this device, opts its backup out, announces, closes and wipes; see `PeerDevices`. */
   erase(
@@ -528,8 +524,6 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       await ready;
       return await ctx.sealed?.send(to, CHAT_CONTENT_TYPE, body) ?? { ok: false, reason: "chat is not configured" };
     },
-    upgradeChatForScenario: () => chat.upgradeForScenario(),
-    chatBacklogForScenario: () => chat.backlog(),
     async restart() {
       await this.close();
       ready = open();

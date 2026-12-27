@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { PeerKey } from "../identity/index.js";
 import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import { inboxDeterministicId, type InboxItem } from "./model.js";
-import { createMemoryInboxStore, runInboxStoreSuite } from "./memory.js";
+import { createMemoryInboxStore } from "./memory.js";
+import { runInboxStoreSuite } from "../testing/conformance/inbox.js";
 
 const peer = "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" as PeerKey;
 

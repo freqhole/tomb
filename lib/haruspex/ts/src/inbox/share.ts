@@ -147,7 +147,7 @@ function offerWithinRequest(requested: InboxOffer, prepared: InboxOffer): boolea
 
 export async function sendShare(
   input: SendShareInput,
-  sender: PeerKey,
+  sender: string,
   sourceItemId: RecordId,
   sharePolicy: SharePolicy,
   now: UnixMillis,
@@ -166,9 +166,11 @@ export async function sendShare(
   if (!validRecordId(sourceItemId) || typeof app.appId !== "string" || !app.appId) {
     return { ok: false, error: { kind: "invalid-recipient" } };
   }
-  if (!validPeerKey(sender)) {
+  const parsedSender = parsePeerKey(sender);
+  if (!parsedSender.ok) {
     return { ok: false, error: { kind: "invalid-recipient" } };
   }
+  const canonicalSender = parsedSender.peer_key;
   if (!validSharePolicy(sharePolicy)) {
     return { ok: false, error: { kind: "too-many-recipients" } };
   }
@@ -192,7 +194,7 @@ export async function sendShare(
     return { ok: false, error: { kind: "expired" } };
   }
   const body = {
-    kind: "share", app: app.appId, from: sender, to: [], summary: input.summary,
+    kind: "share", app: app.appId, from: canonicalSender, to: [], summary: input.summary,
     offer: input.offer, open: input.open, actions: [], state: "new" as const, expiresAt,
   };
   try {
@@ -232,7 +234,7 @@ export async function sendShare(
     }
   }
   const kind = preparedOffer?.kind === "group" ? "group-invite" : "share";
-  const id = inboxDeterministicId(sender, kind, sourceItemId);
+  const id = inboxDeterministicId(canonicalSender, kind, sourceItemId);
   if (!id.ok) return { ok: false, error: { kind: "invalid-recipient" } };
   const report: DeliveryReport = { delivered: [], deferred: [], failed: [] };
   for (const recipient of recipients) {
@@ -240,7 +242,7 @@ export async function sendShare(
       sourceItemId,
       kind,
       app: app.appId,
-      from: sender,
+      from: canonicalSender,
       to: [recipient],
       summary: structuredClone(input.summary),
       offer: preparedOffer === undefined ? undefined : structuredClone(preparedOffer),
@@ -263,7 +265,7 @@ export async function sendShare(
 
 export async function sendGroupInvite(
   input: SendShareInput,
-  sender: PeerKey,
+  sender: string,
   sourceItemId: RecordId,
   sharePolicy: SharePolicy,
   now: UnixMillis,

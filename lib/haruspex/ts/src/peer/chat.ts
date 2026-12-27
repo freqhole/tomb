@@ -84,7 +84,7 @@ export interface PeerChat {
   /** changes whether this thread alerts; the setting syncs to sibling devices. */
   mute(thread: string, on: boolean): Promise<ChatResult>;
   /** the thread with this friend, made if there is none; `unavailable` without a seal port. */
-  open(friend: PeerKey): Promise<ChatResult<string>>;
+  open(friend: string): Promise<ChatResult<string>>;
   /**
    * stores the message as pending and hands it to the outbox, which seals it and gives the
    * ciphertext to the carrier; an unreachable friend is not an error. answers the message id.

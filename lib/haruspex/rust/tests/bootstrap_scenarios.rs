@@ -599,6 +599,7 @@ mod storage {
             identity::PeerKey,
             open_bootstrap,
             peer::bootstrap::{BootstrapError, BootstrapOptions},
+            testing::world::cast_seed,
         };
         use std::collections::BTreeMap;
 
@@ -609,7 +610,7 @@ mod storage {
         fn options(name: &str) -> BootstrapOptions {
             let mut options = BootstrapOptions::new("unused-seed-data");
             options.memory = true;
-            options.seed = Some(name.to_owned());
+            options.seed = Some(cast_seed(name).unwrap());
             options
         }
 
@@ -749,14 +750,14 @@ mod storage {
         #[tokio::test]
         async fn cast_seed_refuses_persistent_storage_and_unknown_names_are_typed() {
             let mut persistent = BootstrapOptions::new("unused-seed-data");
-            persistent.seed = Some("nancy".to_owned());
+            persistent.seed = Some(cast_seed("nancy").unwrap());
             assert!(matches!(
                 open_bootstrap(persistent).await,
                 Err(BootstrapError::SeedRequiresMemory)
             ));
 
             assert!(matches!(
-                open_bootstrap(options("unknown")).await,
+                cast_seed("unknown"),
                 Err(BootstrapError::UnknownCastName { available, .. })
                     if available == "fritzi, nancy, rollo, sluggo"
             ));

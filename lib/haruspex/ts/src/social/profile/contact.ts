@@ -5,7 +5,11 @@ import { ContactProfileSchema } from "./contact-profile.js";
 import type { Introduction } from "../core/decision.js";
 
 const peerKeySchema = z.custom<PeerKey>(
-  (value) => typeof value === "string" && parsePeerKey(value).ok,
+  (value) => {
+    if (typeof value !== "string") return false;
+    const parsed = parsePeerKey(value);
+    return parsed.ok && parsed.peer_key === value;
+  },
 );
 
 /** a presentation snapshot only; private contact labels and relationship state stay separate. */

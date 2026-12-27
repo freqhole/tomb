@@ -16,13 +16,14 @@ async fn bridge_reports_waiting_when_the_friend_is_offline() {
     use haruspex::{
         peer::bootstrap::{BootstrapOptions, BootstrapState},
         testing::peer::{open_bootstrap_with_transport, LoopbackNetwork, ManualClock, SeqIds},
+        testing::world::cast_seed,
     };
     use std::{sync::Arc, time::Duration};
 
     let network = LoopbackNetwork::default();
     let mut options = BootstrapOptions::new("unused-seed-data");
     options.memory = true;
-    options.seed = Some("nancy".into());
+    options.seed = Some(cast_seed("nancy").unwrap());
     options.clock = Some(Arc::new(ManualClock::default()));
     options.ids = Some(Arc::new(SeqIds::new("nancy")));
     let bootstrap = open_bootstrap_with_transport(
@@ -324,15 +325,27 @@ async fn outbox_bridge_pages_items_and_forwards_lifecycle_events() {
     let subscription = bridge
         .subscribe_outbox(move |event| received.lock().unwrap().push(event))
         .unwrap();
+    let target = cast_key(CastName::Sluggo).canonical_text().unwrap();
+    let bare = target.strip_prefix("ed25519-v1:").unwrap().to_uppercase();
     for id in ["b", "a"] {
-        let item = bridge.call("outboxEnqueue", json!({
-                "id": id, "kind": "note", "target": cast_key(CastName::Sluggo), "payloadRef": id,
-            })).await.unwrap();
+        let item = bridge
+            .call(
+                "outboxEnqueue",
+                json!({
+                    "id": id, "kind": "note", "target": bare, "payloadRef": id,
+                }),
+            )
+            .await
+            .unwrap();
         assert_eq!(item["status"], "waiting");
         assert_eq!(item["attempts"], 1);
+        assert_eq!(item["target"], target);
     }
     let page = bridge
-        .call("outboxList", json!({"limit": 1, "status": "waiting"}))
+        .call(
+            "outboxList",
+            json!({"limit": 1, "status": "waiting", "target": bare}),
+        )
         .await
         .unwrap();
     assert_eq!(page["items"][0]["id"], "a");
@@ -915,8 +928,10 @@ async fn bridge_settings_edit_persisted_relay_connections_and_refuse_backup() {
     world.settle().await.unwrap();
     let nancy = world.peer(CastName::Nancy).unwrap();
     let sluggo = cast_key(CastName::Sluggo);
+    let text = sluggo.canonical_text().unwrap();
+    let bare = text.strip_prefix("ed25519-v1:").unwrap().to_uppercase();
     let added = nancy
-        .bridge(json!({ "method": "settings_add_relay", "params": { "key": sluggo } }))
+        .bridge(json!({ "method": "settings_add_relay", "params": { "key": bare } }))
         .await
         .unwrap();
     assert_eq!(added, json!({ "ok": true, "value": null }));

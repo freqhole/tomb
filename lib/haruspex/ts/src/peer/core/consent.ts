@@ -1,4 +1,5 @@
 import type { ConsentRequestView } from "../../panel/view-models/consent.js";
+import { parsePeerKey } from "../../identity/index.js";
 import { createExtRegistry } from "../../record/ext_registry.js";
 import { appGrantRecordFromWire, grantsFromRecords } from "../../social/access/grant.js";
 import { authorize, validGrantFields } from "../../social/access/rules.js";
@@ -138,8 +139,10 @@ export function createConsent(
         return { ok: true };
       }),
       send: async (to, body) => {
+        const key = parsePeerKey(to);
+        if (!key.ok) return "refused";
         try {
-          return await sendAppData(await context(), app, to, body);
+          return await sendAppData(await context(), app, key.peer_key, body);
         } catch {
           return "unreachable";
         }

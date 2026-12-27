@@ -41,7 +41,8 @@ const safeInteger = z.number().safe().refine(Number.isInteger);
 const clockText = z.string().max(290);
 const peerKeySchema = z.custom<PeerKey>((value) => {
   if (typeof value !== "string") return false;
-  return parsePeerKey(value).ok;
+  const parsed = parsePeerKey(value);
+  return parsed.ok && parsed.peer_key === value;
 });
 
 const irohNodeIdSchema = z.object({

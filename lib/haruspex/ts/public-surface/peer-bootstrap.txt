@@ -7,4 +7,7 @@ BootstrapResult
 BootstrapState
 BootstrapStore
 CreateIdentityInput
+Seed
+SeedBootstrapError
+SeedStores
 createBootstrap

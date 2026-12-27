@@ -35,8 +35,9 @@ export { createManualClock } from "./peer/clock.js";
 export {
   start as startPersona, type PersonaAppAction, type PersonaCastMember, type PersonaStartOptions,
 } from "./peer/persona.js";
-export { personaSchema, type Persona } from "../peer/bootstrap/world/persona.js";
-export { world as castWorld } from "../peer/bootstrap/world/world.generated.js";
+export { personaSchema, type Persona } from "./world/persona.js";
+export { world as castWorld } from "./world/world.generated.js";
+export { castSeed } from "./world/seed.js";
 export { createLoopbackNetwork } from "./peer/loopback.js";
 export { createHttpChannel } from "./peer/bridge-channel.js";
 export { createScenarioStepper, expectScenarioPasses, parseDuration, parseScenario, runScenario, settleScenario } from "./peer/scenario.js";
@@ -45,3 +46,5 @@ export { buildScenarioWorld } from "./peer/scenario-world.js";
 export { expectDeclaredNotices, previousPeers, type DeclaredScenario } from "./peer/declared.js";
 export { cast, castByKey, castKey, castSigner, createSeqIds } from "./peer/cast.js";
 export { createBootstrapTestPorts, createMemoryBootstrapStore } from "./bootstrap/ports.js";
+export { runSealStoreSuite } from "./conformance/seal.js";
+export { runInboxStoreSuite } from "./conformance/inbox.js";

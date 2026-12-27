@@ -9,7 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 base64 = { workspace = true }
-haruspex = { path = "../../../rust", features = ["augur", "seal", "test-utils"] }
+haruspex = { path = "../../../rust", features = ["augur", "seal", "test-utils", "world"] }
 serde_json = "1.0"
 tokio = { version = "1.0", features = ["full"] }
 tracing = "0.1"

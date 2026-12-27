@@ -5,14 +5,13 @@ pub mod avatar;
 pub mod bootstrap;
 mod bridge;
 mod clock;
-mod core;
+pub(crate) mod core;
 mod ids;
 #[cfg(feature = "iroh")]
 mod iroh_key_map;
 #[cfg(feature = "iroh")]
 mod iroh_transport;
 mod ports;
-mod scenario_duration;
 
 pub use crate::inbox::read_model::{
     InboxActionResult, InboxActionRole, InboxCommandError, InboxCounts, InboxEntry,
@@ -64,10 +63,10 @@ pub use core::{
 };
 pub use core::{
     CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatError, ChatErrorCode, ChatEvent,
-    ChatListener, ChatMessageStatus, ChatPage, ChatReaction, ChatReceiver, ChatReply, ChatReplyState, ChatSendInput, Ciphertext, CiphertextCarrier,
-    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealPort, SealStatus,
-    SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
-    CHAT_UNREAD_SCAN,
+    ChatListener, ChatMessageStatus, ChatPage, ChatReaction, ChatReceiver, ChatReply,
+    ChatReplyState, ChatSendInput, Ciphertext, CiphertextCarrier, OpenedChat, OpenedItem, PeerChat,
+    PeerChatOptions, PeerChatSnapshot, SealPort, SealStatus, SealedState, SealedThread,
+    StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE, CHAT_UNREAD_SCAN,
 };
 pub use core::{
     GroupInviteResult, OutboxChangeHook, OutboxChanged, OutboxCounts, OutboxDelivery, OutboxDraft,
@@ -83,7 +82,6 @@ pub use iroh_transport::{
     IrohTransport, IrohTransportRuntime,
 };
 pub use ports::{
-    Cancel, Clock, DialError, DialErrorKind, IdSource, ReachableHandler, StatusHandler, Stream,
-    StreamHandler, Transport, TransportStatus,
+    Cancel, CancelOnDrop, Clock, DialError, DialErrorKind, IdSource, ReachableHandler,
+    StatusHandler, Stream, StreamHandler, Transport, TransportStatus,
 };
-pub(crate) use scenario_duration::parse_duration;

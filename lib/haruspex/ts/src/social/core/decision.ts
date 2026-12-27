@@ -8,7 +8,11 @@ import { FriendOutcomeSchema, type FriendOutcome } from "./model.js";
 import { RecordIdSchema, RequestIdSchema, UnixMillisSchema } from "./primitives.js";
 
 const peerKeySchema = z.custom<PeerKey>(
-  (value) => typeof value === "string" && parsePeerKey(value).ok,
+  (value) => {
+    if (typeof value !== "string") return false;
+    const parsed = parsePeerKey(value);
+    return parsed.ok && parsed.peer_key === value;
+  },
 );
 const optionalMillis = UnixMillisSchema.nullish().transform((value) => value ?? null);
 const optionalPeer = peerKeySchema.nullish().transform((value) => value ?? null);

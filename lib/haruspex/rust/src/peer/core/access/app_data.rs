@@ -17,10 +17,10 @@ use std::{
     },
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{identity::PeerKey, inbox::read_model::PeerEvent};
+use crate::{identity::PeerKey, inbox::read_model::PeerEvent, peer::CancelOnDrop};
 
 use super::{
     super::{frame::WireMessage, reachability::Budget, Cancel, Context, PeerCore},
@@ -102,9 +102,30 @@ impl ScopedPeer<'_> {
         self.core.inner.send_app_data(&self.app.app, to, body).await
     }
 
+    /// serializes before sending; a codec error sends nothing.
+    pub async fn send_json<T: Serialize + ?Sized>(
+        &self,
+        to: &PeerKey,
+        body: &T,
+    ) -> Result<AppSend, serde_json::Error> {
+        Ok(self.send(to, serde_json::to_value(body)?).await)
+    }
+
     /// `listener` receives each app data frame for this app; cancel to stop.
     pub fn subscribe(&self, listener: AppDataListener) -> Result<Cancel, ScopedError> {
         subscribe(&self.core.inner.app_data, &self.app.app, listener)
+    }
+
+    /// decodes the body while retaining the authenticated envelope even on codec errors.
+    /// cancellation does not recall callbacks already in flight.
+    pub fn subscribe_json<T: DeserializeOwned>(
+        &self,
+        listener: impl Fn(&AppData, Result<T, serde_json::Error>) + Send + Sync + 'static,
+    ) -> Result<CancelOnDrop, ScopedError> {
+        self.subscribe(Arc::new(move |data| {
+            listener(data, serde_json::from_value(data.body.clone()));
+        }))
+        .map(Cancel::on_drop)
     }
 }
 
@@ -288,5 +309,215 @@ mod tests {
             decode("wall", json!({"type": "wall:data", "v": 2, "body": 1})),
             WireMessage::Other
         ));
+    }
+
+    #[cfg(feature = "test-utils")]
+    #[tokio::test]
+    async fn scoped_app_data_json_and_guard() {
+        use crate::{
+            identity::Ed25519Signer,
+            peer::{PeerOptions, Reachability},
+            social::{MemorySocialStore, SenderProfile},
+            testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+        };
+
+        #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+        struct Payload {
+            from: String,
+            x: u64,
+        }
+
+        struct Unserializable;
+        impl Serialize for Unserializable {
+            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("cannot serialize"))
+            }
+        }
+
+        let network = LoopbackNetwork::default();
+        let open = |seed: u8, reachability| {
+            let signer = Arc::new(Ed25519Signer::from_seed(&[seed; 32]));
+            let key = signer.key().clone();
+            let mut options = PeerOptions::new(
+                SenderProfile {
+                    name: format!("peer {seed}"),
+                    bio: None,
+                    avatar: None,
+                    accent: None,
+                },
+                Arc::new(MemorySocialStore::new(key.clone()).unwrap()),
+                Arc::new(network.transport_for(key.clone())),
+                signer,
+                Arc::new(ManualClock::default()),
+                Arc::new(SeqIds::new("app-data")),
+            );
+            options.reachability = reachability;
+            (key, PeerCore::open(options).unwrap())
+        };
+        let (sender_key, sender) = open(5, Reachability::default());
+        let (receiver_key, receiver) = open(6, Reachability::Open);
+        let received_raw = Arc::new(Mutex::new(Vec::new()));
+        let received_typed = Arc::new(Mutex::new(Vec::new()));
+        let raw = received_raw.clone();
+        let _raw = receiver
+            .for_app("wall")
+            .subscribe(Arc::new(move |data| raw.lock().unwrap().push(data.clone())))
+            .unwrap();
+        let typed = received_typed.clone();
+        let guard = receiver
+            .for_app("wall")
+            .subscribe_json::<Payload>(move |data, result| {
+                typed
+                    .lock()
+                    .unwrap()
+                    .push((data.clone(), result.map_err(|error| error.to_string())));
+            })
+            .unwrap();
+        let fillers: Vec<_> = (0..APP_DATA_SUBSCRIBERS_PER_APP - 2)
+            .map(|_| {
+                receiver
+                    .for_app("wall")
+                    .subscribe(Arc::new(|_| {}))
+                    .unwrap()
+            })
+            .collect();
+        assert!(receiver
+            .for_app("wall")
+            .subscribe(Arc::new(|_| {}))
+            .is_err());
+
+        let payload = Payload {
+            from: "forged".into(),
+            x: 1,
+        };
+        assert_eq!(
+            sender
+                .for_app("wall")
+                .send_json(&receiver_key, &payload)
+                .await
+                .unwrap(),
+            AppSend::Delivered
+        );
+        network.settle().await.unwrap();
+        let raw = received_raw.lock().unwrap()[0].clone();
+        let (envelope, decoded) = received_typed.lock().unwrap()[0].clone();
+        assert_eq!(envelope, raw);
+        assert_eq!(envelope.app, "wall");
+        assert_eq!(envelope.from, sender_key);
+        assert_eq!(envelope.body, serde_json::to_value(&payload).unwrap());
+        assert_eq!(decoded.unwrap(), payload);
+
+        let invalid = json!({"from": "forged", "x": "not a number"});
+        assert_eq!(
+            sender
+                .for_app("wall")
+                .send(&receiver_key, invalid.clone())
+                .await,
+            AppSend::Delivered
+        );
+        network.settle().await.unwrap();
+        let (envelope, decoded) = received_typed.lock().unwrap()[1].clone();
+        assert_eq!(envelope.from, sender_key);
+        assert_eq!(envelope.app, "wall");
+        assert_eq!(envelope.body, invalid);
+        assert!(decoded.is_err());
+        assert_eq!(received_raw.lock().unwrap()[1], envelope);
+
+        let tap = network.tap();
+        let frames_before = tap.lock().unwrap().len();
+        let dials_before = network.dial_count(&sender_key, &receiver_key);
+        assert!(sender
+            .for_app("wall")
+            .send_json(&receiver_key, &Unserializable)
+            .await
+            .is_err());
+        network.settle().await.unwrap();
+        assert_eq!(tap.lock().unwrap().len(), frames_before);
+        assert_eq!(network.dial_count(&sender_key, &receiver_key), dials_before);
+
+        drop(guard);
+        assert_eq!(
+            sender.for_app("wall").send(&receiver_key, json!(2)).await,
+            AppSend::Delivered
+        );
+        network.settle().await.unwrap();
+        assert_eq!(received_raw.lock().unwrap().len(), 3);
+        assert_eq!(received_typed.lock().unwrap().len(), 2);
+        let typed = received_typed.clone();
+        let guard = receiver
+            .for_app("wall")
+            .subscribe_json::<Payload>(move |data, result| {
+                typed
+                    .lock()
+                    .unwrap()
+                    .push((data.clone(), result.map_err(|error| error.to_string())));
+            })
+            .unwrap();
+        assert!(receiver
+            .for_app("wall")
+            .subscribe(Arc::new(|_| {}))
+            .is_err());
+        guard.cancel();
+        let replacement = receiver
+            .for_app("wall")
+            .subscribe(Arc::new(|_| {}))
+            .unwrap();
+        assert!(receiver
+            .for_app("wall")
+            .subscribe(Arc::new(|_| {}))
+            .is_err());
+        assert_eq!(
+            sender.for_app("wall").send(&receiver_key, json!(3)).await,
+            AppSend::Delivered
+        );
+        network.settle().await.unwrap();
+        assert_eq!(received_raw.lock().unwrap().len(), 4);
+        assert_eq!(received_typed.lock().unwrap().len(), 2);
+
+        let raw_drop_count = Arc::new(Mutex::new(0));
+        let raw_drop_observed = raw_drop_count.clone();
+        let raw_cancel = receiver
+            .for_app("other")
+            .subscribe(Arc::new(move |_| {
+                *raw_drop_observed.lock().unwrap() += 1;
+            }))
+            .unwrap();
+        drop(raw_cancel);
+        assert_eq!(
+            sender.for_app("other").send(&receiver_key, json!(4)).await,
+            AppSend::Delivered
+        );
+        network.settle().await.unwrap();
+        assert_eq!(*raw_drop_count.lock().unwrap(), 1);
+        let guarded_count = Arc::new(Mutex::new(0));
+        let guarded_observed = guarded_count.clone();
+        let raw_guard = receiver
+            .for_app("other")
+            .subscribe(Arc::new(move |_| {
+                *guarded_observed.lock().unwrap() += 1;
+            }))
+            .unwrap()
+            .on_drop();
+        assert_eq!(
+            sender.for_app("other").send(&receiver_key, json!(5)).await,
+            AppSend::Delivered
+        );
+        network.settle().await.unwrap();
+        drop(raw_guard);
+        assert_eq!(
+            sender.for_app("other").send(&receiver_key, json!(6)).await,
+            AppSend::Delivered
+        );
+        network.settle().await.unwrap();
+        assert_eq!(*guarded_count.lock().unwrap(), 1);
+        assert_eq!(*raw_drop_count.lock().unwrap(), 3);
+
+        let cancel_count = Arc::new(Mutex::new(0));
+        let cancelled = cancel_count.clone();
+        Cancel::new(move || *cancelled.lock().unwrap() += 1)
+            .on_drop()
+            .cancel();
+        assert_eq!(*cancel_count.lock().unwrap(), 1);
+        drop((fillers, replacement));
     }
 }

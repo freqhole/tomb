@@ -274,7 +274,7 @@ async fn all_friends(ctx: &Context, peers: &HashSet<PeerKey>) -> Result<bool, Sh
     }))
 }
 
-pub(in crate::peer) async fn receive_local(
+pub(crate) async fn receive_local(
     item: &InboxItemDelivery,
     now: i64,
     store: &dyn crate::inbox::InboxStore,

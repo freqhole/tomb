@@ -138,6 +138,9 @@ describe("friend edge proof record", () => {
       peer_key_status: "resolved",
       peer_key: "ed25519-v1:aa",
     }).success).toBe(false);
+    for (const peer_key of ["ab".repeat(32), `ed25519-v1:${"AB".repeat(32)}`]) {
+      expect(friendEdgeSchema().safeParse({ ...base, peer_key_status: "resolved", peer_key }).success).toBe(false);
+    }
     const unknown = friendEdgeSchema().parse({
       ...base,
       peer_key_status: "resolved",

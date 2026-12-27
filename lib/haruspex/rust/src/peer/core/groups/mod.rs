@@ -1,7 +1,7 @@
 mod direct;
 mod store;
 
-#[cfg(feature = "iroh")]
+#[cfg(feature = "world")]
 pub(crate) use store::{
     seed_groups, SeedGroupMembership, SeedGroupMembershipStatus, SeedGroupRecord,
 };

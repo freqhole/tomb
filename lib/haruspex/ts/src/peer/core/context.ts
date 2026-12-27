@@ -62,6 +62,7 @@ import { createVersionGate, type VersionOptions } from "./version/gate.js";
 import { REQUEST_DAY_MS, resolveLimits, type SocialLimits } from "../../social/core/limits.js";
 import type { ConsentOptions } from "../apps.js";
 import type { CiphertextCarrier, PeerChatOptions } from "../chat.js";
+import type { parse as parseChatContent } from "./chat/content.js";
 import type { KnockOptions, KnockService } from "../access.js";
 import {
   lockedValue, projectPolicy, type KnocksAnswer, type RelayConnections, type RequestsAnswer, type SettingLocks, type SettingValues,
@@ -128,6 +129,8 @@ export interface CoreContextOptions extends VersionOptions, ConsentOptions, Knoc
   readonly limits?: Partial<SocialLimits>;
   /** sealed chat; without it chat answers `unavailable` and never sends plaintext. */
   readonly chat?: PeerChatOptions;
+  /** the content reader used to replay items after a reader upgrade. */
+  readonly chatReader?: { readonly version: string; readonly parse: typeof parseChatContent };
   /**
    * holding items for friends and handing ours to relays when a peer is offline; without it this
    * peer neither offers nor uses relay-items. `outbox` keeps undelivered outcomes (memory when absent).

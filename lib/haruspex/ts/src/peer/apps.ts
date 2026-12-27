@@ -67,7 +67,7 @@ export type AppSubscription =
  */
 export interface AppDataPeer {
   /** sends `body` to this app on every active device of `to`, directly: no queue, no relay. */
-  send(to: PeerKey, body: unknown): Promise<AppSend>;
+  send(to: string, body: unknown): Promise<AppSend>;
   /** `listener` receives each frame for this app until the returned function is called. */
   subscribe(listener: AppDataListener): Promise<AppSubscription>;
 }

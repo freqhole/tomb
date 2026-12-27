@@ -3,12 +3,12 @@
 // used by QR codes, TopNav's own share menu (TopNav.tsx), and
 // RemotesSettingsView's share action.
 
-const NODE_ID_RE = /^[0-9a-f]{64}$/i;
+import { parsePeerKey } from "@freqhole/haruspex/identity";
 
 /**
- * extracts a bare node_id/peer_addr suitable for AddRemoteModal's address
+ * extracts a node_id/peer_addr suitable for AddRemoteModal's address
  * field from a `?r=<node_id>` url (full url, or a bare query fragment) or
- * a bare 64-hex node id. returns null when `text` doesn't look like an
+ * a bare or prefixed peer key. returns null when `text` doesn't look like an
  * add-remote link at all.
  */
 export function extractAddRemoteValue(text: string): string | null {
@@ -17,13 +17,23 @@ export function extractAddRemoteValue(text: string): string | null {
   try {
     const url = new URL(trimmed);
     const rParam = url.searchParams.get("r");
-    if (rParam) return rParam;
+    if (rParam) {
+      const key = parsePeerKey(rParam);
+      return key.ok ? key.peer_key : rParam;
+    }
   } catch {
     // not a full url
   }
 
-  const match = trimmed.match(/[?&]r=([a-fA-F0-9]{64})/);
-  if (match) return match[1];
+  const query = trimmed.indexOf("?");
+  if (query >= 0) {
+    const rParam = new URLSearchParams(trimmed.slice(query + 1)).get("r");
+    if (rParam) {
+      const key = parsePeerKey(rParam);
+      return key.ok ? key.peer_key : rParam;
+    }
+  }
 
-  return NODE_ID_RE.test(trimmed) ? trimmed : null;
+  const key = parsePeerKey(trimmed);
+  return key.ok ? key.peer_key : null;
 }

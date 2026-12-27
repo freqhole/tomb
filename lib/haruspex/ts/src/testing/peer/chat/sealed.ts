@@ -2,11 +2,16 @@
 
 import { blake3 } from "@noble/hashes/blake3.js";
 import { sha256 } from "@noble/hashes/sha256.js";
+import { z } from "zod";
 
+import { HARUSPEX_VERSION } from "../../../index.js";
 import type { PeerKey } from "../../../identity/index.js";
 import { fromBase64url } from "../../../identity/foundation/base64url.js";
 import type { ChatEvent, PeerChatOptions } from "../../../peer/chat.js";
+import { parse } from "../../../peer/core/chat/content.js";
+import { reading } from "../../../peer/core/chat/send.js";
 import { createManagedSeal, type ManagedSeal } from "../../../peer/core/chat/seal.js";
+import { DEFAULT_RECORD_LIMITS } from "../../../record/extra.js";
 import { createMemorySealStore } from "../../../seal/memory.js";
 import { addressIdentity, cast, castAddressSigner } from "../cast.js";
 import type { DeclaredScenario } from "../declared.js";
@@ -37,6 +42,7 @@ export async function buildSealedChatWorld(scenario: DeclaredScenario<CastAddres
   let clock: () => number = () => 0;
   let send: SealedChatWorld["sendSealed"] = async () => ({ ok: false, error: "world not ready" });
   const options = new Map<CastAddress, PeerChatOptions>();
+  const upgraded = new Set<CastAddress>();
   for (const name of names) {
     const key = castAddressSigner(name).key;
     const seal = await createManagedSeal({
@@ -53,8 +59,27 @@ export async function buildSealedChatWorld(scenario: DeclaredScenario<CastAddres
     now: () => clock(),
     sent: (text) => void texts.push(text),
     sendSealed: (...args) => send(...args),
-    upgrade: (device) => core(device).upgradeChatForScenario(),
-    backlog: (device) => core(device).chatBacklogForScenario(),
+    async upgrade(device) {
+      const name = nameOf(device);
+      if (!name) throw new Error("not a sealed peer");
+      upgraded.add(name);
+      await core(device).restart();
+      await core(device).idle();
+    },
+    async backlog(device) {
+      const name = nameOf(device);
+      if (!name) throw new Error("not a sealed peer");
+      return reading(world.stores[name], async (tx) => {
+        const unknown = (await tx.listOpaque("chat_unknown", DEFAULT_RECORD_LIMITS)).filter((row) => row.deletedAt === null).length;
+        const targets: Record<string, number> = {};
+        for (const row of await tx.listOpaque("chat_waiting", DEFAULT_RECORD_LIMITS)) {
+          if (row.deletedAt !== null) continue;
+          const { target } = z.object({ target: z.string() }).parse(row.value);
+          targets[target] = (targets[target] ?? 0) + 1;
+        }
+        return { unknown, targets };
+      });
+    },
     view(key) {
       const readable = texts.map((text) => encoder.encode(text));
       let items = 0;
@@ -91,7 +116,22 @@ export async function buildSealedChatWorld(scenario: DeclaredScenario<CastAddres
     },
   };
 
-  const world = await buildDeviceWorld(scenario, (name) => options.get(name)!, chatWorld);
+  const world = await buildDeviceWorld(scenario, (name) => options.get(name)!, chatWorld, (name) => ({
+    get version() { return upgraded.has(name) ? "scenario-upgrade" : HARUSPEX_VERSION; },
+    parse(body, max) {
+      if (upgraded.has(name)) {
+        try {
+          const value: unknown = JSON.parse(new TextDecoder().decode(body));
+          if (typeof value === "object" && value !== null && (value as { kind?: unknown }).kind === "future-text") {
+            return parse(encoder.encode(JSON.stringify({ ...value, kind: "text" })), max);
+          }
+        } catch {
+          // the ordinary reader handles invalid content.
+        }
+      }
+      return parse(body, max);
+    },
+  }));
   wire = world.network.tap();
   clock = () => world.clock.now();
   const nameOf = (device: PeerKey) => names.find((address) => castAddressSigner(address).key === device);

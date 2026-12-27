@@ -18,14 +18,17 @@ use tokio::{
 use crate::{
     identity::PeerKey,
     peer::{
-        bootstrap::{iroh::CastSeed, BootstrapError},
-        Cancel, ChatEvent, Clock, IdSource, PeerCore, PeerEvent, ProfilePatch, StoredChatMessage,
+        bootstrap::BootstrapError, Cancel, ChatEvent, Clock, IdSource, PeerCore, PeerEvent,
+        ProfilePatch, StoredChatMessage,
     },
     social::{FriendRequestStatus, OrderedPage, RequestId, UnixMillis},
-    testing::world::persona::{
-        CastPersona, CastPersonaAnswer, CastPersonaChat, CastPersonaChatBehavior,
-        CastPersonaCommandScope, CastPersonaDecision, CastPersonaFriendRequest, CastPersonaTrigger,
-        CastPersonaTriggerMatch,
+    testing::world::{
+        cast::CastSeed,
+        persona::{
+            CastPersona, CastPersonaAnswer, CastPersonaChat, CastPersonaChatBehavior,
+            CastPersonaCommandScope, CastPersonaDecision, CastPersonaFriendRequest,
+            CastPersonaTrigger, CastPersonaTriggerMatch,
+        },
     },
 };
 
@@ -314,7 +317,7 @@ pub async fn start_persona(
 pub use start_persona as start;
 
 fn duration(value: &str) -> Result<i64, String> {
-    crate::peer::parse_duration(value)
+    crate::testing::world::duration::parse_duration(value)
 }
 
 fn words(value: &str) -> Vec<&str> {

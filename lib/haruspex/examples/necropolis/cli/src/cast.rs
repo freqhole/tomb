@@ -135,8 +135,7 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
         );
     }
     let mut apps = CastApps::open(&root).await?;
-    let wall_key = apps.wall_peer.snapshot().await?.social.local_peer;
-    crate::wall::register_cast_actions(&mut apps.app_actions, wall_key);
+    crate::wall::register_cast_peer_actions(&mut apps.app_actions, &apps.wall_peer).await?;
     let wall = Arc::new(
         crate::wall::WallHost::open(&apps.wall_peer, &root.join("apps/wall/authority")).await?,
     );
@@ -173,29 +172,16 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
                 routes.clone(),
             )
             .await?;
-            let snapshot = member
-                .peer
-                .as_ref()
-                .ok_or("cast member has no peer")?
-                .snapshot()
-                .await?;
-            let role = if owners.keys.contains(&snapshot.social.local_peer) {
-                Role::Admin
-            } else {
-                match name {
-                    "sluggo" => Role::Viewer,
-                    "fritzi" => Role::Blocked,
-                    _ => Role::Member,
-                }
+            let role = match name {
+                "sluggo" => Role::Viewer,
+                "fritzi" => Role::Blocked,
+                _ => Role::Member,
             };
-            wall.seed(
-                &snapshot.social.local_peer,
-                Some(&snapshot.device_key),
-                role,
-            )
-            .await?;
-            wall_allowed.lock().await.insert(snapshot.social.local_peer.clone());
             let member_peer = member.peer.as_ref().ok_or("cast member has no peer")?.clone();
+            let member_key = wall
+                .seed_cast_member(&member_peer, &owners.keys, role)
+                .await?;
+            wall_allowed.lock().await.insert(member_key);
             let wall_peer = apps.wall_peer.clone();
             let member_name = name.to_owned();
             wall_friendships.spawn(async move {
@@ -563,12 +549,12 @@ struct Link {
 fn describe_link(name: &str, snapshot: &PeerSnapshot) -> Result<Link, Error> {
     let link = snapshot.social.local_peer.canonical_text()?;
     let device = snapshot.device_key.canonical_text()?;
-    let node = device
+    device
         .strip_prefix("ed25519-v1:")
         .ok_or("expected an Ed25519 iroh device key")?;
     Ok(Link {
-        line: format!("{name}\tnode id: {node}\tfriend link: {link}"),
-        json: serde_json::json!({ "name": name, "node": node, "link": link }),
+        line: format!("{name}\tnode id: {device}\tfriend link: {link}"),
+        json: serde_json::json!({ "name": name, "node": device, "link": link }),
     })
 }
 

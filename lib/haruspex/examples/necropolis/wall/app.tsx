@@ -2,7 +2,8 @@ import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js"
 import { AccentPicker } from "../../../ts/src/solid/ui/profile/accent-picker.jsx";
 import { Badge } from "../../../ts/src/solid/ui/primitives/badge/index.jsx";
 import { BLACK, createBoard } from "./board.ts";
-import { wallActions, wallRole, type WallAppData, type WallConnectResult, type WallShare, type WallView } from "./haruspex.ts";
+import { wallActions, wallRole, type WallAppData, type WallView } from "./client.ts";
+import type { WallConnectResult, WallShare } from "./haruspex.ts";
 import { messages } from "./messages.ts";
 import { Wall } from "./wall.tsx";
 
@@ -22,7 +23,7 @@ export function WallApp(props: { data?: WallAppData; connection?: WallConnection
   const [view, setView] = createSignal<WallView>();
   const [color, setColor] = createSignal(BLACK);
   const [status, setStatus] = createSignal("");
-  const preview = createBoard("logo");
+  const preview = createBoard("logo", 0, crypto.getRandomValues(new Uint32Array(1))[0]);
   const live = () => props.data;
   const report = (error: unknown) => setStatus(error instanceof Error ? error.message : String(error));
   const run = (op: Promise<WallView>) => op.then(setView, report);

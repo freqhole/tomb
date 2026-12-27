@@ -6,6 +6,7 @@ import type { PeerKey } from "../../identity/index.js";
 import { deviceViews } from "../../panel/view-models/devices.js";
 import type { PeerDeviceLink, PeerLinkOffer, PeerResult } from "../../peer/peer.js";
 import type { PeerChatOptions } from "../../peer/chat.js";
+import type { PeerOptions } from "../../peer/assemble.js";
 import { bindingFor } from "../../peer/core/proof.js";
 import { encodeWire, type WireMessage } from "../../peer/core/relay/session.js";
 import type { FriendRequestMessage } from "../../protocol/messages.js";
@@ -21,6 +22,7 @@ export async function buildDeviceWorld(
   scenario: DeclaredScenario<CastAddress>,
   chat?: (name: CastAddress) => PeerChatOptions,
   chatWorld?: SealedChatWorld,
+  chatReader?: (name: CastAddress) => PeerOptions["chatReader"],
 ) {
   const { cast: names, peers: setups } = scenario;
   const identities = [...new Set(names.map(addressIdentity))];
@@ -57,6 +59,7 @@ export async function buildDeviceWorld(
       wipe: async () => { wipes.set(name, (wipes.get(name) ?? 0) + 1); },
       ...(siblings.length > 0 ? { sync: { siblings: siblings.filter((peer) => setups?.[peer]?.linked !== false).map(key) } } : {}),
       ...(chat && { chat: chat(name) }),
+      ...(chatReader && { chatReader: chatReader(name) }),
     };
   }, chatWorld);
 

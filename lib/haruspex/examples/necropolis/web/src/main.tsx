@@ -1,14 +1,15 @@
 import { render } from "solid-js/web";
 import { createSignal, onCleanup } from "solid-js";
 import { MiddenNode, MiddenNodeOptions } from "@freqhole/midden";
-import { parsePeerKey } from "@freqhole/haruspex/identity";
 import { createRemoteBootstrap, openWebBootstrap, type Peer, type RemotePeer } from "@freqhole/haruspex/peer";
 import { FirstRunFlow, SocialPanel } from "@freqhole/haruspex/solid/ui";
-import { createHttpChannel } from "@freqhole/haruspex/testing";
+import { castSeed, createHttpChannel } from "@freqhole/haruspex/testing";
 import { WallApp, type WallConnection } from "../../wall/app.tsx";
 import {
-  canJoinWall, castWallLink, connectWall, requestWall, wallLinkText, type WallClient, type WallPeer, type WallRole,
+  canJoinWall, connectWall, parseWallLink, requestWall, type WallPeer,
 } from "../../wall/haruspex.ts";
+import { castWallLink, wallLinkText } from "../../wall/link.ts";
+import type { WallClient, WallRole } from "../../wall/client.ts";
 import { localWall } from "../../wall/local.ts";
 import { messages } from "../../wall/messages.ts";
 import "@freqhole/haruspex/theme.css";
@@ -27,7 +28,7 @@ async function start() {
   if (shellChannel) return createRemoteBootstrap(shellChannel);
 
   return openWebBootstrap({
-    ...(seed ? { seed, storage: "memory" as const } : { appName: "necropolis" }),
+    ...(seed ? { seed: castSeed(seed), storage: "memory" as const } : { appName: "necropolis" }),
     policy: { reachability: "friends", presence: "friends" },
     async middenFactory(secretKey) {
       const options = new MiddenNodeOptions();
@@ -47,10 +48,10 @@ function Necropolis(props: { peer: Peer | RemotePeer }) {
   onCleanup(() => client()?.close());
 
   const open = async (joining: WallPeer, link: string) => {
-    const parsed = parsePeerKey(link);
+    const parsed = parseWallLink(link);
     if (!parsed.ok) return;
     client()?.close();
-    setClient(await connectWall(joining, parsed.peer_key, (await joining.profile.get()).name));
+    setClient(await connectWall(joining, parsed.peer_key));
   };
   if (canJoinWall(peer) && wall()) void open(peer, wall()!).catch(() => undefined);
 
@@ -59,7 +60,7 @@ function Necropolis(props: { peer: Peer | RemotePeer }) {
     get castLink() { return castLink(); },
     async connect(text) {
       const link = wallLinkText(text);
-      const parsed = parsePeerKey(link);
+      const parsed = parseWallLink(link);
       if (!parsed.ok) return { ok: false, reason: "invalid", detail: parsed.error };
       const result = await requestWall(peer, parsed.peer_key, messages.introduction);
       if (!result.ok) return result;

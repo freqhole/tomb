@@ -110,7 +110,7 @@ async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<()
         let mut nodes = HashSet::new();
         let apps = CastApps::open(&cast).await?;
         for (name, person) in people {
-            let (mut member, Link { line, .. }) = Member::new(
+            let (mut member, Link { line, json }) = Member::new(
                 name,
                 person,
                 &cast,
@@ -126,10 +126,9 @@ async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<()
             let key = PeerKey::parse(fields[2].strip_prefix("friend link: ").unwrap())?;
             let snapshot = member.peer.as_ref().unwrap().snapshot().await?;
             assert_eq!(snapshot.social.local_peer, key);
-            assert_eq!(
-                snapshot.device_key.canonical_text()?,
-                format!("ed25519-v1:{node}")
-            );
+            assert_eq!(json["link"], key.canonical_text()?);
+            assert_eq!(json["node"], node);
+            assert_eq!(snapshot.device_key.canonical_text()?, node);
             assert!(nodes.insert(node.to_owned()), "duplicate node id");
             assert!(cast.join(name).join("iroh-secret-key").is_file());
             if start == 0 && name == "nancy" {
@@ -216,7 +215,11 @@ async fn real_iroh_owner_routes_approve_all_to_fritzi() -> Result<(), Error> {
         panic!("owner is not ready");
     };
     let owner_key = wait_online(&peer).await?.social.local_peer;
-    let owners = Owners::load(&root.0, Some(&owner_key.canonical_text()?))?;
+    let owner_text = owner_key.canonical_text()?;
+    let owner_node = owner_text
+        .strip_prefix("ed25519-v1:")
+        .ok_or("owner is not iroh")?;
+    let owners = Owners::load(&root.0, Some(&owner_node.to_uppercase()))?;
     let world: Value = serde_json::from_str(WORLD)?;
     let cast = PersonaRoster::default();
     let routes = Arc::new(RwLock::new(BTreeMap::new()));
@@ -240,13 +243,15 @@ async fn real_iroh_owner_routes_approve_all_to_fritzi() -> Result<(), Error> {
         routes,
     )
     .await?;
-    let nancy_key = PeerKey::parse(
-        nancy_link
-            .line
-            .split_once("friend link: ")
-            .ok_or("nancy link is missing")?
-            .1,
-    )?;
+    let nancy_link_text = nancy_link
+        .line
+        .split_once("friend link: ")
+        .ok_or("nancy link is missing")?
+        .1;
+    let nancy_node = nancy_link_text
+        .strip_prefix("ed25519-v1:")
+        .ok_or("nancy link is not iroh")?;
+    let nancy_key = PeerKey::parse(&format!(" {} ", nancy_node.to_uppercase()))?;
     let fritzi_key = PeerKey::parse(
         fritzi_link
             .line

@@ -20,6 +20,7 @@ use BridgeError
 use CHAT_CONTENT_TYPE
 use CHAT_UNREAD_SCAN
 use Cancel
+use CancelOnDrop
 use CarrierReceipt
 use ChangeHook
 use ChatCarrierEnvelope

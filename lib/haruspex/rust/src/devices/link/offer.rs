@@ -32,12 +32,47 @@ pub(crate) fn parse_offer(text: &str, now: UnixMillis) -> Result<LinkOffer, Link
         return Err(bad);
     }
     let bytes = base64url_decode(text.strip_prefix(PREFIX).ok_or(bad)?).ok_or(bad)?;
-    let offer: LinkOffer = serde_json::from_slice(&bytes).map_err(|_| bad)?;
-    if encode_offer(&offer)? != text {
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| bad)?;
+    let json = canonical_json(&value).map_err(|_| bad)?;
+    if format!("{PREFIX}{}", base64url_encode(json.as_bytes())) != text {
         return Err(bad);
     }
+    let offer: LinkOffer = serde_json::from_value(value).map_err(|_| bad)?;
+    encode_offer(&offer)?;
     if now >= offer.expires_at {
         return Err(LinkFailure::Expired);
     }
     Ok(offer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn offer_accepts_bare_key_and_keeps_canonical_json_check() {
+        let bare = "AB".repeat(32);
+        let value = json!({
+            "dial": [],
+            "expiresAt": 2000,
+            "key": format!(" {bare} "),
+            "nonce": "CQkJCQkJCQkJCQkJCQkJCQ",
+            "v": 1
+        });
+        let text = format!(
+            "{PREFIX}{}",
+            base64url_encode(canonical_json(&value).unwrap().as_bytes())
+        );
+        let offer = parse_offer(&text, UnixMillis::new(1000).unwrap()).unwrap();
+        assert_eq!(
+            offer.key.canonical_text().unwrap(),
+            format!("ed25519-v1:{}", bare.to_lowercase())
+        );
+        let noncanonical = format!(
+            "{PREFIX}{}",
+            base64url_encode(serde_json::to_string_pretty(&value).unwrap().as_bytes())
+        );
+        assert!(parse_offer(&noncanonical, UnixMillis::new(1000).unwrap()).is_err());
+    }
 }

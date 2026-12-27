@@ -22,6 +22,7 @@ pub(crate) mod conformance;
 #[cfg(test)]
 mod memory_friend_store;
 
+#[cfg(feature = "world")]
 pub mod world;
 
 #[cfg(any(test, feature = "test-utils"))]

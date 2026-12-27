@@ -1,7 +1,7 @@
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 
-#[cfg(feature = "iroh")]
+#[cfg(feature = "world")]
 use crate::social::SocialStore;
 use crate::{
     identity::PeerKey,
@@ -93,7 +93,7 @@ pub struct GroupSnapshotRow {
     pub value: Value,
 }
 
-#[cfg(feature = "iroh")]
+#[cfg(feature = "world")]
 pub(crate) struct SeedGroupRecord {
     pub group_id: String,
     pub card: GroupCard,
@@ -104,13 +104,13 @@ pub(crate) struct SeedGroupRecord {
     pub updated_at: UnixMillis,
 }
 
-#[cfg(feature = "iroh")]
+#[cfg(feature = "world")]
 pub(crate) struct SeedGroupMembership {
     pub invite_id: String,
     pub status: SeedGroupMembershipStatus,
 }
 
-#[cfg(feature = "iroh")]
+#[cfg(feature = "world")]
 pub(crate) enum SeedGroupMembershipStatus {
     Pending,
     Member,
@@ -130,7 +130,7 @@ impl From<OpaqueSocialRecord> for GroupSnapshotRow {
     }
 }
 
-#[cfg(feature = "iroh")]
+#[cfg(feature = "world")]
 pub(crate) async fn seed_groups(
     store: &dyn SocialStore,
     local_peer: &PeerKey,

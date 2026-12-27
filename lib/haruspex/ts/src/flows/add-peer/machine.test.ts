@@ -79,6 +79,18 @@ describe("SUBMIT_URL classification", () => {
     ]);
   });
 
+  it("does not guess transport for an unsupported key scheme", () => {
+    for (const event of [
+      { type: "SUBMIT_URL" as const, input: "future-v1:abcd" },
+      { type: "RETRY_PENDING" as const, pending: pendingRecord({ peer_addr: "future-v1:abcd" }) },
+    ]) {
+      const { ctx, effects } = run([event]);
+      expect(ctx.step).toBe("url");
+      expect(ctx.error).toMatch(/please enter/);
+      expect(effects).toEqual([]);
+    }
+  });
+
   it("classifies a hostname as http, normalizing scheme + trailing slash", () => {
     const { ctx, effects } = run([{ type: "SUBMIT_URL", input: "music.example.com/" }]);
     expect(ctx.step).toBe("testing");

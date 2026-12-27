@@ -2,12 +2,12 @@
 
 import { z } from "zod";
 
-import { parseDuration, scenarioDurationSchema } from "../../peer/scenario-duration.js";
+import { parseDuration, scenarioDurationSchema } from "./scenario-duration.js";
 import { cast, castAddressSigner, isCastAddress } from "./cast.js";
 import { declaredPeersSchema, versionPolicySchema, type DeclaredScenario } from "./declared.js";
 import type { CastAddress, Scenario, ScenarioEnv, ScenarioReport, ScenarioStep, ScenarioStepResult } from "./types.js";
 
-export { parseDuration, scenarioDurationSchema } from "../../peer/scenario-duration.js";
+export { parseDuration, scenarioDurationSchema } from "./scenario-duration.js";
 
 const castNameSchema = z.enum(Object.values(cast).map(({ name }) => name));
 const fieldsSchema = z.record(z.string(), z.unknown());

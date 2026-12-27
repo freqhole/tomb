@@ -16,6 +16,27 @@ impl Cancel {
     pub fn cancel(&self) {
         (self.0)();
     }
+
+    /// cancels this registration when the returned guard is dropped.
+    pub fn on_drop(self) -> CancelOnDrop {
+        CancelOnDrop(self)
+    }
+}
+
+/// an opt-in cancellation guard; dropping a raw `Cancel` still does nothing.
+#[must_use = "keep the guard alive while the registration is needed"]
+pub struct CancelOnDrop(Cancel);
+
+impl CancelOnDrop {
+    pub fn cancel(self) {
+        drop(self);
+    }
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.cancel();
+    }
 }
 
 /// injected time so peers can run without consulting wall time.

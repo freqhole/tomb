@@ -4,10 +4,13 @@ import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import type { DeviceOp, IdentityRef } from "../../devices/ops.js";
 import { createGenesis } from "../../devices/statement.js";
 import type { Signer } from "../../identity/signing.js";
+import type { P2PIdentity } from "../../identity/types.js";
+import type { SocialStore } from "../../social/core/contracts.js";
 import { ProfileRules, type ProfileRulesError } from "../../social/profile/profile.js";
 import type { Peer, PresenceAudience, Reachability, RequestsAnswer, SettingsPatch } from "../api.js";
 import { createLinkHost, type LinkHost, type LinkHostOptions } from "../link-host.js";
-import { createPeerFromLink, type PeerFromLinkOptions } from "../assemble.js";
+import { createPeerFromLink, type PeerFromLinkOptions, type PeerOptions } from "../assemble.js";
+import type { LocalPeer } from "../api.js";
 import type { Cancel, Clock, IdSource } from "../ports.js";
 import type { ProfilePatch } from "../core/profile/rules.js";
 
@@ -22,6 +25,27 @@ export interface CreateIdentityInput {
     readonly presenceAudience?: PresenceAudience;
     readonly requests?: RequestsAnswer;
   };
+}
+
+export interface SeedStores {
+  readonly social: SocialStore;
+  options(): Promise<PeerOptions>;
+}
+
+export interface Seed {
+  secret(): Uint8Array;
+  profile(): CreateIdentityInput;
+  populate(stores: SeedStores, material: BootstrapMaterial<P2PIdentity>, clock: Clock): Promise<{
+    readonly directory?: PeerOptions["directory"];
+    finish(peer: LocalPeer): Promise<void>;
+  }>;
+}
+
+export class SeedBootstrapError<Code extends string = "persistent_seed" | "seed_ports_override"> extends Error {
+  constructor(readonly code: Code, message: string) {
+    super(message);
+    this.name = "SeedBootstrapError";
+  }
 }
 
 /** stores the picture and accent the card cannot carry; a refused change fails the creation. */

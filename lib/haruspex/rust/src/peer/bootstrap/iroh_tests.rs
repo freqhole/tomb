@@ -11,14 +11,23 @@ use crate::{
         DeviceLimits, DeviceOpStore, MemoryDeviceOpStore,
     },
     identity::{Ed25519Signer, PeerKey},
+    inbox::{InboxItemDelivery, SocialInboxStore},
     peer::{
         avatar::MemoryAvatarStore, Cancel, Clock, DialError, PeerCore, PeerDeviceOptions,
         PeerOptions, PeerSyncOptions, StatusHandler, Stream, StreamHandler, Transport,
         TransportStatus,
     },
     protocol::GroupAnswer,
-    social::{FriendRequestStatus, MemorySocialStore},
-    testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+    social::{FriendRequestStatus, MemorySocialStore, RequestId, SocialLimits},
+    testing::{
+        peer::{LoopbackNetwork, ManualClock, SeqIds},
+        world::{
+            cast::{cast_group_id, cast_secret, parse_cast_world, CastCommandVocabulary, CastSeed},
+            cast_seed,
+            social::{cast_peer, cast_scope},
+            social_graph::seed_social,
+        },
+    },
 };
 
 use super::*;
@@ -85,22 +94,6 @@ fn shared_persona_contract_parses_and_rejects_unknown_behavior_commands_and_dura
     }));
 }
 
-#[tokio::test]
-async fn deferred_transport_does_not_bind_after_shutdown() {
-    let signer = Ed25519Signer::from_seed(&[7; 32]);
-    let transport = DeferredIrohTransport::new(
-        [7; 32],
-        signer.key().clone(),
-        IrohEndpointOptions::default(),
-    );
-
-    transport.shutdown().await.unwrap();
-    transport.start().await.unwrap();
-
-    assert_eq!(transport.status(), TransportStatus::Offline);
-    assert!(transport.state.lock().unwrap().transport.is_none());
-}
-
 #[cfg(feature = "seal")]
 #[tokio::test]
 async fn memory_bootstrap_opens_with_a_real_sealed_chat_port() {
@@ -133,7 +126,7 @@ async fn test_transport_requires_a_matching_memory_cast() {
 
     let mut options = BootstrapOptions::new("unused-seed-data");
     options.memory = true;
-    options.seed = Some("nancy".into());
+    options.seed = Some(cast_seed("nancy").unwrap());
     assert!(matches!(
         open_bootstrap_with_transport(options, transport).await,
         Err(BootstrapError::Failed { .. })
@@ -157,7 +150,7 @@ async fn seeded_bootstraps_exchange_sealed_chat_through_loopback() {
     for name in [CastName::Nancy, CastName::Sluggo] {
         let mut options = BootstrapOptions::new("unused-seed-data");
         options.memory = true;
-        options.seed = Some(name.as_str().to_owned());
+        options.seed = Some(cast_seed(name.as_str()).unwrap());
         options.clock = Some(clock.clone());
         options.ids = Some(Arc::new(SeqIds::new(name.as_str())));
         let transport = Arc::new(network.transport_for(cast_key(name).clone()));
@@ -1203,7 +1196,7 @@ async fn invalid_seed_tags_fail_before_any_friend_edge_is_stored() {
     let runtime = Runtime {
         options,
         clock: clock.clone(),
-        seed: Some(seed.clone()),
+        seed: Some(Arc::new(seed.clone())),
     };
     assert!(matches!(
         runtime.start(&material, None).await.err().unwrap(),
@@ -1243,7 +1236,7 @@ async fn non_friend_seed_group_members_fail_before_any_group_record_is_written()
     let runtime = Runtime {
         options,
         clock: clock.clone(),
-        seed: Some(seed.clone()),
+        seed: Some(Arc::new(seed.clone())),
     };
     assert!(runtime.start(&material, None).await.is_err());
 

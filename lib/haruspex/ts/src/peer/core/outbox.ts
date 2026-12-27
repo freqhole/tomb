@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { peerKeyText } from "../../devices/wire.js";
-import type { PeerKey } from "../../identity/index.js";
+import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../../social/core/contracts.js";
 import { checkLimit, REQUEST_DAY_MS, type SocialLimits } from "../../social/core/limits.js";
@@ -92,6 +92,8 @@ export function createOutbox(options: {
   async function insert(tx: SocialTransaction, draft: OutboxDraft): Promise<OutboxResult> {
     const handler = handlers.get(draft.kind);
     if (!handler) return error("invalid", "unknown outbox kind");
+    const target = parsePeerKey(draft.target);
+    if (!target.ok) return error("invalid", "invalid outbox target");
     const now = clock.now();
     const expiresAt = draft.expiresAt ?? now + (handler.expiresAfter ?? 30 * REQUEST_DAY_MS);
     const range = expiresAt - now;
@@ -103,7 +105,7 @@ export function createOutbox(options: {
     }
     maxAttempts += Math.max(0, Math.ceil((range - first) / REQUEST_DAY_MS) - 1);
     const body = stored.safeParse({
-      ...draft, firstSentAt: now, attempts: 0, automatic: 0, expiresAt,
+      ...draft, target: target.peer_key, firstSentAt: now, attempts: 0, automatic: 0, expiresAt,
       maxAttempts: handler.maxAttempts ?? maxAttempts, nextAttemptAt: now, status: "pending",
     });
     if (!body.success || expiresAt <= now) return error("invalid", "invalid outbox item");
@@ -111,7 +113,7 @@ export function createOutbox(options: {
     if (rows.some(({ body }) => body.id === draft.id)) return error("invalid", "outbox id already exists");
     const pending = rows.filter(({ body }) => active(body) && body.expiresAt > now);
     const limited = checkLimit(limits, "outboxPending", pending.length) ??
-      checkLimit(limits, "outboxPerTarget", pending.filter(({ body }) => body.target === draft.target).length);
+      checkLimit(limits, "outboxPerTarget", pending.filter(({ body }) => body.target === target.peer_key).length);
     if (limited) return limited;
     await put(tx, body.data);
     return ok(body.data);
@@ -264,12 +266,14 @@ export function createOutbox(options: {
   }
   const api: Omit<PeerOutbox, "subscribe"> = {
     async list(filter = {}) {
+      const target = filter.target === undefined ? undefined : parsePeerKey(filter.target);
+      if (target && !target.ok) throw new Error("invalid outbox target");
       const size = filter.limit !== undefined && Number.isFinite(filter.limit)
         ? Math.max(1, Math.min(100, Math.trunc(filter.limit))) : 50;
       const items = (await transaction(list)).map(({ body }) => ok(body).value)
         .filter((item) => (filter.kind === undefined || item.kind === filter.kind) &&
           (filter.status === undefined || item.status === filter.status) &&
-          (filter.target === undefined || item.target === filter.target) &&
+          (target === undefined || item.target === target.peer_key) &&
           (filter.after === undefined || compare(item.id, filter.after) > 0))
         .sort((a, b) => compare(a.id, b.id));
       return { items: items.slice(0, size), next: items.length > size ? items[size - 1].id : null };

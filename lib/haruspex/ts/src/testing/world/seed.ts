@@ -2,33 +2,35 @@ import { blake3 } from "@noble/hashes/blake3.js";
 import { sha256 } from "@noble/hashes/sha256.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { z } from "zod";
-import { createMemoryDeviceOpStore } from "../../../devices/memory.js";
-import { createGenesis } from "../../../devices/statement.js";
-import { ed25519Signer } from "../../../identity/ed25519.js";
-import type { PeerKey } from "../../../identity/index.js";
-import type { P2PIdentity } from "../../../identity/types.js";
-import { receiveDelivery } from "../../../inbox/model.js";
-import { createSocialInboxStore } from "../../../inbox/social-store.js";
-import { RecordIdSchema, UnixMillisSchema } from "../../../social/core/primitives.js";
-import { memberships, ownedGroups } from "../../../social/group/records.js";
-import { ProfileRules } from "../../../social/profile/profile.js";
-import { REACHABILITY } from "../../../social/profile/reachability.js";
-import type { PresenceAudience } from "../../../social/profile/presence.js";
-import { GroupCardSchema } from "../../../protocol/codegen/schema.js";
-import { createMemorySocialStore } from "../../../social/store/memory.js";
-import { nodeIdFromPeerKey } from "../../../transport/node-key.js";
-import type { Transport } from "../../../transport/ports.js";
-import { assemblePeer, type PeerOptions } from "../../assemble.js";
-import { CoreContext } from "../../core/context.js";
-import { writeChatHistory } from "../../core/chat/records.js";
-import { id as chatId, pairThread } from "../../core/chat/content.js";
-import { peerCoreSnapshot } from "../../core/ids.js";
-import { saveSettings } from "../../core/presence/settings.js";
-import { createTrace } from "../../core/trace.js";
-import type { BootstrapMaterial, BootstrapPorts } from "../bootstrap.js";
-import type { LocalPeer } from "../../api.js";
+import { createMemoryDeviceOpStore } from "../../devices/memory.js";
+import { createGenesis } from "../../devices/statement.js";
+import { ed25519Signer } from "../../identity/ed25519.js";
+import type { PeerKey } from "../../identity/index.js";
+import type { P2PIdentity } from "../../identity/types.js";
+import { receiveDelivery } from "../../inbox/model.js";
+import { createSocialInboxStore } from "../../inbox/social-store.js";
+import { RecordIdSchema, UnixMillisSchema } from "../../social/core/primitives.js";
+import { memberships, ownedGroups } from "../../social/group/records.js";
+import { ProfileRules } from "../../social/profile/profile.js";
+import { REACHABILITY } from "../../social/profile/reachability.js";
+import type { PresenceAudience } from "../../social/profile/presence.js";
+import { GroupCardSchema } from "../../protocol/codegen/schema.js";
+import { createMemorySocialStore } from "../../social/store/memory.js";
+import type { SocialStore } from "../../social/core/contracts.js";
+import { nodeIdFromPeerKey } from "../../transport/node-key.js";
+import type { Transport } from "../../transport/ports.js";
+import { assemblePeer, type PeerOptions } from "../../peer/assemble.js";
+import { CoreContext } from "../../peer/core/context.js";
+import { writeChatHistory } from "../../peer/core/chat/records.js";
+import { id as chatId, pairThread } from "../../peer/core/chat/content.js";
+import { peerCoreSnapshot } from "../../peer/core/ids.js";
+import { saveSettings } from "../../peer/core/presence/settings.js";
+import { createTrace } from "../../peer/core/trace.js";
+import { SeedBootstrapError, type BootstrapMaterial, type BootstrapPorts, type Seed } from "../../peer/bootstrap/bootstrap.js";
+import type { LocalPeer } from "../../peer/api.js";
 import { personasSchema } from "./persona.js";
 import { seedSocial } from "./social.js";
+import { world as castWorld } from "./world.generated.js";
 
 const name = z.string().regex(/^[a-z][a-z0-9-]*$/);
 const pair = { from: name, to: name };
@@ -101,7 +103,7 @@ const seedMessage = (id: string, index: number, author: PeerKey) =>
   chatId(author, bytesToHex(blake3(new TextEncoder().encode(`${id}-${index + 1}`))).slice(0, 32));
 
 async function seedGroups(
-  store: ReturnType<typeof createMemorySocialStore>,
+  store: SocialStore,
   groups: z.output<typeof worldSchema>["groups"],
   people: Map<string, { profile: { name: string; bio: string; accent: number }; signer: ReturnType<typeof ed25519Signer> }>,
   friends: readonly { from: string; to: string }[],
@@ -173,13 +175,6 @@ async function seedGroups(
   }
 }
 
-export class SeedBootstrapError extends Error {
-  constructor(readonly code: "persistent_seed" | "seed_ports_override" | "unknown_cast_name" | "unknown_seed", message: string) {
-    super(message);
-    this.name = "SeedBootstrapError";
-  }
-}
-
 /**
  * v1 demo secret: SHA-256 of UTF-8 "haruspex-cast:" followed by the seed label, with no
  * terminator. use the 32 digest bytes as the Ed25519 seed and the transport secret.
@@ -187,15 +182,7 @@ export class SeedBootstrapError extends Error {
  */
 const castSecret = (label: string) => sha256(`haruspex-cast:${label}`);
 
-/** prepares an isolated memory bootstrap. the host supplies transport, not storage. */
-export function seedBootstrap(input: unknown, name: string, runtime: Pick<BootstrapPorts<P2PIdentity>, "clock" | "ids"> &
-  Pick<PeerOptions, "limits" | "profileDisclosure"> & {
-  readonly storage: "memory" | "indexeddb";
-  transport(key: P2PIdentity): Transport | Promise<Transport>;
-  chat?(material: BootstrapMaterial<P2PIdentity>): PeerOptions["chat"];
-}, seedName?: string): Omit<BootstrapPorts<P2PIdentity>, "start"> & { start(material: BootstrapMaterial<P2PIdentity>): Promise<LocalPeer> } {
-  if (runtime.storage !== "memory") throw new SeedBootstrapError("persistent_seed", "a seed requires memory storage");
-
+function createSeed(input: unknown, name: string, seedName?: string): Seed {
   const parsed = worldSchema.parse(input);
   const selected = seedName === undefined ? undefined : parsed.seeds?.[seedName];
   if (seedName !== undefined && !selected) {
@@ -275,86 +262,55 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
     shareIds.add(id);
   }
 
-  const { clock, ids } = runtime;
   const { signer, seed, status, profile: { name: displayName, bio, accent } } = people.get(name)!;
-  const node_id = nodeIdFromPeerKey(signer.key);
-  if (node_id === undefined) throw new Error("demo key cannot be used by the transport");
   const settings = world.settings[name];
-  const generate = async () => ({
-    key: { secret_key: castSecret(seed), node_id, created_at: clock.now() },
-    signer,
-  });
-
-  async function prepare() {
-    // cast members booting on the same UTC day agree on the pending request's signed deadline.
-    const day = 86_400_000;
-    const now = UnixMillisSchema.parse(Math.floor(clock.now() / day) * day);
-    const { key } = await generate();
-    const material: BootstrapMaterial<P2PIdentity> = {
-      kind: "created", key, identity: signer.key, ops: [await createGenesis(signer)],
-      profile: { name: displayName, bio, settings },
-    };
-    const snapshot = peerCoreSnapshot(signer.key);
-    const social = createMemorySocialStore(snapshot);
-    const replay = seedSocial(social, signer, now, snapshot.policy.relay.ttlDays);
-    const peers = new Map<PeerKey, string>();
-    for (const link of relationships) {
-      const outgoing = link.from === name;
-      if (!outgoing && link.to !== name) continue;
-      const from = people.get(link.from)!;
-      const to = people.get(link.to)!;
-      const remote = outgoing ? to : from;
-      await replay(`seed:${link.from}:${link.to}`, remote.signer, from.profile, to.profile, outgoing, link.tags);
-      peers.set(remote.signer.key, remote.profile.name);
-    }
-    await seedGroups(social, world.groups, people, world.friends, name);
-    for (const chat of world.chats.filter(({ members }) => members.includes(name))) {
-      const members = chat.members.map(member => people.get(member)!.signer.key);
-      await writeChatHistory(social, {
-        thread: { threadId: seedThread(chat.id, members), members, createdAt: chat.messages[0].at },
-        messages: chat.messages.map(({ from, text, at }, index) => ({
-          id: seedMessage(chat.id, index, people.get(from)!.signer.key), author: people.get(from)!.signer.key, sentAt: at, text,
-          ...(from === name && { status: "delivered" as const }),
-        })),
-      });
-    }
-    const inbox = createSocialInboxStore(social);
-    for (const { id, app, from, to, title, payloadRef } of world.shares ?? []) {
-      if (to !== name) continue;
-      const result = await receiveDelivery({
-        sourceItemId: RecordIdSchema.parse(id), kind: "share", app, from: people.get(from)!.signer.key,
-        to: [signer.key], summary: { title }, open: [payloadRef], actions: ["open", "dismiss"],
-        expiresAt: UnixMillisSchema.parse(now + 30 * day), ext: {}, extra: {},
-      }, now, inbox, { list: async () => ({ ok: true, value: [signer.key] }) });
-      if (!result.ok) throw new Error(`could not seed share: ${id}`);
-    }
-    const ops = createMemoryDeviceOpStore();
-    await ops.put(material.identity, material.ops);
-    return { material, social, ops, peers };
-  }
-
-  let prepared: Awaited<ReturnType<typeof prepare>> | undefined;
+  const populated = new WeakSet<SocialStore>();
   return {
-    clock, ids, generate,
-    store: {
-      async find() {
-        prepared ??= await prepare();
-        return structuredClone(prepared.material);
-      },
-      async createIfAbsent() { return { ok: false, reason: "identity_exists" }; },
-    },
-    exclusive: run => run(),
-    async start(material) {
-      if (!prepared || prepared.material.identity !== material.identity) throw new Error("seed material is not prepared");
-      const { social, ops, peers } = prepared;
-      const transport = await runtime.transport(material.key);
-      const options: PeerOptions = {
-        identity: { key: material.identity, card: { displayName, bio } },
-        store: social, devices: { identity: material.identity, ops },
-        transport, signer, clock, ids, limits: runtime.limits,
-        directory: { nameOf: key => peers.get(key) },
-        chat: runtime.chat?.(material), profileDisclosure: runtime.profileDisclosure,
-      };
+    secret: () => castSecret(seed),
+    profile: () => ({ name: displayName, bio, settings }),
+    async populate({ social, options: getOptions }, material, clock) {
+      if (material.identity !== signer.key) throw new Error("seed material does not match the cast member");
+      // cast members booting on the same UTC day agree on the pending request's signed deadline.
+      const day = 86_400_000;
+      const now = UnixMillisSchema.parse(Math.floor(clock.now() / day) * day);
+      const snapshot = peerCoreSnapshot(signer.key);
+      const replay = seedSocial(social, signer, now, snapshot.policy.relay.ttlDays);
+      const peers = new Map<PeerKey, string>();
+      const first = !populated.has(social);
+      for (const link of relationships) {
+        const outgoing = link.from === name;
+        if (!outgoing && link.to !== name) continue;
+        const from = people.get(link.from)!;
+        const to = people.get(link.to)!;
+        const remote = outgoing ? to : from;
+        if (first) await replay(`seed:${link.from}:${link.to}`, remote.signer, from.profile, to.profile, outgoing, link.tags);
+        peers.set(remote.signer.key, remote.profile.name);
+      }
+      if (first) {
+        await seedGroups(social, world.groups, people, world.friends, name);
+        for (const chat of world.chats.filter(({ members }) => members.includes(name))) {
+          const members = chat.members.map(member => people.get(member)!.signer.key);
+          await writeChatHistory(social, {
+            thread: { threadId: seedThread(chat.id, members), members, createdAt: chat.messages[0].at },
+            messages: chat.messages.map(({ from, text, at }, index) => ({
+              id: seedMessage(chat.id, index, people.get(from)!.signer.key), author: people.get(from)!.signer.key, sentAt: at, text,
+              ...(from === name && { status: "delivered" as const }),
+            })),
+          });
+        }
+        const inbox = createSocialInboxStore(social);
+        for (const { id, app, from, to, title, payloadRef } of world.shares ?? []) {
+          if (to !== name) continue;
+          const result = await receiveDelivery({
+            sourceItemId: RecordIdSchema.parse(id), kind: "share", app, from: people.get(from)!.signer.key,
+            to: [signer.key], summary: { title }, open: [payloadRef], actions: ["open", "dismiss"],
+            expiresAt: UnixMillisSchema.parse(now + 30 * day), ext: {}, extra: {},
+          }, now, inbox, { list: async () => ({ ok: true, value: [signer.key] }) });
+          if (!result.ok) throw new Error(`could not seed share: ${id}`);
+        }
+        populated.add(social);
+      }
+      const options = await getOptions();
       const staging = new CoreContext(options, createTrace(clock));
       const tx = await staging.store.begin();
       try {
@@ -378,28 +334,82 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
       }
       for (const key of peers.keys()) await staging.remember(key);
       await saveSettings(staging, { reachability: settings.reachability, audience: settings.presenceAudience });
-      const { peer } = assemblePeer(options);
-      const apps = selected?.apps[name];
-      const updated = await peer.profile.update({
-        accent, ...(status === undefined ? {} : { status }),
-        ...(apps ? { ext: Object.fromEntries(apps.map(app => [app, { v: 1 }])) } : {}),
-      });
-      if (!updated.ok) {
+      return {
+        directory: { nameOf: (key: PeerKey) => peers.get(key) },
+        async finish(peer: LocalPeer) {
+          const apps = selected?.apps[name];
+          const updated = await peer.profile.update({
+            accent, ...(status === undefined ? {} : { status }),
+            ...(apps ? { ext: Object.fromEntries(apps.map(app => [app, { v: 1 }])) } : {}),
+          });
+          if (!updated.ok) throw new Error(`could not seed profile: ${updated.reason}`);
+          for (const block of selected?.blocks ?? []) {
+            if (block.owner !== name) continue;
+            const target = people.get(block.peer);
+            if (!target) throw new Error(`unknown seed block target: ${block.peer}`);
+            const blocked = await peer.manageFriend(target.signer.key, "block");
+            if (!blocked.ok) throw new Error(`could not seed block: ${blocked.reason}`);
+          }
+        },
+      };
+    },
+  };
+}
+
+export function castSeed(name: string, seedName?: string): Seed {
+  return createSeed(castWorld, name, seedName);
+}
+
+/** prepares an isolated memory bootstrap for a testing transport. */
+export function seedBootstrap(input: unknown, name: string, runtime: Pick<BootstrapPorts<P2PIdentity>, "clock" | "ids"> &
+  Pick<PeerOptions, "limits" | "profileDisclosure"> & {
+  readonly storage: "memory" | "indexeddb";
+  transport(key: P2PIdentity): Transport | Promise<Transport>;
+  chat?(material: BootstrapMaterial<P2PIdentity>): PeerOptions["chat"];
+}, seedName?: string): Omit<BootstrapPorts<P2PIdentity>, "start"> & { start(material: BootstrapMaterial<P2PIdentity>): Promise<LocalPeer> } {
+  if (runtime.storage !== "memory") throw new SeedBootstrapError("persistent_seed", "a seed requires memory storage");
+  const seed = createSeed(input, name, seedName);
+  const { clock, ids } = runtime;
+  const secret_key = seed.secret();
+  const signer = ed25519Signer(secret_key);
+  const node_id = nodeIdFromPeerKey(signer.key);
+  if (node_id === undefined) throw new Error("demo key cannot be used by the transport");
+  let prepared: BootstrapMaterial<P2PIdentity> | undefined;
+  const social = createMemorySocialStore(peerCoreSnapshot(signer.key));
+  const ops = createMemoryDeviceOpStore();
+  return {
+    clock, ids,
+    generate: async () => ({ key: { secret_key, node_id, created_at: clock.now() }, signer }),
+    store: {
+      async find() {
+        prepared ??= {
+          kind: "created", key: { secret_key, node_id, created_at: clock.now() }, identity: signer.key,
+          ops: [await createGenesis(signer)], profile: seed.profile(),
+        };
+        return structuredClone(prepared);
+      },
+      async createIfAbsent() { return { ok: false, reason: "identity_exists" }; },
+    },
+    exclusive: run => run(),
+    async start(material) {
+      if (!prepared || prepared.identity !== material.identity) throw new Error("seed material is not prepared");
+      await ops.put(material.identity, material.ops);
+      const profile = seed.profile();
+      let options: PeerOptions | undefined;
+      const getOptions = async () => options ??= {
+        identity: { key: material.identity, card: { displayName: profile.name, bio: profile.bio ?? "" } },
+        store: social, devices: { identity: material.identity, ops },
+        transport: await runtime.transport(material.key), signer, clock, ids, limits: runtime.limits,
+        chat: runtime.chat?.(material), profileDisclosure: runtime.profileDisclosure,
+      };
+      const seeded = await seed.populate({ social, options: getOptions }, material, clock);
+      options = await getOptions();
+      const { peer } = assemblePeer({ ...options, directory: seeded.directory });
+      try {
+        await seeded.finish(peer);
+      } catch (error) {
         await peer.close();
-        throw new Error(`could not seed profile: ${updated.reason}`);
-      }
-      for (const block of selected?.blocks ?? []) {
-        if (block.owner !== name) continue;
-        const target = people.get(block.peer);
-        if (!target) {
-          await peer.close();
-          throw new Error(`unknown seed block target: ${block.peer}`);
-        }
-        const blocked = await peer.manageFriend(target.signer.key, "block");
-        if (!blocked.ok) {
-          await peer.close();
-          throw new Error(`could not seed block: ${blocked.reason}`);
-        }
+        throw error;
       }
       return peer;
     },

@@ -24,6 +24,22 @@ const recipient = "ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 const now = 1_000 as UnixMillis;
 
 describe("share behavior", () => {
+  it("normalizes bare senders before validation, identity and delivery", async () => {
+    const deliver = vi.fn().mockResolvedValue({ ok: true, value: "delivered" });
+    const app: ShareApp = {
+      appId: "demo",
+      resolveRecipients: vi.fn().mockResolvedValue({ ok: true, value: [recipient] }),
+      prepareOffer: vi.fn(),
+    };
+    const input = { recipients: [], summary: { title: "demo" }, open: [] };
+    const source = "source-bare" as RecordId;
+    const bare = ` ${"A".repeat(64)} `;
+    const normalized = await sendShare(input, bare, source, defaultSharePolicy(), now, undefined, app, { deliver });
+    const prefixed = await sendShare(input, sender, source, defaultSharePolicy(), now, undefined, app, { deliver });
+    expect(normalized).toEqual(prefixed);
+    expect(normalized.ok).toBe(true);
+    expect(deliver.mock.calls[0][0].from).toBe(sender);
+  });
   it("rejects invalid source, sender, policy, and resolved keys before preparation or delivery", async () => {
     const prepareOffer = vi.fn().mockResolvedValue({
       ok: true,

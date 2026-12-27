@@ -31,8 +31,10 @@ it("does not hand off to an opted-out relay even if it is a friend", async () =>
     await nancy.respondToRequest(request.id, "accept");
     await network.settle();
 
-    await nancy.settings.addRelay(rollo.key);
-    await nancy.settings.setRelayPolicy(rollo.key, "off");
+    const bare = ` ${rollo.key.split(":")[1].toUpperCase()} `;
+    expect(await nancy.settings.addRelay(bare)).toEqual({ ok: true });
+    expect(await nancy.settings.addRelay("invalid")).toMatchObject({ ok: false, reason: "refused" });
+    await nancy.settings.setRelayPolicy(bare, "off");
     network.setOnline(sluggo.key, false);
     await nancy.addFriend(sluggo.key);
     await network.settle();

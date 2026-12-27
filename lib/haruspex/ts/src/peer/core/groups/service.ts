@@ -1,4 +1,4 @@
-import type { PeerKey } from "../../../identity/index.js";
+import { parsePeerKey, type PeerKey } from "../../../identity/index.js";
 import { avatarHash, isAvatarData } from "../../../avatar/value.js";
 import { verifySignature } from "../../../identity/verify-signature.js";
 import { GroupCardSchema, type GroupCard, type GroupNoticeKind } from "../../../protocol/codegen/schema.js";
@@ -151,7 +151,10 @@ export function createGroups(ctx: CoreContext): GroupPort {
       } else await ctx.avatars.writeGroup(picture, () => save(group, card));
       return announce(group, card);
     }),
-    invite: (groupId, friend) => command<string>(async () => {
+    invite: (groupId, text) => command<string>(async () => {
+      const parsed = parsePeerKey(text);
+      if (!parsed.ok) return groupFailure("failed", "invalid peer key");
+      const friend = parsed.peer_key;
       const state = await read();
       const group = state.owned.find(({ body }) => body.groupId === groupId);
       if (!group) return noGroup;
@@ -173,7 +176,10 @@ export function createGroups(ctx: CoreContext): GroupPort {
       return reason === "unsupported" || reason === "not_a_friend" ? groupFailure(reason, "friend cannot receive group invites")
         : groupFailure("failed", reason ?? "group invite was not delivered");
     }),
-    removeMember: (groupId, friend) => command<void>(async () => {
+    removeMember: (groupId, text) => command<void>(async () => {
+      const parsed = parsePeerKey(text);
+      if (!parsed.ok) return groupFailure("failed", "invalid peer key");
+      const friend = parsed.peer_key;
       const group = await owned(groupId);
       if (!group) return noGroup;
       if (!group.body.members.includes(friend)) return groupFailure("not_found", "friend is not a member");

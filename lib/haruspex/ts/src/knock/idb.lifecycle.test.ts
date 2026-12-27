@@ -11,7 +11,7 @@ import {
   makeStore,
   rawRow,
   setupKnockStoreTestEnvironment,
-} from "./idb.test-helpers.js";
+} from "../testing/knock/idb.test-helpers.js";
 import type { CreateKnockInput, KnockRecord } from "./types.js";
 
 setupKnockStoreTestEnvironment();

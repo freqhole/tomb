@@ -68,7 +68,7 @@ export interface PeerBackup {
    * turns backup on with `hub` (or the first relay in use) and a new recovery code, shown once,
    * and puts the first bundle. already on: nothing changes and no code is returned.
    */
-  enable(hub?: PeerKey): Promise<BackupResult<BackupEnabled>>;
+  enable(hub?: string): Promise<BackupResult<BackupEnabled>>;
   /** the opt-out: retracts the bundle from its hubs and stops maintenance; kept across restarts. */
   disable(): Promise<BackupResult<BackupStatus>>;
   /** a new recovery code, dataset key and write key (generation + 1); the old slot is retracted. */

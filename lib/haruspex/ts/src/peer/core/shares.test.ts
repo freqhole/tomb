@@ -103,6 +103,9 @@ it("deduplicates owned group recipients, enforces fan-out, and never queues or s
     const group = { kind: "group", group: created.value } as const;
     const send = (recipients: ShareDraft["recipients"]) => nancy.shares.send({ ...fixture.draft, recipients });
     dial.mockClear();
+    expect(await send([{ kind: "friend", peer: ` ${sluggo.key.split(":")[1].toUpperCase()} ` }]))
+      .toMatchObject({ ok: false, reason: fixture.send.noWire });
+    expect(await send([{ kind: "friend", peer: "invalid" }])).toMatchObject({ ok: false, reason: "invalid_share" });
     expect(await send([group, friend(sluggo)])).toMatchObject({ ok: false, reason: fixture.send.noWire });
     expect(dial).not.toHaveBeenCalled();
     expect(await sluggo.shares.send({ ...fixture.draft, recipients: [group] }))

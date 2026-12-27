@@ -30,4 +30,3 @@ createManagedSeal
 createMemorySealStore
 createSealManager
 loadSealWasm
-runSealStoreSuite

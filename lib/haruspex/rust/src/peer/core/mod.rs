@@ -22,6 +22,19 @@ mod relay;
 mod retention;
 #[cfg(feature = "seal")]
 mod sealed;
+#[cfg(feature = "world")]
+pub(crate) mod seed_support {
+    //! the storage and receive helpers the testing world needs to fill a seeded peer's stores;
+    //! crate-internal, not public API.
+
+    pub(crate) use super::chat::{chat_id, pair_thread, write_chat_history, ThreadRecord};
+    pub(crate) use super::devices::sync::{write_chat_read, write_ignored_identity};
+    pub(crate) use super::groups::{
+        seed_groups, SeedGroupMembership, SeedGroupMembershipStatus, SeedGroupRecord,
+    };
+    pub(crate) use super::shares::receive_local;
+    pub(crate) use super::PEER_CORE_APP;
+}
 mod settings;
 pub(super) mod shares;
 #[cfg(test)]
@@ -34,11 +47,6 @@ pub use outbox::{
     OutboxFailure, OutboxFailureHook, OutboxFilter, OutboxItem, OutboxKind, OutboxPage,
     OutboxStatus, PeerOutbox,
 };
-
-#[cfg(feature = "iroh")]
-pub(super) use devices::sync::write_chat_read;
-#[cfg(feature = "iroh")]
-pub(super) use devices::sync::write_ignored_identity;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -82,18 +90,18 @@ pub use backup::{
     BackupEnabled, BackupReason, BackupRestored, BackupState, BackupStatus, PeerBackup,
     PeerBackupError, PrfUnavailable,
 };
-#[cfg(any(feature = "iroh", feature = "test-utils"))]
+#[cfg(feature = "test-utils")]
 pub(crate) use chat::chat_id;
 #[cfg(feature = "seal")]
 pub use chat::ManagedSeal;
-#[cfg(any(test, feature = "test-utils", feature = "iroh"))]
+#[cfg(any(test, feature = "test-utils"))]
 pub(crate) use chat::{pair_thread, write_chat_history, ThreadRecord};
 pub use chat::{
     CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatError, ChatErrorCode, ChatEvent,
-    ChatListener, ChatMessageStatus, ChatPage, ChatReaction, ChatReceiver, ChatReply, ChatReplyState, ChatSendInput, Ciphertext, CiphertextCarrier,
-    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealPort, SealStatus,
-    SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
-    CHAT_UNREAD_SCAN,
+    ChatListener, ChatMessageStatus, ChatPage, ChatReaction, ChatReceiver, ChatReply,
+    ChatReplyState, ChatSendInput, Ciphertext, CiphertextCarrier, OpenedChat, OpenedItem, PeerChat,
+    PeerChatOptions, PeerChatSnapshot, SealPort, SealStatus, SealedState, SealedThread,
+    StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE, CHAT_UNREAD_SCAN,
 };
 pub use devices::erase::{
     EraseNotice, EraseOutcome, EraseRecipient, EraseReport, EraseRetract, WipePort, ERASE_WINDOW_MS,

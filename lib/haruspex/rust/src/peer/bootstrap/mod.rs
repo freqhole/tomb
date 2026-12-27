@@ -2,11 +2,16 @@
 //! peer core and transports do not depend on bootstrap; apps can omit this module.
 
 mod file;
-#[cfg(feature = "iroh")]
-pub(crate) mod iroh;
 mod link;
 #[cfg(feature = "iroh")]
+mod options;
+#[cfg(feature = "iroh")]
+mod runtime;
+mod seed;
+#[cfg(feature = "iroh")]
 mod sqlite;
+#[cfg(feature = "iroh")]
+mod transport;
 
 use std::sync::{Arc, Mutex};
 
@@ -24,7 +29,10 @@ use super::{ChangeHook, Clock, PeerCore, RequestsAnswer, SettingsPatch, Transpor
 
 pub use file::FileBootstrapStore;
 #[cfg(feature = "iroh")]
-pub use iroh::{open_bootstrap, BootstrapOptions, BootstrapPaths};
+pub use options::{BootstrapOptions, BootstrapPaths};
+#[cfg(feature = "iroh")]
+pub use runtime::open_bootstrap;
+pub use seed::{Seed, SeedProfile, SeedStores};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

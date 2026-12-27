@@ -409,6 +409,21 @@ const notificationFixture = fixture("notifications.json") as {
   sync: { policyWrite: { record: { notification_policy: NotificationPolicy } } };
 };
 
+it("normalizes bare peer keys in remote notification projections", async () => {
+  const { notification } = notificationFixture.bridge;
+  const actor = { id: ` ${"AB".repeat(32)} `, name: "person", initials: "P", description: "", tone: "pink" as const };
+  const wire = { ...notification, actor };
+  const channel = createLoopbackChannel(() => ({ ok: true, value: [wire] }));
+  const remote = createRemotePeer(channel);
+  const listener = vi.fn();
+  const stop = remote.notifications.subscribe(listener);
+  channel.emit({ type: "notification", notification: wire });
+  const expected = `ed25519-v1:${"ab".repeat(32)}`;
+  expect(listener.mock.calls[0][0].actor.id).toBe(expected);
+  expect((await remote.notifications.list())[0].actor?.id).toBe(expected);
+  stop();
+});
+
 it("mirrors shared notification entries, caller-side filtering, and one-shot undo replies", async () => {
   const { entry, notification, open, undoMs } = notificationFixture.bridge;
   const policy = notificationFixture.sync.policyWrite.record.notification_policy;

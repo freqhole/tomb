@@ -160,7 +160,9 @@ augur = [
 # in-process fixtures + fake stores for consumer test suites, exported under
 # haruspex::testing (open_in_memory, per-store constructors, knock_pair,
 # evaluator_fixture, fake_challenge_store, and serve_bridge over axum).
-test-utils = ["dep:axum"]
+test-utils = ["dep:axum", "world"]
+# the reusable demo world and its seeded peer fixtures.
+world = ["iroh"]
 # sealed threads over mls (`src/seal`). off by default: it pulls in openmls and its crypto
 # providers. the browser build is `lib/haruspex/seal-wasm`, which compiles the same module.
 seal = [

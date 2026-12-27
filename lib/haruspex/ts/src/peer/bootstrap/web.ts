@@ -16,13 +16,12 @@ import { importLinkBundle, linkedProfile } from "../../devices/link/bundle.js";
 import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import { createMemoryAvatarStore } from "../../avatar/memory.js";
 import { createMemorySocialStore } from "../../social/store/memory.js";
+import { createGenesis } from "../../devices/statement.js";
 import type { PresenceAudience } from "../../social/profile/presence.js";
 import type { Reachability } from "../../social/profile/reachability.js";
 import type { Peer } from "../api.js";
-import type { Bootstrap, BootstrapMaterial, BootstrapPorts, BootstrapStore } from "./bootstrap.js";
-import { createBootstrap } from "./bootstrap.js";
-import { world } from "./world/world.generated.js";
-import { seedBootstrap, SeedBootstrapError } from "./world/seed.js";
+import type { Bootstrap, BootstrapMaterial, BootstrapPorts, BootstrapStore, Seed } from "./bootstrap.js";
+import { createBootstrap, SeedBootstrapError } from "./bootstrap.js";
 import { createIndexedDbSealStore } from "../../seal/idb.js";
 import { createMemorySealStore } from "../../seal/memory.js";
 import { createManagedSeal, type ManagedSeal } from "../core/chat/seal.js";
@@ -59,8 +58,8 @@ export interface WebBootstrapOptions {
   readonly stores?: WebBootstrapStores;
   /** "indexeddb" is the default; "memory" uses isolated in-memory stores and ignores stores overrides. */
   readonly storage?: "indexeddb" | "memory";
-  /** demo-only cast name. implies memory storage; IndexedDB and bootstrap port overrides are refused. */
-  readonly seed?: string;
+  /** an injected seed; implies memory storage and refuses bootstrap port overrides. */
+  readonly seed?: Seed;
   readonly policy?: {
     readonly reachability?: Reachability;
     readonly presence?: PresenceAudience | { readonly audience?: PresenceAudience };
@@ -214,6 +213,9 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
   if (options.seed !== undefined && options.ports !== undefined) {
     throw new SeedBootstrapError("seed_ports_override", "a seed cannot use bootstrap port overrides");
   }
+  if (options.seed !== undefined && options.storage === "indexeddb") {
+    throw new SeedBootstrapError("persistent_seed", "a seed requires memory storage");
+  }
   const createNode = factory as MiddenNodeFactory;
 
   async function startNode(material: P2PIdentity) {
@@ -297,10 +299,29 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
   const identityDatabase = typeof stores.identity === "string"
     ? stores.identity
     : stores.identity?.databaseName ?? `${appName}-identity`;
+  const generated = async (secret: Uint8Array = crypto.getRandomValues(new Uint8Array(32))) => {
+    const secret_key = secret;
+    const signer = ed25519Signer(secret_key);
+    const node_id = nodeIdFromPeerKey(signer.key);
+    if (node_id === undefined) throw new Error("midden secret key does not match its node id");
+    return {
+      key: { secret_key, node_id, created_at: clock.now() },
+      signer,
+    };
+  };
   let memoryMaterial: BootstrapMaterial<P2PIdentity> | undefined;
   const materialStore: BootstrapStore<P2PIdentity> = memory
     ? {
-      async find() { return structuredClone(memoryMaterial); },
+      async find() {
+        if (options.seed && memoryMaterial === undefined) {
+          const { key, signer } = await generated(options.seed.secret());
+          memoryMaterial = {
+            kind: "created", key, identity: signer.key, ops: [await createGenesis(signer)],
+            profile: options.seed.profile(),
+          };
+        }
+        return structuredClone(memoryMaterial);
+      },
       async createIfAbsent(material) {
         if (memoryMaterial !== undefined) return { ok: false, reason: "identity_exists" };
         memoryMaterial = structuredClone(material);
@@ -343,24 +364,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
     return { seal: lazy };
   };
 
-  const seeded = options.seed === undefined ? undefined : seedBootstrap(world, options.seed, {
-    storage: options.storage ?? "memory", clock, ids, limits: options.limits,
-    transport: async material => lazyTransport(material),
-    chat: chatOptions,
-  });
   if (!factory) throw new Error("a midden factory is required");
-  if (seeded) return createBootstrap(seeded);
-
-  const generated = async () => {
-    const secret_key = crypto.getRandomValues(new Uint8Array(32));
-    const signer = ed25519Signer(secret_key);
-    const node_id = nodeIdFromPeerKey(signer.key);
-    if (node_id === undefined) throw new Error("midden secret key does not match its node id");
-    return {
-      key: { secret_key, node_id, created_at: clock.now() },
-      signer,
-    };
-  };
 
   async function start(material: BootstrapMaterial<P2PIdentity>): Promise<Peer> {
     const signer = ed25519Signer(material.key.secret_key);
@@ -399,7 +403,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
     // they were written reopens with them; app locks still win.
     const answers = material.kind === "created" ? material.profile.settings : undefined;
     const audience = answers?.presenceAudience ?? presenceAudience;
-    return assemblePeer({
+    const peerOptions: PeerOptions = {
       identity: { key: material.identity, card },
       store,
       transport: lazyTransport(material.key),
@@ -407,23 +411,36 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
       clock,
       ids,
       devices: { identity: material.identity, ops },
-      sync: {},
-      avatarStore: avatars(material.identity),
-      reachability: answers?.reachability ?? reachability,
-      presence: audience ? { audience } : undefined,
-      settings: answers?.requests ? { requests: answers.requests } : undefined,
+      ...(options.seed ? {} : {
+        sync: {},
+        avatarStore: avatars(material.identity),
+        reachability: answers?.reachability ?? reachability,
+        presence: audience ? { audience } : undefined,
+        settings: answers?.requests ? { requests: answers.requests } : undefined,
+        relay: options.relay,
+        wipe: options.wipe,
+      }),
       limits: options.limits,
-      relay: options.relay,
-      wipe: options.wipe,
       chat: chatOptions(material),
-    }).peer;
+    };
+    const seeded = await options.seed?.populate({ social: store, options: async () => peerOptions }, material, clock);
+    const peer = assemblePeer(seeded ? { ...peerOptions, directory: seeded.directory } : peerOptions).peer;
+    if (seeded) {
+      try {
+        await seeded.finish(peer);
+      } catch (error) {
+        await peer.close();
+        throw error;
+      }
+    }
+    return peer;
   }
 
   const ports: BootstrapPorts<P2PIdentity> = {
     store: materialStore,
     clock,
     ids,
-    generate: generated,
+    generate: () => generated(),
     start,
     exclusive: async <T>(run: () => Promise<T>): Promise<T> => {
       if (memory) return run();

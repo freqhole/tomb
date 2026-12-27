@@ -37,6 +37,10 @@ describe("link offer", () => {
   it("accepts canonical json built by hand", () => {
     expect(parseOffer(raw({ dial: ["relay.example:443"], expiresAt: offer.expiresAt, key, nonce: offer.nonce, v: 1 }), now))
       .toEqual({ ok: true, offer });
+    const bare = ` ${key.split(":")[1].toUpperCase()} `;
+    expect(parseOffer(raw({ dial: ["relay.example:443"], expiresAt: offer.expiresAt, key: bare, nonce: offer.nonce, v: 1 }), now))
+      .toEqual({ ok: true, offer });
+    expect(createOffer({ key: bare, now, random: (length) => new Uint8Array(length).fill(9) }).key).toBe(key);
   });
 
   it("refuses to encode an offer over 1 KiB", () => {

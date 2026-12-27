@@ -263,12 +263,16 @@ function validatePeers(input: Record<string, unknown>): void {
     const party = input[key];
     if (party === undefined || party === null) continue;
     const peerKey = key === "relayed_by" ? party : isObject(party) ? party.key : undefined;
-    if (typeof peerKey !== "string" || !parsePeerKey(peerKey).ok) {
+    const parsed = typeof peerKey === "string" ? parsePeerKey(peerKey) : undefined;
+    if (!parsed?.ok || parsed.peer_key !== peerKey) {
       throw new Error(`invalid peer key in ${key}`);
     }
   }
   if (Array.isArray(input.vouched_by) &&
-      input.vouched_by.some(peer => typeof peer !== "string" || !parsePeerKey(peer).ok)) {
+      input.vouched_by.some(peer => {
+        const parsed = typeof peer === "string" ? parsePeerKey(peer) : undefined;
+        return !parsed?.ok || parsed.peer_key !== peer;
+      })) {
     throw new Error("invalid peer key in vouched_by");
   }
 }

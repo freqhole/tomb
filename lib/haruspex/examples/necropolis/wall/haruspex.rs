@@ -1,3 +1,7 @@
+#[path = "actions.rs"]
+mod actions;
+#[path = "authority.rs"]
+mod authority;
 #[path = "board.rs"]
 mod board;
 #[path = "live.rs"]
@@ -29,7 +33,11 @@ use tokio::{
 };
 use uuid::Uuid;
 
-pub use board::{Board, BoardError, Image};
+use authority::{Access, WallEngine};
+pub use authority::{Error, Operation, Paint, View};
+#[cfg(test)]
+pub use board::Board;
+pub use board::{BoardError, Image};
 
 const APP: &str = "wall";
 
@@ -177,6 +185,24 @@ impl WallHost {
         Ok(())
     }
 
+    pub async fn seed_cast_member(
+        &self,
+        peer: &PeerCore,
+        owners: &HashSet<PeerKey>,
+        role: Role,
+    ) -> Result<PeerKey, Box<dyn std::error::Error + Send + Sync>> {
+        // bind the peer's authenticated device to its seeded wall identity.
+        let snapshot = peer.snapshot().await?;
+        let key = snapshot.social.local_peer;
+        let role = if owners.contains(&key) {
+            Role::Admin
+        } else {
+            role
+        };
+        self.seed(&key, Some(&snapshot.device_key), role).await?;
+        Ok(key)
+    }
+
     pub async fn acl_identity(
         &self,
         from: &PeerKey,
@@ -198,89 +224,17 @@ impl WallHost {
     }
 }
 
-#[derive(Debug)]
-pub enum Operation {
-    View,
-    Paint {
-        generation: u64,
-        x: usize,
-        y: usize,
-        color: String,
-    },
-    PaintBatch {
-        generation: u64,
-        cells: Vec<Paint>,
-    },
-    Reset {
-        generation: u64,
-        image: Image,
-    },
-    Rename {
-        name: String,
-    },
-    InitializeName {
-        username: String,
-    },
-}
-
-#[derive(Debug)]
-pub struct Paint {
-    pub x: usize,
-    pub y: usize,
-    pub color: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct View {
-    pub board: Board,
-    pub name: String,
-    pub revision: u64,
-    pub can_paint: bool,
-    pub can_reset: bool,
-    pub can_share: bool,
-}
-
-impl View {
-    pub fn packed_snapshot(&self) -> Result<serde_json::Value, BoardError> {
-        Ok(serde_json::json!({
-            "board": self.board.packed_snapshot()?,
-            "name": self.name,
-            "revision": self.revision,
-            "canPaint": self.can_paint,
-            "canReset": self.can_reset,
-            "canShare": self.can_share,
-        }))
-    }
-}
-
-#[derive(Debug)]
-pub enum Error {
-    Denied,
-    Access(haruspex::error::StoreError),
-    Board(BoardError),
-    Clock,
-    Name,
-}
-
-struct State {
-    board: Board,
-    sequence: u64,
-    revision: u64,
-    name: String,
-    name_initialized: bool,
-}
-
 pub struct WallAuthority {
     evaluator: AclEvaluator,
     actions: ActionScopes,
     commit_lock: Arc<Mutex<()>>,
-    state: Mutex<State>,
+    engine: WallEngine,
 }
 
 impl WallAuthority {
     /// all writers of the resource's grants and access groups must hold `commit_lock`.
     pub fn new(evaluator: AclEvaluator, commit_lock: Arc<Mutex<()>>) -> Result<Self, BoardError> {
-        Self::create(evaluator, commit_lock, "owner", false)
+        Self::create(evaluator, commit_lock, "owner", false, Self::random_seed)
     }
 
     pub fn with_owner(
@@ -288,26 +242,24 @@ impl WallAuthority {
         commit_lock: Arc<Mutex<()>>,
         username: &str,
     ) -> Result<Self, BoardError> {
-        Self::create(evaluator, commit_lock, username, true)
+        Self::create(evaluator, commit_lock, username, true, Self::random_seed)
     }
 
-    fn create(
+    fn create<F>(
         evaluator: AclEvaluator,
         commit_lock: Arc<Mutex<()>>,
         username: &str,
         name_initialized: bool,
-    ) -> Result<Self, BoardError> {
+        seed_source: F,
+    ) -> Result<Self, BoardError>
+    where
+        F: Fn() -> u32 + Send + Sync + 'static,
+    {
         Ok(Self {
             evaluator,
             actions: actions(),
             commit_lock,
-            state: Mutex::new(State {
-                board: Board::new(Image::Logo, 0)?,
-                sequence: 0,
-                revision: 0,
-                name: format!("{username}'s wall"),
-                name_initialized,
-            }),
+            engine: WallEngine::new(username, name_initialized, seed_source)?,
         })
     }
 
@@ -317,8 +269,11 @@ impl WallAuthority {
         self.apply_locked(op, caller).await
     }
 
+    fn random_seed() -> u32 {
+        Uuid::new_v4().as_u128() as u32
+    }
+
     async fn apply_locked(&self, op: Operation, caller: &Caller) -> Result<View, Error> {
-        let mut state = self.state.lock().await;
         let identity = caller.identity_id.ok_or(Error::Denied)?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -330,123 +285,17 @@ impl WallAuthority {
             .evaluator
             .effective_access(identity, &resource(), &[], now, None, &self.actions)
             .await
-            .map_err(Error::Access)?
+            .map_err(|error| Error::Access(error.to_string()))?
             .ok_or(Error::Denied)?;
         let allows = |name, verb| access.allows(&Scope::action(name), verb);
-        let can_paint = allows("wall:paint", Verb::Write);
-        let can_reset = allows("wall:reset", Verb::Write) && access.role.is_admin();
-        let can_share = allows("wall:share", Verb::Write);
-        if !allows("wall:view", Verb::Read) {
-            return Err(Error::Denied);
-        }
-        let changed = !matches!(&op, Operation::View)
-            && !(matches!(&op, Operation::InitializeName { .. }) && state.name_initialized);
-        let next_revision = if changed {
-            Some(
-                state
-                    .revision
-                    .checked_add(1)
-                    .filter(|n| *n <= 9_007_199_254_740_991)
-                    .ok_or(Error::Board(BoardError::Sequence))?,
-            )
-        } else {
-            None
+        let access = Access {
+            can_view: allows("wall:view", Verb::Read),
+            can_paint: allows("wall:paint", Verb::Write),
+            can_reset: allows("wall:reset", Verb::Write) && access.role.is_admin(),
+            can_rename: allows("wall:rename", Verb::Write) && access.role.is_admin(),
+            can_share: allows("wall:share", Verb::Write),
         };
-        match op {
-            Operation::View => {}
-            Operation::Paint {
-                generation,
-                x,
-                y,
-                color,
-            } => Self::paint(
-                &mut state,
-                generation,
-                vec![Paint { x, y, color }],
-                can_paint,
-            )?,
-            Operation::PaintBatch { generation, cells } => {
-                Self::paint(&mut state, generation, cells, can_paint)?;
-            }
-            Operation::Reset { generation, image } => {
-                if !can_reset {
-                    return Err(Error::Denied);
-                }
-                if generation != state.board.generation {
-                    return Err(Error::Board(BoardError::Generation));
-                }
-                state.board.reset(image).map_err(Error::Board)?;
-                state.sequence = 0;
-            }
-            Operation::Rename { name } => {
-                if !allows("wall:rename", Verb::Write) || !access.role.is_admin() {
-                    return Err(Error::Denied);
-                }
-                let name = name.trim();
-                if name.is_empty()
-                    || name.chars().count() > 128
-                    || name.chars().any(char::is_control)
-                {
-                    return Err(Error::Name);
-                }
-                state.name = name.to_owned();
-                state.name_initialized = true;
-            }
-            Operation::InitializeName { username } => {
-                if !can_reset {
-                    return Err(Error::Denied);
-                }
-                if !state.name_initialized {
-                    let username = username.trim();
-                    if username.is_empty()
-                        || username.chars().count() > 120
-                        || username.chars().any(char::is_control)
-                    {
-                        return Err(Error::Name);
-                    }
-                    state.name = format!("{username}'s wall");
-                    state.name_initialized = true;
-                }
-            }
-        }
-        if let Some(revision) = next_revision {
-            state.revision = revision;
-        }
-        Ok(View {
-            board: state.board.clone(),
-            name: state.name.clone(),
-            revision: state.revision,
-            can_paint,
-            can_reset,
-            can_share,
-        })
-    }
-
-    fn paint(
-        state: &mut State,
-        generation: u64,
-        cells: Vec<Paint>,
-        can_paint: bool,
-    ) -> Result<(), Error> {
-        if !can_paint {
-            return Err(Error::Denied);
-        }
-        if cells.is_empty() || cells.len() > 512 {
-            return Err(Error::Board(BoardError::Batch));
-        }
-        let mut board = state.board.clone();
-        let mut sequence = state.sequence;
-        for cell in cells {
-            sequence = sequence
-                .checked_add(1)
-                .ok_or(Error::Board(BoardError::Sequence))?;
-            board
-                .paint(generation, cell.x, cell.y, &cell.color, sequence)
-                .map_err(Error::Board)?;
-        }
-        state.board = board;
-        state.sequence = sequence;
-        Ok(())
+        self.engine.apply(op, access).await
     }
 }
 
@@ -459,38 +308,8 @@ impl Drop for WallLive {
     fn drop(&mut self) {
         // release the app-data subscription when the host stops.
         self.subscription.cancel();
+        // stop the live sender task when the host stops.
         self.task.abort();
-    }
-}
-
-struct Viewer {
-    sent: Option<View>,
-    dirty: bool,
-    notice: Option<&'static str>,
-    results: Vec<serde_json::Value>,
-    next: Instant,
-}
-
-impl Viewer {
-    fn new() -> Self {
-        Self {
-            sent: None,
-            dirty: true,
-            notice: None,
-            results: Vec::new(),
-            next: Instant::now(),
-        }
-    }
-
-    fn result(&mut self, id: Option<&str>, error: Option<&str>) {
-        if let Some(id) = id.filter(|id| !id.is_empty() && id.len() <= 64) {
-            if self.results.len() < 32 {
-                self.results
-                    .push(serde_json::json!({ "id": id, "error": error }));
-            } else {
-                tracing::warn!("wall response queue is full");
-            }
-        }
     }
 }
 
@@ -504,7 +323,7 @@ impl WallHost {
             }
         }))?;
         let task = tokio::spawn(async move {
-            let mut viewers = HashMap::<PeerKey, Viewer>::new();
+            let mut viewers = HashMap::<PeerKey, live::Viewer>::new();
             let mut timer = tokio::time::interval(Duration::from_millis(250));
             loop {
                 tokio::select! {
@@ -530,7 +349,7 @@ impl WallHost {
         }
     }
 
-    async fn receive(&self, data: AppData, viewers: &mut HashMap<PeerKey, Viewer>) {
+    async fn receive(&self, data: AppData, viewers: &mut HashMap<PeerKey, live::Viewer>) {
         let id = data.body["id"].as_str();
         let Some(caller) = self.caller(&data.from).await else {
             return;
@@ -551,24 +370,15 @@ impl WallHost {
             return;
         }
         let is_view = data.body["op"] == "view";
-        let operation = if is_view && current.can_reset {
-            data.body["username"]
-                .as_str()
-                .map(|username| Operation::InitializeName {
-                    username: username.to_owned(),
-                })
-                .unwrap_or(Operation::View)
-        } else {
-            match live::operation(&data.body) {
-                Ok(operation) => operation,
-                Err(notice) => {
-                    let viewer = viewers.entry(data.from).or_insert_with(Viewer::new);
-                    viewer.sent = None;
-                    viewer.notice = Some(notice);
-                    viewer.dirty = true;
-                    viewer.result(id, Some(notice));
-                    return;
-                }
+        let operation = match live::request_operation(&data.body, current.can_reset) {
+            Ok(operation) => operation,
+            Err(notice) => {
+                let viewer = viewers.entry(data.from).or_insert_with(live::Viewer::new);
+                viewer.sent = None;
+                viewer.notice = Some(notice);
+                viewer.dirty = true;
+                viewer.result(id, Some(notice));
+                return;
             }
         };
         let result = self.authority.apply(operation, &caller).await;
@@ -578,7 +388,7 @@ impl WallHost {
                 viewer.dirty = true;
             }
         }
-        let viewer = viewers.entry(data.from).or_insert_with(Viewer::new);
+        let viewer = viewers.entry(data.from).or_insert_with(live::Viewer::new);
         if is_view {
             viewer.sent = None;
         }
@@ -603,7 +413,7 @@ impl WallHost {
         viewer.result(id, notice);
     }
 
-    async fn flush(&self, peer: &PeerCore, viewers: &mut HashMap<PeerKey, Viewer>) {
+    async fn flush(&self, peer: &PeerCore, viewers: &mut HashMap<PeerKey, live::Viewer>) {
         let mut removed = Vec::new();
         for (key, viewer) in viewers.iter_mut() {
             if !viewer.dirty || Instant::now() < viewer.next {
@@ -690,23 +500,7 @@ pub fn register_cast_actions(actions: &mut crate::cast::AppActions, authority: P
                 let generation = response["board"]["generation"]
                     .as_u64()
                     .ok_or("wall snapshot missing generation")?;
-                let default = context
-                    .member
-                    .bytes()
-                    .fold(0usize, |sum, byte| sum.wrapping_add(byte as usize));
-                let coordinate = |name: &str, fallback: usize| -> Result<usize, String> {
-                    match args.get(name) {
-                        Some(value) => value
-                            .parse::<usize>()
-                            .ok()
-                            .filter(|n| *n < 64)
-                            .ok_or_else(|| format!("invalid wall {name}")),
-                        None => Ok(fallback % 64),
-                    }
-                };
-                let x = coordinate("x", default)?;
-                let y = coordinate("y", default / 64)?;
-                let color = args.get("color").map(String::as_str).unwrap_or("#c00080");
+                let (x, y, color) = actions::paint(&context.member, &args)?;
                 let mut op = serde_json::json!({
                     "op": "paint", "id": request("paint"), "generation": generation,
                     "cells": [{ "x": x, "y": y, "color": color }],
@@ -716,6 +510,7 @@ pub fn register_cast_actions(actions: &mut crate::cast::AppActions, authority: P
             }) as haruspex::testing::peer::ActionFuture
         },
     );
+    // keep the cast share action explicit while the app sharing flow is unavailable.
     let share = Arc::new(|_context: crate::cast::ActionContext, _args| {
         Box::pin(async { Err("needs: ACCESS-1-FINISH-2".to_owned()) })
             as haruspex::testing::peer::ActionFuture
@@ -725,10 +520,27 @@ pub fn register_cast_actions(actions: &mut crate::cast::AppActions, authority: P
     app.insert("share".to_owned(), share);
 }
 
+pub async fn register_cast_peer_actions(
+    actions: &mut crate::cast::AppActions,
+    peer: &PeerCore,
+) -> Result<(), String> {
+    // bind cast actions to the host's authenticated wall peer key.
+    let authority = peer
+        .snapshot()
+        .await
+        .map_err(|error| error.to_string())?
+        .social
+        .local_peer;
+    register_cast_actions(actions, authority);
+    Ok(())
+}
+
 pub async fn connect_cast_member(member: &PeerCore, authority: &PeerCore) -> Result<(), String> {
     use haruspex::{friend::FriendStatus, social::FriendRequestStatus};
 
+    // read the member's current identity and friendship state.
     let member_snapshot = member.snapshot().await.map_err(|error| error.to_string())?;
+    // read the wall peer's identity and friendship state.
     let wall_key = authority
         .snapshot()
         .await
@@ -758,10 +570,12 @@ pub async fn connect_cast_member(member: &PeerCore, authority: &PeerCore) -> Res
     }
     tokio::time::timeout(Duration::from_secs(30), async {
         loop {
+            // recheck whether the reciprocal friendship is established.
             let wall = authority
                 .snapshot()
                 .await
                 .map_err(|error| error.to_string())?;
+            // recheck the member's reciprocal friendship state.
             let member = member.snapshot().await.map_err(|error| error.to_string())?;
             if friend(&wall, &member_key) && friend(&member, &wall_key) {
                 return Ok(());
@@ -780,6 +594,7 @@ pub async fn accept_seeded_friends(
     use haruspex::social::FriendRequestStatus;
 
     loop {
+        // read pending peer consent requests.
         let snapshot = authority.snapshot().await?;
         for request in &snapshot.social.pending_requests {
             let is_allowed = allowed.lock().await.contains(&request.from.key);

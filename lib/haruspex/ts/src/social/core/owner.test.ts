@@ -36,6 +36,7 @@ describe("social owner partition keys", () => {
   it("preserves existing peer-key partitions byte-for-byte", () => {
     const peer = `ed25519-v1:${"ab".repeat(32)}`;
     expect(socialOwnerKey({ kind: "peer", peer: peer as PeerKey })).toBe(peer);
+    expect(socialOwnerKey({ kind: "peer", peer: ` ${"AB".repeat(32)} ` })).toBe(peer);
   });
 
   it("keeps account ownership stable across peer-key rotation", () => {

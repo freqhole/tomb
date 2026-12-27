@@ -54,7 +54,11 @@ import {
 } from "./primitives.js";
 
 const peerKeySchema = z.custom<PeerKey>(
-  (value) => typeof value === "string" && parsePeerKey(value).ok,
+  (value) => {
+    if (typeof value !== "string") return false;
+    const parsed = parsePeerKey(value);
+    return parsed.ok && parsed.peer_key === value;
+  },
 );
 const groupIdSchema = z.string().min(1).brand<"GroupId">();
 export type GroupId = z.output<typeof groupIdSchema>;

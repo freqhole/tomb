@@ -24,7 +24,10 @@ export function deviceOpId(bytes: Uint8Array): string {
 }
 
 export function validDeviceOpStatement({ identity, kind, key, by, deps, at, label, rules }: DeviceOpStatement): boolean {
-  if (!parsePeerKey(identity).ok || !parsePeerKey(key).ok || !parsePeerKey(by).ok ||
+  if (![identity, key, by].every(text => {
+    const parsed = parsePeerKey(text);
+    return parsed.ok && parsed.peer_key === text;
+  }) ||
       !Number.isSafeInteger(at) || at < 0 ||
       (rules !== undefined && (!Number.isSafeInteger(rules) || rules < 2 || rules > 1000)) ||
       !Array.isArray(deps) || [...deps].some((dep) => typeof dep !== "string")) return false;

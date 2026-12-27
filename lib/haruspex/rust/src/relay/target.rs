@@ -69,6 +69,11 @@ mod tests {
             let target: RelayTarget = text.parse().unwrap_or_else(|_| panic!("{text}"));
             assert_eq!(target.to_string(), text);
         }
+        for case in fixture["normalized"].as_array().unwrap() {
+            let text = case["input"].as_str().unwrap();
+            let target: RelayTarget = text.parse().unwrap_or_else(|_| panic!("{text}"));
+            assert_eq!(target.to_string(), case["output"].as_str().unwrap());
+        }
         for text in fixture["invalid"].as_array().unwrap() {
             let text = text.as_str().unwrap();
             assert!(text.parse::<RelayTarget>().is_err(), "{text}");

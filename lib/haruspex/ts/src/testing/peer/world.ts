@@ -21,8 +21,8 @@ import { createManualClock } from "./clock.js";
 import type { PeerSetup } from "./declared.js";
 import { createLoopbackNetwork } from "./loopback.js";
 import { createProbe } from "./probe.js";
-import { seedBootstrap } from "../../peer/bootstrap/world/seed.js";
-import { world as castWorld } from "../../peer/bootstrap/world/world.generated.js";
+import { seedBootstrap } from "../world/seed.js";
+import { world as castWorld } from "../world/world.generated.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import { settleScenario } from "./scenario.js";
 import type { CastAddress, CastName, ScenarioEnv, ScenarioPeer } from "./types.js";
@@ -122,7 +122,7 @@ export function buildAddressWorld<Name extends CastAddress>(
   names: readonly Name[],
   wrap?: (transport: Transport, name: Name) => Transport,
   setups?: Readonly<Partial<Record<Name, PeerSetup>>>,
-  peerOptions?: (name: Name) => Pick<PeerOptions, "devices" | "sync" | "profileDisclosure" | "versionPolicy" | "notify" | "notifyPolicy" | "knockStore" | "extensions" | "unlisted" | "adminAuthority" | "chat" | "wipe">,
+  peerOptions?: (name: Name) => Pick<PeerOptions, "devices" | "sync" | "profileDisclosure" | "versionPolicy" | "notify" | "notifyPolicy" | "knockStore" | "extensions" | "unlisted" | "adminAuthority" | "chat" | "chatReader" | "wipe">,
   chatWorld?: SealedChatWorld,
   createStore: (snapshot: SocialSnapshot) => SocialStore = createMemorySocialStore,
 ) {

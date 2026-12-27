@@ -22,6 +22,7 @@ use crate::{
     testing::peer::{
         cast_key, open_bootstrap_with_transport, CastName, LoopbackNetwork, ManualClock, SeqIds,
     },
+    testing::world::cast_seed,
 };
 
 async fn flush(engine: &PersonaEngine) {
@@ -43,7 +44,7 @@ async fn seeded(
 ) -> (Bootstrap, Arc<PeerCore>) {
     let mut options = BootstrapOptions::new("unused");
     options.memory = true;
-    options.seed = Some(name.into());
+    options.seed = Some(cast_seed(name).unwrap());
     options.clock = Some(clock);
     options.chat = false;
     let bootstrap = open_bootstrap_with_transport(

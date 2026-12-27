@@ -9,6 +9,7 @@ use haruspex::{
     },
 };
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 fn image(value: &Value) -> Image {
     match value.as_str().unwrap() {
@@ -22,14 +23,40 @@ fn number(value: &Value) -> u64 {
     value.as_u64().unwrap()
 }
 
+fn color_hash(board: &Board) -> String {
+    let mut hash = 0x811c_9dc5_u32;
+    for cell in &board.cells {
+        for pair in cell.color.as_bytes()[1..].as_chunks::<2>().0 {
+            let byte = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
+            hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+        }
+    }
+    format!("{hash:08x}")
+}
+
+#[test]
+fn shared_init_fixture_matches_logo_cells_for_multiple_seeds() {
+    let fixture: Value = serde_json::from_str(include_str!("init.json")).unwrap();
+    for entry in fixture["seeds"].as_array().unwrap() {
+        let seed = number(&entry["seed"]) as u32;
+        let board = Board::new(Image::Logo, 0, seed).unwrap();
+        assert_eq!(color_hash(&board), entry["fnv1a"].as_str().unwrap());
+        assert_eq!(board.seed, seed);
+    }
+}
+
 #[test]
 fn shared_ops_fixture_agrees_on_every_cell() {
     let fixture: Value = serde_json::from_str(include_str!("ops.json")).unwrap();
-    let logo: Vec<String> = serde_json::from_str(include_str!("logo.json")).unwrap();
-    let mut board = Board::new(image(&fixture["initial"]), 0).unwrap();
+    let mut board = Board::new(
+        image(&fixture["initial"]),
+        0,
+        number(&fixture["seed"]) as u32,
+    )
+    .unwrap();
     for step in fixture["steps"].as_array().unwrap() {
         let result = if step["op"] == "reset" {
-            board.reset(image(&step["image"]))
+            board.reset(image(&step["image"]), number(&step["seed"]) as u32)
         } else {
             board.paint(
                 number(&step["generation"]),
@@ -45,15 +72,16 @@ fn shared_ops_fixture_agrees_on_every_cell() {
         }
         result.unwrap();
         let expected = &step["expect"];
-        let mut cells: Vec<Value> = (0..4096)
-            .map(|i| {
-                let color = if expected["base"] == "black" {
-                    "#000000".to_owned()
-                } else {
-                    format!("#{}", &logo[i / 64][(i % 64) * 6..(i % 64) * 6 + 6])
-                };
-                json!({ "color": color, "seq": 0 })
-            })
+        let expected_board = Board::new(
+            image(&expected["base"]),
+            number(&expected["generation"]),
+            number(&expected["seed"]) as u32,
+        )
+        .unwrap();
+        let mut cells: Vec<Value> = expected_board
+            .cells
+            .iter()
+            .map(|cell| json!({ "color": cell.color, "seq": cell.seq }))
             .collect();
         for cell in expected["cells"].as_array().unwrap() {
             let index = number(&cell["y"]) as usize * 64 + number(&cell["x"]) as usize;
@@ -61,17 +89,22 @@ fn shared_ops_fixture_agrees_on_every_cell() {
         }
         assert_eq!(
             board.snapshot(),
-            json!({ "generation": expected["generation"], "cells": cells })
+            json!({
+                "generation": expected["generation"],
+                "seed": expected["seed"],
+                "cells": cells
+            })
         );
     }
 }
 
 #[test]
 fn packed_snapshot_keeps_full_rgb_and_fits_in_one_frame() {
-    let mut board = Board::new(Image::Black, 2).unwrap();
+    let mut board = Board::new(Image::Black, 2, 7).unwrap();
     board.paint(2, 0, 0, "#0123ab", 27).unwrap();
     let packed = board.packed_snapshot().unwrap();
     assert_eq!(packed["generation"], 2);
+    assert_eq!(packed["seed"], 7);
     assert_eq!(packed["seq"], 27);
     let colors = packed["colors"].as_str().unwrap();
     assert_eq!(colors.len(), 16_384);
@@ -168,7 +201,19 @@ async fn authority_checks_live_access_and_generation() {
     let admin = caller(fx.admin.id);
     let member = caller(fx.member.id);
     let viewer = caller(fx.outsider.id);
-    let authority = WallAuthority::new(fx.evaluator, Arc::new(Mutex::new(()))).unwrap();
+    let seed_counter = Arc::new(AtomicU32::new(100));
+    let seed_source = {
+        let seed_counter = seed_counter.clone();
+        move || seed_counter.fetch_add(1, Ordering::Relaxed)
+    };
+    let authority = WallAuthority::create(
+        fx.evaluator,
+        Arc::new(Mutex::new(())),
+        "owner",
+        false,
+        seed_source,
+    )
+    .unwrap();
     let paint = |generation, x, y| Operation::Paint {
         generation,
         x,
@@ -178,6 +223,7 @@ async fn authority_checks_live_access_and_generation() {
 
     let view = authority.apply(Operation::View, &viewer).await.unwrap();
     assert_eq!(view.board.cells.len(), 4096);
+    assert_eq!(view.board.seed, 100);
     assert!(!view.can_paint && !view.can_reset);
     assert!(matches!(
         authority.apply(paint(0, 0, 0), &viewer).await,
@@ -229,6 +275,7 @@ async fn authority_checks_live_access_and_generation() {
         .await
         .unwrap();
     assert_eq!(cleared.board.generation, 1);
+    assert_eq!(cleared.board.seed, 101);
     assert!(cleared
         .board
         .cells
@@ -260,7 +307,9 @@ async fn authority_checks_live_access_and_generation() {
         )
         .await
         .unwrap();
-    assert_eq!(restored.board, Board::new(Image::Logo, 2).unwrap());
+    assert_eq!(restored.board.seed, 102);
+    assert_eq!(restored.board, Board::new(Image::Logo, 2, 102).unwrap());
+    assert_eq!(restored.packed_snapshot().unwrap()["board"]["seed"], 102);
 
     let mut expired = grant(fx.member.id, Role::Member);
     expired.expires_at = Some(101);
@@ -577,7 +626,7 @@ fn shared_transport_fixture_matches_requests_and_responses() {
     ));
 
     let initial = View {
-        board: Board::new(Image::Black, 0).unwrap(),
+        board: Board::new(Image::Black, 0, 0).unwrap(),
         name: "nancy's wall".into(),
         revision: 0,
         can_paint: true,
@@ -695,24 +744,31 @@ async fn live_wall_uses_authenticated_app_data_and_live_access() {
         assert_eq!(peer.for_app(APP).send(to, body).await, AppSend::Delivered);
     }
 
-    async fn receive(rx: &mut mpsc::UnboundedReceiver<AppData>) -> Value {
-        tokio::time::timeout(Duration::from_secs(12), rx.recv())
-            .await
-            .expect("wall response timed out")
-            .expect("wall listener closed")
-            .body
+    async fn receive(
+        rx: &mut mpsc::UnboundedReceiver<AppData>,
+        expected: &str,
+        matches: impl Fn(&Value) -> bool,
+    ) -> Value {
+        // the host batches updates at eight-second intervals.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let body = rx.recv().await.expect("wall listener closed").body;
+                if matches(&body) {
+                    return body;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("timed out waiting for {expected}"))
     }
 
     async fn receive_id(rx: &mut mpsc::UnboundedReceiver<AppData>, id: &str) -> Value {
-        loop {
-            let body = receive(rx).await;
-            if body["results"]
+        receive(rx, &format!("wall response {id}"), |body| {
+            body["results"]
                 .as_array()
                 .is_some_and(|results| results.iter().any(|result| result["id"] == id))
-            {
-                return body;
-            }
-        }
+        })
+        .await
     }
 
     let network = LoopbackNetwork::default();
@@ -794,6 +850,17 @@ async fn live_wall_uses_authenticated_app_data_and_live_access() {
             .is_err()
     );
 
+    send(
+        &viewer,
+        &keys[0],
+        json!({"op": "paint", "id": "denied", "generation": 0,
+        "cells": [{"x": 4, "y": 5, "color": "#ffffff"}]}),
+    )
+    .await;
+    let viewer_update = receive_id(&mut viewer_rx, "denied").await;
+    assert_eq!(viewer_update["notice"], "operation not allowed");
+
+    // a denial resets the viewer's delta baseline; await it before painting.
     let mut actions = crate::cast::AppActions::new();
     register_cast_actions(&mut actions, keys[0].clone());
     let paint = actions["necropolis"]["paint"].clone();
@@ -809,32 +876,20 @@ async fn live_wall_uses_authenticated_app_data_and_live_access() {
         ]
         .into(),
     ));
-    send(
-        &viewer,
-        &keys[0],
-        json!({"op": "paint", "id": "denied", "generation": 0,
-        "cells": [{"x": 4, "y": 5, "color": "#ffffff"}]}),
-    )
-    .await;
-    let viewer_update = receive_id(&mut viewer_rx, "denied").await;
-    assert_eq!(viewer_update["notice"], "operation not allowed");
     tokio::time::timeout(Duration::from_secs(30), cast_paint)
         .await
-        .unwrap()
+        .expect("timed out waiting for cast paint")
         .unwrap()
         .unwrap();
-    let viewer_paint = loop {
-        let body = receive(&mut viewer_rx).await;
-        if body["kind"] == "delta"
+    let viewer_paint = receive(&mut viewer_rx, "viewer paint delta", |body| {
+        body["kind"] == "delta"
             && body["cells"].as_array().is_some_and(|cells| {
                 cells
                     .iter()
                     .any(|cell| cell["x"] == 1 && cell["y"] == 2 && cell["color"] == "#123456")
             })
-        {
-            break body;
-        }
-    };
+    })
+    .await;
     assert_eq!(viewer_paint["generation"], 0);
 
     send(
@@ -858,12 +913,10 @@ async fn live_wall_uses_authenticated_app_data_and_live_access() {
         receive_id(&mut member_rx, "stale").await["notice"],
         "wall changed; paint again"
     );
-    let reset = loop {
-        let body = receive(&mut viewer_rx).await;
-        if body["kind"] == "snapshot" && body["board"]["generation"] == 1 {
-            break body;
-        }
-    };
+    let reset = receive(&mut viewer_rx, "viewer reset snapshot", |body| {
+        body["kind"] == "snapshot" && body["board"]["generation"] == 1
+    })
+    .await;
     assert_eq!(reset["kind"], "snapshot");
     assert_eq!(reset["board"]["generation"], 1);
     send(&viewer, &keys[0], json!({"op": "view", "id": "resync"})).await;
@@ -891,13 +944,14 @@ async fn cast_friendship_uses_the_peer_request_flow() {
     use haruspex::{
         peer::bootstrap::{BootstrapOptions, BootstrapState},
         testing::peer::{open_bootstrap_with_transport, LoopbackNetwork, ManualClock},
+        testing::world::cast_seed,
     };
 
     let network = LoopbackNetwork::default();
     let clock = Arc::new(ManualClock::default());
     let mut options = BootstrapOptions::new("unused");
     options.memory = true;
-    options.seed = Some("fritzi".into());
+    options.seed = Some(cast_seed("fritzi").unwrap());
     options.clock = Some(clock.clone());
     options.chat = false;
     let member_bootstrap = open_bootstrap_with_transport(
@@ -911,7 +965,7 @@ async fn cast_friendship_uses_the_peer_request_flow() {
     };
     let mut options = BootstrapOptions::new("unused");
     options.memory = true;
-    options.seed = Some("rollo".into());
+    options.seed = Some(cast_seed("rollo").unwrap());
     options.clock = Some(clock);
     options.chat = false;
     let wall_bootstrap = open_bootstrap_with_transport(

@@ -11,19 +11,17 @@ import type { CoreContext } from "../context.js";
 import { entry } from "../notifications/entry.js";
 import { text as applyText } from "./apply.js";
 import {
-  CHAT_UNKNOWN_MS, CHAT_WAITING_MS, clear, createExpiry, keepUnknown, keepWaiting, markChecked, scenarioCounts, sweepIn,
+  CHAT_UNKNOWN_MS, CHAT_WAITING_MS, clear, createExpiry, keepUnknown, keepWaiting, markChecked, sweepIn,
   type Scope, type Unknown,
 } from "./backlog.js";
 import { id as contentId, nonceOf, pairThread, parse, target as targetOf, type Parsed } from "./content.js";
 import { cursorOf, corrupt, putMessage } from "./records.js";
-import { ensurePair, friendCheck, reading, writing, type Emit } from "./send.js";
+import { ensurePair, friendCheck, writing, type Emit } from "./send.js";
 
 type Parser = (body: Uint8Array, textMax: number) => Parsed;
 
-const encoder = new TextEncoder();
-const decoder = new TextDecoder();
-
 function readerVersion(current: CoreContext): string {
+  if (current.options.chatReader) return current.options.chatReader.version;
   const agent = current.versions.agent;
   return agent ? `${agent.name}@${agent.version}/${HARUSPEX_VERSION}` : HARUSPEX_VERSION;
 }
@@ -115,7 +113,7 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
       if (item.contentType !== CHAT_CONTENT_TYPE) continue;
       const scope = await authorize(current, item);
       if (!scope) continue;
-      const parsed = parse(item.body, current.limits.chatText);
+      const parsed = (current.options.chatReader?.parse ?? parse)(item.body, current.limits.chatText);
       if (parsed.type !== "unknown") {
         await applyParsed(current, scope, parsed, now);
         continue;
@@ -155,24 +153,10 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
   return {
     receive,
     /** replays kept content a previous reader did not know. */
-    start: (current: CoreContext) => replayUnknown(current, readerVersion(current), parse),
+    start: (current: CoreContext) => replayUnknown(current, readerVersion(current), current.options.chatReader?.parse ?? parse),
     close(current: CoreContext): void {
       expiries.get(current)?.close();
     },
-    /** testing: replays kept content with a reader that also knows `future-text`. */
-    upgradeForScenario: (current: CoreContext) => replayUnknown(current, "scenario-upgrade", (body, max) => {
-      try {
-        const value: unknown = JSON.parse(decoder.decode(body));
-        if (typeof value === "object" && value !== null && (value as { kind?: unknown }).kind === "future-text") {
-          return parse(encoder.encode(JSON.stringify({ ...value, kind: "text" })), max);
-        }
-      } catch {
-        // not JSON: the plain reader decides.
-      }
-      return parse(body, max);
-    }),
-    /** testing: kept unknown content and waiting content per target. */
-    backlog: (current: CoreContext) => reading(current.store, scenarioCounts),
   };
 }
 

@@ -94,7 +94,11 @@ function validTarget(value: unknown): boolean {
   const { slot_id, credential_id, kind, locator, hubs } = value;
   return parseUuid(slot_id) !== undefined && optional(credential_id, id => typeof id === "string") &&
     (kind === "passkey" || kind === "recovery_code") && typeof locator === "string" &&
-    Array.isArray(hubs) && hubs.every(hub => typeof hub === "string" && parsePeerKey(hub).ok);
+    Array.isArray(hubs) && hubs.every(hub => {
+      if (typeof hub !== "string") return false;
+      const parsed = parsePeerKey(hub);
+      return parsed.ok && parsed.peer_key === hub;
+    });
 }
 
 /** the shape rust's `ControlRecord` deserializes (unknown fields refused) with `v == 1`. */

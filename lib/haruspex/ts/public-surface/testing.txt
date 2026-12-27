@@ -22,6 +22,7 @@ cast
 castByKey
 castDirectory
 castKey
+castSeed
 castSigner
 castWorld
 countingTransport
@@ -55,7 +56,9 @@ parseDuration
 parseScenario
 personaSchema
 previousPeers
+runInboxStoreSuite
 runScenario
+runSealStoreSuite
 settleScenario
 startPersona
 storyPeople

@@ -1,15 +1,15 @@
-import type { Signer } from "../../../identity/signing.js";
+import type { Signer } from "../../identity/signing.js";
 import {
   friendRequestOutcomeEventToWire, incomingFriendRequestToWire, IntroductionSchema,
-} from "../../../social/core/decision.js";
-import type { Result, SocialError, SocialServiceResult, SocialStore } from "../../../social/core/contracts.js";
-import { RequestIdSchema, type UnixMillis } from "../../../social/core/primitives.js";
-import type { ContactCardInput } from "../../../social/friend/labels.js";
-import { FriendEdgeService } from "../../../social/friend/service.js";
-import { calculateFriendRequestDeadline } from "../../../social/request/deadline.js";
-import { statementBytes, type SocialOriginBinding } from "../../../social/request/origin.js";
-import { SocialService } from "../../../social/service/service.js";
-import { decisionIds, PEER_CORE_CALLER, scopeFor } from "../../core/ids.js";
+} from "../../social/core/decision.js";
+import type { Result, SocialError, SocialServiceResult, SocialStore } from "../../social/core/contracts.js";
+import { RequestIdSchema, type UnixMillis } from "../../social/core/primitives.js";
+import type { ContactCardInput } from "../../social/friend/labels.js";
+import { FriendEdgeService } from "../../social/friend/service.js";
+import { calculateFriendRequestDeadline } from "../../social/request/deadline.js";
+import { statementBytes, type SocialOriginBinding } from "../../social/request/origin.js";
+import { SocialService } from "../../social/service/service.js";
+import { decisionIds, PEER_CORE_CALLER, scopeFor } from "../../peer/core/ids.js";
 
 function checked<T>(result: Result<T, SocialError>): T {
   if (!result.ok) {

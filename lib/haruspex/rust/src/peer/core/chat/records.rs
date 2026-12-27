@@ -471,10 +471,7 @@ pub(super) async fn put_out(
 }
 
 /// a thread and its messages, written as local history; used to seed a demo world and scenarios.
-#[cfg_attr(
-    not(any(test, feature = "test-utils", feature = "iroh")),
-    allow(dead_code)
-)]
+#[cfg_attr(not(any(test, feature = "world")), allow(dead_code))]
 pub(crate) async fn write_chat_history(
     store: &dyn SocialStore,
     thread: &ThreadRecord,

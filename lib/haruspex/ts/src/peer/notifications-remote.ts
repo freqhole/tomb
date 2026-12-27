@@ -30,7 +30,12 @@ const message = z.union([
   }).transform(({ key }) => ({ key }) as InboxMessage),
 ]);
 const person = z.object({
-  id: z.string().refine((id) => parsePeerKey(id).ok),
+  id: z.string().transform((id, ctx) => {
+    const parsed = parsePeerKey(id);
+    if (parsed.ok) return parsed.peer_key;
+    ctx.addIssue({ code: "custom", message: "invalid peer key" });
+    return z.NEVER;
+  }),
   name: z.string(), initials: z.string(), description: z.string(),
   tone: z.enum(ACCENT_TONES),
 });

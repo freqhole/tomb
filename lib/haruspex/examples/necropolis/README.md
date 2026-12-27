@@ -53,7 +53,7 @@ a local-testing warning, leaves the saved set alone, and does not grant wall adm
 peers. stop the first host before starting another with the same data.
 the equivalent direct command is `necropolis cast-links --cast nancy,sluggo --owner '<key1>,<key2>'`
 (or `cargo run --manifest-path lib/haruspex/examples/necropolis/cli/Cargo.toml -- cast-links` for the full cast).
-`cast-links` prints the name, iroh node ID, and friend link of each member and keeps hosting until
+`cast-links` prints the name, prefixed iroh node ID, and friend link of each member and keeps hosting until
 you press Ctrl-C. it lists the separate wall app peer under `apps`, even in a subset run. the
 wall peer has its own persistent endpoint and no persona.
 

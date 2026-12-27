@@ -12,7 +12,7 @@ import {
 import { uuidFrom } from "../../../backup/bundle.js";
 import { base64url, fromBase64url } from "../../../identity/foundation/base64url.js";
 import { hexEncode } from "../../../identity/foundation/hex.js";
-import type { PeerKey } from "../../../identity/index.js";
+import { parsePeerKey, type PeerKey } from "../../../identity/index.js";
 import { canonicalJson } from "../../../record/canonical.js";
 import type { RecordLimits } from "../../../record/extra.js";
 import { relayHeaderAad } from "../../../relay/id.js";
@@ -335,9 +335,11 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
     // assumption (CHAT): "default on once a key source exists" means the app calls this when
     // setup finishes; the facade does not turn itself on, since the code must be shown once.
     enable: (hub) => step(async (current): Promise<BackupEnabled> => {
+      const parsed = hub === undefined ? undefined : parsePeerKey(hub);
+      if (parsed && !parsed.ok) throw new Error("invalid hub peer key");
       const { stored, revision } = await load(current);
       if (enabled(stored)) return { recoveryCode: null, status: await status(current, stored) };
-      const chosen = hub ?? hubs(current)[0];
+      const chosen = parsed?.peer_key ?? hubs(current)[0];
       if (chosen === undefined) throw new Refused({ code: "no_hub" });
       const code = await fresh(stored, chosen, stored.generation + 1);
       await put(current, stored);

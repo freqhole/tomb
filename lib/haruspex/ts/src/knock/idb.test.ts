@@ -16,7 +16,7 @@ import {
   OTHER_NODE_ID,
   rawRow,
   setupKnockStoreTestEnvironment,
-} from "./idb.test-helpers.js";
+} from "../testing/knock/idb.test-helpers.js";
 import type { KnockRecord, KnockScope } from "./types.js";
 
 setupKnockStoreTestEnvironment();

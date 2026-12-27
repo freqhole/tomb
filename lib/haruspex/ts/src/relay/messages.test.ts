@@ -21,7 +21,9 @@ const read = <T>(path: string) =>
   JSON.parse(readFileSync(new URL(`../../../rust/fixtures/${path}`, import.meta.url), "utf8")) as T;
 const fixture = read<Fixture>("protocol/relay-items/messages.json");
 const v2 = read<Fixture>("relay/v2/messages.json");
-const targets = read<{ valid: string[]; invalid: string[] }>("relay/v2/targets.json");
+const targets = read<{ valid: string[]; invalid: string[]; normalized: { input: string; output: string }[] }>(
+  "relay/v2/targets.json",
+);
 const headers = read<{ cases: { name: string; suite: string; kind: string; target: string; slot?: string; aad: string }[] }>(
   "relay/v2/header.json",
 );
@@ -65,6 +67,7 @@ describe("relay wire fixture", () => {
 
   it("reads a target as rust does", () => {
     for (const text of targets.valid) expect(parseRelayTarget(text)).toBe(text);
+    for (const { input, output } of targets.normalized) expect(parseRelayTarget(input)).toBe(output);
     for (const text of targets.invalid) expect(parseRelayTarget(text)).toBeUndefined();
   });
 

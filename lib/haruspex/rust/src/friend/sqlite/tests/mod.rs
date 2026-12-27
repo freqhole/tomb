@@ -402,12 +402,17 @@ async fn migration_matches_legacy_helper_and_preserves_every_field() {
             transport: IrohTransport::Iroh,
             node_id: transport.clone(),
         };
-        let expected = peer_key_from_legacy_iroh_node_id(
-            &node_id,
-            &LegacyIrohMigrationFact::LegacyEd25519V1Verified,
-        )
-        .ok()
-        .map(|key| key.canonical_text().unwrap());
+        // the immutable migration resolves lowercase ids only; the input parser also accepts uppercase.
+        let expected = (transport == &transport.to_ascii_lowercase())
+            .then(|| {
+                peer_key_from_legacy_iroh_node_id(
+                    &node_id,
+                    &LegacyIrohMigrationFact::LegacyEd25519V1Verified,
+                )
+                .ok()
+                .map(|key| key.canonical_text().unwrap())
+            })
+            .flatten();
         assert_eq!(row.peer_key, expected, "transport: {transport:?}");
         assert_eq!(
             row.peer_key_status,

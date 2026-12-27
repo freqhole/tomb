@@ -25,8 +25,12 @@ export function extractNodeId(peerAddr: string): string {
   }
   try {
     const parsed = JSON.parse(trimmed) as { node_id?: unknown; id?: unknown };
-    if (typeof parsed?.node_id === "string") return parsed.node_id;
-    if (typeof parsed?.id === "string") return parsed.id;
+    const id = typeof parsed?.node_id === "string" ? parsed.node_id : parsed?.id;
+    if (typeof id === "string") {
+      const key = parsePeerKey(id);
+      return key.ok && key.peer_key.startsWith("ed25519-v1:")
+        ? key.peer_key.slice("ed25519-v1:".length) : id;
+    }
   } catch {
     // not json
   }
@@ -35,7 +39,11 @@ export function extractNodeId(peerAddr: string): string {
 
 /** build the share URL used by the node-id QR code. */
 export function buildNodeShareUrl(peerAddr: string, webHost: string): string {
-  return `${webHost}/?r=${extractNodeId(peerAddr)}`;
+  const nodeId = extractNodeIdStrict(peerAddr);
+  if (!nodeId) throw new Error("invalid iroh node id");
+  const key = parsePeerKey(nodeId);
+  if (!key.ok) throw new Error("invalid iroh node id");
+  return `${webHost}/?r=${key.peer_key}`;
 }
 
 /** strict variant: null when a 64-hex node id could not be derived. */
@@ -54,7 +62,8 @@ export type PeerTarget = { type: "p2p"; peerAddr: string } | { type: "http"; url
  * classify raw user input as a p2p peer address or an http url.
  *
  * - an iroh node id, optionally key-prefixed, is p2p
- * - a json blob with a string `id` or `node_id` field is a full endpoint (p2p)
+ * - a peer key for another scheme is not an iroh or HTTP address
+ * - a json blob with a valid iroh `id` or `node_id` field is a full endpoint (p2p)
  * - anything else is treated as an http url, scheme-prefixed with
  *   `defaultScheme` when missing and trailing-slash trimmed
  *
@@ -68,6 +77,8 @@ export function parsePeerAddress(
   const trimmed = input.trim();
   if (!trimmed) return null;
 
+  const key = parsePeerKey(trimmed);
+  if (key.ok && !key.peer_key.startsWith("ed25519-v1:")) return null;
   const nodeId = extractNodeIdStrict(trimmed);
   if (nodeId && !trimmed.startsWith("{")) {
     return { type: "p2p", peerAddr: nodeId };
@@ -77,6 +88,13 @@ export function parsePeerAddress(
     try {
       const parsed = JSON.parse(trimmed) as { node_id?: unknown; id?: unknown };
       if (typeof parsed?.id === "string" || typeof parsed?.node_id === "string") {
+        const field = typeof parsed.node_id === "string" ? "node_id" : "id";
+        const id = parsed[field];
+        if (typeof id !== "string") return null;
+        const key = parsePeerKey(id);
+        if (!key.ok || !key.peer_key.startsWith("ed25519-v1:")) return null;
+        const node = key.peer_key.slice("ed25519-v1:".length);
+        if (parsed[field] !== node) return { type: "p2p", peerAddr: JSON.stringify({ ...parsed, [field]: node }) };
         return { type: "p2p", peerAddr: trimmed };
       }
     } catch {

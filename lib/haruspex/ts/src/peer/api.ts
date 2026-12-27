@@ -137,9 +137,9 @@ export interface PeerDevices {
   openLinkOffer(options?: LinkOfferOptions): Promise<PeerResult<PeerLinkOffer>>;
   /** starts the ceremony; its handle reports the subsequent confirmation and outcome. */
   linkNewDevice(offerText: string, gate?: LinkApprovalGate): Promise<PeerResult<PeerDeviceLink>>;
-  removeDevice(key: PeerKey): Promise<PeerResult>;
+  removeDevice(key: string): Promise<PeerResult>;
   /** restores a suspended key, not a permanently removed key. also used to undo a disputed removal. */
-  restoreDevice(key: PeerKey): Promise<PeerResult>;
+  restoreDevice(key: string): Promise<PeerResult>;
   /**
    * removes this device, retracts its backup slot, tells its siblings, relays and friends within
    * `ERASE_WINDOW_MS`, closes the peer and calls the host's `wipe` once. refuses with no side
@@ -193,11 +193,11 @@ export interface PeerSettingsApi {
   update(patch: Omit<SettingsPatch, "knocks">): Promise<PeerResult>;
   /** the device's configured relays and its effective policy for holding items. */
   connections(): Promise<PeerResult<RelayConnections>>;
-  addRelay(key: PeerKey): Promise<PeerResult>;
+  addRelay(key: string): Promise<PeerResult>;
   /** drops the explicit entry; a friend can still be discovered as a relay. */
-  removeRelay(key: PeerKey): Promise<PeerResult>;
+  removeRelay(key: string): Promise<PeerResult>;
   /** opts a configured relay in or out of discovery and outbound hand-off. */
-  setRelayPolicy(key: PeerKey, policy: RelayUse): Promise<PeerResult>;
+  setRelayPolicy(key: string, policy: RelayUse): Promise<PeerResult>;
   setRelayHolding(holdFor: RelayConnections["holding"]["holdFor"]): Promise<PeerResult>;
   /** encrypted local export; returns `not_available` when no provider is integrated. */
   exportBackup(): Promise<PeerResult<Uint8Array>>;

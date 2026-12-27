@@ -1,4 +1,4 @@
-import { canonicalText, type PeerKey } from "../../identity/index.js";
+import { canonicalText, parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { receiveDelivery, type InboxItemDelivery, type InsertResult } from "../../inbox/model.js";
 import type { InboxEntryState, InboxResult, PeerInbox } from "../../inbox/read-model/contracts.js";
 import { defaultSharePolicy, sendShare, type ShareError } from "../../inbox/share.js";
@@ -73,9 +73,9 @@ export function createShares(context: () => Promise<CoreContext>, inbox: PeerInb
             const recipients = new Set<PeerKey>();
             for (const recipient of selected) {
               if (recipient?.kind === "friend") {
-                const key = canonicalText(recipient.peer);
+                const key = parsePeerKey(recipient.peer);
                 if (!key.ok) return invalid("invalid-recipient");
-                recipients.add(key.text as PeerKey);
+                recipients.add(key.peer_key);
               } else if (recipient?.kind === "group") {
                 // membership records do not carry the roster; expand only a locally owned group.
                 const group = (await ctx.groups.read()).owned.find(({ body }) => body.groupId === recipient.group);

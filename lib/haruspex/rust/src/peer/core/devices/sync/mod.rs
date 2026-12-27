@@ -8,8 +8,8 @@ mod storage;
 mod tests;
 
 pub(in crate::peer::core) use storage::ignored_since;
-pub(in crate::peer) use storage::write_chat_read;
-pub(in crate::peer) use storage::write_ignored_identity;
+pub(crate) use storage::write_chat_read;
+pub(crate) use storage::write_ignored_identity;
 
 use std::{
     collections::HashSet,

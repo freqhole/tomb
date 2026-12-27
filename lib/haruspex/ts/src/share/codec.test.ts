@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { decodeShareToken, encodeShareToken, extractShareToken, shareFragment } from "./codec.js";
 import type { DocSharePayload, EntitySharePayload, NodeSharePayload } from "./codec.js";
 
-const NODE_ID = "ab".repeat(32);
-const OTHER_NODE_ID = "cd".repeat(32);
+const NODE_ID = `ed25519-v1:${"ab".repeat(32)}`;
+const OTHER_NODE_ID = `ed25519-v1:${"cd".repeat(32)}`;
 
 it("rejects unknown share payload kinds", () => {
   expect(() => encodeShareToken({ kind: "future" } as never)).toThrow(
@@ -13,6 +13,26 @@ it("rejects unknown share payload kinds", () => {
 });
 
 describe("encodeShareToken / decodeShareToken (current wire)", () => {
+  it("normalizes node keys in current and legacy tokens", () => {
+    const bare = "AB".repeat(32);
+    for (const n of [bare, ` ${bare} `, `ed25519-v1:${bare}`, NODE_ID]) {
+      const current = btoa(JSON.stringify({ v: 2, k: "node", n }));
+      const legacy = btoa(JSON.stringify({ n, d: "doc" }));
+      expect(decodeShareToken(current)).toMatchObject({ kind: "node", nodeId: NODE_ID });
+      expect(decodeShareToken(legacy)).toMatchObject({ kind: "doc", nodeId: NODE_ID });
+      expect(decodeShareToken(encodeShareToken({ kind: "node", nodeId: n })))
+        .toMatchObject({ nodeId: NODE_ID });
+    }
+    expect(decodeShareToken(encodeShareToken({ kind: "node", nodeId: "future-v1:ABCD" })))
+      .toMatchObject({ nodeId: "future-v1:abcd" });
+  });
+
+  it("rejects malformed bare and prefixed keys", () => {
+    for (const n of ["ab".repeat(31), "z".repeat(64), "ed25519-v1:ab", "unknown:abcd"]) {
+      expect(decodeShareToken(btoa(JSON.stringify({ v: 2, k: "node", n })))).toBeNull();
+      expect(() => encodeShareToken({ kind: "node", nodeId: n })).toThrow();
+    }
+  });
   it("round-trips a node payload", () => {
     const payload: NodeSharePayload = { kind: "node", nodeId: NODE_ID, title: "my node" };
     const token = encodeShareToken(payload);

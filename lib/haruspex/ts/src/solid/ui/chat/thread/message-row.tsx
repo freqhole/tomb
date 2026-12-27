@@ -34,7 +34,7 @@ export interface ChatMessageRowOptions {
   onUnreact?(messageId: string, key: string): void;
   // reply, copy, edit and delete: the hover bar, the row menu (right click, long press, context menu key).
   actions?: ChatMessageActions;
-  // text next to the read receipt avatars, for example "read by sluggo".
+  // text next to the read receipt avatars.
   showReaderNames?: boolean;
   // host content under the message text, for example reactions.
   renderExtras?: (message: ChatMessage) => JSX.Element;

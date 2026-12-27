@@ -2,10 +2,10 @@ import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import type { LocalPeer } from "../../peer/api.js";
 import type { ChatEvent, StoredChatMessage } from "../../peer/chat.js";
-import { personaCommandNames } from "../../peer/bootstrap/world/world.generated.js";
+import { personaCommandNames } from "../world/world.generated.js";
 import type { Clock, IdSource } from "../../peer/ports.js";
-import { parseDuration } from "../../peer/scenario-duration.js";
-import type { Persona } from "../../peer/bootstrap/world/persona.js";
+import { parseDuration } from "./scenario-duration.js";
+import type { Persona } from "../world/persona.js";
 
 type RequestDecision = "accept" | "decline" | "ignore";
 type RequestPolicy = NonNullable<Persona["friendRequest"]> | { readonly answer: "ignore" };
@@ -14,7 +14,7 @@ type PersonaTrigger = NonNullable<NonNullable<Persona["chat"]>["triggers"]>[numb
 export type PersonaAppAction = (args: Readonly<Record<string, string>>) => void | Promise<void>;
 export interface PersonaCastMember {
   readonly name: string;
-  readonly key: PeerKey;
+  readonly key: string;
   readonly persona: Persona;
 }
 export interface PersonaStartOptions {
@@ -40,6 +40,11 @@ export function start(
   const persona = personaInput;
   const owner = options.owner === undefined ? undefined : parsePeerKey(options.owner);
   if (owner && !owner.ok) throw new Error("invalid persona owner peer key");
+  const cast = options.cast?.map(member => {
+    const key = parsePeerKey(member.key);
+    if (!key.ok) throw new Error("invalid persona cast peer key");
+    return { ...member, key: key.peer_key };
+  });
   for (const use of persona.appUse ?? []) {
     if (options.appActions && !options.appActions[use.app]?.[use.action]) {
       throw new Error(`unknown persona app action: ${use.app}.${use.action}`);
@@ -341,7 +346,7 @@ export function start(
       }
       case "/who": {
         if (parts.length !== 0) return commandReply("i couldn't use /who.");
-        const members = [...(options.cast ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+        const members = [...(cast ?? [])].sort((a, b) => a.name.localeCompare(b.name));
         if (members.length === 0) return commandReply("cast information is not available.");
         confirmation = `cast: ${members.map(({ name: member, persona: memberPersona }) =>
           `${member} (mode ${modeName(memberPersona.chat?.behavior)}, friend requests ${policyName(memberPersona.friendRequest)})`,
@@ -372,7 +377,7 @@ export function start(
       }
       case "/send-request": {
         if (parts.length !== 1) return commandReply("i couldn't use /send-request.");
-        const member = options.cast?.find(({ name: memberName }) =>
+        const member = cast?.find(({ name: memberName }) =>
           memberName.toLowerCase() === parts[0].toLowerCase(),
         );
         const parsed = member ? undefined : parsePeerKey(parts[0]);
@@ -396,7 +401,7 @@ export function start(
       case "/cast": {
         if (parts.length < 2) return commandReply("i couldn't use /cast.");
         const target = parts.shift()!;
-        const member = options.cast?.find(({ name: memberName }) =>
+        const member = cast?.find(({ name: memberName }) =>
           memberName.toLowerCase() === target.toLowerCase(),
         );
         if (!member) return commandReply("i don't know that cast member.");

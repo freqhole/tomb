@@ -3,7 +3,7 @@
 // `receive.ts`. without a seal port, `open` and `send` answer `unavailable`: chat never falls back
 // to plaintext.
 
-import type { PeerKey } from "../../../identity/index.js";
+import { parsePeerKey, type PeerKey } from "../../../identity/index.js";
 import { ORDERED_PAGE_MAX, OrderedCursorSchema } from "../../../social/core/ordered.js";
 import {
   CHAT_UNAVAILABLE, CHAT_UNREAD_SCAN, chatFailure, type ChatCursor, type ChatEvent, type ChatHistory,
@@ -121,7 +121,10 @@ export function createChat(ctx: () => Promise<CoreContext>) {
       }
       return { ok: true };
     }),
-    async open(friend) {
+    async open(text) {
+      const parsed = parsePeerKey(text);
+      if (!parsed.ok) return chatFailure("failed", "invalid peer key");
+      const friend = parsed.peer_key;
       try {
         const current = await ctx();
         const refused = await friendCheck(current, friend);
@@ -183,10 +186,6 @@ export function createChat(ctx: () => Promise<CoreContext>) {
       const received = await receiver.receive(current, sealed);
       return received.ok && received.value;
     },
-    /** testing: replays kept content with a reader that also knows `future-text`. */
-    upgradeForScenario: async () => receiver.upgradeForScenario(await ctx()),
-    /** testing: kept unknown content and waiting content per target. */
-    backlog: async () => receiver.backlog(await ctx()),
     /** marks an own message failed when its outbox item gives up (or expires). */
     outboxChanged(current: CoreContext, item: OutboxItem): void {
       if (item.kind === CHAT_OUTBOX && item.status === "failed") current.track(failed(current, emit, item));

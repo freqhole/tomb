@@ -4,10 +4,9 @@
 import { z } from "zod";
 
 import { base64url, fromBase64url } from "../../identity/foundation/base64url.js";
-import type { PeerKey } from "../../identity/index.js";
+import { parsePeerKey } from "../../identity/index.js";
 import { canonicalJson } from "../../record/canonical.js";
 import { UnixMillisSchema, type UnixMillis } from "../../social/core/primitives.js";
-import { peerKeyText } from "../wire.js";
 
 export const OFFER_PREFIX = "hx-link:";
 export const MAX_OFFER_BYTES = 1024;
@@ -17,7 +16,12 @@ export const nonceText = z.string().length(22).refine((text) => fromBase64url(te
 
 const OfferSchema = z.strictObject({
   v: z.literal(1),
-  key: peerKeyText,
+  key: z.string().transform((text, ctx) => {
+    const key = parsePeerKey(text);
+    if (key.ok) return key.peer_key;
+    ctx.addIssue({ code: "custom", message: "invalid peer key" });
+    return z.NEVER;
+  }),
   nonce: nonceText,
   expiresAt: UnixMillisSchema,
   dial: z.array(z.string().min(1).max(256)).max(8),
@@ -26,7 +30,7 @@ const OfferSchema = z.strictObject({
 export type LinkOffer = z.infer<typeof OfferSchema>;
 
 export interface OfferOptions {
-  readonly key: PeerKey;
+  readonly key: string;
   readonly now: UnixMillis;
   readonly random: (length: number) => Uint8Array;
   readonly dial?: readonly string[];
@@ -55,11 +59,14 @@ export function parseOffer(text: string, now: UnixMillis): ParsedOffer {
   const bytes = fromBase64url(text.slice(OFFER_PREFIX.length));
   let parsed;
   try {
-    parsed = bytes && OfferSchema.safeParse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+    if (!bytes) return { ok: false, reason: "bad_offer" };
+    const raw: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (base64url(canonicalJson(raw)) !== text.slice(OFFER_PREFIX.length)) return { ok: false, reason: "bad_offer" };
+    parsed = OfferSchema.safeParse(raw);
   } catch {
     return { ok: false, reason: "bad_offer" };
   }
-  if (!parsed?.success || base64url(canonicalJson(parsed.data)) !== text.slice(OFFER_PREFIX.length)) {
+  if (!parsed.success) {
     return { ok: false, reason: "bad_offer" };
   }
   return now >= parsed.data.expiresAt ? { ok: false, reason: "expired" } : { ok: true, offer: parsed.data };

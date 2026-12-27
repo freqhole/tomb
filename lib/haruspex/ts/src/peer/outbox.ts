@@ -31,11 +31,12 @@ export interface OutboxKind {
   readonly maxAttempts?: number;
 }
 
-export type OutboxDraft = Pick<OutboxItem, "id" | "kind" | "target" | "payloadRef"> &
+export type OutboxDraft = Pick<OutboxItem, "id" | "kind" | "payloadRef"> & { readonly target: string } &
   Partial<Pick<OutboxItem, "expiresAt">>;
 export type OutboxResult = { readonly ok: true; readonly value: OutboxItem } | LimitReached |
   { readonly ok: false; readonly reason: "not_found" | "invalid" | "expired" | "failed"; readonly detail: string };
-export type OutboxFilter = Partial<Pick<OutboxItem, "kind" | "status" | "target">> & {
+export type OutboxFilter = Partial<Pick<OutboxItem, "kind" | "status">> & {
+  readonly target?: string;
   readonly limit?: number;
   /** exclusive id cursor, returned as `next` by the previous page. */
   readonly after?: string;

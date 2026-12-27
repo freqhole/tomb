@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 
-import { personaSchema, personasSchema } from "../../peer/bootstrap/world/persona.js";
-import { personaCommandNames } from "../../peer/bootstrap/world/world.generated.js";
+import { personaSchema, personasSchema } from "../world/persona.js";
+import { personaCommandNames } from "../world/world.generated.js";
 
 const world = JSON.parse(readFileSync(
   new URL("../../../../rust/fixtures/world/world.json", import.meta.url),

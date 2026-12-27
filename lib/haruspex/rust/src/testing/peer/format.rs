@@ -183,7 +183,7 @@ impl From<Advance> for String {
 
 /// accepts only positive integer durations in seconds, minutes, hours or days.
 pub fn parse_duration(text: &str) -> Result<i64, String> {
-    crate::peer::parse_duration(text)
+    crate::testing::world::duration::parse_duration(text)
 }
 
 /// inputs to a host's peer builder, not effects applied by the runner.

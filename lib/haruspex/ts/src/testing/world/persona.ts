@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { scenarioDurationSchema } from "../../scenario-duration.js";
+import { scenarioDurationSchema } from "../peer/scenario-duration.js";
 import { personaCommandNames } from "./world.generated.js";
 
 const commandNameSchema = z.enum(personaCommandNames);

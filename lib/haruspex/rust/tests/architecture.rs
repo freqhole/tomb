@@ -451,6 +451,12 @@ fn no_new_adapter_imports() {
         .map(|(f, k)| format!("({f:?}, {k:?}, \"reason\"),"))
         .collect();
     assert!(new.is_empty(), "new adapter imports:\n{}", new.join("\n"));
+    let violations = peer_world_boundaries();
+    assert!(
+        violations.is_empty(),
+        "peer/world boundary violations:\n{}",
+        violations.join("\n")
+    );
 }
 
 #[test]
@@ -683,6 +689,144 @@ fn surface(source: &str) -> Result<Vec<String>, String> {
     }
     entries.sort();
     Ok(entries)
+}
+
+fn public_peer_path(src: &Path, path: &[String]) -> bool {
+    if path.starts_with(&["core".into(), "seed_support".into()]) {
+        return true;
+    }
+    if path.is_empty() {
+        return false;
+    }
+    let mut directory = src.join("peer");
+    for (index, segment) in path.iter().enumerate() {
+        let module = if directory.join("mod.rs").is_file() {
+            directory.join("mod.rs")
+        } else {
+            directory.with_extension("rs")
+        };
+        let source =
+            fs::read_to_string(&module).unwrap_or_else(|e| panic!("{}: {e}", module.display()));
+        let entries = surface(&source).unwrap();
+        let Some(entry) = entries.iter().find(|entry| {
+            entry
+                .split_once(' ')
+                .is_some_and(|(_, name)| name == segment)
+        }) else {
+            return false;
+        };
+        if !entry.starts_with("mod ") {
+            return true;
+        }
+        if index + 1 == path.len() {
+            // importing an entire module would conceal accesses through a local alias.
+            return false;
+        }
+        directory.push(segment);
+    }
+    true
+}
+
+struct PeerWorldVisitor<'a> {
+    src: &'a Path,
+    module: Vec<String>,
+    world: bool,
+    violations: BTreeSet<String>,
+}
+
+impl PeerWorldVisitor<'_> {
+    fn check(&mut self, path: Vec<String>) {
+        let Some(first) = path.first().map(String::as_str) else {
+            return;
+        };
+        let (mut resolved, mut index) = match first {
+            "crate" => (Vec::new(), 1),
+            "self" => (self.module.clone(), 1),
+            "super" => (self.module.clone(), 0),
+            _ => return,
+        };
+        while path.get(index).is_some_and(|part| part == "super") {
+            if resolved.pop().is_none() {
+                return;
+            }
+            index += 1;
+        }
+        resolved.extend_from_slice(&path[index..]);
+        let invalid = if self.world {
+            resolved.first().is_some_and(|part| part == "peer")
+                && !public_peer_path(self.src, &resolved[1..])
+        } else {
+            resolved.first().is_some_and(|part| part == "testing")
+                && (resolved.len() == 1
+                    || resolved.get(1).is_some_and(|part| part == "world")
+                    || resolved.iter().any(|part| part == "persona"))
+        };
+        if invalid {
+            self.violations.insert(path.join("::"));
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for PeerWorldVisitor<'_> {
+    fn visit_item_mod(&mut self, node: &'ast ItemMod) {
+        if is_cfg_test(&node.attrs) {
+            return;
+        }
+        self.module.push(node.ident.to_string());
+        visit::visit_item_mod(self, node);
+        self.module.pop();
+    }
+
+    fn visit_item_use(&mut self, node: &'ast ItemUse) {
+        if is_cfg_test(&node.attrs) {
+            return;
+        }
+        let mut paths = Vec::new();
+        flatten(&node.tree, &[], &mut paths);
+        for path in paths {
+            if path == ["crate"] {
+                self.violations.insert("crate".into());
+            } else {
+                self.check(path);
+            }
+        }
+    }
+
+    fn visit_path(&mut self, node: &'ast syn::Path) {
+        self.check(node.segments.iter().map(|s| s.ident.to_string()).collect());
+        visit::visit_path(self, node);
+    }
+}
+
+fn peer_world_boundaries() -> Vec<String> {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let declared = declared_modules(&src);
+    let mut violations = Vec::new();
+    for (directory, world) in [("peer", false), ("testing/world", true)] {
+        for path in rust_files(&src.join(directory)) {
+            let rel = relative(&path, &src);
+            if is_test_file(&rel) {
+                continue;
+            }
+            let mut visitor = PeerWorldVisitor {
+                src: &src,
+                module: declared
+                    .get(&path)
+                    .cloned()
+                    .unwrap_or_else(|| module_path(&rel)),
+                world,
+                violations: BTreeSet::new(),
+            };
+            visitor.visit_file(&parse(&path));
+            violations.extend(
+                visitor
+                    .violations
+                    .into_iter()
+                    .map(|item| format!("{rel}: {item}")),
+            );
+        }
+    }
+    violations
 }
 
 fn check_surface(dir_exists: bool, list: Option<&str>, mod_rs: Option<&str>) -> Result<(), String> {
@@ -926,6 +1070,50 @@ fn scanner_self_checks() {
         declared_modules(&src)[&src.join("knock/conformance/races/decisions/tests.rs")],
         ["knock", "conformance", "races", "decisions"]
     );
+    let mut world = PeerWorldVisitor {
+        src: &src,
+        module: module_path("testing/world/cast.rs"),
+        world: true,
+        violations: BTreeSet::new(),
+    };
+    world.visit_file(
+        &syn::parse_file(
+            "use crate::peer::{Clock, bootstrap::Seed, core::seed_support::write_chat_read}; \
+         fn f(_: crate::peer::core::shares::Private) {} \
+         use crate::peer::bootstrap::runtime::Runtime;",
+        )
+        .unwrap(),
+    );
+    assert_eq!(
+        world.violations,
+        BTreeSet::from([
+            "crate::peer::bootstrap::runtime::Runtime".into(),
+            "crate::peer::core::shares::Private".into(),
+        ])
+    );
+    assert!(public_peer_path(
+        &src,
+        &["avatar", "sqlite", "SqliteAvatarStore"].map(str::to_owned)
+    ));
+    assert!(!public_peer_path(
+        &src,
+        &["avatar", "hash"].map(str::to_owned)
+    ));
+    let mut peer = PeerWorldVisitor {
+        src: &src,
+        module: module_path("peer/bootstrap/runtime.rs"),
+        world: false,
+        violations: BTreeSet::new(),
+    };
+    peer.visit_file(
+        &syn::parse_file(
+            "use crate::testing::world::persona::CastPersona; \
+         fn f(_: crate::testing::world::Seed) {} \
+         #[cfg(test)] mod tests { use crate::testing::world; }",
+        )
+        .unwrap(),
+    );
+    assert_eq!(peer.violations.len(), 2);
 }
 
 #[test]

@@ -5,16 +5,23 @@ use serde::Deserialize;
 
 use crate::{
     identity::{Ed25519Signer, PeerKey},
-    peer::core::{chat_id, pair_thread, write_chat_history, write_chat_read, ThreadRecord},
+    peer::core::seed_support::{
+        chat_id, pair_thread, write_chat_history, write_chat_read, ThreadRecord,
+    },
     peer::{ChatCursor, ChatMessageStatus, StoredChatMessage},
     social::{SocialStore, UnixMillis},
 };
 
-use super::{cast_peer, BootstrapError, CastSeed, CastWorld};
+use crate::peer::bootstrap::BootstrapError;
+
+use super::{
+    cast::{CastSeed, CastWorld},
+    social::cast_peer,
+};
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct CastChat {
+pub(crate) struct CastChat {
     id: String,
     members: Vec<String>,
     messages: Vec<CastChatMessage>,
@@ -29,7 +36,7 @@ struct CastChatMessage {
     at: i64,
 }
 
-pub(super) fn validate_cast_chats(world: &CastWorld) -> Result<(), BootstrapError> {
+pub(crate) fn validate_cast_chats(world: &CastWorld) -> Result<(), BootstrapError> {
     for chat in &world.chats {
         let mut members = chat.members.clone();
         members.sort_unstable();
@@ -56,7 +63,7 @@ pub(super) fn validate_cast_chats(world: &CastWorld) -> Result<(), BootstrapErro
     Ok(())
 }
 
-pub(super) async fn seed_chats(
+pub(crate) async fn seed_chats(
     seed: &CastSeed,
     store: &dyn SocialStore,
     device: &[u8; 32],

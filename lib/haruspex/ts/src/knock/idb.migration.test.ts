@@ -16,7 +16,7 @@ import {
   rawRow,
   seedLegacy,
   setupKnockStoreTestEnvironment,
-} from "./idb.test-helpers.js";
+} from "../testing/knock/idb.test-helpers.js";
 import type { KnockScope } from "./types.js";
 
 setupKnockStoreTestEnvironment();

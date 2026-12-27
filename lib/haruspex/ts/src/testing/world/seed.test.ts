@@ -1,22 +1,22 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
-import { createSeqIds } from "../../../testing/peer/cast.js";
-import { createManualClock } from "../../../testing/peer/clock.js";
-import { createLoopbackNetwork } from "../../../testing/peer/loopback.js";
-import { peerKeyFromNodeId } from "../../../transport/node-key.js";
-import type { Peer } from "../../api.js";
-import { createBootstrap } from "../bootstrap.js";
+import { createSeqIds } from "../peer/cast.js";
+import { createManualClock } from "../peer/clock.js";
+import { createLoopbackNetwork } from "../peer/loopback.js";
+import { peerKeyFromNodeId } from "../../transport/node-key.js";
+import type { Peer } from "../../peer/api.js";
+import { createBootstrap } from "../../peer/bootstrap/bootstrap.js";
 import { personaCommandNames, world as castWorld } from "./world.generated.js";
 import { seedBootstrap } from "./seed.js";
-import { pairThread } from "../../core/chat/content.js";
-import type { PeerKey } from "../../../identity/index.js";
+import { pairThread } from "../../peer/core/chat/content.js";
+import type { PeerKey } from "../../identity/index.js";
 
 function fixture(file: string): unknown {
-  return JSON.parse(readFileSync(new URL(`../../../../../rust/fixtures/world/${file}.json`, import.meta.url), "utf8"));
+  return JSON.parse(readFileSync(new URL(`../../../../rust/fixtures/world/${file}.json`, import.meta.url), "utf8"));
 }
 
 function vocabulary(): { commands: Record<string, unknown> } {
-  return JSON.parse(readFileSync(new URL("../../../../../rust/fixtures/world/vocabulary.json", import.meta.url), "utf8"));
+  return JSON.parse(readFileSync(new URL("../../../../rust/fixtures/world/vocabulary.json", import.meta.url), "utf8"));
 }
 
 const opened: Peer[] = [];

@@ -113,6 +113,14 @@ describe("buildShareUrls", () => {
     i: "station-1",
   };
 
+  it("accepts bare and prefixed keys and returns the canonical form", () => {
+    const nodeId = "ab".repeat(32);
+    for (const n of [nodeId, ` ${nodeId.toUpperCase()} `, `ed25519-v1:${nodeId}`]) {
+      expect(decodeShareToken(encodeShareToken({ ...payload, s: { n } })).s.n)
+        .toBe(`ed25519-v1:${nodeId}`);
+    }
+  });
+
   it("puts the token in a real query param, not the hash", () => {
     const token = encodeShareToken(payload);
     const { webUrl, appUrl } = buildShareUrls(payload, "https://example.com");

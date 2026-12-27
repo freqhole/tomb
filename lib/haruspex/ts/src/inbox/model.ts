@@ -10,7 +10,7 @@ import { isDiscoverableApp, validateAppDisplay, type AppDisplay, type AppDisplay
 export type InboxState = "new" | "seen" | "accepted" | "declined" | "dismissed";
 export type InboxAction = "accept" | "decline" | "dismiss" | "open";
 export type ShareRecipient =
-  | { kind: "friend"; peer: PeerKey }
+  | { kind: "friend"; peer: string }
   | { kind: "group"; group: string };
 
 export interface InboxSummary {

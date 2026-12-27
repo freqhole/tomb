@@ -207,10 +207,8 @@ export function createAddPeerFlow(deps: AddPeerFlowDeps): AddPeerFlow {
   }
 
   async function probeKnockStatus(pending: PendingRemote): Promise<KnockStatusOutcome> {
-    const target: PeerTarget = parsePeerAddress(pending.peer_addr) ?? {
-      type: "p2p",
-      peerAddr: pending.peer_addr,
-    };
+    const target = parsePeerAddress(pending.peer_addr);
+    if (!target) return { kind: "unreachable" };
     try {
       const status = await deps.checkKnockStatus(pending.peer_addr);
       if (status === "rejected") return { kind: "denied" };
@@ -256,7 +254,8 @@ export function createAddPeerFlow(deps: AddPeerFlowDeps): AddPeerFlow {
     if (existing) {
       await deps.updatePendingRemote(existing.id, patch);
     } else {
-      const target = parsePeerAddress(peerAddr) ?? { type: "p2p" as const, peerAddr };
+      const target = parsePeerAddress(peerAddr);
+      if (!target) throw new Error("invalid peer address");
       await deps.createPendingRemote({
         peer_addr: peerAddr,
         transport: deps.transportFor(target),

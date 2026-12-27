@@ -8,7 +8,6 @@ export type { InboxRecordOptions } from "./record.js";
 export { createMemoryInboxStore } from "./memory.js";
 export { createSocialInboxStore } from "./social-store.js";
 export type { SocialInboxStoreOptions } from "./social-store.js";
-export { runInboxStoreSuite } from "./memory.js";
 export {
   createSharePolicy,
   defaultSharePolicy,

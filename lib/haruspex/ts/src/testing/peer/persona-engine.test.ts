@@ -4,8 +4,8 @@ import { cast, createSeqIds } from "./cast.js";
 import { createManualClock } from "./clock.js";
 import { CHAT_CONTENT_TYPE, type ChatEvent, type StoredChatMessage } from "../../peer/chat.js";
 import { start } from "./persona.js";
-import { personaSchema } from "../../peer/bootstrap/world/persona.js";
-import { personaCommandNames } from "../../peer/bootstrap/world/world.generated.js";
+import { personaSchema } from "../world/persona.js";
+import { personaCommandNames } from "../world/world.generated.js";
 
 function makePeer() {
   let requests: { id: string; status: string; person: { id: typeof cast.sluggo.key; name: string } }[] = [];
@@ -455,7 +455,7 @@ it("runs every shared roster, request and director command through the persona e
       friendRequest: { answer: "delayed", decision: "decline", after: "30s" },
       chat: { behavior: "emoji", reactions: ["heart"], commands: { scope: "owner", enabled: [...personaCommandNames] } },
     }) },
-    { name: "fritzi", key: cast.fritzi.key, persona: persona({
+    { name: "fritzi", key: ` ${cast.fritzi.key.split(":")[1].toUpperCase()} `, persona: persona({
       friendRequest: { answer: "never" },
       chat: { behavior: "cycle", replies: ["hi"], reactions: ["heart"], commands: { scope: "owner", enabled: ["/help", "/approve"] } },
     }) },
@@ -488,7 +488,7 @@ it("runs every shared roster, request and director command through the persona e
     source.addRequest("decline-two", "fritzi");
     await say("/decline all", "declined 2 friend requests");
     await say("/send-request fritzi", "sent a friend request to fritzi");
-    await say(`/send-request ${owner}`, `sent a friend request to ${owner}`);
+    await say(`/send-request ${owner.split(":")[1].toUpperCase()}`, `sent a friend request to ${owner}`);
     await say("/accept-next", "accept-next");
     await say("/state", "state: mode noreply, next answer accept");
     await say("/cast nowhere /help", "i don't know that cast member");

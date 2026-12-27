@@ -8,7 +8,7 @@
   ],
   "snapshot": {
     "kind": "snapshot",
-    "board": { "generation": 0, "seq": 0, "colors": "$blackColors" },
+    "board": { "generation": 0, "seed": 0, "seq": 0, "colors": "$blackColors" },
     "name": "nancy's wall",
     "revision": 0,
     "canPaint": true,

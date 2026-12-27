@@ -191,15 +191,3 @@ export function createExpiry(current: CoreContext, sweep: () => Promise<unknown>
     },
   };
 }
-
-/** testing: how many unknown items are kept, and waiting items per target. */
-export async function scenarioCounts(tx: SocialTransaction): Promise<{ unknown: number; targets: Record<string, number> }> {
-  const unknown = (await tx.listOpaque(UNKNOWN, DEFAULT_RECORD_LIMITS)).filter((row) => row.deletedAt === null).length;
-  const targets: Record<string, number> = {};
-  for (const row of await tx.listOpaque(WAITING, DEFAULT_RECORD_LIMITS)) {
-    if (row.deletedAt !== null) continue;
-    const { target } = waitingBody.parse(row.value);
-    targets[target] = (targets[target] ?? 0) + 1;
-  }
-  return { unknown, targets };
-}

@@ -40,6 +40,7 @@
 
 import type { ShareTargetKind } from "../components/share/types";
 import { isCharnelMode } from "../app/services/charnel/mode";
+import { parsePeerKey } from "@freqhole/haruspex/identity";
 import {
   decodeShareToken as haruspexDecodeShareToken,
   encodeShareToken as haruspexEncodeShareToken,
@@ -56,8 +57,6 @@ const VALID_KINDS: ShareTargetKind[] = [
   "video",
   "video_series",
 ];
-
-const NODE_ID_RE = /^[0-9a-f]{64}$/i;
 
 /** v1 share payload. keep field names short — they end up in url bars. */
 export interface SharePayloadV1 {
@@ -424,8 +423,8 @@ function validatePayload(p: SharePayloadV1): void {
       "invalid share payload: at least one of s.n (node_id) or s.h (http origin) must be set"
     );
   }
-  if (p.s.n !== undefined && !NODE_ID_RE.test(p.s.n)) {
-    throw new Error(`invalid share payload: s.n must be 64 hex chars, got "${p.s.n}"`);
+  if (p.s.n !== undefined && !parsePeerKey(p.s.n).ok) {
+    throw new Error(`invalid share payload: s.n is not a peer key, got "${p.s.n}"`);
   }
   if (p.s.h !== undefined) {
     try {

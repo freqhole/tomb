@@ -9,6 +9,27 @@ use crate::{
 
 use super::*;
 
+#[cfg(feature = "iroh")]
+pub(super) struct IrohLink {
+    pub(super) endpoint_options: super::transport::IrohEndpointOptions,
+}
+
+#[cfg(feature = "iroh")]
+#[async_trait]
+impl BootstrapLink for IrohLink {
+    async fn prepare(&self, key: &[u8; 32]) -> Result<Arc<dyn Transport>, BootstrapError> {
+        let endpoint = super::transport::endpoint_builder(&self.endpoint_options, key)
+            .bind()
+            .await
+            .map_err(BootstrapError::failed)?;
+        let signer = Ed25519Signer::from_seed(key);
+        Ok(Arc::new(
+            crate::peer::IrohTransport::new(endpoint, signer.key().clone(), None)
+                .map_err(BootstrapError::failed)?,
+        ))
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[non_exhaustive]
 pub struct BootstrapOffer {

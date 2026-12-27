@@ -8,7 +8,7 @@ use crate::{
     sqlite::{open_at, DEFAULT_DB_FILENAME},
 };
 
-use super::{iroh::Stores, BootstrapError, BootstrapOptions};
+use super::{runtime::Stores, BootstrapError, BootstrapOptions};
 
 pub(super) async fn stores(
     options: &BootstrapOptions,

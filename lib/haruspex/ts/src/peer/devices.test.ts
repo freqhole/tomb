@@ -171,7 +171,8 @@ it("admits self-removal only through the configured quota and notifies the facad
   try {
     const changed = vi.fn();
     peer.subscribe(changed);
-    await expect(peer.devices.removeDevice(nancy)).resolves.toEqual({ ok: true });
+    await expect(peer.devices.removeDevice("invalid")).resolves.toMatchObject({ ok: false });
+    await expect(peer.devices.removeDevice(` ${nancy.split(":")[1].toUpperCase()} `)).resolves.toEqual({ ok: true });
     await vi.waitFor(() => expect(changed).toHaveBeenCalled());
     const state = (await peer.snapshot()).devices;
     expect(state.entries).toMatchObject([

@@ -1,6 +1,37 @@
 use serde_json::{json, Value};
+use tokio::time::Instant;
 
 use super::{Image, Operation, Paint, View};
+
+pub(super) struct Viewer {
+    pub(super) sent: Option<View>,
+    pub(super) dirty: bool,
+    pub(super) notice: Option<&'static str>,
+    pub(super) results: Vec<Value>,
+    pub(super) next: Instant,
+}
+
+impl Viewer {
+    pub(super) fn new() -> Self {
+        Self {
+            sent: None,
+            dirty: true,
+            notice: None,
+            results: Vec::new(),
+            next: Instant::now(),
+        }
+    }
+
+    pub(super) fn result(&mut self, id: Option<&str>, error: Option<&str>) {
+        if let Some(id) = id.filter(|id| !id.is_empty() && id.len() <= 64) {
+            if self.results.len() < 32 {
+                self.results.push(json!({ "id": id, "error": error }));
+            } else {
+                tracing::warn!("wall response queue is full");
+            }
+        }
+    }
+}
 
 pub fn operation(body: &Value) -> Result<Operation, &'static str> {
     let generation = || body["generation"].as_u64().ok_or("invalid generation");
@@ -41,6 +72,18 @@ pub fn operation(body: &Value) -> Result<Operation, &'static str> {
         }),
         _ => Err("invalid wall operation"),
     }
+}
+
+pub fn request_operation(body: &Value, can_reset: bool) -> Result<Operation, &'static str> {
+    if body["op"] == "view" && can_reset {
+        return Ok(body["username"]
+            .as_str()
+            .map(|username| Operation::InitializeName {
+                username: username.to_owned(),
+            })
+            .unwrap_or(Operation::View));
+    }
+    operation(body)
 }
 
 pub fn message(

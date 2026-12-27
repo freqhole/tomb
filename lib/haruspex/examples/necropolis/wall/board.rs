@@ -3,6 +3,8 @@ use serde_json::Value;
 
 const SIZE: usize = 64;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+const SEED_SALT: u32 = 0x9e37_79b9;
+const ZERO_STATE: u32 = 0xa341_316c;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Image {
@@ -19,6 +21,7 @@ pub struct Cell {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Board {
     pub generation: u64,
+    pub seed: u32,
     pub cells: Vec<Cell>,
 }
 
@@ -33,15 +36,16 @@ pub enum BoardError {
 }
 
 impl Board {
-    pub fn new(image: Image, generation: u64) -> Result<Self, BoardError> {
+    pub fn new(image: Image, generation: u64, seed: u32) -> Result<Self, BoardError> {
         if generation > MAX_SAFE_INTEGER {
             return Err(BoardError::Generation);
         }
-        let logo: Vec<String> =
-            serde_json::from_str(include_str!("logo.json")).map_err(|_| BoardError::Logo)?;
-        if logo.len() != SIZE
-            || logo.iter().any(|row| {
-                row.len() != SIZE * 6
+        let luma: Vec<String> =
+            serde_json::from_str(include_str!("luma.json")).map_err(|_| BoardError::Logo)?;
+        let stops = gradient(seed);
+        if luma.len() != SIZE
+            || luma.iter().any(|row| {
+                row.len() != SIZE * 2
                     || !row
                         .bytes()
                         .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -49,27 +53,35 @@ impl Board {
         {
             return Err(BoardError::Logo);
         }
+        let luma = (0..SIZE * SIZE)
+            .map(|index| {
+                let start = (index % SIZE) * 2;
+                u8::from_str_radix(&luma[index / SIZE][start..start + 2], 16)
+                    .map_err(|_| BoardError::Logo)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let cells = (0..SIZE * SIZE)
             .map(|index| Cell {
                 color: match image {
                     Image::Black => "#000000".to_owned(),
-                    Image::Logo => {
-                        let start = (index % SIZE) * 6;
-                        format!("#{}", &logo[index / SIZE][start..start + 6])
-                    }
+                    Image::Logo => colorize(luma[index], &stops),
                 },
                 seq: 0,
             })
             .collect();
-        Ok(Self { generation, cells })
+        Ok(Self {
+            generation,
+            seed,
+            cells,
+        })
     }
 
-    pub fn reset(&mut self, image: Image) -> Result<(), BoardError> {
+    pub fn reset(&mut self, image: Image, seed: u32) -> Result<(), BoardError> {
         let generation = self
             .generation
             .checked_add(1)
             .ok_or(BoardError::Generation)?;
-        *self = Self::new(image, generation)?;
+        *self = Self::new(image, generation, seed)?;
         Ok(())
     }
 
@@ -109,6 +121,7 @@ impl Board {
     pub fn snapshot(&self) -> Value {
         serde_json::json!({
             "generation": self.generation,
+            "seed": self.seed,
             "cells": self.cells.iter().map(|cell| serde_json::json!({
                 "color": cell.color,
                 "seq": cell.seq
@@ -139,8 +152,43 @@ impl Board {
         }
         Ok(serde_json::json!({
             "generation": self.generation,
+            "seed": self.seed,
             "seq": sequence,
             "colors": STANDARD.encode(bytes),
         }))
     }
+}
+
+fn gradient(seed: u32) -> Vec<u32> {
+    let mut state = seed ^ SEED_SALT;
+    if state == 0 {
+        state = ZERO_STATE;
+    }
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state
+    };
+    let count = 2 + (next() & 1) as usize;
+    std::iter::once(0)
+        .chain((1..count).map(|_| next() & 0x00ff_ffff))
+        .collect()
+}
+
+fn colorize(luma: u8, stops: &[u32]) -> String {
+    let scaled = usize::from(luma) * (stops.len() - 1);
+    let segment = (scaled / 255).min(stops.len() - 2);
+    let amount = (scaled - segment * 255) as u32;
+    let from = stops[segment];
+    let to = stops[segment + 1];
+    let channels = (0..3)
+        .map(|channel| {
+            let shift = 16 - channel * 8;
+            let start = (from >> shift) & 0xff;
+            let end = (to >> shift) & 0xff;
+            (start * (255 - amount) + end * amount + 127) / 255
+        })
+        .fold(0, |color, value| (color << 8) | value);
+    format!("#{channels:06x}")
 }
