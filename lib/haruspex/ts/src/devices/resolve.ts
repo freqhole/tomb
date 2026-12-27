@@ -12,7 +12,10 @@ export function resolveSender(
   ownSet: DeviceSet | undefined,
   friends: readonly DeviceSet[],
 ): SenderResolution {
-  const status = (set: DeviceSet) => set.devices.find(({ key }) => key === device)?.status;
+  const status = (set: DeviceSet) => {
+    const entry = set.devices.find(({ key }) => key === device);
+    return entry && (set.retired ? "removed" : entry.status);
+  };
   const mine = ownSet?.identity === own ? status(ownSet) : undefined;
   if (mine === "active") return { kind: "own_sibling" };
   if (mine) return { kind: mine, identity: own };

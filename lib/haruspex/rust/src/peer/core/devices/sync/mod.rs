@@ -197,9 +197,10 @@ impl Context {
     ) -> Result<(), PeerError> {
         let own = self.options.signer.key();
         let valid = self.device_set(self.key()).await?.is_some_and(|set| {
-            [own, peer]
-                .into_iter()
-                .all(|key| super::status(&set, key) == Some(crate::devices::DeviceStatus::Active))
+            !set.retired
+                && [own, peer].into_iter().all(|key| {
+                    super::status(&set, key) == Some(crate::devices::DeviceStatus::Active)
+                })
         });
         if peer == own || self.sync_options().is_none() || !valid {
             return Err(PeerError::Invalid("device sync counterparty is not active"));
@@ -255,7 +256,7 @@ impl Context {
         record: Option<&SyncRecord>,
     ) -> Result<bool, PeerError> {
         self.require_sync_peer(peer).await?;
-        let stream = match self.options.transport.dial(peer).await {
+        let stream = match self.dial(peer).await {
             Ok(stream) => stream,
             Err(_) => {
                 self.sync.connected.lock().unwrap().remove(peer);
@@ -340,6 +341,9 @@ impl Context {
             .filter(|op| !next.rejected.iter().any(|entry| entry.id == op.id))
             .collect();
         self.keep_authority(self.key(), &admitted).await?;
+        if self.network_stopped.is_cancelled() {
+            return Err(PeerError::Invalid("peer networking is stopped"));
+        }
         Ok(())
     }
 

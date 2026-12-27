@@ -1,0 +1,28 @@
+{
+  "name": "chat-unknown-kind-kept",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "sendSealed", "args": { "to": "sluggo", "body": {
+      "v": 2, "kind": "future-text", "nonce": "00000000000000000000000000000001", "at": 1, "text": "readable after upgrade"
+    } } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "chat": {
+      "threads": { "$length": 0 }, "events": { "$length": 0 },
+      "alerts": { "sounds": 0, "notifications": 0 }, "unknown": 1,
+      "wire": { "items": 2, "taken": 2, "plaintext": false }
+    } } },
+    { "restart": "sluggo" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "chat": { "unknown": 1 } } },
+    { "peer": "sluggo", "do": "upgradeChat" },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "sluggo", "expect": { "chat": {
+      "unknown": 0, "alerts": { "sounds": 0, "notifications": 0 },
+      "page": { "items": [{ "id": "7c190a4ce05ec275d0cb30efdeeff993", "text": "readable after upgrade" }] }
+    } } }
+  ]
+}

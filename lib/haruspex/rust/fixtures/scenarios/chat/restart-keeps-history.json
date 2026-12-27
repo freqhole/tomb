@@ -8,14 +8,14 @@
       { "from": "sluggo", "text": "three", "at": 3000 },
       { "from": "sluggo", "text": "four", "at": 4000 }
     ] } },
-    { "peer": "nancy", "do": "markRead", "args": { "thread": "t1", "upTo": { "at": 3000, "id": "t1-3" } } },
-    { "peer": "nancy", "do": "markRead", "args": { "thread": "t1", "upTo": { "at": 1000, "id": "t1-1" } } },
+    { "peer": "nancy", "do": "markRead", "args": { "thread": "f329d1fc20ad25a4c352ada30c1ad751", "upTo": { "at": 3000, "id": "t1-3" } } },
+    { "peer": "nancy", "do": "markRead", "args": { "thread": "f329d1fc20ad25a4c352ada30c1ad751", "upTo": { "at": 1000, "id": "t1-1" } } },
     { "restart": "nancy" },
     { "peer": "nancy", "expect": { "chat": {
-      "threads": [{ "id": "t1", "with": ["sluggo"], "unread": 1, "last": "four" }],
+      "threads": [{ "id": "f329d1fc20ad25a4c352ada30c1ad751", "with": ["sluggo"], "unread": 1, "last": "four" }],
       "unreadTotal": 1
     } } },
-    { "peer": "nancy", "do": "pageMessages", "args": { "thread": "t1", "limit": 10 } },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo", "limit": 10 } },
     { "peer": "nancy", "expect": { "chat": { "page": {
       "texts": "four,three,two,one",
       "next": null

@@ -615,7 +615,7 @@ impl Context {
         let mut delivered = false;
         let mut error = PeerError::Invalid("identity has no active devices");
         for device in self.active_devices(to).await? {
-            match self.options.transport.dial(&device).await {
+            match self.dial(&device).await {
                 Ok(stream) => {
                     if frame.is_none() {
                         let mut direct = message.clone();

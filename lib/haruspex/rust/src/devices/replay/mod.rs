@@ -188,6 +188,7 @@ pub fn derive_device_set(
     let mut devices = Vec::<DeviceEntry>::new();
     let mut positions = HashMap::new();
     let mut degraded = BTreeSet::new();
+    let mut retired = false;
     for event in &valid {
         let DeviceOpStatement {
             kind,
@@ -202,6 +203,7 @@ pub fn derive_device_set(
             degraded.insert(event.id);
         }
         match kind {
+            DeviceOpKind::IdentityRetired if stands => retired = true,
             DeviceOpKind::Genesis | DeviceOpKind::AddKey if !positions.contains_key(key) => {
                 positions.insert(key, devices.len());
                 let (status, reason) = statuses[key];
@@ -231,6 +233,7 @@ pub fn derive_device_set(
     Ok(DeviceSet {
         identity: identity.clone(),
         rules: DEVICE_RULES,
+        retired,
         devices,
         heads: heads.into_iter().map(str::to_owned).collect(),
         rejected: rejected

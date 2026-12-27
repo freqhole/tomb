@@ -15,6 +15,7 @@ pub enum DeviceOpKind {
     AddKey,
     RemoveKey,
     RestoreKey,
+    IdentityRetired,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +49,7 @@ impl DeviceOpStatement {
             DeviceOpKind::AddKey | DeviceOpKind::RemoveKey | DeviceOpKind::RestoreKey => {
                 !self.deps.is_empty()
             }
+            DeviceOpKind::IdentityRetired => self.key == self.identity && !self.deps.is_empty(),
         }
     }
 }
@@ -122,6 +124,7 @@ pub struct RejectedDeviceOp {
 pub struct DeviceSet {
     pub identity: IdentityRef,
     pub rules: u16,
+    pub retired: bool,
     pub devices: Vec<DeviceEntry>,
     pub heads: Vec<String>,
     pub rejected: Vec<RejectedDeviceOp>,

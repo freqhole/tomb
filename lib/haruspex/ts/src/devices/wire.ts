@@ -26,7 +26,7 @@ export type FriendSignature = z.infer<typeof FriendSignatureWireSchema>;
 export const DeviceOpDepIds = z.array(z.string().min(1).max(128)).max(MAX_DEVICE_OP_DEPS);
 export const DeviceOpStatementWireSchema = z.object({
   identity: peerKeyText,
-  kind: z.enum(["genesis", "add_key", "remove_key", "restore_key"]),
+  kind: z.enum(["genesis", "add_key", "remove_key", "restore_key", "identity_retired"]),
   key: peerKeyText,
   by: peerKeyText,
   deps: DeviceOpDepIds.readonly(),

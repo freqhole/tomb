@@ -12,7 +12,7 @@ import type { UnixMillis } from "../social/core/primitives.js";
 /** the identity's name: the genesis device's peer key. never changes. */
 export type IdentityRef = PeerKey;
 
-export type DeviceOpKind = "genesis" | "add_key" | "remove_key" | "restore_key";
+export type DeviceOpKind = "genesis" | "add_key" | "remove_key" | "restore_key" | "identity_retired";
 
 /** what is signed (RFC 8785 canonical json, domain-tagged `haruspex/device-op/v1`). */
 export interface DeviceOpStatement {
@@ -20,7 +20,7 @@ export interface DeviceOpStatement {
   readonly kind: DeviceOpKind;
   /**
    * genesis: the first device key (equals identity). add_key: the new device. remove_key: the device removed.
-   * restore_key: the suspended device made active again.
+   * restore_key: the suspended device made active again. identity_retired: the identity key.
    */
   readonly key: PeerKey;
   /** the active device that signs. genesis: equals key. */
@@ -74,6 +74,7 @@ export interface DeviceSet {
   readonly identity: IdentityRef;
   /** the replay rules version that derived this set. */
   readonly rules: number;
+  readonly retired: boolean;
   /** every key ever added, with its status; a removed key is never active again (a new device gets a new key). */
   readonly devices: readonly DeviceEntry[];
   /** op ids no other valid op depends on: what a new op should list as `deps`. */

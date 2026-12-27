@@ -31,7 +31,7 @@ export interface LinkApprovalGate {
 export const ALLOW_LINK_APPROVAL: LinkApprovalGate = { approve: () => Promise.resolve(true) };
 
 export interface ExistingDeviceOptions extends Pick<DeviceOptions, "identity" | "ops" | "verify" | "limits"> {
-  readonly transport: Transport;
+  readonly transport: Pick<Transport, "dial">;
   readonly clock: Clock;
   /** this device's key; it signs the add statement. */
   readonly signer: Signer;
@@ -63,7 +63,7 @@ export function linkNewDevice(options: ExistingDeviceOptions): ExistingDeviceLin
     if (history.length === 0) return failed("unauthorized");
     const set = await deriveDeviceSet(identity, history, verify);
     const self = set.devices.find((device) => device.key === signer.key);
-    if (set.identity !== identity || self?.status !== "active") return failed("unauthorized");
+    if (set.retired || set.identity !== identity || self?.status !== "active") return failed("unauthorized");
     if (set.devices.some((device) => device.key === offer.key)) return failed("refused");
     const parsed = LinkBundleSchema.safeParse(await options.bundle());
     if (!parsed.success || history.length >= MAX_LINK_OPS) return failed("too_large");

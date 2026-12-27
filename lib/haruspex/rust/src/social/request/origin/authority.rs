@@ -89,6 +89,7 @@ impl SignedOriginVerifier {
         let combined: Vec<_> = stored.iter().chain(carried).cloned().collect();
         let set = derive_device_set(from, &combined).ok()?;
         if &set.identity != from
+            || set.retired
             || !set
                 .devices
                 .iter()

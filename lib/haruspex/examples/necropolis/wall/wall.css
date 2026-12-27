@@ -1,0 +1,10 @@
+.necro-wall { display: grid; flex: none; inline-size: 100%; gap: var(--hx-space-3); max-inline-size: 40rem; margin: auto; }
+.necro-wall__controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-3); }
+.necro-wall .hx-accent-picker > span:first-child { display: none; }
+.necro-wall__grid { position: relative; box-sizing: border-box; border: calc(var(--hx-border-thin) * 2) solid var(--hx-border); }
+.necro-wall__canvas { display: block; inline-size: 100%; aspect-ratio: 1; image-rendering: pixelated; touch-action: none; cursor: crosshair; }
+.necro-wall__canvas:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }
+.necro-wall__cell { position: absolute; box-sizing: border-box; border: var(--hx-border-thin) solid var(--hx-avatar-accent-light-text); mix-blend-mode: difference; pointer-events: none; }
+.necro-wall output { min-block-size: 1.5em; line-height: 1.5; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.necro-wall-demo { display: flex; box-sizing: border-box; block-size: 100%; overflow: auto; padding: var(--hx-space-4); background: var(--hx-background); color: var(--hx-text); font-family: var(--hx-font); }
+.necro-wall-demo__heading { position: absolute; inline-size: var(--hx-visually-hidden-size); block-size: var(--hx-visually-hidden-size); overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -14,6 +14,7 @@
       "alerts": { "sounds": 1, "notifications": 0 }
     } } },
     { "peer": "sluggo", "do": "setChatContext", "args": { "focused": true, "with": "nancy" } },
+    { "advance": "1s" },
     { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "viewed" } },
     { "settle": true },
     { "peer": "sluggo", "expect": { "chat": {
@@ -22,6 +23,7 @@
     } } },
     { "peer": "sluggo", "do": "setChatContext", "args": { "focused": false, "with": "nancy" } },
     { "peer": "sluggo", "do": "muteChat", "args": { "with": "nancy", "on": true } },
+    { "advance": "1s" },
     { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "muted" } },
     { "settle": true },
     { "peer": "sluggo", "expect": { "chat": {

@@ -35,7 +35,8 @@ export function projectDevices({ currentKey, history, now, activity }: DevicePro
     };
   }) ?? [];
   const byKey = new Map(entries.map((entry) => [entry.key, entry]));
-  const currentActive = byKey.get(currentKey)?.status === "active";
+  const retired = set?.retired ?? false;
+  const currentActive = !retired && byKey.get(currentKey)?.status === "active";
   const degraded = new Set(set?.degraded);
   const disputedRemovals: DeviceSnapshot["disputedRemovals"][number][] = [];
   const notices: DeviceNotice[] = [];
@@ -55,5 +56,5 @@ export function projectDevices({ currentKey, history, now, activity }: DevicePro
       notices.push({ id, key, origin: by, at, kind: "removed", canUndo: false });
     }
   }
-  return { currentKey, entries, frozen, rulesTooNew, disputedRemovals, notices: retainNotices(notices, now) };
+  return { currentKey, entries, frozen, retired, rulesTooNew, disputedRemovals, notices: retainNotices(notices, now) };
 }

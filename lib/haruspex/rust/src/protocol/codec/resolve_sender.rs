@@ -21,7 +21,13 @@ pub fn resolve_sender<'a>(
         set.devices
             .iter()
             .find(|entry| &entry.key == device)
-            .map(|entry| entry.status)
+            .map(|entry| {
+                if set.retired {
+                    DeviceStatus::Removed
+                } else {
+                    entry.status
+                }
+            })
     };
     match own_set.filter(|set| &set.identity == own).and_then(status) {
         Some(DeviceStatus::Active) => return SenderResolution::OwnSibling,

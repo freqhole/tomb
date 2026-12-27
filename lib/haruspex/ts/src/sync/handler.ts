@@ -28,7 +28,7 @@ export type SyncFinding = { peer: PeerKey } & SyncItem & (
 export function createSyncHandler(
   devices: DeviceOptions,
   { siblings: seeds = [] }: DeviceSyncOptions,
-  transport: Transport,
+  transport: Pick<Transport, "self" | "dial">,
   clock: Clock,
   store: ReturnType<typeof createSyncStore>,
   events: {
@@ -40,6 +40,7 @@ export function createSyncHandler(
     truncated(peer: PeerKey, count: number): void;
     applied(records: readonly SyncRecord[]): Promise<void>;
     connected?(peer: PeerKey, receivedAvatar: unknown): void;
+    authorityChanged?(): Promise<boolean>;
   },
   /** the other active devices of the own identity, so a newly linked sibling is dialed too. */
   others: () => Promise<readonly PeerKey[]> = () => Promise.resolve([]),
@@ -120,6 +121,7 @@ export function createSyncHandler(
             const { refused, invalid } = await ops.add(identity, next, devices.limits, verify);
             if (refused.length) events.overQuota(peer, refused.length);
             if (invalid.length) events.rejected(peer, invalid.length);
+            if (await events.authorityChanged?.()) throw new Error("this identity is retired");
           }
         });
         operationTail = work.then(() => undefined, () => undefined);

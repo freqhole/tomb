@@ -1,7 +1,7 @@
 //! chat history at rest: a thread is an owner-bound opaque social record, its messages are one
 //! ordered stream (kind `chat_message`, stream = thread id), and the read marker is the synced
 //! `chat_read` record. an own message's delivery status (`chat_status`) and its sealed items
-//! waiting for a carrier (`chat_sealed`, ciphertext only) are opaque records keyed by message id.
+//! waiting to seal or to carry (`chat_out`) are opaque records keyed by message id.
 //! none of these leave the device except the read marker, to siblings.
 
 use serde::{Deserialize, Serialize};
@@ -10,13 +10,13 @@ use crate::{
     identity::PeerKey,
     record::RecordLimits,
     social::{
-        OpaqueSocialRecord, OrderedCursor, OrderedEntry, OrderedPage, RecordId, SocialLimitName,
-        SocialStore, SocialStoreError, SocialTransaction, UnixMillis, MAX_GROUP_MEMBERS,
-        ORDERED_PAGE_MAX,
+        OpaqueSocialRecord, OrderedEntry, OrderedPage, RecordId, SocialLimitName, SocialStore,
+        SocialStoreError, SocialTransaction, UnixMillis, MAX_GROUP_MEMBERS,
     },
 };
 
 use super::{
+    content::{ChatContent, CHAT_EXT_MAX},
     ChatCarrierEnvelope, ChatMessageStatus, Ciphertext, StoredChatMessage, CHAT_CONTENT_TYPE,
 };
 use crate::peer::core::{groups, PeerError};
@@ -24,7 +24,9 @@ use crate::peer::core::{groups, PeerError};
 const THREAD_KIND: &str = "chat_thread";
 const MESSAGE_KIND: &str = "chat_message";
 const STATUS_KIND: &str = "chat_status";
-const SEALED_KIND: &str = "chat_sealed";
+const OUT_KIND: &str = "chat_out";
+// one carrier item per device, plus the seal's control items.
+const OUT_LIMITS: RecordLimits = RecordLimits::new(16 * 1024 * 1024, 10);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -33,6 +35,16 @@ pub(crate) struct ThreadRecord {
     /// everyone in the thread, this identity included.
     pub(crate) members: Vec<PeerKey>,
     pub(crate) created_at: i64,
+}
+
+impl ThreadRecord {
+    pub(super) fn pair_peer(&self, me: &PeerKey) -> Option<&PeerKey> {
+        match self.members.as_slice() {
+            [a, b] if a == me && b != me => Some(b),
+            [a, b] if b == me && a != me => Some(a),
+            _ => None,
+        }
+    }
 }
 
 fn chat_id(value: &str) -> bool {
@@ -51,9 +63,15 @@ fn valid_message(message: &StoredChatMessage) -> bool {
         && UnixMillis::new(message.sent_at).is_ok()
         && message.text.chars().count() <= SocialLimitName::ChatText.bounds().1
         && message.content_type == CHAT_CONTENT_TYPE
+        && message.ext.as_ref().is_none_or(|ext| {
+            ext.is_valid_with_limits(RecordLimits::new(
+                CHAT_EXT_MAX,
+                RecordLimits::DEFAULT.max_depth,
+            ))
+        })
 }
 
-fn corrupt(id: &str, reason: &str) -> PeerError {
+pub(super) fn corrupt(id: &str, reason: &str) -> PeerError {
     SocialStoreError::CorruptRecord {
         record_id: id.to_owned(),
         reason: reason.to_owned(),
@@ -98,7 +116,7 @@ pub(super) async fn load_thread(
     }
     serde_json::from_value(row.value)
         .ok()
-        .filter(valid_thread)
+        .filter(|body| valid_thread(body) && body.thread_id == thread)
         .map(Some)
         .ok_or_else(|| corrupt(thread, "invalid chat thread record"))
 }
@@ -146,27 +164,6 @@ pub(super) async fn put_message(
     Ok(tx
         .put_ordered(MESSAGE_KIND, &message.thread_id, entry)
         .await?)
-}
-
-/// the message `id` sent at `sent_at` in `thread`.
-pub(super) async fn find_message(
-    tx: &mut dyn SocialTransaction,
-    thread: &str,
-    id: &str,
-    sent_at: i64,
-) -> Result<Option<StoredChatMessage>, PeerError> {
-    let page = OrderedPage::Before {
-        cursor: Some(OrderedCursor {
-            at: sent_at.saturating_add(1),
-            id: "0".to_owned(),
-        }),
-        limit: ORDERED_PAGE_MAX,
-    };
-    Ok(page_messages(tx, thread, &page)
-        .await?
-        .into_iter()
-        .take_while(|message| message.sent_at == sent_at)
-        .find(|message| message.id == id))
 }
 
 pub(super) async fn put_thread(
@@ -236,73 +233,106 @@ pub(super) async fn put_status(
 /// a sealed item waiting for its carrier: ciphertext only, never the message text.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct SealedItem {
+pub(super) struct SealedItem {
     to: PeerKey,
     device: String,
     out: u64,
     sealed: String,
 }
 
+impl TryFrom<SealedItem> for ChatCarrierEnvelope {
+    type Error = PeerError;
+
+    fn try_from(item: SealedItem) -> Result<Self, Self::Error> {
+        let bytes =
+            hex::decode(item.sealed).map_err(|_| PeerError::Invalid("invalid sealed chat item"))?;
+        Ok(Self::new(
+            item.to,
+            item.device,
+            item.out,
+            Ciphertext::from_sealed(bytes),
+        ))
+    }
+}
+
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SealedBody {
-    items: Vec<SealedItem>,
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum OutBody {
+    Plain {
+        conversation: String,
+        content: ChatContent,
+    },
+    Sealed {
+        items: Vec<SealedItem>,
+    },
 }
 
-/// the sealed items of `message` not yet carried; `None` when it was never sealed.
-pub(super) async fn load_sealed(
-    tx: &mut dyn SocialTransaction,
-    message: &str,
-) -> Result<Option<(Vec<ChatCarrierEnvelope>, OpaqueSocialRecord)>, PeerError> {
-    let Ok(id) = RecordId::new(message) else {
-        return Ok(None);
-    };
-    let Some(row) = tx
-        .load_opaque(SEALED_KIND, &id, RecordLimits::DEFAULT)
-        .await?
-    else {
-        return Ok(None);
-    };
-    let body: SealedBody = serde_json::from_value(row.value.clone())
-        .map_err(|_| corrupt(message, "invalid sealed chat record"))?;
-    let items = body
-        .items
-        .into_iter()
-        .map(|item| {
-            let bytes =
-                hex::decode(&item.sealed).map_err(|_| corrupt(message, "invalid sealed item"))?;
-            Ok(ChatCarrierEnvelope::new(
-                item.to,
-                item.device,
-                item.out,
-                Ciphertext::from_sealed(bytes),
-            ))
-        })
-        .collect::<Result<_, PeerError>>()?;
-    Ok(Some((items, row)))
+impl OutBody {
+    pub(super) fn sealed(items: &[ChatCarrierEnvelope]) -> Self {
+        Self::Sealed {
+            items: items
+                .iter()
+                .map(|item| SealedItem {
+                    to: item.to.clone(),
+                    device: item.device.clone(),
+                    out: item.out,
+                    sealed: hex::encode(item.sealed.as_bytes()),
+                })
+                .collect(),
+        }
+    }
 }
 
-pub(super) async fn put_sealed(
+/// a tombstone means the carrier finished before the generic outbox recorded acceptance.
+pub(super) async fn load_out(
     tx: &mut dyn SocialTransaction,
     message: &str,
-    items: &[ChatCarrierEnvelope],
+) -> Result<Option<(OpaqueSocialRecord, Option<OutBody>)>, PeerError> {
+    let id = RecordId::new(message).map_err(PeerError::Invalid)?;
+    let Some(row) = tx.load_opaque(OUT_KIND, &id, OUT_LIMITS).await? else {
+        return Ok(None);
+    };
+    if row.v != 1 {
+        return Err(corrupt(message, "unsupported chat outbox record version"));
+    }
+    let body = if row.deleted_at.is_some() {
+        None
+    } else {
+        Some(
+            serde_json::from_value(row.value.clone())
+                .map_err(|_| corrupt(message, "invalid chat outbox record"))?,
+        )
+    };
+    Ok(Some((row, body)))
+}
+
+pub(super) async fn put_out(
+    tx: &mut dyn SocialTransaction,
+    message: &str,
+    body: Option<&OutBody>,
     previous: Option<&OpaqueSocialRecord>,
     at: UnixMillis,
-) -> Result<(), PeerError> {
-    let body = SealedBody {
-        items: items
-            .iter()
-            .map(|item| SealedItem {
-                to: item.to.clone(),
-                device: item.device.clone(),
-                out: item.out,
-                sealed: hex::encode(item.sealed.as_bytes()),
-            })
-            .collect(),
-    };
-    // the record stays, deleted, once every item was carried: a replayed attempt seals nothing.
-    let done = items.is_empty();
-    groups::put_record(tx, SEALED_KIND, message, &body, previous, at, done).await
+) -> Result<OpaqueSocialRecord, PeerError> {
+    let id = RecordId::new(message).map_err(PeerError::Invalid)?;
+    let row = OpaqueSocialRecord::new(
+        OUT_KIND.to_owned(),
+        id.clone(),
+        previous.map_or(0, |row| row.revision + 1),
+        at.get(),
+        body.is_none().then_some(at.get()),
+        1,
+        serde_json::to_value(body)?,
+    )
+    .map_err(PeerError::Invalid)?;
+    tx.compare_exchange_opaque(
+        OUT_KIND,
+        &id,
+        previous.map(|row| row.revision),
+        row.clone(),
+        OUT_LIMITS,
+    )
+    .await?;
+    Ok(row)
 }
 
 /// a thread and its messages, written as local history; used to seed a demo world and scenarios.

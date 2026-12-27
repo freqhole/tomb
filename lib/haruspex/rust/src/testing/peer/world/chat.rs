@@ -9,7 +9,7 @@
 //! (it never may be).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex as SyncMutex},
 };
 
@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 use crate::{
     identity::PeerKey,
     peer::{
-        write_chat_history, ChatCursor, ChatError, ChatMessageStatus, PeerChatOptions,
-        PeerChatSnapshot, PeerCore, StoredChatMessage, ThreadRecord,
+        chat_id, pair_thread, write_chat_history, ChatCursor, ChatError, ChatMessageStatus,
+        PeerChatOptions, PeerChatSnapshot, PeerCore, StoredChatMessage, ThreadRecord,
     },
     social::OrderedPage,
     testing::peer::{cast_key, loopback::Tap, CastName, Fields, LoopbackNetwork},
@@ -31,6 +31,7 @@ const COMMANDS: &[&str] = &[
     "seedChat",
     "sendMessage",
     "sendSealed",
+    "upgradeChat",
     "openChat",
     "markRead",
     "pageMessages",
@@ -146,6 +147,8 @@ impl ChatWorld {
         let mut items = 0;
         let mut offers = 0;
         let mut readable = false;
+        let mut sealed_ids = HashSet::new();
+        let mut taken = HashSet::new();
         for frame in frames.iter().flatten() {
             let Ok(mut message) = serde_json::from_slice::<Value>(frame) else {
                 readable |= contains(frame);
@@ -161,6 +164,17 @@ impl ChatWorld {
                     .and_then(Value::as_array_mut)
                     .map(Vec::as_mut_slice),
                 Some("haruspex:relay-put") => Some(std::slice::from_mut(&mut message)),
+                Some("haruspex:relay-taken") => {
+                    taken.extend(
+                        message["ids"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned),
+                    );
+                    None
+                }
                 _ => None,
             };
             // the sealed payloads are checked decoded, then left out so random base64 never
@@ -170,6 +184,9 @@ impl ChatWorld {
                     continue;
                 }
                 items += 1;
+                if let Some(id) = item["id"].as_str() {
+                    sealed_ids.insert(id.to_owned());
+                }
                 let payload = item["payload"].take();
                 let payload = payload.as_str().unwrap_or_default();
                 if let Some(payload) = crate::identity::signing::base64url_decode(payload) {
@@ -181,7 +198,7 @@ impl ChatWorld {
         let events = self.events.lock().unwrap().get(key).cloned();
         json!({
             "events": events.unwrap_or_default(),
-            "wire": { "items": items, "ticketsTraded": offers > 0, "plaintext": readable },
+            "wire": { "items": items, "taken": taken.intersection(&sealed_ids).count(), "ticketsTraded": offers > 0, "plaintext": readable },
         })
     }
 }
@@ -266,6 +283,10 @@ impl CoreScenarioPeer {
                 {
                     members.push(cast(Some(name)).ok_or("seedChat names an unknown member")?);
                 }
+                let conversation = match members.as_slice() {
+                    [a, b] => pair_thread(a, b).map_err(display)?,
+                    _ => thread.to_owned(),
+                };
                 let mut messages = Vec::new();
                 for (index, message) in args
                     .get("messages")
@@ -277,8 +298,11 @@ impl CoreScenarioPeer {
                     let author = cast(message.get("from")).unwrap_or_else(|| me.clone());
                     let text = message["text"].as_str().unwrap_or_default();
                     let at = message["at"].as_i64().unwrap_or_default();
-                    let id = format!("{thread}-{}", index + 1);
-                    let mut stored = StoredChatMessage::new(&id, thread, author, at, text);
+                    let id = match message["nonce"].as_str() {
+                        Some(nonce) => chat_id(&author, nonce).map_err(display)?,
+                        None => format!("{thread}-{}", index + 1),
+                    };
+                    let mut stored = StoredChatMessage::new(&id, &conversation, author, at, text);
                     if stored.author == me {
                         stored.status = Some(ChatMessageStatus::Delivered);
                     }
@@ -290,7 +314,7 @@ impl CoreScenarioPeer {
                     .or_else(|| messages.first().map(|message| message.sent_at))
                     .unwrap_or_default();
                 let record = ThreadRecord {
-                    thread_id: thread.to_owned(),
+                    thread_id: conversation,
                     members,
                     created_at,
                 };
@@ -317,17 +341,20 @@ impl CoreScenarioPeer {
             }
             "sendSealed" => {
                 let to = cast(args.get("to")).ok_or("sendSealed needs a known peer")?;
-                let text = args.get("text").and_then(Value::as_str).unwrap_or_default();
-                let now = self.options.clock.now();
-                let content = json!({
-                    "v": 1,
-                    "threadId": args.get("threadId").and_then(Value::as_str).unwrap_or("probe-thread"),
-                    "messageId": args.get("messageId").and_then(Value::as_str).unwrap_or("probe-message"),
-                    "sentAt": args.get("sentAt").and_then(Value::as_i64).unwrap_or(now.get()),
-                    "text": text,
-                });
-                let world = &self.options.chat_world;
-                world.texts.lock().unwrap().push(text.to_owned());
+                let content = args.get("body").cloned().unwrap_or_else(|| json!({
+                    "v": 2, "kind": "text",
+                    "nonce": args.get("nonce").and_then(Value::as_str).unwrap_or("00000000000000000000000000000001"),
+                    "at": args.get("at").and_then(Value::as_i64).unwrap_or(self.options.clock.now().get()),
+                    "text": args.get("text").and_then(Value::as_str).unwrap_or_default(),
+                }));
+                if let Some(text) = content["text"].as_str().filter(|text| !text.is_empty()) {
+                    self.options
+                        .chat_world
+                        .texts
+                        .lock()
+                        .unwrap()
+                        .push(text.to_owned());
+                }
                 let body = serde_json::to_vec(&content).map_err(display)?;
                 let sent = send_content(core, &to, &body).await;
                 match args.get("refused") {
@@ -342,6 +369,7 @@ impl CoreScenarioPeer {
                     None => sent,
                 }
             }
+            "upgradeChat" => chat.upgrade_for_scenario().await.map_err(display),
             "openChat" => {
                 let friend = cast(args.get("with")).ok_or("openChat needs a known friend")?;
                 check(chat.open(&friend).await, args)
@@ -431,7 +459,11 @@ impl CoreScenarioPeer {
         }
     }
 
-    pub(super) async fn chat_view(&self, chat: &PeerChatSnapshot) -> Result<Value, String> {
+    pub(super) async fn chat_view(
+        &self,
+        core: &PeerCore,
+        chat: &PeerChatSnapshot,
+    ) -> Result<Value, String> {
         let threads = chat
             .threads
             .iter()
@@ -480,6 +512,10 @@ impl CoreScenarioPeer {
             view["page"] = json!({ "items": items, "texts": texts.join(","), "next": page.next });
         }
         if self.options.chat.is_some() {
+            let (unknown, waiting) = core.chat().backlog_for_scenario().await.map_err(display)?;
+            view["unknown"] = json!(unknown);
+            view["waiting"] = json!(waiting.values().sum::<usize>());
+            view["waitingTargets"] = json!(waiting);
             let sealed = self.options.chat_world.view(self.options.signer.key());
             view["events"] = sealed["events"].clone();
             view["wire"] = sealed["wire"].clone();

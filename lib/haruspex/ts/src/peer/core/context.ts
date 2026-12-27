@@ -35,7 +35,7 @@ import type { SenderProfile } from "../../social/request/wire.js";
 import { verifyFriendOrigin, type SocialOriginBinding, type VerifiedSocialOrigin } from "../../social/request/origin.js";
 import { FriendEdgeService } from "../../social/friend/service.js";
 import { RecordIdSchema } from "../../social/core/primitives.js";
-import type { Stream, Transport } from "../../transport/ports.js";
+import type { DialResult, Stream, Transport } from "../../transport/ports.js";
 import type { Clock, IdSource, PeerFinding } from "../ports.js";
 import type { GroupPort } from "../groups.js";
 import type { OutboxFailure, OutboxResult } from "../outbox.js";
@@ -253,6 +253,8 @@ export class CoreContext {
   notificationContext: NotificationContext = { focused: false };
   private viewingTail: Promise<void> = Promise.resolve();
   readonly devices?: ReturnType<typeof createDeviceDirectory>;
+  retired = false;
+  onRetired?: () => void;
   readonly deviceExchange?: ReturnType<typeof createDeviceExchange>;
   readonly versions: ReturnType<typeof createVersionGate>;
   send!: (to: PeerKey, body: WireBody, explicit?: boolean) => Promise<Delivery>;
@@ -278,6 +280,24 @@ export class CoreContext {
     const result = this.viewingTail.then(work);
     this.viewingTail = result.then(() => undefined, () => undefined);
     return result;
+  }
+
+  async freezeIfRetired(): Promise<boolean> {
+    if (this.retired) return true;
+    if ((await this.devices?.readOwn())?.set?.retired && !this.retired) {
+      this.retired = true;
+      this.onRetired?.();
+    }
+    return this.retired;
+  }
+
+  async dial(to: PeerKey): Promise<DialResult> {
+    if (!this.retired) {
+      const result = await this.options.transport.dial(to);
+      if (!this.retired) return result;
+      if (result.ok) result.stream.close();
+    }
+    return { ok: false, error: { kind: "refused", detail: "this identity is retired" } };
   }
 
   constructor(readonly options: CoreContextOptions, readonly trace: ReturnType<typeof createTrace>) {
@@ -318,7 +338,7 @@ export class CoreContext {
     };
     this.syncStore = createSyncStore(this.store, clock, this.key, transport.self);
     if (sync && devices) {
-      this.sync = createSyncHandler(devices, sync, transport, clock, this.syncStore, {
+      this.sync = createSyncHandler(devices, sync, { self: transport.self, dial: (to) => this.dial(to) }, clock, this.syncStore, {
         finding: (sync) => {
           const detail = sync.code === "sync_clock_skew"
             ? `device clock is ${sync.ahead} ms ahead for ${sync.kind} ${sync.id}`
@@ -339,6 +359,7 @@ export class CoreContext {
           }
         },
         connected: (peer, avatar) => { this.track(this.avatars.synced(peer, avatar)); },
+        authorityChanged: () => this.freezeIfRetired(),
       }, async () => (await this.devices!.active(this.key)).filter((key) => key !== transport.self));
     }
     this.service = this.createService(false);

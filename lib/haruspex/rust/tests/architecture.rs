@@ -763,7 +763,9 @@ fn plaintext_chat_findings(rel: &str, source: &str) -> Vec<String> {
     let code = code_only(source);
     let mut found = Vec::new();
     let sealers = ["peer/core/chat/seal.rs", "peer/core/chat/records.rs"];
-    if code.contains("Ciphertext::from_sealed(") && !sealers.contains(&rel) {
+    // this test supplies fake sealed bytes to exercise outbox delivery and receive notifications.
+    let outbox_fixture = rel == "peer/core/outbox/tests.rs";
+    if code.contains("Ciphertext::from_sealed(") && !sealers.contains(&rel) && !outbox_fixture {
         found.push(format!(
             "{rel}: wraps bytes as ciphertext outside the seal port"
         ));
@@ -863,6 +865,16 @@ fn plaintext_chat_rules_self_checks() {
     );
     let prose = "// Ciphertext::from_sealed( relay transport\nfn ok() {}";
     assert!(plaintext_chat_findings("peer/core/chat/mod.rs", prose).is_empty());
+    let fixture = "fn fixture() { Ciphertext::from_sealed(bytes) }";
+    assert!(plaintext_chat_findings("peer/core/outbox/tests.rs", fixture).is_empty());
+    assert_eq!(
+        plaintext_chat_findings("peer/core/other/tests.rs", fixture).len(),
+        1
+    );
+    assert_eq!(
+        plaintext_chat_findings("peer/core/outbox/tests.rs", late).len(),
+        1
+    );
 }
 
 #[test]

@@ -129,10 +129,13 @@ export interface ScenarioView {
   /** how many times this peer dialed each peer since the world was built (ts runner). */
   readonly dials?: Readonly<Record<string, number>>;
   readonly devices?: DeviceSnapshot;
+  readonly connection?: PeerSnapshot["connection"];
+  readonly profile?: Pick<PeerSnapshot["self"], "bio">;
+  readonly wipes?: number;
   readonly deviceViews?: ReturnType<typeof deviceViews>;
   /** device sets replayed from this peer's device op store (ts runner), by identity label. */
   readonly deviceSets?: Readonly<Record<string, {
-    active: readonly string[]; suspended: readonly string[]; removed: readonly string[]; storedOps?: number;
+    active: readonly string[]; suspended: readonly string[]; removed: readonly string[]; storedOps?: number; retired?: boolean;
   }>>;
   /** the identity labels whose device ops this peer has persisted (ts runner). */
   readonly storedAuthority?: readonly string[];

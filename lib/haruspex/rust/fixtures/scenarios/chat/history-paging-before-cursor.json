@@ -10,29 +10,29 @@
       { "from": "sluggo", "text": "five", "at": 5000 }
     ] } },
     { "peer": "nancy", "expect": { "chat": {
-      "threads": [{ "id": "t1", "with": ["sluggo"], "unread": 3, "last": "five", "lastActivityAt": 5000 }],
+      "threads": [{ "id": "f329d1fc20ad25a4c352ada30c1ad751", "with": ["sluggo"], "unread": 3, "last": "five", "lastActivityAt": 5000 }],
       "unreadTotal": 3
     } } },
-    { "peer": "nancy", "do": "pageMessages", "args": { "thread": "t1", "limit": 2 } },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo", "limit": 2 } },
     { "peer": "nancy", "expect": { "chat": { "page": {
       "items": [{ "id": "t1-5", "from": "sluggo" }, { "id": "t1-4", "from": "nancy" }],
       "texts": "five,four",
       "next": { "at": 4000, "id": "t1-4" }
     } } } },
-    { "peer": "nancy", "do": "pageMessages", "args": { "thread": "t1", "before": "next", "limit": 2 } },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo", "before": "next", "limit": 2 } },
     { "peer": "nancy", "expect": { "chat": { "page": {
       "texts": "three,two",
       "next": { "at": 2000, "id": "t1-2" }
     } } } },
-    { "peer": "nancy", "do": "pageMessages", "args": { "thread": "t1", "before": "next", "limit": 2 } },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo", "before": "next", "limit": 2 } },
     { "peer": "nancy", "expect": { "chat": { "page": { "texts": "one", "next": null } } } },
-    { "peer": "nancy", "do": "pageMessages", "args": { "thread": "t1", "after": { "at": 2000, "id": "t1-2" }, "limit": 2 } },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo", "after": { "at": 2000, "id": "t1-2" }, "limit": 2 } },
     { "peer": "nancy", "expect": { "chat": { "page": {
       "texts": "four,three",
       "next": { "at": 4000, "id": "t1-4" }
     } } } },
-    { "peer": "nancy", "do": "sendMessage", "args": { "thread": "t1", "text": "six", "refused": { "reason": "unavailable" } } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "thread": "f329d1fc20ad25a4c352ada30c1ad751", "text": "six", "refused": { "reason": "unavailable" } } },
     { "peer": "nancy", "do": "sendMessage", "args": { "thread": "missing", "text": "six", "refused": { "reason": "not_found" } } },
-    { "peer": "nancy", "expect": { "chat": { "threads": [{ "id": "t1", "last": "five" }] } } }
+    { "peer": "nancy", "expect": { "chat": { "threads": [{ "id": "f329d1fc20ad25a4c352ada30c1ad751", "last": "five" }] } } }
   ]
 }

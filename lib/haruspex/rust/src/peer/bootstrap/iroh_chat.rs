@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use crate::{
     identity::{Ed25519Signer, PeerKey},
-    peer::core::{write_chat_history, write_chat_read, ThreadRecord},
+    peer::core::{chat_id, pair_thread, write_chat_history, write_chat_read, ThreadRecord},
     peer::{ChatCursor, ChatMessageStatus, StoredChatMessage},
     social::{SocialStore, UnixMillis},
 };
@@ -70,30 +70,37 @@ pub(super) async fn seed_chats(
         .iter()
         .filter(|chat| chat.members.contains(&seed.name))
     {
+        let members: Vec<_> = chat.members.iter().map(key).collect();
         let thread = ThreadRecord {
-            thread_id: chat.id.clone(),
-            members: chat.members.iter().map(key).collect(),
+            thread_id: match members.as_slice() {
+                [a, b] => pair_thread(a, b).map_err(BootstrapError::failed)?,
+                _ => chat.id.clone(),
+            },
+            members,
             created_at: chat.messages[0].at,
         };
-        let messages: Vec<_> = chat
+        let messages = chat
             .messages
             .iter()
             .enumerate()
             .map(|(index, message)| {
-                let id = format!("{}-{}", chat.id, index + 1);
+                let author = key(&message.from);
+                let hash = blake3::hash(format!("{}-{}", chat.id, index + 1).as_bytes());
+                let id = chat_id(&author, &hash.to_hex()[..32])?;
                 let mut stored = StoredChatMessage::new(
                     &id,
-                    &chat.id,
-                    key(&message.from),
+                    &thread.thread_id,
+                    author,
                     message.at,
                     &message.text,
                 );
                 if message.from == seed.name {
                     stored.status = Some(ChatMessageStatus::Delivered);
                 }
-                stored
+                Ok(stored)
             })
-            .collect();
+            .collect::<Result<Vec<_>, crate::peer::PeerError>>()
+            .map_err(BootstrapError::failed)?;
         write_chat_history(store, &thread, &messages)
             .await
             .map_err(BootstrapError::failed)?;
@@ -102,12 +109,12 @@ pub(super) async fn seed_chats(
             continue;
         }
         let up_to = ChatCursor {
-            at: chat.messages[read - 1].at,
-            id: format!("{}-{read}", chat.id),
+            at: messages[read - 1].sent_at,
+            id: messages[read - 1].id.clone(),
         };
         let mut tx = store.begin().await.map_err(BootstrapError::failed)?;
         let device_key: &PeerKey = device.key();
-        match write_chat_read(tx.as_mut(), device_key, &chat.id, &up_to, now).await {
+        match write_chat_read(tx.as_mut(), device_key, &thread.thread_id, &up_to, now).await {
             Ok(_) => tx.commit().await.map_err(BootstrapError::failed)?,
             Err(error) => {
                 tx.rollback().await;

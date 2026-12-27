@@ -16,7 +16,7 @@
       "backup": {}, "progress": 3, "wiped": true
     } } },
     { "settle": true },
-    { "peer": "nancy.phone", "expect": { "deviceSets": { "nancy": { "active": ["nancy.phone"], "removed": ["nancy"] } } } },
+    { "peer": "nancy.phone", "expect": { "devices": { "retired": false }, "connection": "online", "deviceSets": { "nancy": { "active": ["nancy.phone"], "removed": ["nancy"] } } } },
     { "peer": "sluggo", "expect": { "deviceSets": { "nancy": { "active": ["nancy.phone"], "removed": ["nancy"] } } } },
     { "peer": "fritzi", "expect": { "deviceSets": { "nancy": { "active": ["nancy.phone"], "removed": ["nancy"] } } } },
     { "peer": "nancy.phone", "do": "eraseDevice", "args": { "refused": "would_leave_no_devices" } }

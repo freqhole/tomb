@@ -150,6 +150,10 @@ impl Seal {
         self.finish(effects)
     }
 
+    pub(crate) fn thread_peer(&self, thread: &str) -> Option<&str> {
+        self.book.threads.get(thread).map(|book| book.peer.as_str())
+    }
+
     pub fn snapshot(&self) -> SealView {
         let primaries: BTreeSet<String> = self
             .book

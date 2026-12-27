@@ -84,6 +84,7 @@ it("projects bridge device state and exposes empty apps/access support", async (
         set: {
           identity: KEYS.nancy,
           rules: 2,
+          retired: false,
           devices: [
             {
               key: KEYS.nancy, status: "active", label: "laptop", addedBy: null, addedAt: 1,
@@ -482,6 +483,18 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
     wire.devices.history = { set: null, ops: [], frozen: true, rulesTooNew: true };
     const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: wire })));
     expect((await peer.snapshot()).devices).toMatchObject({ frozen: true, rulesTooNew: true, entries: [] });
+  });
+
+  it("projects a retired Rust history without hiding its device entries", async () => {
+    const wire = fixture("device-snapshot.json") as {
+      devices: { history: { frozen: boolean; set: { retired: boolean } } };
+    };
+    wire.devices.history.frozen = true;
+    wire.devices.history.set.retired = true;
+    const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: wire })));
+    const { devices } = await peer.snapshot();
+    expect(devices).toMatchObject({ retired: true, frozen: true, rulesTooNew: false });
+    expect(devices.entries).toHaveLength(2);
   });
 
   it("sends each fixture request and maps its reply to a peer result", async () => {

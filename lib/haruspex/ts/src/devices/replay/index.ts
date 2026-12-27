@@ -30,6 +30,7 @@ const rank = (reason?: OpRejection) => reason === undefined ? 3 :
 function validate({ kind, by, key }: DeviceOpStatement, statuses: ReturnType<typeof view>["statuses"]): OpRejection | undefined {
   if (kind === "genesis") return;
   if (statuses.get(by)?.status !== "active") return "signer_not_active";
+  if (kind === "identity_retired") return;
   const target = statuses.get(key)?.status;
   if (kind === "add_key") return target === undefined ? undefined : "key_already_known";
   if (kind === "restore_key") return target === "suspended" ? undefined : "malformed";
@@ -131,7 +132,8 @@ export async function deriveDeviceSet(
     }
   }
   return {
-    identity, rules, devices: [...devices.values()], heads: [...heads].sort(),
+    identity, rules, retired: [...standing].some(({ statement }) => statement.kind === "identity_retired"),
+    devices: [...devices.values()], heads: [...heads].sort(),
     rejected: [...rejected.keys()].sort().map((id) => ({ id, reason: rejected.get(id)! })),
     degraded: valid.filter((event) => !standing.has(event)).map(({ id }) => id).sort(),
   };

@@ -241,7 +241,7 @@ async fn sqlite_outbox_restores_interrupted_and_offline_sends_and_failures() {
 
 struct TestSeal(AtomicUsize);
 
-struct ReceivingSeal(std::sync::Mutex<PeerKey>);
+struct ReceivingSeal(std::sync::Mutex<PeerKey>, PeerKey);
 
 #[async_trait]
 impl super::super::chat::SealPort for ReceivingSeal {
@@ -273,6 +273,7 @@ impl super::super::chat::SealPort for ReceivingSeal {
         OpenedItem {
             chats: vec![OpenedChat {
                 sender: self.0.lock().unwrap().clone(),
+                peer: self.1.clone(),
                 content_type: CHAT_CONTENT_TYPE.into(),
                 body: sealed.as_bytes().to_vec(),
             }],
@@ -443,7 +444,11 @@ async fn chat_viewing_and_mute_control_notifications() {
     let friend = Ed25519Signer::from_seed(&[2; 32]).key().clone();
     let store = Arc::new(MemorySocialStore::new(signer.key().clone()).unwrap());
     seed(store.as_ref(), Some((&friend, FriendDirection::Outbound))).await;
-    let seal = Arc::new(ReceivingSeal(std::sync::Mutex::new(friend.clone())));
+    let seal = Arc::new(ReceivingSeal(
+        std::sync::Mutex::new(friend.clone()),
+        friend.clone(),
+    ));
+    let thread = super::super::pair_thread(signer.key(), &friend).unwrap();
     let core = open(
         store,
         &network,
@@ -459,8 +464,8 @@ async fn chat_viewing_and_mute_control_notifications() {
     let receive = |n: usize| {
         Ciphertext::from_sealed(
             serde_json::to_vec(&serde_json::json!({
-                "v": 1, "threadId": "thread", "messageId": format!("message-{n}"),
-                "sentAt": n, "text": format!("private {n}"),
+                "v": 2, "kind": "text", "nonce": format!("{n:032x}"),
+                "at": n, "text": format!("private {n}"),
             }))
             .unwrap(),
         )
@@ -487,7 +492,7 @@ async fn chat_viewing_and_mute_control_notifications() {
     core.notifications()
         .set_context(NotificationContext {
             focused: true,
-            thread: Some("thread".into()),
+            thread: Some(thread.clone()),
         })
         .await
         .unwrap();
@@ -497,16 +502,16 @@ async fn chat_viewing_and_mute_control_notifications() {
     core.notifications()
         .set_context(NotificationContext {
             focused: false,
-            thread: Some("thread".into()),
+            thread: Some(thread.clone()),
         })
         .await
         .unwrap();
-    core.chat().mute("thread", true).await.unwrap();
+    core.chat().mute(&thread, true).await.unwrap();
     assert!(core.chat().threads().await.unwrap()[0].muted);
     core.chat().receive(&receive(3)).await.unwrap();
     core.idle().await.unwrap();
     assert_eq!(core.chat().threads().await.unwrap()[0].unread, 1);
-    core.chat().mute("thread", false).await.unwrap();
+    core.chat().mute(&thread, false).await.unwrap();
     assert!(!core.chat().threads().await.unwrap()[0].muted);
     core.chat().receive(&receive(4)).await.unwrap();
     core.chat().receive(&receive(5)).await.unwrap();
@@ -524,7 +529,7 @@ async fn chat_viewing_and_mute_control_notifications() {
         .collect();
     assert_eq!(notifications.len(), 1);
     assert_eq!(notifications[0].actor.as_ref().unwrap().id, friend);
-    assert_eq!(notifications[0].target.id, "thread");
+    assert_eq!(notifications[0].target.id, thread);
     assert_eq!(notifications[0].body.key, "inbox-notification-open");
     *seal.0.lock().unwrap() = signer.key().clone();
     core.chat().receive(&receive(6)).await.unwrap();
@@ -534,14 +539,14 @@ async fn chat_viewing_and_mute_control_notifications() {
     bridge
         .call(
             "notifications_set_context",
-            serde_json::json!({ "context": { "focused": true, "thread": "thread" } }),
+            serde_json::json!({ "context": { "focused": true, "thread": thread } }),
         )
         .await
         .unwrap();
     bridge
         .call(
             "chat_mute",
-            serde_json::json!({ "thread": "thread", "on": true }),
+            serde_json::json!({ "thread": thread, "on": true }),
         )
         .await
         .unwrap();
@@ -648,12 +653,18 @@ async fn sqlite_outbox_restores_friend_group_and_sealed_chat() {
     receiver.idle().await.unwrap();
     other_receiver.idle().await.unwrap();
     let items = core.outbox().list(Default::default()).await.unwrap().items;
-    assert!(items
-        .iter()
-        .any(|item| item.kind == "group-invite" && item.status == OutboxStatus::Delivered));
-    assert!(items
-        .iter()
-        .any(|item| item.kind == "chat-message" && item.status == OutboxStatus::Delivered));
+    assert!(
+        items
+            .iter()
+            .any(|item| item.kind == "group-invite" && item.status == OutboxStatus::Delivered),
+        "{items:?}"
+    );
+    assert!(
+        items
+            .iter()
+            .any(|item| item.kind == "chat-message" && item.status == OutboxStatus::Delivered),
+        "{items:?}"
+    );
     assert_eq!(
         other_receiver
             .snapshot()
@@ -668,4 +679,233 @@ async fn sqlite_outbox_restores_friend_group_and_sealed_chat() {
     core.shutdown().await.unwrap();
     receiver.shutdown().await.unwrap();
     other_receiver.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn settlement_retries_conflicts_without_sending_twice() {
+    use crate::social::{
+        MemorySocialStore, OrderedEntry, OrderedPage, SocialScope, SocialSnapshot,
+    };
+
+    struct ConflictStore {
+        inner: MemorySocialStore,
+        conflicts: Arc<AtomicUsize>,
+        injected: Arc<AtomicUsize>,
+        kind: &'static str,
+    }
+    struct ConflictTx {
+        inner: Box<dyn SocialTransaction>,
+        conflicts: Arc<AtomicUsize>,
+        injected: Arc<AtomicUsize>,
+        kind: &'static str,
+        matching_write: bool,
+    }
+    #[async_trait]
+    impl SocialStore for ConflictStore {
+        async fn begin(&self) -> Result<Box<dyn SocialTransaction>, SocialStoreError> {
+            Ok(Box::new(ConflictTx {
+                inner: self.inner.begin().await?,
+                conflicts: self.conflicts.clone(),
+                injected: self.injected.clone(),
+                kind: self.kind,
+                matching_write: false,
+            }))
+        }
+    }
+    #[async_trait]
+    impl SocialTransaction for ConflictTx {
+        async fn load(&mut self, scope: &SocialScope) -> Result<SocialSnapshot, SocialStoreError> {
+            self.inner.load(scope).await
+        }
+        async fn load_opaque(
+            &mut self,
+            kind: &str,
+            id: &RecordId,
+            limits: RecordLimits,
+        ) -> Result<Option<OpaqueSocialRecord>, SocialStoreError> {
+            self.inner.load_opaque(kind, id, limits).await
+        }
+        async fn list_opaque(
+            &mut self,
+            kind: &str,
+            limits: RecordLimits,
+        ) -> Result<Vec<OpaqueSocialRecord>, SocialStoreError> {
+            self.inner.list_opaque(kind, limits).await
+        }
+        async fn compare_exchange_opaque(
+            &mut self,
+            kind: &str,
+            id: &RecordId,
+            expected: Option<u64>,
+            next: OpaqueSocialRecord,
+            limits: RecordLimits,
+        ) -> Result<(), SocialStoreError> {
+            self.matching_write |= kind == self.kind;
+            self.inner
+                .compare_exchange_opaque(kind, id, expected, next, limits)
+                .await
+        }
+        async fn apply(&mut self, delta: SocialDelta) -> Result<(), SocialStoreError> {
+            self.inner.apply(delta).await
+        }
+        async fn put_ordered(
+            &mut self,
+            kind: &str,
+            stream: &str,
+            entry: OrderedEntry,
+        ) -> Result<bool, SocialStoreError> {
+            self.inner.put_ordered(kind, stream, entry).await
+        }
+        async fn page_ordered(
+            &mut self,
+            kind: &str,
+            stream: &str,
+            page: &OrderedPage,
+        ) -> Result<Vec<OrderedEntry>, SocialStoreError> {
+            self.inner.page_ordered(kind, stream, page).await
+        }
+        async fn commit(self: Box<Self>) -> Result<(), SocialStoreError> {
+            if self.matching_write && self.conflicts.swap(0, Ordering::SeqCst) != 0 {
+                self.inner.rollback_checked().await?;
+                self.injected.fetch_add(1, Ordering::SeqCst);
+                return Err(SocialStoreError::Conflict {
+                    record_id: "injected".into(),
+                });
+            }
+            self.inner.commit().await
+        }
+        async fn rollback(self: Box<Self>) {
+            self.inner.rollback().await;
+        }
+        async fn rollback_checked(self: Box<Self>) -> Result<(), SocialStoreError> {
+            self.inner.rollback_checked().await
+        }
+    }
+    struct SendOnce {
+        sends: AtomicUsize,
+        conflicts: Arc<AtomicUsize>,
+    }
+    #[async_trait]
+    impl OutboxKind for SendOnce {
+        async fn send(&self, _: &OutboxItem) -> OutboxDelivery {
+            self.sends.fetch_add(1, Ordering::SeqCst);
+            self.conflicts.store(1, Ordering::SeqCst);
+            OutboxDelivery::Accepted
+        }
+    }
+
+    let network = LoopbackNetwork::default();
+    let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let conflicts = Arc::new(AtomicUsize::new(0));
+    let store = Arc::new(ConflictStore {
+        inner: MemorySocialStore::new(signer.key().clone()).unwrap(),
+        conflicts: conflicts.clone(),
+        injected: Arc::new(AtomicUsize::new(0)),
+        kind: STORAGE,
+    });
+    let core = open(store, &network, signer, &ManualClock::default(), None);
+    core.idle().await.unwrap();
+    let sender = Arc::new(SendOnce {
+        sends: AtomicUsize::new(0),
+        conflicts,
+    });
+    core.register_outbox_kind("app", sender.clone()).unwrap();
+    core.idle().await.unwrap();
+    let item = core
+        .outbox()
+        .enqueue(OutboxDraft {
+            id: "conflict".into(),
+            kind: "app".into(),
+            target: Ed25519Signer::from_seed(&[2; 32]).key().clone(),
+            payload_ref: "payload".into(),
+            expires_at: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(item.status, OutboxStatus::Delivered);
+    assert_eq!(sender.sends.load(Ordering::SeqCst), 1);
+    assert_eq!(sender.conflicts.load(Ordering::SeqCst), 0);
+    core.shutdown().await.unwrap();
+
+    struct Carrier(SendOnce);
+    #[async_trait]
+    impl super::super::chat::CiphertextCarrier for Carrier {
+        async fn deliver(
+            &self,
+            _: &super::super::chat::ChatCarrierEnvelope,
+        ) -> Result<super::super::chat::CarrierReceipt, String> {
+            self.0.sends.fetch_add(1, Ordering::SeqCst);
+            self.0.conflicts.store(1, Ordering::SeqCst);
+            Ok(super::super::chat::CarrierReceipt::Delivered)
+        }
+    }
+    struct ConflictSeal {
+        inner: TestSeal,
+        conflicts: Arc<AtomicUsize>,
+    }
+    #[async_trait]
+    impl super::super::chat::SealPort for ConflictSeal {
+        async fn seal(
+            &self,
+            to: &PeerKey,
+            kind: &str,
+            content: &[u8],
+            now: UnixMillis,
+        ) -> Result<Vec<super::super::chat::ChatCarrierEnvelope>, String> {
+            let result =
+                super::super::chat::SealPort::seal(&self.inner, to, kind, content, now).await;
+            self.conflicts.store(1, Ordering::SeqCst);
+            result
+        }
+        async fn acked(
+            &self,
+            _: u64,
+            _: Result<super::super::chat::CarrierReceipt, String>,
+            _: UnixMillis,
+        ) -> Vec<super::super::chat::ChatCarrierEnvelope> {
+            Vec::new()
+        }
+        async fn open(
+            &self,
+            _: &super::super::chat::Ciphertext,
+            _: UnixMillis,
+        ) -> super::super::chat::OpenedItem {
+            Default::default()
+        }
+    }
+
+    let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let friend = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+    let conflicts = Arc::new(AtomicUsize::new(0));
+    let injected = Arc::new(AtomicUsize::new(0));
+    let store = Arc::new(ConflictStore {
+        inner: MemorySocialStore::new(signer.key().clone()).unwrap(),
+        conflicts: conflicts.clone(),
+        injected: injected.clone(),
+        kind: "chat_out",
+    });
+    seed(store.as_ref(), Some((&friend, FriendDirection::Outbound))).await;
+    let carrier = Arc::new(Carrier(SendOnce {
+        sends: AtomicUsize::new(0),
+        conflicts: conflicts.clone(),
+    }));
+    let seal = Arc::new(ConflictSeal {
+        inner: TestSeal(AtomicUsize::new(0)),
+        conflicts,
+    });
+    let chat = super::super::chat::PeerChatOptions::new(seal.clone(), Some(carrier.clone()));
+    let core = open(store, &network, signer, &ManualClock::default(), Some(chat));
+    core.idle().await.unwrap();
+    let thread = core.chat().open(&friend).await.unwrap();
+    core.chat().send(&thread, "hello").await.unwrap();
+    core.idle().await.unwrap();
+    assert_eq!(
+        core.outbox().list(Default::default()).await.unwrap().items[0].status,
+        OutboxStatus::Delivered
+    );
+    assert_eq!(carrier.0.sends.load(Ordering::SeqCst), 1);
+    assert_eq!(seal.inner.0.load(Ordering::SeqCst), 1);
+    assert_eq!(injected.load(Ordering::SeqCst), 2);
+    assert_eq!(carrier.0.conflicts.load(Ordering::SeqCst), 0);
+    core.shutdown().await.unwrap();
 }

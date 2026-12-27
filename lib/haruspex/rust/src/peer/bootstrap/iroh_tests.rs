@@ -1195,6 +1195,12 @@ async fn seeded_chat_history_and_read_markers_match_the_cast() {
         .iter()
         .map(|thread| (thread.id.as_str(), thread.unread))
         .collect();
-    assert_eq!(threads, [("chat-nancy-rollo", 2), ("chat-nancy-sluggo", 1)]);
+    assert_eq!(
+        threads,
+        [
+            ("313bb7ce7c94497699133eebe7216278", 2),
+            ("f329d1fc20ad25a4c352ada30c1ad751", 1)
+        ]
+    );
     assert_eq!(sluggo.snapshot().await.unwrap().chat.unread_total, 0);
 }

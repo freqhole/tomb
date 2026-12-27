@@ -21,7 +21,7 @@ export function offersSync(message: CoreMessage | undefined): message is Hello {
 }
 
 export function activeDevice(set: DeviceSet, identity: IdentityRef, device: PeerKey): boolean {
-  return set.identity === identity && set.devices.some(({ key, status }) => key === device && status === "active");
+  return !set.retired && set.identity === identity && set.devices.some(({ key, status }) => key === device && status === "active");
 }
 
 function pages<T>(items: readonly T[], size: number): T[][] {

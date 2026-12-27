@@ -15,7 +15,7 @@ import type { Op, Status } from "./model.ts";
 
 const keys = Array.from({ length: KEYS }, (_, i) => ed25519Signer(new Uint8Array(32).fill(i + 1)).key);
 const stub: Signature = { suite: "ed25519-v1", value: "AA" } as Signature;
-const KIND = { genesis: "genesis", add: "add_key", remove: "remove_key", restore: "restore_key" } as const;
+const KIND = { genesis: "genesis", add: "add_key", remove: "remove_key", restore: "restore_key", retire: "identity_retired" } as const;
 
 /** abstract ops become real ops; `salt` shifts the clock field so every id changes. */
 export const productionDeriver: Deriver = async (ops, salt) => {
@@ -37,12 +37,13 @@ export const productionDeriver: Deriver = async (ops, salt) => {
     built.set(op.id, real);
     return real;
   };
+  const history = ops.map(build);
   try {
-    const set = await deriveDeviceSet(keys[0], ops.map(build), async () => true);
+    const set = await deriveDeviceSet(keys[0], history, async () => true);
     const status: Status[] = keys.map((key) => (set.devices.find((d) => d.key === key)?.status ?? "absent"));
-    return { status, frozen: false, rules: set.rules } satisfies Result;
+    return { status, frozen: false, rules: set.rules, retired: set.retired } satisfies Result;
   } catch (error) {
-    if (error instanceof DeviceRulesTooNew) return { status: [], frozen: true, rules: 1 };
+    if (error instanceof DeviceRulesTooNew) return { status: [], frozen: true, rules: 1, retired: false };
     throw error;
   }
 };
@@ -85,3 +86,4 @@ for (let size = 1; size <= Number(arg("max", "4")); size++) {
 }
 console.log(report(tally, (performance.now() - start) / 1000,
   `current production replay, exhaustive up to ${arg("max", "4")} ops, shard ${index}/${count}`, requested));
+if (tally.failures.size) process.exitCode = 1;

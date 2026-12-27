@@ -849,6 +849,10 @@ impl ScenarioPeer for CoreScenarioPeer {
             PresenceAudience::Nobody => "nobody",
         });
         self.link_view(Some(core), &mut view).await;
+        view.connection = Some(snapshot.connection);
+        if self.options.devices.is_some() {
+            view.devices = Some(json!({ "retired": snapshot.retired }));
+        }
         view.reachability = Some(
             match snapshot.reachability {
                 Reachability::Open => "open",
@@ -910,7 +914,7 @@ impl ScenarioPeer for CoreScenarioPeer {
         }
         view.dials = Some(dials);
         view.probe = self.probe.lock().await.clone();
-        view.chat = Some(self.chat_view(&snapshot.chat).await?);
+        view.chat = Some(self.chat_view(core, &snapshot.chat).await?);
         #[cfg(feature = "backup")]
         {
             view.backup = Some(backup::view(self.name, core).await?);

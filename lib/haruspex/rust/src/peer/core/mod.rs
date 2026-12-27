@@ -49,6 +49,7 @@ use std::{
 };
 
 use tokio::{runtime::Handle, sync::Mutex as AsyncMutex, task::JoinSet};
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     identity::{Ed25519Signer, PeerKey, Signature},
@@ -79,10 +80,12 @@ pub use backup::{
     BackupEnabled, BackupReason, BackupRestored, BackupState, BackupStatus, PeerBackup,
     PeerBackupError, PrfUnavailable,
 };
+#[cfg(any(feature = "iroh", feature = "test-utils"))]
+pub(crate) use chat::chat_id;
 #[cfg(feature = "seal")]
 pub use chat::ManagedSeal;
 #[cfg(any(test, feature = "test-utils", feature = "iroh"))]
-pub(crate) use chat::{write_chat_history, ThreadRecord};
+pub(crate) use chat::{pair_thread, write_chat_history, ThreadRecord};
 pub use chat::{
     CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatError, ChatErrorCode, ChatEvent,
     ChatListener, ChatMessageStatus, ChatPage, ChatReceiver, Ciphertext, CiphertextCarrier,
@@ -326,6 +329,8 @@ pub struct PeerSnapshot {
     pub inbox: InboxCounts,
     pub shares: ShareCounts,
     pub device_key: PeerKey,
+    /// a signed retirement of the local identity stopped networking without deleting data.
+    pub retired: bool,
     #[cfg(feature = "test-utils")]
     pub(crate) presence_transitions: Vec<(PeerKey, bool)>,
 }
@@ -340,9 +345,6 @@ pub struct PeerLimits {
 
 pub struct PeerCore {
     inner: Arc<Context>,
-    subscription: Cancel,
-    reachable: Cancel,
-    status_subscription: Cancel,
 }
 
 struct Context {
@@ -354,7 +356,8 @@ struct Context {
     findings: Mutex<Vec<PeerFinding>>,
     requests_suppressed: AtomicUsize,
     network_started: AtomicBool,
-    network_stopped: AtomicBool,
+    network_stopped: CancellationToken,
+    network_subscriptions: Mutex<Vec<Cancel>>,
     inbound_budget: Mutex<reachability::Budget>,
     tasks: Mutex<JoinSet<()>>,
     outbox: outbox::Outbox,
@@ -431,7 +434,8 @@ impl PeerCore {
             findings: Mutex::default(),
             requests_suppressed: AtomicUsize::default(),
             network_started: AtomicBool::default(),
-            network_stopped: AtomicBool::default(),
+            network_stopped: CancellationToken::new(),
+            network_subscriptions: Mutex::default(),
             inbound_budget: Mutex::default(),
             tasks: Mutex::default(),
             outbox: outbox::Outbox::with_kinds([
@@ -463,7 +467,10 @@ impl PeerCore {
             .options
             .transport
             .on_reachable(Arc::new(move |target| {
-                if let Some(ctx) = weak.upgrade() {
+                if let Some(ctx) = weak
+                    .upgrade()
+                    .filter(|ctx| !ctx.network_stopped.is_cancelled())
+                {
                     if let Some(peer) = &target {
                         ctx.start_avatar_exchange(peer, profile::AvatarExchange::Reachable);
                     }
@@ -494,6 +501,8 @@ impl PeerCore {
                 }
             }
         }));
+        *inner.network_subscriptions.lock().unwrap() =
+            vec![subscription, reachable, status_subscription];
         inner.start_presence();
         inner.start_relay_watch();
         inner.start_sync();
@@ -501,12 +510,7 @@ impl PeerCore {
         #[cfg(feature = "backup")]
         backup::start(&inner);
         inner.fire(timers::Timer::OutboxStart);
-        let core = Self {
-            inner,
-            subscription,
-            reachable,
-            status_subscription,
-        };
+        let core = Self { inner };
         chat::watch(&core);
         Ok(core)
     }
@@ -514,7 +518,6 @@ impl PeerCore {
     /// builds local state first, then starts the transport in a task that the snapshot never awaits.
     pub async fn snapshot(&self) -> Result<PeerSnapshot, PeerError> {
         self.inner.ensure_hydrated().await?;
-        let state = self.inner.state.lock().await;
         let mut findings = self.inner.findings.lock().unwrap().clone();
         if let Some(finding) = self.inner.inbound_budget.lock().unwrap().summary() {
             findings.push(finding);
@@ -528,7 +531,11 @@ impl PeerCore {
                 detail: format!("{count} {noun} suppressed"),
             });
         }
-        match self.inner.device_set(self.inner.key()).await {
+        let retired = match self.inner.device_set(self.inner.key()).await {
+            Ok(Some(set)) if set.retired => {
+                self.inner.freeze_retired();
+                true
+            }
             Ok(Some(set))
                 if !set
                     .devices
@@ -540,6 +547,7 @@ impl PeerCore {
                     detail: "a device conflict suspended all active devices".to_owned(),
                     count: None,
                 });
+                false
             }
             Err(PeerError::Device(crate::devices::DeviceOpError::DeviceRulesTooNew { .. })) => {
                 findings.push(PeerFinding {
@@ -547,10 +555,12 @@ impl PeerCore {
                     detail: "device history requires newer rules".to_owned(),
                     count: None,
                 });
+                false
             }
-            Ok(_) => {}
+            Ok(_) => false,
             Err(error) => return Err(error),
-        }
+        };
+        let state = self.inner.state.lock().await;
         let social = self
             .inner
             .read(self.inner.scope(state.known.iter()))
@@ -570,7 +580,11 @@ impl PeerCore {
         let (knocks_in, knocks_out) = self.inner.knock_records().await?;
         let snapshot = PeerSnapshot {
             name: profile.card.name.clone(),
-            connection: self.inner.options.transport.status(),
+            connection: if retired {
+                TransportStatus::Offline
+            } else {
+                self.inner.options.transport.status()
+            },
             avatars: self
                 .inner
                 .avatar_views(&state, &social, &profile.card)
@@ -580,13 +594,14 @@ impl PeerCore {
             friend_status: self.inner.friend_statuses(&social).await?,
             version_notices: self.inner.versions.notices(),
             groups,
-            chat: chat::snapshot(self).await?,
+            chat: self.chat().snapshot().await?,
             registered_apps: self.inner.registered_apps().await,
             limits,
             outbox: self.inner.outbox_counts().await?,
             inbox,
             shares,
             device_key: self.inner.options.signer.key().clone(),
+            retired,
             profile,
             social,
             findings,
@@ -611,14 +626,14 @@ impl PeerCore {
                 let Some(context) = context.upgrade() else {
                     return;
                 };
-                if context
-                    .network_stopped
-                    .load(std::sync::atomic::Ordering::Acquire)
-                {
-                    return;
-                }
-                if let Err(error) = transport.start().await {
-                    tracing::warn!(%error, "peer transport startup failed");
+                tokio::select! {
+                    biased;
+                    _ = context.network_stopped.cancelled() => {}
+                    result = transport.start() => {
+                        if let Err(error) = result {
+                            tracing::warn!(%error, "peer transport startup failed");
+                        }
+                    }
                 }
             });
         }
@@ -641,16 +656,7 @@ impl PeerCore {
 
     /// stops inbound work and closes the transport.
     pub async fn shutdown(&self) -> std::io::Result<()> {
-        self.inner
-            .network_stopped
-            .store(true, std::sync::atomic::Ordering::Release);
-        if let Some(link) = self.device_link() {
-            link.cancel();
-        }
-        self.subscription.cancel();
-        self.reachable.cancel();
-        self.status_subscription.cancel();
-        self.inner.outbox.close();
+        self.inner.stop_network();
         self.inner.tasks.lock().unwrap().abort_all();
         self.inner.options.transport.shutdown().await
     }
@@ -665,18 +671,52 @@ impl PeerCore {
 
 impl Drop for PeerCore {
     fn drop(&mut self) {
-        if let Some(link) = self.device_link() {
-            link.cancel();
-        }
-        self.subscription.cancel();
-        self.reachable.cancel();
-        self.status_subscription.cancel();
-        self.inner.outbox.close();
+        self.inner.stop_network();
         self.inner.tasks.lock().unwrap().abort_all();
     }
 }
 
 impl Context {
+    async fn dial(&self, key: &PeerKey) -> Result<Box<dyn super::Stream>, DialError> {
+        tokio::select! {
+            biased;
+            _ = self.network_stopped.cancelled() => Err(DialError::new(
+                super::DialErrorKind::Refused, Some("peer networking is stopped".into()),
+            )),
+            result = self.options.transport.dial(key) => result,
+        }
+    }
+
+    fn stop_network(&self) -> bool {
+        let mut subscriptions = self.network_subscriptions.lock().unwrap();
+        if self.network_stopped.is_cancelled() {
+            return false;
+        }
+        self.network_stopped.cancel();
+        let subscriptions = std::mem::take(&mut *subscriptions);
+        for subscription in subscriptions {
+            subscription.cancel();
+        }
+        self.outbox.close();
+        if let Some(link) = self.link.lock().unwrap().as_ref() {
+            link.cancel();
+        }
+        true
+    }
+
+    fn freeze_retired(&self) {
+        if !self.stop_network() {
+            return;
+        }
+        // the transport may wait for its inbound handlers to return.
+        let transport = self.options.transport.clone();
+        self.runtime.spawn(async move {
+            if let Err(error) = transport.shutdown().await {
+                tracing::warn!(%error, "retired peer transport shutdown failed");
+            }
+        });
+    }
+
     async fn registered_apps(&self) -> Vec<AppEntry> {
         self.inbox().list_apps().await.unwrap_or_default()
     }
@@ -685,6 +725,12 @@ impl Context {
         let mut state = self.state.lock().await;
         if state.hydrated {
             return Ok(());
+        }
+        match self.device_set(self.key()).await {
+            Ok(Some(set)) if set.retired => self.freeze_retired(),
+            Ok(_)
+            | Err(PeerError::Device(crate::devices::DeviceOpError::DeviceRulesTooNew { .. })) => {}
+            Err(error) => return Err(error),
         }
         let stored = settings::load(self.options.store.as_ref()).await?;
         state.known.extend(stored.peers);

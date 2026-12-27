@@ -9,6 +9,56 @@ use crate::{
 use super::*;
 use crate::peer::PeerOptions;
 
+#[test]
+fn chat_id_vectors() {
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/chat/ids.json")).unwrap();
+    let key = |value: &serde_json::Value| PeerKey::parse(value.as_str().unwrap()).unwrap();
+    for vector in vectors["ids"].as_array().unwrap() {
+        assert_eq!(
+            content::id(&key(&vector["sender"]), vector["nonce"].as_str().unwrap()).unwrap(),
+            vector["id"]
+        );
+    }
+    for vector in vectors["pairs"].as_array().unwrap() {
+        assert_eq!(
+            pair_thread(&key(&vector["a"]), &key(&vector["b"])).unwrap(),
+            vector["pairThread"]
+        );
+    }
+}
+
+#[test]
+fn chat_content_vectors() {
+    use serde_json::{json, Value};
+
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../../../../fixtures/chat/content.json")).unwrap();
+    for case in cases {
+        let mut body = case["body"].clone();
+        if let Some(repeat) = case.get("repeat") {
+            let field = body.pointer_mut(repeat["path"].as_str().unwrap()).unwrap();
+            *field = json!(field
+                .as_str()
+                .unwrap()
+                .repeat(repeat["count"].as_u64().unwrap() as usize));
+        }
+        let bytes = serde_json::to_vec(&body).unwrap();
+        let actual = match content::parse(&bytes, 4_000) {
+            content::Parsed::Dropped => json!("dropped"),
+            content::Parsed::Unknown => json!("unknown"),
+            content::Parsed::Known(content) => {
+                let sender = PeerKey::parse(case["sender"].as_str().unwrap()).unwrap();
+                let encoded = serde_json::to_value(&content).unwrap();
+                assert!(encoded.get("additive").is_none());
+                assert_eq!(encoded.get("ext"), body.get("ext"));
+                json!({ "id": content::id(&sender, &content.nonce).unwrap(), "kind": encoded["kind"] })
+            }
+        };
+        assert_eq!(actual, case["expect"], "{}", case["name"]);
+    }
+}
+
 async fn seeded() -> (PeerCore, PeerKey) {
     let network = LoopbackNetwork::default();
     let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));

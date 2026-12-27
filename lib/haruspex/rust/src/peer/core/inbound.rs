@@ -44,7 +44,12 @@ impl Context {
         let mut arrived = None;
         let mut session = Session::default();
         loop {
-            match stream.next_frame().await {
+            let frame = tokio::select! {
+                biased;
+                _ = self.network_stopped.cancelled() => break,
+                frame = stream.next_frame() => frame,
+            };
+            match frame {
                 Ok(Some(frame)) => {
                     if !self.budget_frame(device, &frame).await {
                         stream.close();

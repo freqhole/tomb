@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM"],
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "jsx": "preserve",
+    "jsxImportSource": "solid-js",
+    "types": ["node"],
+    "typeRoots": ["../../../ts/node_modules/@types"],
+    "baseUrl": ".",
+    "paths": { "solid-js": ["../../../ts/node_modules/solid-js"], "solid-js/*": ["../../../ts/node_modules/solid-js/*"] }
+  },
+  "include": ["*.ts", "*.tsx"]
+}

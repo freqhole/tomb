@@ -510,7 +510,7 @@ impl Context {
             }
             known.cloned()
         };
-        let Ok(stream) = self.options.transport.dial(device).await else {
+        let Ok(stream) = self.dial(device).await else {
             return Ok(());
         };
         let result = self

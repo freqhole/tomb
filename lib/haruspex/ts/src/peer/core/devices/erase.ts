@@ -73,7 +73,7 @@ export async function announceErase(
     const forgot = to !== "relay" || await forgetAt(ctx, peer);
     let stream;
     if (to === "device") {
-      const dialed = await ctx.options.transport.dial(peer);
+      const dialed = await ctx.dial(peer);
       if (dialed.ok) stream = dialed.stream;
     } else stream = (await dialIdentity(ctx, peer))?.stream;
     if (stream === undefined) return settle(index, "unreachable");

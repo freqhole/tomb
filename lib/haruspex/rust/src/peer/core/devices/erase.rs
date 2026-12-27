@@ -180,7 +180,7 @@ async fn announce(
                 // before the history: a relay that has seen it may no longer serve this device.
                 let forgot = to != EraseRecipient::Relay || forget_at(&ctx, &peer).await;
                 let stream = match to {
-                    EraseRecipient::Device => ctx.options.transport.dial(&peer).await.ok(),
+                    EraseRecipient::Device => ctx.dial(&peer).await.ok(),
                     _ => ctx.dial_identity(&peer).await.ok(),
                 };
                 let Some(stream) = stream else {

@@ -108,12 +108,7 @@ impl PeerCore {
             }
             Err(error) => return Err(error),
         };
-        let frozen = rules_too_new
-            || set.as_ref().is_some_and(|set| {
-                !set.devices
-                    .iter()
-                    .any(|entry| entry.status == DeviceStatus::Active)
-            });
+        let frozen = rules_too_new || set.as_ref().is_some_and(own_frozen);
         Ok(Some(BridgeDeviceSnapshot {
             current_key: self.inner.options.signer.key().clone(),
             now: self.inner.options.clock.now(),
@@ -154,7 +149,8 @@ impl PeerCore {
             Err(error) => return Err(error.into()),
         };
         let target = status(&set, device);
-        if status(&set, signer.key()) != Some(DeviceStatus::Active)
+        if set.retired
+            || status(&set, signer.key()) != Some(DeviceStatus::Active)
             || !(target == Some(DeviceStatus::Suspended)
                 || kind == DeviceOpKind::RemoveKey && target == Some(DeviceStatus::Active))
         {
@@ -237,6 +233,9 @@ impl Context {
         let Some(set) = self.device_set(identity).await? else {
             return Ok(vec![identity.clone()]);
         };
+        if set.retired {
+            return Ok(Vec::new());
+        }
         let mut keys: Vec<_> = set
             .devices
             .into_iter()
@@ -264,7 +263,7 @@ impl Context {
     ) -> Result<(PeerKey, Box<dyn Stream>), PeerError> {
         let mut error = PeerError::Invalid("identity has no active devices");
         for key in self.active_devices(identity).await? {
-            match self.options.transport.dial(&key).await {
+            match self.dial(&key).await {
                 Ok(stream) => return Ok((key, stream)),
                 Err(failed) => error = failed.into(),
             }
@@ -317,7 +316,11 @@ impl Context {
     }
 
     pub(super) async fn own_device_history(&self) -> Result<Vec<DeviceOp>, PeerError> {
-        self.own_device_history_with_set().await.map(|(_, ops)| ops)
+        let (set, ops) = self.own_device_history_with_set().await?;
+        if set.is_some_and(|set| set.retired) {
+            return Err(PeerError::Invalid("this identity is retired"));
+        }
+        Ok(ops)
     }
 
     pub(super) async fn own_device_history_with_set(
@@ -331,7 +334,7 @@ impl Context {
             return Ok((None, ops));
         }
         let set = replay(self.key(), &ops)?;
-        if status(&set, self.options.signer.key()) != Some(DeviceStatus::Active) {
+        if !set.retired && status(&set, self.options.signer.key()) != Some(DeviceStatus::Active) {
             return Err(PeerError::Invalid("this device is not active"));
         }
         ops.retain(|op| !set.rejected.iter().any(|entry| entry.id == op.id));
@@ -379,6 +382,16 @@ impl Context {
             }
             if !result.refused.is_empty() {
                 self.finding("device_ops_over_quota", result.refused.len());
+            }
+            if identity == self.key() && !result.accepted.is_empty() {
+                match self.device_set(identity).await {
+                    Ok(Some(set)) if set.retired => self.freeze_retired(),
+                    Ok(_)
+                    | Err(PeerError::Device(crate::devices::DeviceOpError::DeviceRulesTooNew {
+                        ..
+                    })) => {}
+                    Err(error) => return Err(error),
+                }
             }
             return Ok(result.refused.is_empty() && result.invalid.is_empty());
         }
@@ -456,7 +469,9 @@ impl Context {
         let active = self.active_devices(&message.identity).await?;
         drop(_gate);
         #[cfg(feature = "seal")]
-        super::sealed::start_sync(self, &message.identity);
+        if !self.network_stopped.is_cancelled() {
+            super::sealed::start_sync(self, &message.identity);
+        }
         self.state
             .lock()
             .await
@@ -502,7 +517,7 @@ impl Context {
             return Ok(false);
         }
         let kept = self.keep_authority(identity, &held[size..]).await?;
-        if kept && own_frozen(&next) {
+        if kept && !next.retired && own_frozen(&next) {
             self.finding(
                 "device_conflict",
                 "a device conflict suspended all active devices",
@@ -578,7 +593,9 @@ impl Context {
 }
 
 fn own_frozen(set: &DeviceSet) -> bool {
-    !set.devices
-        .iter()
-        .any(|entry| entry.status == DeviceStatus::Active)
+    set.retired
+        || !set
+            .devices
+            .iter()
+            .any(|entry| entry.status == DeviceStatus::Active)
 }

@@ -94,6 +94,7 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
 
 export interface PeerCore {
   readonly key: PeerKey;
+  readonly retired: boolean;
   readonly groups: PeerGroups;
   readonly chat: PeerChat;
   readonly backup: PeerBackup;
@@ -267,11 +268,21 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       })));
     const unsubscribe = options.transport.onStream((from, stream) => {
       streams.add(stream);
-      return current.track(loaded.then(() => handleStream(current, from, stream), () => {
+      return current.track(loaded.then(async () => {
+        if (await current.freezeIfRetired() || stopped) {
+          stream.close();
+          return;
+        }
+        await handleStream(current, from, stream);
+      }, (error: unknown) => {
         stream.close();
-      }).finally(() => { streams.delete(stream); }));
+        throw error;
+      }).finally(() => {
+        streams.delete(stream);
+      }));
     });
     stop = () => {
+      if (stopped) return;
       stopped = true;
       inboxContext = undefined;
       unsubscribeLinkTrace();
@@ -281,11 +292,30 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       cancelActivity();
       backup.stop();
       for (const stream of streams) stream.close();
+      consent.clear();
+      links.close();
+      current.timers.close();
+      current.outbox.close();
+      current.presence.close();
+      current.relay.close();
+      current.deviceExchange?.close();
+      current.sync?.close();
+      closeProfileRequests(current);
+      current.avatars.close();
+    };
+    current.onRetired = () => {
+      stop();
+      connection = "offline";
+      current.track(Promise.resolve().then(() => options.transport.shutdown?.()).catch((error: unknown) => {
+        current.emergent("transport_shutdown_failed", error instanceof Error ? error.message : String(error));
+      }));
+      options.onChange?.();
     };
     const startup = (async () => {
       await peersLoaded;
-      await current.timers.reconcile();
       await loaded;
+      if (await current.freezeIfRetired()) return;
+      await current.timers.reconcile();
       current.track(current.avatars.cleanup());
       if (current.sync) {
         await current.writeActivity().catch((error: unknown) => {
@@ -293,7 +323,9 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         });
         arm();
       }
+      if (stopped) return;
       current.deviceExchange?.start(async (identity) => {
+        if (identity === current.key && await current.freezeIfRetired()) return;
         current.sealed?.startSync(identity);
         if (identity === current.key) {
           current.options.onChange?.();
@@ -317,6 +349,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
   async function quiet(): Promise<CoreContext> {
     await ready;
     await ctx.settled();
+    await ctx.freezeIfRetired();
     return ctx;
   }
 
@@ -353,6 +386,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
   const consent = createConsent(() => ready.then(() => ctx), options, enqueue);
   const core: PeerCore = {
     key: options.identity.key,
+    get retired() { return ctx.retired; },
     trace: trace.subscribe,
     inbox: inbox.inbox,
     shares: createShares(() => ready.then(() => ctx), inbox.inbox, inbox.setShareState, limitNotice),
@@ -404,6 +438,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     run(command) {
       return enqueue(async () => {
         const current = await quiet();
+        if (current.retired) return { ok: false, reason: "refused", detail: "this identity is retired" };
         const result = await runCommand(current, command);
         if (!result.ok && result.reason === "limit_reached") limitNotice(result.limit);
         if (result.ok && (command.kind === "block" || command.kind === "remove" ||
@@ -509,19 +544,9 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         ctx.outbox.close();
         await commandTail;
         // the last activity write is best effort: a sibling that is away learns it on the next sync.
-        await ctx.writeActivity().catch(() => undefined);
+        if (!ctx.retired) await ctx.writeActivity().catch(() => undefined);
       } finally {
         stop();
-        consent.clear();
-        links.close();
-        ctx.timers.close();
-        ctx.outbox.close();
-        ctx.presence.close();
-        ctx.relay.close();
-        ctx.deviceExchange?.close();
-        ctx.sync?.close();
-        closeProfileRequests(ctx);
-        ctx.avatars.close();
         await ctx.settled();
       }
     },
@@ -557,11 +582,11 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       }
     },
     async openLinkOffer(options) {
-      await ready;
+      if ((await quiet()).retired) throw new Error("this identity is retired");
       return links.openOffer(options);
     },
     async linkNewDevice(offerText, gate) {
-      await ready;
+      if ((await quiet()).retired) throw new Error("this identity is retired");
       return links.link(offerText, gate);
     },
   };

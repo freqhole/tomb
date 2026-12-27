@@ -82,7 +82,7 @@ export function createDeviceDirectory(view: {
     async readOwn() {
       try {
         const history = await ownHistory();
-        return { ...history, frozen: history.set !== undefined && frozen(history.set), rulesTooNew: false };
+        return { ...history, frozen: history.set !== undefined && (history.set.retired || frozen(history.set)), rulesTooNew: false };
       } catch (error) {
         if (!(error instanceof DeviceRulesTooNew)) throw error;
         return { set: undefined, ops: [], frozen: true, rulesTooNew: true };
@@ -98,7 +98,7 @@ export function createDeviceDirectory(view: {
           if (!(error instanceof DeviceRulesTooNew)) throw error;
           return { ok: false, reason: "not_active", detail: error.message };
         }
-        if (!set?.devices.some((entry) => entry.key === signer.key && entry.status === "active")) {
+        if (set?.retired || !set?.devices.some((entry) => entry.key === signer.key && entry.status === "active")) {
           return { ok: false, reason: "not_active", detail: "this device is not active" };
         }
         const status = set.devices.find((entry) => entry.key === key)?.status;
@@ -121,6 +121,7 @@ export function createDeviceDirectory(view: {
     async active(ref: IdentityRef): Promise<readonly PeerKey[]> {
       const set = await setFor(ref);
       if (set === undefined) return [ref];
+      if (set.retired) return [];
       const keys = set.devices.filter(({ status }) => status === "active").map(({ key }) => key);
       return keys.includes(ref) ? [ref, ...keys.filter((key) => key !== ref)] : keys;
     },

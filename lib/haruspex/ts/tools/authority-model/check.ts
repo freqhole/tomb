@@ -11,7 +11,7 @@ import { derive, RulesTooNew, V1, type Kind, type Op, type Status, type Variant 
 
 export let KEYS = 3;
 export const setKeys = (n: number) => { KEYS = n; };
-export interface Result { readonly status: readonly Status[]; readonly frozen: boolean; readonly rules: number }
+export interface Result { readonly status: readonly Status[]; readonly frozen: boolean; readonly rules: number; readonly retired: boolean }
 /** `salt` renames ids (and any other incidental detail) so a derivation cannot rely on them. */
 export type Deriver = (ops: readonly Op[], salt: number) => Result | Promise<Result>;
 
@@ -19,21 +19,21 @@ export const modelDeriver = (variant: Variant = V1): Deriver => (ops, salt) => {
   const rename = (id: string) => (salt === 0 ? id : `${String.fromCharCode(122 - salt)}${id}`.split("").reverse().join(""));
   try {
     const d = derive(ops.map((op) => ({ ...op, id: rename(op.id), deps: op.deps.map(rename) })), variant);
-    return { status: Array.from({ length: KEYS }, (_, k) => d.status.get(k) ?? "absent"), frozen: false, rules: d.rules };
+    return { status: Array.from({ length: KEYS }, (_, k) => d.status.get(k) ?? "absent"), frozen: false, rules: d.rules, retired: d.retired };
   } catch (error) {
-    if (error instanceof RulesTooNew) return { status: [], frozen: true, rules: 1 };
+    if (error instanceof RulesTooNew) return { status: [], frozen: true, rules: 1, retired: false };
     throw error;
   }
 };
 
-export const PROPERTIES = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8"] as const;
+export const PROPERTIES = ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9"] as const;
 export type Property = typeof PROPERTIES[number];
 
 export const show = (S: readonly Op[]) => S.map((op, i) =>
   `${op.id} ${op.kind}${op.kind === "genesis" ? "" : ` ${op.by}->${op.key}`} deps[${op.deps.join(",")}]${op.rules ? ` rules ${op.rules}` : ""}${i === 0 ? "" : ""}`).join("; ");
-export const showResult = (r: Result) => (r.frozen ? "frozen" : r.status.map((s, k) => `${k}:${s}`).join(" "));
+export const showResult = (r: Result) => (r.frozen ? "frozen" : `${r.retired ? "retired " : ""}${r.status.map((s, k) => `${k}:${s}`).join(" ")}`);
 
-const same = (a: Result, b: Result) => a.frozen === b.frozen && a.rules === b.rules && a.status.join() === b.status.join();
+const same = (a: Result, b: Result) => a.frozen === b.frozen && a.retired === b.retired && a.rules === b.rules && a.status.join() === b.status.join();
 const active = (r: Result, k: number) => r.status[k] === "active";
 const op = (id: string, kind: Kind, by: number, key: number, deps: readonly string[], rules?: number): Op =>
   ({ id, kind, by, key, deps, ...(rules ? { rules } : {}) });
@@ -104,6 +104,10 @@ async function checkCase(
   };
   const want = (property: Property) => only.has(property);
   const children = (i: number) => S.some((o) => o.deps.includes(S[i].id));
+
+  if (want("P9") && now.retired !== derive(S).retired) {
+    fail("P9", `retired=${now.retired} disagrees with retirement standing in the reference model`);
+  }
 
   // P1 determinism: reversed, rotated with a duplicate, and with every id renamed.
   if (want("P1") && n > 1) {
@@ -259,7 +263,7 @@ async function checkCase(
   }
 }
 
-const KINDS: Kind[] = ["add", "remove", "restore"];
+const KINDS: Kind[] = ["add", "remove", "restore", "retire"];
 const code = (o: { kind: Kind; by: number; key: number }, mask: number) =>
   (((KINDS.indexOf(o.kind) * KEYS + o.by) * KEYS + o.key) << 5) | mask;
 
@@ -272,6 +276,7 @@ function* next(S: readonly Op[], past: number[][]): Generator<Op> {
     for (let i = 0; i < n && antichain; i++) if ((mask >> i & 1) && (masks[i] & mask)) antichain = false;
     if (!antichain) continue;
     for (const kind of KINDS) for (let by = 0; by < KEYS; by++) for (let key = 0; key < KEYS; key++) {
+      if (kind === "retire" && key !== 0) continue;
       const fresh = { kind, by, key };
       if (n >= 2 && !(mask >> (n - 1) & 1)) {
         const prev = S[n - 1];
@@ -336,11 +341,11 @@ export async function randomRun(d: Deriver, options: Options, random: RandomOpti
       const dead = view.status.flatMap((s, k) => (s === "suspended" ? [k] : []));
       const fresh = view.status.flatMap((s, k) => (s === "absent" ? [k] : []));
       const wild = rand(8) === 0;
-      let kind: Kind = pick(["add", "remove", "remove", "restore"] as const);
+      let kind: Kind = pick(["add", "remove", "remove", "restore", "retire"] as const);
       if (kind === "add" && fresh.length === 0) kind = "remove";
       if (kind === "restore" && dead.length === 0) kind = "remove";
       const by = wild || live.length === 0 ? rand(random.keys) : pick(live);
-      const pool = kind === "add" ? fresh : kind === "restore" ? dead : [...live, ...dead];
+      const pool = kind === "add" ? fresh : kind === "restore" ? dead : kind === "retire" ? [0] : [...live, ...dead];
       const key = wild || pool.length === 0 ? rand(random.keys) : pick(pool);
       S.push(op(`o${n}`, kind, by, key, chosen.map((j) => S[j].id)));
       chain.push(await d(S, 0));

@@ -37,6 +37,8 @@ export function validDeviceOpStatement({ identity, kind, key, by, deps, at, labe
     case "remove_key":
     case "restore_key":
       return deps.length > 0 && label === undefined;
+    case "identity_retired":
+      return key === identity && deps.length > 0 && label === undefined;
     default:
       return false;
   }
@@ -96,4 +98,10 @@ export function createRestoreKey(
   identity: IdentityRef, signer: Signer, key: PeerKey, deps: readonly string[], at: UnixMillis,
 ): Promise<DeviceOp> {
   return sign(signer, { identity, kind: "restore_key", key, by: signer.key, deps, at });
+}
+
+export function createIdentityRetired(
+  identity: IdentityRef, signer: Signer, deps: readonly string[], at: UnixMillis,
+): Promise<DeviceOp> {
+  return sign(signer, { identity, kind: "identity_retired", key: identity, by: signer.key, deps, at });
 }

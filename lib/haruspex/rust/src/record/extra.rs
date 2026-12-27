@@ -197,6 +197,8 @@ impl PartialEq for Ext {
     }
 }
 
+impl Eq for Ext {}
+
 impl ZodSchema for Ext {
     fn zod_schema() -> String {
         "z.record(z.string(), z.any())".to_owned()

@@ -4,7 +4,7 @@
 // everything is defined by induction over the causal order. the only global notion is concurrency (neither op is
 // an ancestor of the other); nothing is ever voided because of it, ops only lose standing.
 
-export type Kind = "genesis" | "add" | "remove" | "restore";
+export type Kind = "genesis" | "add" | "remove" | "restore" | "retire";
 export type Status = "absent" | "active" | "suspended" | "removed";
 
 export interface Op {
@@ -33,6 +33,7 @@ export type Statuses = ReadonlyMap<number, Status>;
 export interface Derived {
   readonly rules: number;
   readonly status: Statuses;
+  readonly retired: boolean;
   /** ops that count: valid in their own causal view. */
   readonly valid: ReadonlySet<string>;
 }
@@ -62,7 +63,7 @@ export function derive(input: readonly Op[], variant: Variant = V1, identity = 0
   // the identity is an input (its name is the genesis key); a genesis op for it is any op that names that key. several
   // such ops are equivalent (same key, nothing but labels differ): none is "the" genesis, so ids decide nothing.
   const root = identity;
-  if (!order.some((op) => op.kind === "genesis" && op.key === root)) return { rules: RULES, status: new Map(), valid: new Set() };
+  if (!order.some((op) => op.kind === "genesis" && op.key === root)) return { rules: RULES, status: new Map(), valid: new Set(), retired: false };
 
   const past = new Map<string, Set<string>>(); // strict ancestors
   const view = new Map<string, Statuses>(); // what each op saw: statuses derived from its ancestors alone
@@ -70,7 +71,7 @@ export function derive(input: readonly Op[], variant: Variant = V1, identity = 0
   const concurrent = (a: Op, b: Op) => a.id !== b.id && !past.get(a.id)!.has(b.id) && !past.get(b.id)!.has(a.id);
 
   /** statuses of a causally closed set of ops. */
-  function statuses(members: readonly Op[]): Statuses {
+  function replay(members: readonly Op[]) {
     const ops = members.filter((op) => valid.has(op.id));
     const removals = ops.filter((op) => op.kind === "remove");
 
@@ -114,22 +115,22 @@ export function derive(input: readonly Op[], variant: Variant = V1, identity = 0
         if (!effective.some((o) => past.get(o.id)!.has(r.id))) result.set(r.key, "suspended");
       }
     }
-    return result;
+    return { status: result, retired: ops.some((op) => op.kind === "retire" && standing.has(op.id)) };
   }
 
   for (const op of order) {
     past.set(op.id, new Set(op.deps.flatMap((d) => [d, ...past.get(d)!])));
-    const seen = statuses(order.filter((o) => past.get(op.id)!.has(o.id)));
+    const { status: seen } = replay(order.filter((o) => past.get(op.id)!.has(o.id)));
     view.set(op.id, seen);
     if (isValid(op, seen, root)) valid.add(op.id);
   }
 
-  const status = statuses(order);
+  const { status, retired } = replay(order);
   for (const op of held) {
     const s = statusOf(status, op.by);
     if (s === "active" || s === "suspended") throw new RulesTooNew();
   }
-  return { rules: RULES, status, valid };
+  return { rules: RULES, status, valid, retired };
 }
 
 /** valid in its own view: who may sign what, never re-add a key, never remove the last active key. */
@@ -138,6 +139,7 @@ function isValid(op: Op, seen: Statuses, root: number): boolean {
   if (op.deps.length === 0 || statusOf(seen, op.by) !== "active") return false;
   const target = statusOf(seen, op.key);
   switch (op.kind) {
+    case "retire": return op.key === root;
     case "add": return target === "absent";
     case "restore": return target === "suspended";
     case "remove":

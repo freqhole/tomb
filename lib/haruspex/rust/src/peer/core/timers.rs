@@ -31,6 +31,7 @@ impl Drop for Timers {
 
 pub(super) enum Timer {
     Expiry(UnixMillis),
+    ChatBacklog(UnixMillis),
     OutboxStart,
     OutboxRestore(Vec<OutboxItem>),
     OutboxDue(UnixMillis),
@@ -139,6 +140,9 @@ impl Context {
     }
 
     pub(super) fn fire(self: &Arc<Self>, timer: Timer) {
+        if self.network_stopped.is_cancelled() {
+            return;
+        }
         let outbox = matches!(
             timer,
             Timer::OutboxStart
@@ -179,6 +183,7 @@ impl Context {
                 return self.outbox_start().await;
             }
             Timer::OutboxRestore(items) => return self.outbox_sweep_items(items, true).await,
+            Timer::ChatBacklog(at) => return super::chat::expire(self, at).await,
             Timer::OutboxDue(at) => return self.outbox_sweep(Some(at), None, None).await,
             Timer::KnockRefresh(peer) => return self.refresh_knocks(&peer).await,
             Timer::OutboxReachable(target, kind) => {
@@ -240,6 +245,7 @@ impl Context {
             }
             Timer::Expiry(_) => Ok(()),
             Timer::RelayWatch
+            | Timer::ChatBacklog(_)
             | Timer::DeviceActivity
             | Timer::StatusClear(_)
             | Timer::OutboxStart

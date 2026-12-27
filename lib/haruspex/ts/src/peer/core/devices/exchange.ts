@@ -8,12 +8,14 @@ import type { SocialSnapshot } from "../../../social/core/contracts.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import { mayReceivePresence, type PresenceAudience } from "../../../social/profile/presence.js";
 import type { Reachability } from "../../../social/profile/reachability.js";
-import type { Stream, Transport } from "../../../transport/ports.js";
+import type { DialResult, Stream, Transport } from "../../../transport/ports.js";
 import { isFriend, type createDeviceDirectory } from "./directory.js";
 
 export function createDeviceExchange(ctx: {
   readonly key: PeerKey;
   readonly options: { readonly transport: Transport };
+  dial(device: PeerKey): Promise<DialResult>;
+  freezeIfRetired(): Promise<boolean>;
   readonly devices?: ReturnType<typeof createDeviceDirectory>;
   readonly audience: PresenceAudience;
   readonly reachability: Reachability;
@@ -36,7 +38,7 @@ export function createDeviceExchange(ctx: {
     const edge = liveEdge(await ctx.readSender(peer), peer);
     if (!sharing() || !isFriend(edge?.status) || !mayReceivePresence(ctx.audience, edge)) return;
     const historyView = await ctx.devices?.ownHistory();
-    if (!historyView?.set?.devices.some(({ key, status }) =>
+    if (historyView?.set?.retired || !historyView?.set?.devices.some(({ key, status }) =>
       key === ctx.options.transport.self && status === "active")) return;
     const { ops } = historyView;
     const history = ops.map(({ id }) => id).sort().join(",");
@@ -52,7 +54,7 @@ export function createDeviceExchange(ctx: {
     let opened: Stream | undefined;
     try {
       if (stream === undefined) {
-        const dialed = await ctx.options.transport.dial(device);
+        const dialed = await ctx.dial(device);
         if (!dialed.ok) {
           if (entry.history === history) delete entry.history;
           return;
@@ -76,7 +78,10 @@ export function createDeviceExchange(ctx: {
     async receive(device: PeerKey, sender: SenderResolution, message: DeviceOpsMessage) {
       const { identity, ops } = message;
       if (sender.kind === "own_sibling" || (sender.kind === "suspended" && sender.identity === ctx.key)) {
-        return identity === ctx.key && await ctx.devices?.learn(identity, ops, device);
+        if (identity !== ctx.key) return false;
+        const learned = await ctx.devices?.learn(identity, ops, device);
+        await ctx.freezeIfRetired();
+        return learned;
       }
       if (identity === ctx.key || !isFriend(liveEdge(await ctx.readSender(identity), identity)?.status)) return false;
       if (sender.kind === "removed") return false;

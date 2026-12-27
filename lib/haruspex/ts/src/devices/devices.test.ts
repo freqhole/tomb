@@ -11,7 +11,7 @@ import { createIndexedDbDeviceOpStore } from "./idb.js";
 import { createMemoryDeviceOpStore } from "./memory.js";
 import type { DeviceEntry, DeviceOp, DeviceOpStatement, DeviceOpStore, IdentityRef, OpRejection } from "./ops.js";
 import { DEVICE_RULES, DeviceRulesTooNew, deriveDeviceSet } from "./replay/index.js";
-import { acceptAddKey, createAddKey, createGenesis, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "./statement.js";
+import { acceptAddKey, createAddKey, createGenesis, createIdentityRetired, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "./statement.js";
 import { DEFAULT_DEVICE_LIMITS } from "./store.js";
 import { DeviceOpWireSchema, MAX_DEVICE_OP_DEPS } from "./wire.js";
 
@@ -78,6 +78,7 @@ describe("device operation vectors", () => {
     expect(await derived).toEqual({
       identity: peer(expected.identity!),
       rules: DEVICE_RULES,
+      retired: false,
       devices: expected.devices!.map(entry),
       heads: expected.heads!.map(id),
       degraded: (expected.degraded ?? []).map(id).sort(),
@@ -101,6 +102,20 @@ it("builds the fixture operations with either a local signer or remote acceptanc
   expect(child).toEqual({ ...op("child"), statement: { ...op("child").statement, deps: [...deps].sort() } });
   expect(deps).toEqual([id("g"), id("b")]);
   expect(await createRemoveKey(a.key, a, b.key, [id("b")], UnixMillisSchema.parse(30))).toEqual(op("remove_b"));
+});
+
+it("replays a signed retirement idempotently and honors the newer-rules gate", async () => {
+  const a = signer("a");
+  const genesis = op("g");
+  const retirement = await createIdentityRetired(a.key, a, [genesis.id], UnixMillisSchema.parse(30));
+  const retired = await deriveDeviceSet(a.key, [genesis, retirement]);
+  expect(retired).toMatchObject({ retired: true, heads: [retirement.id], rejected: [] });
+  expect(await deriveDeviceSet(a.key, [retirement, genesis, retirement])).toEqual(retired);
+  const statement = { ...retirement.statement, rules: DEVICE_RULES + 1 };
+  const bytes = deviceOpStatementBytes(statement);
+  await expect(deriveDeviceSet(a.key, [genesis, {
+    statement, id: deviceOpId(bytes), signature: await a.sign(bytes),
+  }])).rejects.toEqual(new DeviceRulesTooNew(a.key, statement.rules));
 });
 
 it("rejects oversized labels before signing and counts Unicode code points", async () => {

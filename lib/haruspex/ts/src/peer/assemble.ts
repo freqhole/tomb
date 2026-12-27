@@ -125,7 +125,7 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     async snapshot() {
       const current = await core.read();
       const requestOutbox = await listRequestOutbox(core.outbox);
-      void options.chat?.seal.start?.().catch((error: unknown) => {
+      if (!core.retired) void options.chat?.seal.start?.().catch((error: unknown) => {
         console.error("seal initialization failed", error instanceof Error ? error.message : String(error));
       });
       const snapshot = {
@@ -133,10 +133,10 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
         inbox: current.inbox, shares: current.shares,
       };
       // the local snapshot is complete before transport startup is queued.
-      if (!closed && !transportStartAttempted && transportStartTimer === undefined) {
+      if (!core.retired && !closed && !transportStartAttempted && transportStartTimer === undefined) {
         transportStartTimer = setTimeout(() => {
           transportStartTimer = undefined;
-          if (closed || transportStartAttempted) return;
+          if (core.retired || closed || transportStartAttempted) return;
           transportStartAttempted = true;
           void Promise.resolve(options.transport.start?.()).catch((error: unknown) => {
             if (closed) return;

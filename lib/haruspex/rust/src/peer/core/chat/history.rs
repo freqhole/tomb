@@ -1,0 +1,197 @@
+//! paged history and synced read and mute state.
+
+use std::collections::HashMap;
+
+use crate::social::{
+    OrderedCursor, OrderedPage, SocialLimitName, SocialTransaction, ORDERED_PAGE_MAX,
+};
+
+use super::{
+    records::{list_threads, load_thread, page_messages},
+    ChatCursor, ChatError, ChatErrorCode, ChatPage, Context, PeerChat, PeerChatSnapshot, PeerError,
+    SealStatus, StoredChatMessage, ThreadSummary, CHAT_UNREAD_SCAN,
+};
+
+async fn summaries(
+    ctx: &Context,
+    tx: &mut dyn SocialTransaction,
+    reads: &HashMap<String, OrderedCursor>,
+    mutes: &HashMap<String, bool>,
+) -> Result<Vec<ThreadSummary>, PeerError> {
+    let mut threads = Vec::new();
+    for body in list_threads(tx).await? {
+        let id = body.thread_id;
+        let newest = OrderedPage::Before {
+            cursor: None,
+            limit: 1,
+        };
+        let last_message = page_messages(tx, &id, &newest).await?.pop();
+        let read_up_to = reads.get(&id).cloned();
+        let after = match read_up_to.clone() {
+            Some(cursor) => OrderedPage::After {
+                cursor,
+                limit: CHAT_UNREAD_SCAN,
+            },
+            None => OrderedPage::Before {
+                cursor: None,
+                limit: CHAT_UNREAD_SCAN,
+            },
+        };
+        let unread = page_messages(tx, &id, &after).await?;
+        threads.push(ThreadSummary {
+            members: body
+                .members
+                .into_iter()
+                .filter(|key| key != ctx.key())
+                .collect(),
+            created_at: body.created_at,
+            last_activity_at: last_message.as_ref().map_or(body.created_at, |m| m.sent_at),
+            unread: unread.iter().filter(|m| m.author != *ctx.key()).count(),
+            muted: mutes.get(&id).copied().unwrap_or(false),
+            last_message,
+            read_up_to,
+            id,
+        });
+    }
+    Ok(threads)
+}
+
+/// reads `thread`'s messages in a throwaway transaction; `None` when the thread is unknown.
+async fn read_page(
+    ctx: &Context,
+    thread: &str,
+    page: Option<&OrderedPage>,
+) -> Result<Option<Vec<StoredChatMessage>>, PeerError> {
+    let mut tx = ctx.options.store.begin().await?;
+    let found = match load_thread(tx.as_mut(), thread).await {
+        Ok(Some(_)) => match page {
+            Some(page) => page_messages(tx.as_mut(), thread, page).await.map(Some),
+            None => Ok(Some(Vec::new())),
+        },
+        Ok(None) => Ok(None),
+        Err(error) => Err(error),
+    };
+    tx.rollback().await;
+    found
+}
+
+pub(super) async fn known_thread(ctx: &Context, thread: &str) -> Result<(), ChatError> {
+    match read_page(ctx, thread, None).await? {
+        Some(_) => Ok(()),
+        None => Err(ChatError::not_found()),
+    }
+}
+
+impl Context {
+    pub(in crate::peer::core) async fn mark_viewed_thread(
+        &self,
+        thread: &str,
+    ) -> Result<(), PeerError> {
+        let page = OrderedPage::Before {
+            cursor: None,
+            limit: 1,
+        };
+        if let Some(message) = read_page(self, thread, Some(&page))
+            .await?
+            .and_then(|items| items.into_iter().next())
+        {
+            if let Some(row) = self.write_chat_read(thread, &message.cursor()).await? {
+                self.queue_sync(vec![row]);
+                self.changed();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl PeerChat<'_> {
+    /// every thread, the most recent activity first, at most `chatThreads` of them.
+    pub async fn threads(&self) -> Result<Vec<ThreadSummary>, ChatError> {
+        let ctx = self.0;
+        let reads = ctx.chat_reads().await?;
+        let mutes = ctx.chat_mutes().await?;
+        let mut tx = ctx.options.store.begin().await.map_err(PeerError::from)?;
+        let found = summaries(ctx, tx.as_mut(), &reads, &mutes).await;
+        tx.rollback().await;
+        let mut threads = found?;
+        threads.sort_by(|a, b| (b.last_activity_at, &a.id).cmp(&(a.last_activity_at, &a.id)));
+        threads.truncate(ctx.options.limits.get(SocialLimitName::ChatThreads));
+        Ok(threads)
+    }
+
+    pub(in crate::peer::core) async fn snapshot(&self) -> Result<PeerChatSnapshot, PeerError> {
+        let threads = self
+            .threads()
+            .await
+            .map_err(|_| PeerError::Invalid("chat threads could not be read"))?;
+        let chat = self.0.options.chat.as_ref();
+        Ok(PeerChatSnapshot {
+            unread_total: threads.iter().map(|thread| thread.unread).sum(),
+            seal_status: if chat.is_some() {
+                SealStatus::Ready
+            } else {
+                SealStatus::Unavailable
+            },
+            sealed: match chat {
+                Some(chat) => chat.seal.threads().await,
+                None => Vec::new(),
+            },
+            threads,
+        })
+    }
+
+    /// one page of a thread's history, newest first; an unknown thread has an empty history.
+    pub async fn messages(&self, thread: &str, page: OrderedPage) -> Result<ChatPage, ChatError> {
+        let size = page.limit().clamp(1, ORDERED_PAGE_MAX);
+        let (page, forward) = match page {
+            OrderedPage::Before { cursor, .. } => (
+                OrderedPage::Before {
+                    cursor,
+                    limit: size,
+                },
+                false,
+            ),
+            OrderedPage::After { cursor, .. } => (
+                OrderedPage::After {
+                    cursor,
+                    limit: size,
+                },
+                true,
+            ),
+        };
+        let Some(items) = read_page(self.0, thread, Some(&page)).await? else {
+            return Ok(ChatPage::default());
+        };
+        let edge = if forward { items.first() } else { items.last() };
+        Ok(ChatPage {
+            next: edge
+                .filter(|_| items.len() == size)
+                .map(StoredChatMessage::cursor),
+            items,
+        })
+    }
+
+    /// moves the read marker forward to `up_to`; an older cursor changes nothing.
+    pub async fn mark_read(&self, thread: &str, up_to: &ChatCursor) -> Result<(), ChatError> {
+        let ctx = self.0;
+        known_thread(ctx, thread).await?;
+        if !(1..=128).contains(&up_to.id.chars().count()) || up_to.at < 0 {
+            return Err(ChatError::new(
+                ChatErrorCode::NotFound,
+                "the read marker is not a message cursor",
+            ));
+        }
+        if let Some(row) = ctx.write_chat_read(thread, up_to).await? {
+            ctx.changed();
+            ctx.queue_sync(vec![row]);
+        }
+        Ok(())
+    }
+
+    /// changes whether this thread alerts; the setting syncs to sibling devices.
+    pub async fn mute(&self, thread: &str, on: bool) -> Result<(), ChatError> {
+        known_thread(self.0, thread).await?;
+        self.0.write_chat_mute(thread, on).await?;
+        Ok(())
+    }
+}

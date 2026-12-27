@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
+    time::Duration,
 };
 
 use haruspex::{
@@ -62,37 +63,37 @@ async fn shared_peer_scenarios() {
             println!("{stem} | skipped | {reason}");
             continue;
         }
-        let world = match build_peer_world(&scenario).await {
-            Ok(world) => world,
-            Err(error) => {
-                println!("{name} | not passing | setup: {error}");
-                discrepancies.push(format!("{name}: {error}"));
-                continue;
-            }
-        };
-        let mut stepper = ScenarioStepper::new(&scenario, &world);
-        let access = path
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str())
-            == Some("access");
-        let failure = loop {
-            // these fixtures assume a ready host and observe commands across peers without a
-            // separate settle step; the Rust host starts its transport work in background tasks.
-            if access {
-                if let Err(error) = world.settle().await {
-                    break Some(format!("settle: {error}"));
+        let failure = tokio::time::timeout(Duration::from_secs(30), async {
+            let world = match build_peer_world(&scenario).await {
+                Ok(world) => world,
+                Err(error) => return Some(format!("setup: {error}")),
+            };
+            let mut stepper = ScenarioStepper::new(&scenario, &world);
+            let access = path
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                == Some("access");
+            loop {
+                // these fixtures assume a ready host and observe commands across peers without a
+                // separate settle step; the Rust host starts its transport work in background tasks.
+                if access {
+                    if let Err(error) = world.settle().await {
+                        break Some(format!("settle: {error}"));
+                    }
+                }
+                match stepper.next().await {
+                    Ok(Some(step)) if !step.ok => {
+                        break Some(format!("step {}: {}", step.index, step.message.unwrap()));
+                    }
+                    Ok(Some(_)) => {}
+                    Ok(None) => break check_declared_releases(&scenario).err(),
+                    Err(error) => break Some(error.to_string()),
                 }
             }
-            match stepper.next().await {
-                Ok(Some(step)) if !step.ok => {
-                    break Some(format!("step {}: {}", step.index, step.message.unwrap()));
-                }
-                Ok(Some(_)) => {}
-                Ok(None) => break check_declared_releases(&scenario).err(),
-                Err(error) => break Some(error.to_string()),
-            }
-        };
+        })
+        .await
+        .unwrap_or_else(|_| panic!("scenario {name} timed out after 30 seconds"));
         println!(
             "{name} | {} | {}",
             if failure.is_some() {

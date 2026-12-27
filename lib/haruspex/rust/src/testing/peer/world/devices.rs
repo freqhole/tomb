@@ -4,8 +4,9 @@ use serde_json::{json, Value};
 
 use crate::{
     devices::{
-        create_add_key, create_genesis, create_remove_key, derive_device_set, DeviceLimits,
-        DeviceOp, DeviceOpKind, DeviceOpStore, DeviceStatus, MemoryDeviceOpStore, NewDevice,
+        create_add_key, create_genesis, create_remove_key, derive_device_set, device_op_id,
+        DeviceLimits, DeviceOp, DeviceOpKind, DeviceOpStatement, DeviceOpStore, DeviceStatus,
+        MemoryDeviceOpStore, NewDevice,
     },
     peer::{
         sign_fixture_message_for, PeerCore, PeerDeviceOptions, PeerError, PeerSyncOptions,
@@ -193,6 +194,32 @@ impl CoreScenarioPeer {
             }
             "deviceHeartbeat" | "deviceStatement" | "deviceOps" => {
                 self.device_probe(command, args, held).await
+            }
+            "retirementNotice" => {
+                let signer = cast_signer(self.name);
+                let set = derive_device_set(identity, &held).map_err(display)?;
+                let statement = DeviceOpStatement::key_change(
+                    identity,
+                    signer.key(),
+                    identity,
+                    set.heads,
+                    now,
+                    DeviceOpKind::IdentityRetired,
+                );
+                let bytes = statement.bytes_for_signing().map_err(display)?;
+                let mut history = held;
+                let signature = if args.get("forged") == Some(&Value::Bool(true)) {
+                    cast_signer(CastName::Sluggo).sign(&bytes)
+                } else {
+                    signer.sign(&bytes)
+                };
+                history.push(DeviceOp {
+                    id: device_op_id(&bytes),
+                    statement,
+                    signature,
+                    accepted: None,
+                });
+                self.device_probe("deviceOps", args, history).await
             }
             "eraseDevice" => {
                 let progress = std::sync::atomic::AtomicUsize::new(0);
@@ -382,12 +409,22 @@ impl CoreScenarioPeer {
                 frame
             }
         };
-        let stream = self
+        let dialed = self
             .network
             .probe_transport_for(cast_key(self.name).clone())
             .dial(cast_key(target))
-            .await
-            .map_err(display)?;
+            .await;
+        let stream = match (dialed, args.get("unreachable").and_then(Value::as_bool)) {
+            (Err(error), Some(true)) if error.kind == crate::peer::DialErrorKind::Unreachable => {
+                return Ok(())
+            }
+            (Err(error), _) => return Err(display(error)),
+            (Ok(stream), Some(true)) => {
+                stream.close();
+                return Err("expected the device to be unreachable".into());
+            }
+            (Ok(stream), _) => stream,
+        };
         let sent = stream
             .send(serde_json::to_vec(&frame).map_err(display)?)
             .await;
@@ -416,11 +453,18 @@ impl CoreScenarioPeer {
                 json!({
                     "active": active, "suspended": keys(DeviceStatus::Suspended)?,
                     "removed": keys(DeviceStatus::Removed)?, "storedOps": ops.len(),
+                    "retired": set.retired,
                 }),
             );
         }
         view.stored_authority = Some(sets.keys().cloned().collect());
         view.device_sets = Some(sets);
+        view.wipes = Some(
+            self.options
+                .wipes
+                .0
+                .load(std::sync::atomic::Ordering::SeqCst),
+        );
         let mut held_for = Vec::new();
         for &held in self.device_world.stores.keys() {
             if !self

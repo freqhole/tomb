@@ -147,6 +147,7 @@ const wireBackup = z.array(z.int().min(0).max(255)).transform(bytes => Uint8Arra
 const wireDeviceSet = z.object({
   identity: z.string().transform(peerKey),
   rules: z.number().int().nonnegative(),
+  retired: z.boolean(),
   devices: z.array(z.object({
     key: z.string().transform(peerKey),
     status: z.enum(["active", "suspended", "removed"]),

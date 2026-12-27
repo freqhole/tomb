@@ -23,6 +23,7 @@ export interface DeviceSnapshot {
   /** empty when there is no device history, or when its rules cannot be read. */
   readonly entries: readonly (DeviceEntry & DeviceActivityEntry & { readonly isCurrent: boolean })[];
   readonly frozen: boolean;
+  readonly retired: boolean;
   readonly rulesTooNew: boolean;
   /** verified removal statements targeting a suspended device, for the conflict details. */
   readonly disputedRemovals: readonly Pick<DeviceOpStatement, "by" | "key" | "at">[];

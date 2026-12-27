@@ -242,7 +242,7 @@ impl Drop for Close {
 
 /// dials `device` and says hello; the stream when both sides agree on the ticket exchange.
 async fn greet(ctx: &Context, device: &PeerKey) -> Result<Option<Close>, PeerError> {
-    let stream = Close(ctx.options.transport.dial(device).await?);
+    let stream = Close(ctx.dial(device).await?);
     let hello = CoreMessage::Hello {
         v: 1,
         node_id: ctx

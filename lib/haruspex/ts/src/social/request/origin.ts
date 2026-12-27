@@ -110,7 +110,8 @@ export async function verifyFriendOrigin(
       return signer === from ? { binding, evidenceId: evidenceId(parsed.data), proved: [] } : null;
     }
     const replayed = await replayAuthority(from, stored, carried, options);
-    if (!replayed?.set.devices.some(({ key, status }) => key === signer && status === "active")) return null;
+    if (!replayed || replayed.set.retired ||
+        !replayed.set.devices.some(({ key, status }) => key === signer && status === "active")) return null;
     if (carried.length && stored.some(({ statement }) => statement.kind === "remove_key" && statement.key === signer)) {
       const known = await replayAuthority(from, stored, [], options);
       if (known?.set.devices.some(({ key, status }) => key === signer && status === "removed")) return null;

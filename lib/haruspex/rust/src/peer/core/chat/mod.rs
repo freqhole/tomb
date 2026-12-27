@@ -6,6 +6,39 @@
 //! stored or sent: there is no plaintext path. remove with this directory, the `chat` lines in
 //! `core/mod.rs`, and the bridge `chat_*` methods.
 
+macro_rules! in_tx {
+    ($ctx:expr, |$tx:ident| $work:expr) => {{
+        let mut guard = $ctx
+            .options
+            .store
+            .begin()
+            .await
+            .map_err(crate::peer::core::PeerError::from)?;
+        let result = {
+            let $tx = guard.as_mut();
+            async { $work }.await
+        };
+        match result {
+            Ok(value) => {
+                guard
+                    .commit()
+                    .await
+                    .map_err(crate::peer::core::PeerError::from)?;
+                Ok(value)
+            }
+            Err(error) => {
+                guard.rollback().await;
+                Err(error)
+            }
+        }
+    }};
+}
+
+mod apply;
+mod backlog;
+mod content;
+mod history;
+mod receive;
 mod records;
 #[cfg(feature = "seal")]
 mod seal;
@@ -14,7 +47,7 @@ mod send;
 mod tests;
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::BTreeMap,
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
         atomic::{AtomicU64, Ordering::Relaxed},
@@ -27,18 +60,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     identity::PeerKey,
-    social::{
-        LimitReached, OrderedCursor, OrderedPage, SocialLimitName, SocialTransaction, UnixMillis,
-        ORDERED_PAGE_MAX,
-    },
+    social::{LimitReached, OrderedCursor, SocialLimitName, UnixMillis},
 };
 
 use super::{
     limits::{is_friend, live_edge},
-    outbox::OutboxStatus,
     Cancel, Context, PeerCore, PeerError,
 };
-use records::{list_threads, load_thread, page_messages};
+pub(super) use backlog::expire;
+#[cfg(any(feature = "iroh", feature = "test-utils"))]
+pub(crate) use content::id as chat_id;
+#[cfg(any(test, feature = "test-utils", feature = "iroh"))]
+pub(crate) use content::pair_thread;
+use history::known_thread;
+pub(super) use receive::receive;
 #[cfg(any(test, feature = "test-utils", feature = "iroh"))]
 pub(crate) use records::{write_chat_history, ThreadRecord};
 #[cfg(feature = "seal")]
@@ -46,8 +81,8 @@ pub use seal::ManagedSeal;
 #[cfg(feature = "seal")]
 pub(super) use seal::{unframe, wire_item};
 #[cfg(feature = "seal")]
-pub(super) use send::{carry_all, receive};
-pub(super) use send::{ChatOutbox, CHAT_OUTBOX};
+pub(super) use send::carry_all;
+pub(super) use send::{watch, ChatOutbox, CHAT_OUTBOX};
 
 pub const CHAT_CONTENT_TYPE: &str = "haruspex:chat";
 /// how many messages after the read marker are looked at to count unread ones.
@@ -76,6 +111,8 @@ pub struct StoredChatMessage {
     pub sent_at: i64,
     pub text: String,
     pub content_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ext: Option<crate::record::Ext>,
     /// for a message this identity wrote: how far it got. absent on a message received.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<ChatMessageStatus>,
@@ -90,6 +127,7 @@ impl StoredChatMessage {
             sent_at,
             text: text.to_owned(),
             content_type: CHAT_CONTENT_TYPE.to_owned(),
+            ext: None,
             status: None,
         }
     }
@@ -298,8 +336,21 @@ pub trait CiphertextCarrier: Send + Sync {
 #[non_exhaustive]
 pub struct OpenedChat {
     pub sender: PeerKey,
+    /// the other identity in the authenticated pair, even when the sender is a sibling.
+    pub peer: PeerKey,
     pub content_type: String,
     pub body: Vec<u8>,
+}
+
+impl OpenedChat {
+    pub fn new(sender: PeerKey, peer: PeerKey, content_type: String, body: Vec<u8>) -> Self {
+        Self {
+            sender,
+            peer,
+            content_type,
+            body,
+        }
+    }
 }
 
 /// what opening one item gave: the chat messages in it, the items the seal answers with, and
@@ -411,6 +462,7 @@ pub type ChatListener = Arc<dyn Fn(ChatEvent) + Send + Sync>;
 
 #[derive(Default)]
 pub(super) struct ChatState {
+    expiry: backlog::Expiry,
     listeners: Arc<Mutex<BTreeMap<u64, ChatListener>>>,
     next: AtomicU64,
 }
@@ -440,166 +492,7 @@ impl PeerCore {
     }
 }
 
-async fn summaries(
-    ctx: &Context,
-    tx: &mut dyn SocialTransaction,
-    reads: &HashMap<String, OrderedCursor>,
-    mutes: &HashMap<String, bool>,
-) -> Result<Vec<ThreadSummary>, PeerError> {
-    let mut threads = Vec::new();
-    for body in list_threads(tx).await? {
-        let id = body.thread_id;
-        let newest = OrderedPage::Before {
-            cursor: None,
-            limit: 1,
-        };
-        let last_message = page_messages(tx, &id, &newest).await?.pop();
-        let read_up_to = reads.get(&id).cloned();
-        let after = match read_up_to.clone() {
-            Some(cursor) => OrderedPage::After {
-                cursor,
-                limit: CHAT_UNREAD_SCAN,
-            },
-            None => OrderedPage::Before {
-                cursor: None,
-                limit: CHAT_UNREAD_SCAN,
-            },
-        };
-        let unread = page_messages(tx, &id, &after).await?;
-        threads.push(ThreadSummary {
-            members: body
-                .members
-                .into_iter()
-                .filter(|key| key != ctx.key())
-                .collect(),
-            created_at: body.created_at,
-            last_activity_at: last_message.as_ref().map_or(body.created_at, |m| m.sent_at),
-            unread: unread.iter().filter(|m| m.author != *ctx.key()).count(),
-            muted: mutes.get(&id).copied().unwrap_or(false),
-            last_message,
-            read_up_to,
-            id,
-        });
-    }
-    Ok(threads)
-}
-
-/// reads `thread`'s messages in a throwaway transaction; `None` when the thread is unknown.
-async fn read_page(
-    ctx: &Context,
-    thread: &str,
-    page: Option<&OrderedPage>,
-) -> Result<Option<Vec<StoredChatMessage>>, PeerError> {
-    let mut tx = ctx.options.store.begin().await?;
-    let found = match load_thread(tx.as_mut(), thread).await {
-        Ok(Some(_)) => match page {
-            Some(page) => page_messages(tx.as_mut(), thread, page).await.map(Some),
-            None => Ok(Some(Vec::new())),
-        },
-        Ok(None) => Ok(None),
-        Err(error) => Err(error),
-    };
-    tx.rollback().await;
-    found
-}
-
-async fn known_thread(ctx: &Context, thread: &str) -> Result<(), ChatError> {
-    match read_page(ctx, thread, None).await? {
-        Some(_) => Ok(()),
-        None => Err(ChatError::not_found()),
-    }
-}
-
-impl Context {
-    pub(super) async fn mark_viewed_thread(&self, thread: &str) -> Result<(), PeerError> {
-        let page = OrderedPage::Before {
-            cursor: None,
-            limit: 1,
-        };
-        if let Some(message) = read_page(self, thread, Some(&page))
-            .await?
-            .and_then(|items| items.into_iter().next())
-        {
-            if let Some(row) = self.write_chat_read(thread, &message.cursor()).await? {
-                self.queue_sync(vec![row]);
-                self.changed();
-            }
-        }
-        Ok(())
-    }
-}
-
 impl PeerChat<'_> {
-    /// every thread, the most recent activity first, at most `chatThreads` of them.
-    pub async fn threads(&self) -> Result<Vec<ThreadSummary>, ChatError> {
-        let ctx = self.0;
-        let reads = ctx.chat_reads().await?;
-        let mutes = ctx.chat_mutes().await?;
-        let mut tx = ctx.options.store.begin().await.map_err(PeerError::from)?;
-        let found = summaries(ctx, tx.as_mut(), &reads, &mutes).await;
-        tx.rollback().await;
-        let mut threads = found?;
-        threads.sort_by(|a, b| (b.last_activity_at, &a.id).cmp(&(a.last_activity_at, &b.id)));
-        threads.truncate(ctx.options.limits.get(SocialLimitName::ChatThreads));
-        Ok(threads)
-    }
-
-    /// one page of a thread's history, newest first; an unknown thread has an empty history.
-    pub async fn messages(&self, thread: &str, page: OrderedPage) -> Result<ChatPage, ChatError> {
-        let size = page.limit().clamp(1, ORDERED_PAGE_MAX);
-        let (page, forward) = match page {
-            OrderedPage::Before { cursor, .. } => (
-                OrderedPage::Before {
-                    cursor,
-                    limit: size,
-                },
-                false,
-            ),
-            OrderedPage::After { cursor, .. } => (
-                OrderedPage::After {
-                    cursor,
-                    limit: size,
-                },
-                true,
-            ),
-        };
-        let Some(items) = read_page(self.0, thread, Some(&page)).await? else {
-            return Ok(ChatPage::default());
-        };
-        // `next` continues the walk: past the oldest item going back, past the newest going forward.
-        let edge = if forward { items.first() } else { items.last() };
-        Ok(ChatPage {
-            next: edge
-                .filter(|_| items.len() == size)
-                .map(StoredChatMessage::cursor),
-            items,
-        })
-    }
-
-    /// moves the read marker forward to `up_to`; an older cursor changes nothing.
-    pub async fn mark_read(&self, thread: &str, up_to: &ChatCursor) -> Result<(), ChatError> {
-        let ctx = self.0;
-        known_thread(ctx, thread).await?;
-        if !(1..=128).contains(&up_to.id.chars().count()) || up_to.at < 0 {
-            return Err(ChatError::new(
-                ChatErrorCode::NotFound,
-                "the read marker is not a message cursor",
-            ));
-        }
-        if let Some(row) = ctx.write_chat_read(thread, up_to).await? {
-            ctx.changed();
-            ctx.queue_sync(vec![row]);
-        }
-        Ok(())
-    }
-
-    /// changes whether this thread alerts; the setting syncs to sibling devices.
-    pub async fn mute(&self, thread: &str, on: bool) -> Result<(), ChatError> {
-        known_thread(self.0, thread).await?;
-        self.0.write_chat_mute(thread, on).await?;
-        Ok(())
-    }
-
     /// the thread with this friend, made if there is none; `unavailable` without a seal.
     pub async fn open(&self, friend: &PeerKey) -> Result<String, ChatError> {
         let ctx = self.0;
@@ -638,7 +531,7 @@ impl PeerChat<'_> {
     /// a sealed item from the wire (a carrier or a relay hand-off calls this): opened by the seal,
     /// stored when it is a chat message from a friend, dropped otherwise.
     pub async fn receive(&self, sealed: &Ciphertext) -> Result<(), ChatError> {
-        send::receive(self.0, sealed).await.map(drop)
+        receive(self.0, sealed).await.map(drop)
     }
 
     /// seals chat content the harness wrote and carries it like any other item.
@@ -671,7 +564,7 @@ pub struct ChatReceiver(Weak<Context>);
 impl ChatReceiver {
     pub async fn receive(&self, sealed: &Ciphertext) -> Result<(), ChatError> {
         let ctx = self.0.upgrade().ok_or_else(ChatError::unavailable)?;
-        send::receive(&ctx, sealed).await.map(drop)
+        receive(&ctx, sealed).await.map(drop)
     }
 }
 
@@ -688,50 +581,4 @@ async fn friend_check(ctx: &Context, friend: &PeerKey) -> Result<(), ChatError> 
             "chat opens only with a friend",
         )),
     }
-}
-
-/// records `failed` (and emits `chat.status`) when the outbox gives up on a chat message.
-pub(super) fn watch(core: &PeerCore) {
-    let ctx = Arc::downgrade(&core.inner);
-    let _ = core.outbox().subscribe(Arc::new(move |changed| {
-        let item = changed.item;
-        if item.kind != send::CHAT_OUTBOX || item.status != OutboxStatus::Failed {
-            return;
-        }
-        let (Some(ctx), Some((_, thread))) = (ctx.upgrade(), send::outbox_ref(&item)) else {
-            return;
-        };
-        let thread = thread.to_owned();
-        let task = Arc::clone(&ctx);
-        ctx.tasks.lock().unwrap().spawn_on(
-            async move {
-                let failed = ChatMessageStatus::Failed;
-                if let Err(error) = send::set_status(&task, &thread, &item.id, failed).await {
-                    task.finding("chat_status_failed", error);
-                }
-            },
-            &ctx.runtime,
-        );
-    }));
-}
-
-pub(super) async fn snapshot(core: &PeerCore) -> Result<PeerChatSnapshot, PeerError> {
-    let threads = core
-        .chat()
-        .threads()
-        .await
-        .map_err(|_| PeerError::Invalid("chat threads could not be read"))?;
-    Ok(PeerChatSnapshot {
-        unread_total: threads.iter().map(|thread| thread.unread).sum(),
-        seal_status: if core.inner.options.chat.is_some() {
-            SealStatus::Ready
-        } else {
-            SealStatus::Unavailable
-        },
-        sealed: match core.inner.options.chat.as_ref() {
-            Some(chat) => chat.seal.threads().await,
-            None => Vec::new(),
-        },
-        threads,
-    })
 }

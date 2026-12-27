@@ -22,6 +22,7 @@
       "page": { "items": [{ "from": "nancy", "text": "hello sluggo", "status": null }] },
       "events": [{ "type": "chat.message" }]
     } } },
+    { "advance": "1s" },
     { "peer": "sluggo", "do": "sendMessage", "args": { "with": "nancy", "text": "hi nancy" } },
     { "settle": true },
     { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },

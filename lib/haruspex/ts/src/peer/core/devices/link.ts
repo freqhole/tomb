@@ -93,11 +93,11 @@ export function createLinks(ctx: CoreContext) {
     /** the existing device: dials the offer's key and, after both users confirm, adds it. */
     link(text: string, gate?: LinkApprovalGate): ExistingDeviceLink {
       const { identity, ops, verify, limits } = devices();
-      const { clock, signer, transport } = ctx.options;
+      const { clock, signer } = ctx.options;
       const parsed = parseOffer(text, clock.now());
       if (!parsed.ok) throw new PeerLinkError(parsed.reason);
       return claim(linkNewDevice({
-        identity, ops, verify, limits, transport, clock, signer, offer: parsed.offer, bundle, gate,
+        identity, ops, verify, limits, transport: { dial: (to) => ctx.dial(to) }, clock, signer, offer: parsed.offer, bundle, gate,
         overQuota: (count) => ctx.emergent("device_ops_over_quota", `${count} device operations were over quota`),
       }));
     },

@@ -301,21 +301,31 @@ impl SealPort for ManagedSeal {
             return OpenedItem::default();
         };
         let id = item.id.clone();
-        let (carry, effects) = self
-            .step(now, |inner| {
-                let allowed = inner.allowed.clone();
-                inner.seal.on_items(vec![item], &allowed, now)
-            })
-            .await;
+        let mut inner = self.inner.lock().await;
+        let allowed = inner.allowed.clone();
+        let effects = inner.seal.on_items(vec![item], &allowed, now);
+        let effects = match self.persist(&mut inner, effects, now).await {
+            Ok(effects) => effects,
+            Err(error) => {
+                tracing::warn!(%error, "could not persist opened chat seal state");
+                return OpenedItem::default();
+            }
+        };
+        let carry = Self::envelopes(&inner, effects.put);
         let chats = effects
             .deliver
             .into_iter()
             .filter_map(|delivery| {
-                Some(OpenedChat {
-                    sender: PeerKey::parse(&delivery.sender.identity).ok()?,
-                    content_type: delivery.content_type,
-                    body: delivery.body,
-                })
+                let Some(peer) = inner.seal.thread_peer(&delivery.thread) else {
+                    tracing::warn!(thread = %delivery.thread, "opened chat has no sealed audience");
+                    return None;
+                };
+                Some(OpenedChat::new(
+                    PeerKey::parse(&delivery.sender.identity).ok()?,
+                    PeerKey::parse(peer).ok()?,
+                    delivery.content_type,
+                    delivery.body,
+                ))
             })
             .collect();
         OpenedItem {

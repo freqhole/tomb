@@ -1,0 +1,19 @@
+{
+  "name": "identity-retirement-freezes-sibling",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" } },
+  "steps": [
+    { "peer": "nancy.phone", "do": "setProfile", "args": { "patch": { "bio": "keep this data" } } },
+    { "peer": "nancy", "do": "retirementNotice", "args": { "to": "nancy.phone", "forged": true } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "devices": { "retired": false }, "connection": "online", "deviceSets": { "nancy": { "storedOps": 2 } } } },
+    { "peer": "nancy", "do": "retirementNotice", "args": { "to": "nancy.phone" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "devices": { "retired": true }, "connection": "offline", "wipes": 0, "profile": { "bio": "keep this data" }, "deviceSets": { "nancy": { "retired": true, "storedOps": 3 } } } },
+    { "peer": "nancy", "do": "retirementNotice", "args": { "to": "nancy.phone", "unreachable": true } },
+    { "restart": "nancy.phone" },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "devices": { "retired": true }, "connection": "offline", "wipes": 0, "profile": { "bio": "keep this data" }, "deviceSets": { "nancy": { "retired": true, "storedOps": 3 } } } },
+    { "peer": "nancy", "do": "deviceOps", "args": { "to": "nancy.phone", "unreachable": true } }
+  ]
+}

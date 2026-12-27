@@ -18,7 +18,10 @@ use tokio::sync::{oneshot, Mutex as AsyncMutex, Notify};
 use crate::{
     identity::PeerKey,
     record::RecordLimits,
-    social::{OpaqueSocialRecord, RecordId, SocialLimitName, SocialTransaction, UnixMillis},
+    social::{
+        OpaqueSocialRecord, RecordId, SocialError, SocialLimitName, SocialStoreError,
+        SocialTransaction, UnixMillis,
+    },
 };
 
 use super::{timers::Timer, Cancel, Context, PeerCore, PeerError};
@@ -26,6 +29,7 @@ use super::{timers::Timer, Cancel, Context, PeerCore, PeerError};
 const STORAGE: &str = "peer_outbox";
 const DAY: i64 = 86_400_000;
 const SCHEDULE: &[i64] = &[60_000, 300_000, 1_800_000, 7_200_000, 43_200_000];
+const MAX_WRITE_ATTEMPTS: usize = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -686,49 +690,67 @@ impl Context {
     ) -> Result<OutboxItem, PeerError> {
         use OutboxStatus::*;
         let guard = self.outbox.writes.lock().await;
-        let mut tx = self.options.store.begin().await?;
-        let started = async {
-            let mut row = load(tx.as_mut(), id).await?.ok_or(OutboxError::NotFound)?;
-            let item = &mut row.stored.item;
-            let now = self.options.clock.now();
-            if !(item.active() || (trigger == Trigger::Manual && item.status == Failed)) {
-                if trigger == Trigger::Manual {
-                    return Err(OutboxError::Invalid("outbox item is no longer retryable").into());
+        let mut attempts = 0;
+        let row = loop {
+            let mut tx = self.options.store.begin().await?;
+            let started: Result<_, PeerError> = async {
+                let mut row = load(tx.as_mut(), id).await?.ok_or(OutboxError::NotFound)?;
+                let item = &mut row.stored.item;
+                let now = self.options.clock.now();
+                if !(item.active() || (trigger == Trigger::Manual && item.status == Failed)) {
+                    if trigger == Trigger::Manual {
+                        return Err(
+                            OutboxError::Invalid("outbox item is no longer retryable").into()
+                        );
+                    }
+                    return Ok((row, false));
                 }
-                return Ok((row, false));
-            }
-            if trigger == Trigger::Scheduled && self.outbox.due(item) > now {
-                return Ok((row, false));
-            }
-            if now >= item.expires_at {
-                return Err(OutboxError::Expired.into());
-            }
-            if self.outbox.flight.lock().unwrap().contains_key(id)
-                || self.outbox.closed.load(Relaxed)
-            {
-                return Ok((row, false));
-            }
-            if self.outbox.handler(&item.kind).is_none() {
-                return Err(OutboxError::Invalid("unknown outbox kind").into());
-            }
-            item.attempts += 1;
-            put(tx.as_mut(), &row.key, Some(row.revision), &row.stored, now).await?;
-            row.revision += 1;
-            Ok((row, true))
-        }
-        .await;
-        let row = match started {
-            Ok((row, true)) => {
-                tx.commit().await?;
-                row
-            }
-            result => {
-                tx.rollback().await;
-                drop(guard);
-                if matches!(result, Err(PeerError::Outbox(OutboxError::Expired))) {
-                    self.outbox_terminal(id, Failed, None).await?;
+                if trigger == Trigger::Scheduled && self.outbox.due(item) > now {
+                    return Ok((row, false));
                 }
-                return result.map(|(row, _)| row.stored.item);
+                if now >= item.expires_at {
+                    return Err(OutboxError::Expired.into());
+                }
+                if self.outbox.flight.lock().unwrap().contains_key(id)
+                    || self.outbox.closed.load(Relaxed)
+                {
+                    return Ok((row, false));
+                }
+                if self.outbox.handler(&item.kind).is_none() {
+                    return Err(OutboxError::Invalid("unknown outbox kind").into());
+                }
+                item.attempts += 1;
+                put(tx.as_mut(), &row.key, Some(row.revision), &row.stored, now).await?;
+                row.revision += 1;
+                Ok((row, true))
+            }
+            .await;
+            let started = match started {
+                Ok((row, true)) => tx
+                    .commit()
+                    .await
+                    .map(|()| (row, true))
+                    .map_err(PeerError::from),
+                result => {
+                    tx.rollback_checked().await?;
+                    result
+                }
+            };
+            match started {
+                Ok((row, true)) => break row,
+                Err(PeerError::Social(SocialError::Store(SocialStoreError::Conflict {
+                    ..
+                }))) if attempts < MAX_WRITE_ATTEMPTS - 1 => {
+                    attempts += 1;
+                    tokio::task::yield_now().await;
+                }
+                result => {
+                    drop(guard);
+                    if matches!(result, Err(PeerError::Outbox(OutboxError::Expired))) {
+                        self.outbox_terminal(id, Failed, None).await?;
+                    }
+                    return result.map(|(row, _)| row.stored.item);
+                }
             }
         };
         let stop = Arc::new(Notify::new());
@@ -766,70 +788,84 @@ impl Context {
         };
         drop(expiry_guard);
         let guard = self.outbox.writes.lock().await;
-        let mut tx = self.options.store.begin().await?;
-        let settled: Result<_, PeerError> = async {
-            let mut current = load(tx.as_mut(), id).await?.ok_or(OutboxError::NotFound)?;
-            if current.revision != row.revision {
-                return Ok((current.stored.item, false, false));
+        let mut attempts = 0;
+        let (item, changed, failed) = loop {
+            let mut tx = self.options.store.begin().await?;
+            let settled: Result<_, PeerError> = async {
+                let mut current = load(tx.as_mut(), id).await?.ok_or(OutboxError::NotFound)?;
+                if current.revision != row.revision {
+                    return Ok((current.stored.item, false, false));
+                }
+                let now = self.options.clock.now();
+                let stored = &mut current.stored;
+                let item = &mut stored.item;
+                let prior = item.status;
+                let consume = stored.automatic == 0 || trigger == Trigger::Scheduled;
+                stored.automatic += u64::from(consume);
+                let expired = now >= item.expires_at;
+                let exhausted = prior == Failed
+                    || (policy.and_then(|h| h.max_attempts()).is_some()
+                        && stored.automatic >= item.max_attempts);
+                let permanent = matches!(sent, OutboxDelivery::Fail(_));
+                let (status, reason) = match &sent {
+                    OutboxDelivery::Accepted => (Delivered, None),
+                    OutboxDelivery::Cancelled => (Cancelled, None),
+                    OutboxDelivery::Fail(reason) => (Failed, Some(reason.clone())),
+                    OutboxDelivery::Retry(_) if expired => (Failed, Some("expired".into())),
+                    OutboxDelivery::Retry(reason) => (
+                        if exhausted { Failed } else { Waiting },
+                        Some(reason.clone()),
+                    ),
+                };
+                item.last_error = reason.map(|message| message.chars().take(512).collect());
+                item.status = status;
+                if status != Waiting {
+                    item.next_attempt_at = None;
+                } else if consume {
+                    let schedule = policy.map_or(SCHEDULE, |h| h.schedule());
+                    let delay = schedule
+                        .get((stored.automatic - 1) as usize)
+                        .copied()
+                        .unwrap_or(DAY);
+                    item.next_attempt_at = Some(add_time(now, delay).min(item.expires_at));
+                }
+                if permanent {
+                    handler.cancel(self, tx.as_mut(), item).await?;
+                }
+                put(
+                    tx.as_mut(),
+                    &current.key,
+                    Some(current.revision),
+                    stored,
+                    now,
+                )
+                .await?;
+                Ok((
+                    stored.item.clone(),
+                    true,
+                    status == Failed && prior != Failed,
+                ))
             }
-            let now = self.options.clock.now();
-            let stored = &mut current.stored;
-            let item = &mut stored.item;
-            let prior = item.status;
-            let consume = stored.automatic == 0 || trigger == Trigger::Scheduled;
-            stored.automatic += u64::from(consume);
-            let expired = now >= item.expires_at;
-            let exhausted = prior == Failed
-                || (policy.and_then(|h| h.max_attempts()).is_some()
-                    && stored.automatic >= item.max_attempts);
-            let permanent = matches!(sent, OutboxDelivery::Fail(_));
-            let (status, reason) = match sent {
-                OutboxDelivery::Accepted => (Delivered, None),
-                OutboxDelivery::Cancelled => (Cancelled, None),
-                OutboxDelivery::Fail(reason) => (Failed, Some(reason)),
-                OutboxDelivery::Retry(_) if expired => (Failed, Some("expired".into())),
-                OutboxDelivery::Retry(reason) => {
-                    (if exhausted { Failed } else { Waiting }, Some(reason))
+            .await;
+            let settled = match settled {
+                Ok((item, true, failed)) => tx
+                    .commit()
+                    .await
+                    .map(|()| (item, true, failed))
+                    .map_err(PeerError::from),
+                other => {
+                    tx.rollback_checked().await?;
+                    other
                 }
             };
-            item.last_error = reason.map(|message| message.chars().take(512).collect());
-            item.status = status;
-            if status != Waiting {
-                item.next_attempt_at = None;
-            } else if consume {
-                let schedule = policy.map_or(SCHEDULE, |h| h.schedule());
-                let delay = schedule
-                    .get((stored.automatic - 1) as usize)
-                    .copied()
-                    .unwrap_or(DAY);
-                item.next_attempt_at = Some(add_time(now, delay).min(item.expires_at));
-            }
-            if permanent {
-                handler.cancel(self, tx.as_mut(), item).await?;
-            }
-            put(
-                tx.as_mut(),
-                &current.key,
-                Some(current.revision),
-                stored,
-                now,
-            )
-            .await?;
-            Ok((
-                stored.item.clone(),
-                true,
-                status == Failed && prior != Failed,
-            ))
-        }
-        .await;
-        let (item, changed, failed) = match settled {
-            Ok((item, true, failed)) => {
-                tx.commit().await?;
-                (item, true, failed)
-            }
-            other => {
-                tx.rollback().await;
-                other?
+            match settled {
+                Err(PeerError::Social(SocialError::Store(SocialStoreError::Conflict {
+                    ..
+                }))) if attempts < MAX_WRITE_ATTEMPTS - 1 => {
+                    attempts += 1;
+                    tokio::task::yield_now().await;
+                }
+                other => break other?,
             }
         };
         drop(flight);

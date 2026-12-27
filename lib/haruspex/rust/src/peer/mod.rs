@@ -33,8 +33,8 @@ pub(crate) use core::proof::sign_for as sign_fixture_message_for;
 pub(crate) use core::proof::sign_outbound as sign_fixture_message;
 #[cfg(feature = "seal")]
 pub use core::ManagedSeal;
-#[cfg(any(test, feature = "test-utils"))]
-pub(crate) use core::{write_chat_history, ThreadRecord};
+#[cfg(feature = "test-utils")]
+pub(crate) use core::{chat_id, pair_thread, write_chat_history, ThreadRecord};
 pub use core::{
     AppError, AppExtensions, AppRegistration, AvatarView, ChangeHook, ConsentAccess,
     ConsentRequest, ConsentScopes, DeviceChangeRefusal, DeviceLinkApproval, DeviceLinkError,

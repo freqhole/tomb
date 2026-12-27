@@ -60,6 +60,7 @@ fn shared_replay_cases_match_full_derived_sets() {
             DeviceSet {
                 identity: identity.clone(),
                 rules: DEVICE_RULES,
+                retired: false,
                 devices: expected
                     .devices
                     .iter()

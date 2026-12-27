@@ -268,6 +268,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
   const frames = stream.frames()[Symbol.asyncIterator]();
   try {
     for (let next = await frames.next(); !next.done; next = await frames.next()) {
+      if (ctx.retired) return;
       const frame = next.value;
       let item: string | undefined;
       if (!ctx.inboundBudget.allow(device)) {
@@ -371,6 +372,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         } else if (message.type === "haruspex:device-ops") {
           if (resolved !== undefined) {
             if (await ctx.deviceExchange?.receive(device, resolved, message)) {
+              if (ctx.retired) return;
               await ctx.presence.prune(message.identity);
             } else if (!admission.quiet) {
               ctx.inboundBudget.drop(device, kind);
@@ -452,7 +454,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
     }
   }
   // an admitted stream proves this peer is reachable.
-  if (arrived === undefined) return;
+  if (ctx.retired || arrived === undefined) return;
   try {
     if (!await admitArrival(ctx, device, arrived)) return;
     if (avatarArrival) ctx.track(ctx.avatars.arrived(device, bareHeartbeat));

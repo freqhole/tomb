@@ -59,6 +59,7 @@
         "heads": ["6fe576d6c2946744690991a53275e094467948c7b5be98ebda93c071c6ac3509"],
         "identity": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
         "rejected": [],
+        "retired": false,
         "rules": 1
       }
     },

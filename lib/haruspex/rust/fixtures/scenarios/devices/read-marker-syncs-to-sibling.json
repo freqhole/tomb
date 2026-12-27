@@ -15,10 +15,10 @@
       { "from": "sluggo", "text": "one", "at": 1000 },
       { "from": "sluggo", "text": "two", "at": 2000 }
     ] } },
-    { "peer": "nancy.laptop", "expect": { "chat": { "threads": [{ "id": "t1", "unread": 2 }], "unreadTotal": 2 } } },
-    { "peer": "nancy.phone", "do": "markRead", "args": { "thread": "t1", "upTo": "latest" } },
+    { "peer": "nancy.laptop", "expect": { "chat": { "threads": [{ "id": "f329d1fc20ad25a4c352ada30c1ad751", "unread": 2 }], "unreadTotal": 2 } } },
+    { "peer": "nancy.phone", "do": "markRead", "args": { "thread": "f329d1fc20ad25a4c352ada30c1ad751", "upTo": "latest" } },
     { "settle": true },
     { "peer": "nancy.phone", "expect": { "chat": { "unreadTotal": 0 } } },
-    { "peer": "nancy.laptop", "expect": { "chat": { "threads": [{ "id": "t1", "unread": 0 }], "unreadTotal": 0 } } }
+    { "peer": "nancy.laptop", "expect": { "chat": { "threads": [{ "id": "f329d1fc20ad25a4c352ada30c1ad751", "unread": 0 }], "unreadTotal": 0 } } }
   ]
 }

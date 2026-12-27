@@ -3,6 +3,7 @@ import { MiddenNode, MiddenNodeOptions } from "@freqhole/midden";
 import { createRemoteBootstrap, openWebBootstrap } from "@freqhole/haruspex/peer";
 import { FirstRunFlow, Workspace } from "@freqhole/haruspex/solid/ui";
 import { createHttpChannel } from "@freqhole/haruspex/testing";
+import { WallDemo } from "../../wall/demo.tsx";
 import "@freqhole/haruspex/theme.css";
 
 const root = document.getElementById("root");
@@ -28,7 +29,8 @@ async function start() {
   });
 }
 
-void start().then(bootstrap => {
+if (new URLSearchParams(location.search).has("wall")) render(() => <WallDemo />, root);
+else void start().then(bootstrap => {
   render(
     () => (
       <FirstRunFlow bootstrap={bootstrap}>

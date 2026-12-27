@@ -321,7 +321,7 @@ impl Driver<'_> {
             .map_err(|_| LinkFailure::Refused)?;
         let set =
             derive_device_set(identity, &self.history).map_err(|_| LinkFailure::Unauthorized)?;
-        if status(&set, signer) != Some(DeviceStatus::Active) {
+        if set.retired || status(&set, signer) != Some(DeviceStatus::Active) {
             return Err(LinkFailure::Unauthorized);
         }
         if status(&set, &state.offer.key).is_some() {
@@ -387,7 +387,7 @@ impl Driver<'_> {
         let answer = match effect {
             LinkEffect::Check => Some(checked(self.check(state).await)),
             LinkEffect::Dial => {
-                let Ok(stream) = ctx.options.transport.dial(&state.offer.key).await else {
+                let Ok(stream) = ctx.dial(&state.offer.key).await else {
                     return Ok(Some(LinkEvent::Unreachable));
                 };
                 let stream = Connected(stream);

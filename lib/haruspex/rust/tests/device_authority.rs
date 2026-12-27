@@ -27,7 +27,7 @@ fn resolves_shared_sender_cases() {
             .collect();
         serde_json::from_value(json!({
             "identity": key(name.strip_prefix("suspended-").unwrap_or(name)),
-            "devices": devices, "heads": [], "rejected": [], "degraded": [], "rules": 1,
+            "devices": devices, "heads": [], "rejected": [], "degraded": [], "rules": 1, "retired": false,
         }))
         .unwrap()
     };

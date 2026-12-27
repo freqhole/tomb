@@ -541,6 +541,9 @@ impl Context {
         rows.extend(sources::items(self, now).await);
         rows.extend(sources::device_security(self, now).await?);
         for (item, at) in self.outbox_failures().await? {
+            if item.kind == super::chat::CHAT_OUTBOX {
+                continue;
+            }
             let mut row = entry(
                 "request-failed",
                 &item.id,

@@ -1,7 +1,7 @@
 import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import type { DeviceOp, DeviceOpStatement } from "../../devices/ops.js";
 import { deriveDeviceSet } from "../../devices/replay/index.js";
-import { createAddKey, createGenesis, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "../../devices/statement.js";
+import { createAddKey, createGenesis, createIdentityRetired, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "../../devices/statement.js";
 import type { PeerKey } from "../../identity/index.js";
 import { deviceViews } from "../../panel/view-models/devices.js";
 import type { PeerDeviceLink, PeerLinkOffer, PeerResult } from "../../peer/peer.js";
@@ -95,10 +95,12 @@ export async function buildDeviceWorld(
     const signer = castAddressSigner(name);
     const identity = castKey(addressIdentity(name));
     const ops = stores.get(name)!;
-    const send = async (target: CastAddress, message: WireMessage) => {
+    const send = async (target: CastAddress, message: WireMessage, unreachable = false) => {
       const dialed = await world.network.transportFor(signer.key).dial(key(target));
-      if (!dialed.ok) return { ok: false as const, error: `device probe dial failed: ${dialed.error.kind}` };
+      if (!dialed.ok) return unreachable && dialed.error.kind === "unreachable" ? { ok: true as const }
+        : { ok: false as const, error: `device probe dial failed: ${dialed.error.kind}` };
       try {
+        if (unreachable) return { ok: false as const, error: "expected the device to be unreachable" };
         await dialed.stream.send(encodeWire(message));
         return { ok: true as const };
       } finally {
@@ -108,6 +110,17 @@ export async function buildDeviceWorld(
     world.adapters[name] = {
       ...adapter,
       async run(command: string, args: Readonly<Record<string, unknown>>) {
+        if (command === "retirementNotice") {
+          if (!isCastAddress(args.to)) return { ok: false as const, error: "expected a retirement recipient" };
+          const held = await ops.list(identity);
+          const { heads } = await deriveDeviceSet(identity, held);
+          const op = await createIdentityRetired(identity, signer, heads, world.clock.now());
+          return send(args.to, { type: "haruspex:device-ops", v: 1, identity, ops: [
+            ...held, args.forged === true
+              ? { ...op, signature: await castSigner("sluggo").sign(deviceOpStatementBytes(op.statement)) }
+              : op,
+          ] }, args.unreachable === true);
+        }
         if (command === "learnDeviceHistory") {
           if (!isCastAddress(args.from) || addressIdentity(args.from) !== addressIdentity(name) || !stores.has(args.from)) {
             return { ok: false as const, error: "expected a declared device of this identity" };
@@ -185,7 +198,7 @@ export async function buildDeviceWorld(
           const authority = args.authority === "none" ? undefined
             : args.authority === "genesis" ? held.filter(({ statement }) => statement.kind === "genesis") : held;
           if (command === "deviceOps") {
-            return send(args.to, { type: "haruspex:device-ops", v: 1, identity: author, ops: authority ?? [] });
+            return send(args.to, { type: "haruspex:device-ops", v: 1, identity: author, ops: authority ?? [] }, args.unreachable === true);
           }
           if (command === "deviceHeartbeat") {
             return send(args.to, { type: "heartbeat", v: 1, nodeId: author, username: cast[addressIdentity(name)].name });
@@ -215,13 +228,13 @@ export async function buildDeviceWorld(
         await links.get(name)?.idle();
       },
       async view(): Promise<ScenarioView> {
-        const devices = (await world.peers[name].snapshot()).devices;
+        const { devices, connection, self } = await world.peers[name].snapshot();
         const deviceSets: NonNullable<ScenarioView["deviceSets"]> = Object.fromEntries(
-          await Promise.all((await ops.identities()).filter((ref) => ref !== identity || !devices.rulesTooNew).map(async (ref) => {
+          await Promise.all((await ops.identities()).map(async (ref) => {
             const held = await ops.list(ref);
-            const { devices } = await deriveDeviceSet(ref, held);
+            const { devices, retired } = await deriveDeviceSet(ref, held);
             const keys = (wanted: string) => devices.filter(({ status }) => status === wanted).map(({ key }) => label(key));
-            return [label(ref), { active: keys("active"), suspended: keys("suspended"), removed: keys("removed"), storedOps: held.length }];
+            return [label(ref), { active: keys("active"), suspended: keys("suspended"), removed: keys("removed"), storedOps: held.length, retired }];
           })),
         );
         const held = await Promise.all(names.map(async (ref) =>
@@ -231,7 +244,7 @@ export async function buildDeviceWorld(
         const link = links.get(name);
         const state = link?.state();
         return {
-          ...await adapter.view(), devices, deviceViews: deviceViews(devices),
+          ...await adapter.view(), connection, devices, profile: self, deviceViews: deviceViews(devices), wipes: wipes.get(name) ?? 0,
           deviceSets, storedAuthority: Object.keys(deviceSets), presenceTransitions, relayHeldFor: held.flat(),
           ...(state && link && {
             link: { phase: state.phase, ...(state.phase === "failed" && { reason: state.reason }), words: link.words() ?? [] },
