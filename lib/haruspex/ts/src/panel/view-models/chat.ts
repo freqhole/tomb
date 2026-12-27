@@ -13,7 +13,7 @@ export function chatConversation(thread: ChatThreadView, presence: (id: string) 
   const [first] = thread.members;
   const direct = thread.members.length === 1 && first !== undefined;
   const base = {
-    id: thread.id, lastActivityAt: thread.lastActivityAt, unread: thread.unread,
+    id: thread.id, lastActivityAt: thread.lastActivityAt, unread: thread.unread, muted: thread.muted,
     ...(thread.lastMessage && { lastMessage: thread.lastMessage.text }),
   };
   if (direct) {

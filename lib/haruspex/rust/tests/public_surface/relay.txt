@@ -24,6 +24,7 @@ use RelayTarget
 use RelayTargetForm
 use SlotBinding
 use VerifiedProof
+use forget_proof_bytes
 use put_proof_bytes
 use relay_header_aad
 use relay_item_id

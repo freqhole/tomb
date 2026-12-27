@@ -29,4 +29,12 @@ describe("notificationSink", () => {
     expect(show.mock.calls[0][1]).toBe("open notification");
     expect(show.mock.calls[1][1]).toContain("album");
   });
+
+  it("maps chat notifications without adding private text and opens the thread route", () => {
+    const show = vi.fn();
+    const target = { kind: "chat-message", id: "thread" } as const;
+    notificationSink(show)({ ...item, kind: "chat-message", target,
+      title: { key: "inbox-notification-open" }, body: { key: "inbox-notification-open" } });
+    expect(show).toHaveBeenCalledWith("open notification", "open notification", target);
+  });
 });

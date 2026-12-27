@@ -1,4 +1,5 @@
-//! the relay store over sqlite (`relay_items` and `relay_slots`, migrations 0017, 0023 and 0024).
+//! the relay store over sqlite (`relay_items`, `relay_slots` and `relay_forgotten`, migrations
+//! 0017, 0023, 0024 and 0025).
 
 use async_trait::async_trait;
 use sqlx::query::Query;
@@ -320,6 +321,35 @@ impl RelayStore for SqliteRelayStore {
             }
         })
         .await
+    }
+
+    async fn forget(&self, device: &PeerKey, kinds: &[&str]) -> Result<u64, StoreError> {
+        let device = peer_text(device)?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("INSERT OR IGNORE INTO relay_forgotten (device) VALUES (?)")
+            .bind(&device)
+            .execute(&mut *tx)
+            .await?;
+        let mut query = QueryBuilder::new("DELETE FROM relay_items WHERE target = ");
+        query.push_bind(device).push(" AND kind IN (");
+        let mut list = query.separated(", ");
+        for kind in kinds {
+            list.push_bind(*kind);
+        }
+        query.push(")");
+        let done = query.build().execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(done.rows_affected())
+    }
+
+    async fn forgotten(&self, device: &PeerKey) -> Result<bool, StoreError> {
+        Ok(
+            sqlx::query("SELECT 1 FROM relay_forgotten WHERE device = ?")
+                .bind(peer_text(device)?)
+                .fetch_optional(&self.pool)
+                .await?
+                .is_some(),
+        )
     }
 
     async fn expire(&self, now: UnixMillis) -> Result<u64, StoreError> {

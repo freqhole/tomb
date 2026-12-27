@@ -7,14 +7,14 @@ export interface SoundPort {
 }
 export interface NotificationPreferences extends Readonly<Record<NotificationSound, boolean>> {
   readonly enabled: boolean;
+  readonly chats: boolean;
 }
 export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
-  enabled: true, friendOnline: true, notification: true, chatMessage: true,
+  enabled: true, chats: true, friendOnline: true, notification: true, chatMessage: true,
 };
 export const silentSoundPort: SoundPort = { play: () => {} };
 
-// needs: CHAT-CORE-1 adds chat-message to Notification["kind"].
-export type SoundNotification = Omit<Notification, "kind"> & { readonly kind: Notification["kind"] | "chat-message" };
+export type SoundNotification = Notification;
 
 /** host-owned notification preferences and sink; independent of Solid and browser audio. */
 export function createNotificationControls(options: {
@@ -52,8 +52,9 @@ export function createNotificationControls(options: {
       const chat = notification.kind === "chat-message";
       play(chat ? "chatMessage" : "notification");
       // the core decides mute, seen-thread suppression and coalescing; focused chat only sounds.
-      if (!chat || !options.focused?.()) options.show?.(notification);
+      if ((!chat || preferences.chats) && !options.focused?.()) options.show?.(notification);
     },
+    chatSound: () => play("chatMessage"),
     presence(friends: readonly FriendView[]) {
       const next = new Map(friends.map(friend => [friend.person.id, friend.presence === "online"]));
       if (online && friends.some(friend => next.get(friend.person.id) && online?.get(friend.person.id) === false)) play("friendOnline");

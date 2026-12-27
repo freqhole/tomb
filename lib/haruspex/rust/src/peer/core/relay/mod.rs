@@ -446,6 +446,9 @@ pub(super) async fn receive_items(
                 ctx.remember(&mut state, author).await?;
                 ctx.capture_local_change(&state).await;
                 ctx.reconcile(&mut state).await?;
+                drop(state);
+                // a held batch can be long; each applied statement shows at once.
+                ctx.changed();
                 taken.push(item.id.clone());
             }
         }
@@ -836,6 +839,50 @@ pub(super) fn local_capabilities(ctx: &Context) -> Capabilities {
     } else {
         capabilities
     }
+}
+
+/// one request and its answer with `relay`, after a hello that agrees on relay items v2; `None`
+/// when it is unreachable, does not agree or does not answer.
+pub(super) async fn exchange(
+    ctx: &Context,
+    relay: &PeerKey,
+    message: &RelayMessage,
+) -> Option<RelayMessage> {
+    let stream = ctx.dial_identity(relay).await.ok()?;
+    let result = async {
+        let hello = CoreMessage::Hello {
+            v: 1,
+            node_id: ctx.key().canonical_text().ok()?,
+            username: None,
+            avatar_blob_id: None,
+            capabilities: local_capabilities(ctx),
+        };
+        stream.send(encode_frame(&hello).ok()?).await.ok()?;
+        let frame = stream.next_frame().await.ok()??;
+        let WireMessage::Core(reply) = decode(&frame).ok()? else {
+            return None;
+        };
+        let CoreMessage::HelloOk { capabilities, .. } = *reply else {
+            return None;
+        };
+        ctx.observe_version(relay, &capabilities);
+        if capabilities
+            .features
+            .get(RELAY_ITEMS_FEATURE)
+            .is_none_or(|version| *version < 2)
+        {
+            return None;
+        }
+        stream.send(encode(message).ok()?).await.ok()?;
+        let frame = stream.next_frame().await.ok()??;
+        match decode(&frame).ok()? {
+            WireMessage::Relay(reply) => Some(reply),
+            _ => None,
+        }
+    }
+    .await;
+    stream.close();
+    result
 }
 
 pub(super) fn relay_configured(ctx: &Context) -> bool {

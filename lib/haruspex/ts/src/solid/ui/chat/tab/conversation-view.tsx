@@ -2,7 +2,7 @@ import { createSignal, createUniqueId, For, Show, useContext, type JSX } from "s
 import { useT } from "../../i18n/context.jsx";
 import { joinClasses } from "../../join-classes.js";
 import { Screen } from "../../patterns/screen/index.jsx";
-import { Menu } from "../../patterns/menu/index.jsx";
+import { ChatThreadMenu } from "../conversation-header.jsx";
 import { PersonProfileRef } from "../../people/person-profile-ref.jsx";
 import { Button, Stack } from "../../primitives/index.js";
 import { HxPresentationCard } from "../../presentation/index.js";
@@ -16,6 +16,7 @@ export interface ChatConversationViewProps {
   children: JSX.Element;
   // the last row of the surface, usually a ChatComposer or a note that sending is not possible.
   composer?: JSX.Element;
+  actions?: JSX.Element;
   // replaces the group card shown when the group header is tapped.
   groupCard?: JSX.Element;
   onOpenPerson?: (id: string) => void;
@@ -45,9 +46,9 @@ export function ChatConversationView(props: ChatConversationViewProps) {
       onBack={props.onBack}
       backLabel={t("chat-conversations-back")}
       actions={
-        <Show when={isGroup()} fallback={<Show when={layout?.wide() && props.onOpenPerson}>
-          {open => <Menu label={t("devices-row-actions", { name: props.conversation.name })} icon="more"
-            items={[{ id: "profile", label: t("friends-menu-profile"), onSelect: () => open()(props.conversation.personId ?? props.conversation.id) }]} />}
+        <>{props.actions}<Show when={isGroup()} fallback={<Show when={!props.actions && layout?.wide() && props.onOpenPerson}>
+          {open => <ChatThreadMenu name={props.conversation.name}
+            onOpenPerson={() => open()(props.conversation.personId ?? props.conversation.id)} />}
         </Show>}>
           <Button
             variant="ghost"
@@ -57,7 +58,7 @@ export function ChatConversationView(props: ChatConversationViewProps) {
           >
             {t("group-member-count", { count: members().length })}
           </Button>
-        </Show>
+        </Show></>
       }
       stickyBottom={props.composer}
     >

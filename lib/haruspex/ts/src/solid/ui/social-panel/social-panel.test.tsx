@@ -36,7 +36,7 @@ const snapshot = {
 it("reads remote group history in the same thread view without offering group sending", async () => {
   const layout = stubListLayout({ viewportHeight: 300, rowHeight: () => 48 });
   const members = ["ba987654", "aabbccdd"].map(hex => `ed25519-v1:${hex.repeat(8)}`);
-  const thread = { id: "thread", members, unread: 1, createdAt: 1, lastActivityAt: 3 };
+  const thread = { id: "thread", members, unread: 1, createdAt: 1, lastActivityAt: 3, muted: false };
   const call = vi.fn((request: { method: string }) => ({
     ok: true as const,
     value: request.method === "chat_messages" ? {

@@ -137,6 +137,14 @@ pub enum RelayMessage {
     Purge { v: u8, scope: RelayPurgeScope },
     #[serde(rename = "haruspex:relay-removed")]
     Removed { v: u8, removed: u64 },
+    /// `sig` is `device`'s signature over [`crate::relay::forget_proof_bytes`]; the relay drops
+    /// and refuses device-addressed items for it. the answer is `relay-removed`.
+    #[serde(rename = "haruspex:relay-forget")]
+    Forget {
+        v: u8,
+        device: String,
+        sig: Signature,
+    },
     /// the answer is `relay-limits`.
     #[serde(rename = "haruspex:relay-info")]
     Info { v: u8 },
@@ -455,6 +463,7 @@ impl RelayMessage {
                     }
             }
             Self::Removed { v, removed } => *v == V2 && *removed <= MAX_SAFE_INTEGER,
+            Self::Forget { v, device, .. } => *v == V2 && text(device, MAX_TARGET),
             Self::Info { v } => *v == V2,
             Self::Limits {
                 v,
@@ -494,6 +503,7 @@ impl RegisteredKind for RelayMessage {
             Self::Retract { .. } => "haruspex:relay-retract",
             Self::Purge { .. } => "haruspex:relay-purge",
             Self::Removed { .. } => "haruspex:relay-removed",
+            Self::Forget { .. } => "haruspex:relay-forget",
             Self::Info { .. } => "haruspex:relay-info",
             Self::Limits { .. } => "haruspex:relay-limits",
         }
@@ -538,6 +548,7 @@ pub static RELAY_ITEM_KINDS: &[KindEntry<RelayMessage>] = &[
     kind("haruspex:relay-retract", true),
     kind("haruspex:relay-purge", true),
     kind("haruspex:relay-removed", false),
+    kind("haruspex:relay-forget", true),
     kind("haruspex:relay-info", true),
     kind("haruspex:relay-limits", false),
 ];

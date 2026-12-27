@@ -128,6 +128,18 @@ impl RelayStore for ExtendingExpiry {
         self.0.purge(scope).await
     }
 
+    async fn forget(
+        &self,
+        device: &PeerKey,
+        kinds: &[&str],
+    ) -> Result<u64, crate::error::StoreError> {
+        self.0.forget(device, kinds).await
+    }
+
+    async fn forgotten(&self, device: &PeerKey) -> Result<bool, crate::error::StoreError> {
+        self.0.forgotten(device).await
+    }
+
     async fn expire(&self, now: UnixMillis) -> Result<u64, crate::error::StoreError> {
         self.0.expire(now).await
     }

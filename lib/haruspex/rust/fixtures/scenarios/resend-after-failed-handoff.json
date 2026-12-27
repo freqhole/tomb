@@ -1,0 +1,15 @@
+{
+  "name": "resend-after-failed-handoff",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending", "delivery": "queued" }] } } },
+    { "online": "sluggo" },
+    { "peer": "nancy", "do": "resendRequest", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending", "delivery": "waiting" }] } } }
+  ]
+}

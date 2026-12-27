@@ -11,7 +11,31 @@ import { shellErrors } from "./shell.js";
 export function HelloTauriUi(props: { peer: Peer | RemotePeer }) {
   const [error, setError] = createSignal<string>();
   const [route, setRoute] = createSignal<SocialPanelRoute>({ tab: "friends" });
+  const [focused, setFocused] = createSignal(false);
+  const targets = new Map<number, SocialPanelTarget>();
+  let id = 0;
+  const show = notificationSink((title, body, target) => {
+    void (async () => {
+      if (await getCurrentWindow().isFocused()) return;
+      const allowed = await isPermissionGranted() || await requestPermission() === "granted";
+      if (!allowed) return;
+      id = id % 2_147_483_647 + 1;
+      targets.set(id, target);
+      if (targets.size > 100) targets.delete(targets.keys().next().value!);
+      sendNotification({ id, title, body });
+    })().catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
+  });
   onMount(() => {
+    let disposed = false;
+    let stopFocus: (() => void) | undefined;
+    void getCurrentWindow().onFocusChanged(event => setFocused(event.payload)).then(stop => {
+      if (disposed) stop();
+      else {
+        stopFocus = stop;
+        void getCurrentWindow().isFocused().then(setFocused)
+          .catch(cause => setError(String(cause)));
+      }
+    }).catch(cause => setError(String(cause)));
     void invoke<string | null>("startup_error")
       .then((value) => value && setError(value))
       .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
@@ -24,12 +48,6 @@ export function HelloTauriUi(props: { peer: Peer | RemotePeer }) {
     updateName();
     const stop = props.peer.subscribe(updateName);
     onCleanup(stop);
-    const notifications = props.peer.notifications;
-    if (!notifications) throw new Error("peer notifications are unavailable");
-    const targets = new Map<number, SocialPanelTarget>();
-    let id = 0;
-    let disposed = false;
-    let stopNotifications: (() => void) | undefined;
     let stopActions: (() => Promise<void>) | undefined;
     void onAction((event) => {
       if (event.actionId !== "tap" || !event.notification) return;
@@ -45,19 +63,8 @@ export function HelloTauriUi(props: { peer: Peer | RemotePeer }) {
     }).then((listener) => {
       if (disposed) return void listener.unregister();
       stopActions = () => listener.unregister();
-      stopNotifications = notifications.subscribe(notificationSink((title, body, target) => {
-        void (async () => {
-          if (await getCurrentWindow().isFocused()) return;
-          const allowed = await isPermissionGranted() || await requestPermission() === "granted";
-          if (!allowed) return;
-          id = id % 2_147_483_647 + 1;
-          targets.set(id, target);
-          if (targets.size > 100) targets.delete(targets.keys().next().value!);
-          sendNotification({ id, title, body });
-        })().catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
-      }), ({ kind }) => kind === "friend-request" || kind === "request-outcome");
     }).catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
-    onCleanup(() => { disposed = true; stopNotifications?.(); void stopActions?.(); });
+    onCleanup(() => { disposed = true; stopFocus?.(); void stopActions?.(); });
   });
   const onShellError = (event: Event) => setError((event as CustomEvent<string>).detail);
   shellErrors.addEventListener("error", onShellError);
@@ -65,7 +72,8 @@ export function HelloTauriUi(props: { peer: Peer | RemotePeer }) {
   return (
     <main class="app-shell">
       {error() && <p role="alert">{error()}</p>}
-      <Workspace peer={props.peer} chat="tab" route={route()} onRouteChange={setRoute} />
+      <Workspace peer={props.peer} chat="tab" route={route()} onRouteChange={setRoute}
+        notificationSink={show} notificationFocused={focused()} />
     </main>
   );
 }

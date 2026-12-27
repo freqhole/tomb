@@ -109,6 +109,15 @@ enum Step {
         handed_by: Option<String>,
         expect: u64,
     },
+    Forget {
+        forget: String,
+        kinds: Vec<String>,
+        expect: u64,
+    },
+    Forgotten {
+        forgotten: String,
+        expect: bool,
+    },
     Slot {
         slot: String,
         kind: String,
@@ -562,6 +571,19 @@ async fn run_case(store: &dyn RelayStore, case: &Case, names: &Names) {
                     None => PurgeScope::Target(target),
                 };
                 assert_eq!(store.purge(scope).await.unwrap(), *expect, "{at}");
+            }
+            Step::Forget {
+                forget,
+                kinds,
+                expect,
+            } => {
+                let kinds: Vec<&str> = kinds.iter().map(String::as_str).collect();
+                let removed = store.forget(&names.peer(forget), &kinds).await.unwrap();
+                assert_eq!(removed, *expect, "{at}");
+            }
+            Step::Forgotten { forgotten, expect } => {
+                let seen = store.forgotten(&names.peer(forgotten)).await.unwrap();
+                assert_eq!(seen, *expect, "{at}");
             }
             Step::Slot { slot, kind, expect } => {
                 let locator = names.locator(slot);

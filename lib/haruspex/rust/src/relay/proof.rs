@@ -1,5 +1,6 @@
-//! the bytes a write key `W` signs to bind, replace or retract a backup slot at one relay. the
-//! relay's own key is in them, so a proof captured at one relay does nothing at another.
+//! the bytes a write key `W` signs to bind, replace or retract a backup slot at one relay, and a
+//! device key signs to have a relay forget it. the relay's own key is in them, so a proof
+//! captured at one relay does nothing at another.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -8,6 +9,7 @@ use crate::record::canonical_json;
 
 const PUT_DOMAIN: &str = "haruspex/backup-put/v1";
 const RETRACT_DOMAIN: &str = "haruspex/backup-retract/v1";
+const FORGET_DOMAIN: &str = "haruspex/relay-forget/v1";
 
 /// `relay` is the relay's peer key text; `header_aad` is [`super::relay_header_aad`] of the put;
 /// `write_pub` is present only on a put that binds the slot. `None` when `seq` is past the safe
@@ -44,6 +46,13 @@ pub fn retract_proof_bytes(relay: &str, locator: &str, seq: u64) -> Option<Vec<u
     }))
     .ok()
     .map(String::into_bytes)
+}
+
+/// what a device key signs so `relay` drops and refuses what it holds for that device.
+pub fn forget_proof_bytes(relay: &str, device: &str) -> Option<Vec<u8>> {
+    canonical_json(&json!({ "domain": FORGET_DOMAIN, "relay": relay, "device": device }))
+        .ok()
+        .map(String::into_bytes)
 }
 
 #[cfg(test)]
@@ -97,5 +106,17 @@ mod tests {
             );
             assert_eq!(signer.sign(&bytes).value, text("sig").unwrap(), "{name}");
         }
+    }
+
+    #[test]
+    fn forget_bytes_and_signature_match_the_shared_fixture() {
+        let case: Value =
+            serde_json::from_str(include_str!("../../fixtures/relay/v2/forget.json")).unwrap();
+        let signer = Ed25519Signer::from_seed(&seed(&case));
+        let device = signer.key().canonical_text().unwrap();
+        assert_eq!(case["device"], device.as_str());
+        let bytes = forget_proof_bytes(case["relay"].as_str().unwrap(), &device).unwrap();
+        assert_eq!(String::from_utf8(bytes.clone()).unwrap(), case["bytes"]);
+        assert_eq!(signer.sign(&bytes).value, case["sig"]);
     }
 }

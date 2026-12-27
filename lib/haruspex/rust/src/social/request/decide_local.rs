@@ -169,6 +169,17 @@ fn settle_requests(
             record: SocialRecord::PendingRequest(declined),
         });
     }
+    operations.extend(cancel_outgoing(snapshot, peer, now)?);
+    Ok(operations)
+}
+
+/// a live outgoing request is cancelled by soft deletion; a late answer to it is then dropped.
+fn cancel_outgoing(
+    snapshot: &SocialSnapshot,
+    peer: &PeerKey,
+    now: UnixMillis,
+) -> Result<Vec<DeltaOperation>, SocialError> {
+    let mut operations = Vec::new();
     for request in &snapshot.outbound_requests {
         if request.body.to.key != *peer
             || request.envelope.deleted_at.is_some()
@@ -199,13 +210,16 @@ pub(in crate::social) fn unblock_peer(
     Ok(claimless(remove_edge(snapshot, peer, now)?))
 }
 
-/// removing a friend tombstones the edge; it does not touch requests.
+/// removing a friend tombstones the edge and cancels a request still waiting for them; an incoming
+/// request is left alone.
 pub(in crate::social) fn remove_friend(
     snapshot: &SocialSnapshot,
     peer: &PeerKey,
     now: UnixMillis,
 ) -> Result<Decision, SocialError> {
-    Ok(claimless(remove_edge(snapshot, peer, now)?))
+    let mut operations = remove_edge(snapshot, peer, now)?;
+    operations.extend(cancel_outgoing(snapshot, peer, now)?);
+    Ok(claimless(operations))
 }
 
 /// tombstones every live request record past its deadline; records already removed are left alone.

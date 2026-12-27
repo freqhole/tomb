@@ -271,6 +271,11 @@
       "expect": { "type": "haruspex:relay-removed", "v": 2, "removed": 3 }
     },
     {
+      "name": "a device asks to be forgotten",
+      "input": { "type": "haruspex:relay-forget", "v": 2, "device": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "sig": { "suite": "ed25519-v1", "value": "c2ln" } },
+      "expect": { "type": "haruspex:relay-forget", "v": 2, "device": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "sig": { "suite": "ed25519-v1", "value": "c2ln" } }
+    },
+    {
       "name": "an info request",
       "input": { "type": "haruspex:relay-info", "v": 2 },
       "expect": { "type": "haruspex:relay-info", "v": 2 }
@@ -501,6 +506,10 @@
     {
       "name": "a negative count removed",
       "input": { "type": "haruspex:relay-removed", "v": 2, "removed": -1 }
+    },
+    {
+      "name": "an unsigned forget",
+      "input": { "type": "haruspex:relay-forget", "v": 2, "device": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c" }
     },
     {
       "name": "an info request at version 1",

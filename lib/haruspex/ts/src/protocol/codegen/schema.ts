@@ -300,6 +300,14 @@ export const RelayAckSchema = z.object({
 });
 export type RelayAck = z.infer<typeof RelayAckSchema>;
 
+export const RelayForgetSchema = z.object({
+  type: z.literal('haruspex:relay-forget'),
+  v: z.literal(2),
+  device: z.string().min(1).max(256),
+  sig: SignatureWireSchema
+});
+export type RelayForget = z.infer<typeof RelayForgetSchema>;
+
 export const RelayGetSchema = z.discriminatedUnion('by', [z.object({
   type: z.literal('haruspex:relay-get'),
   v: z.literal(2),

@@ -11,7 +11,10 @@ mod sync;
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex as SyncMutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex as SyncMutex,
+    },
 };
 
 use async_trait::async_trait;
@@ -24,9 +27,9 @@ use crate::{
     inbox::{AppEntry, InboxStore, SocialInboxStore},
     peer::{
         avatar::MemoryAvatarStore, Clock, IdSource, LinkHost, OutboxDelivery, OutboxDraft,
-        OutboxFailure, OutboxFilter, OutboxItem, OutboxKind, PeerChatOptions, PeerCore,
-        PeerDeviceOptions, PeerError, PeerOptions, PeerRelayOptions, PeerSigner, ProfilePatch,
-        RelaySettingsError, SettingLocks, SettingsPatch, Transport, PEER_CORE_APP,
+        OutboxFailure, OutboxFilter, OutboxItem, OutboxKind, OutboxStatus, PeerChatOptions,
+        PeerCore, PeerDeviceOptions, PeerError, PeerOptions, PeerRelayOptions, PeerSigner,
+        ProfilePatch, RelaySettingsError, SettingLocks, SettingsPatch, Transport, PEER_CORE_APP,
     },
     record::{Envelope, Enveloped},
     relay::{MemoryRelayStore, RelayHoldFor, RelayPolicy},
@@ -81,6 +84,8 @@ struct CoreOptions {
     sync_fixture: bool,
     network: LoopbackNetwork,
     outbox_failures: Arc<SyncMutex<Vec<OutboxFailure>>>,
+    /// set by the change hook; `markNotified` clears it so a step can ask whether subscribers heard.
+    notified: Arc<AtomicBool>,
     /// the seal and carrier of a sealed chat world; `None` keeps chat `unavailable`.
     chat: Option<PeerChatOptions>,
     chat_world: Arc<chat::ChatWorld>,
@@ -159,6 +164,8 @@ impl CoreOptions {
         options.on_outbox_failure = Some(Arc::new(move |failure| {
             failures.lock().unwrap().push(failure)
         }));
+        let notified = self.notified.clone();
+        options.on_change = Some(Arc::new(move || notified.store(true, Ordering::SeqCst)));
         options.profile_disclosure = Some(ProfilePolicy {
             disclosure: vec![ProfileDisclosureRule {
                 audience: ProfileAudience::Friend,
@@ -356,6 +363,7 @@ async fn build_world(
             sync_fixture: sync_totals.is_some(),
             network: network.clone(),
             outbox_failures: Arc::default(),
+            notified: Arc::default(),
             chat,
             chat_world: chat_world.clone(),
             app_extensions: Arc::default(),
@@ -410,6 +418,27 @@ fn display(error: impl ToString) -> String {
 }
 
 /// a command's result against the step's `refused` object: every field it names must match.
+/// how far an open outgoing request got, as the sender's friends list shows it (the ts projection
+/// reports the same through `OutgoingFriendRequestView.delivery`).
+fn request_delivery(status: &str, item: Option<&OutboxItem>) -> String {
+    let Some(item) = item.filter(|_| status == "pending") else {
+        return if status == "pending" {
+            "sent"
+        } else {
+            "waiting"
+        }
+        .to_owned();
+    };
+    match (&item.status, item.last_error.as_deref()) {
+        (OutboxStatus::Delivered, _) => "held",
+        (_, Some("awaiting_outcome" | "expired")) => "waiting",
+        (OutboxStatus::Pending | OutboxStatus::Waiting, None) => "sent",
+        (OutboxStatus::Pending | OutboxStatus::Waiting | OutboxStatus::Failed, _) => "queued",
+        (OutboxStatus::Cancelled, _) => "sent",
+    }
+    .to_owned()
+}
+
 fn refusal(result: Result<(), PeerError>, args: &Fields) -> Result<(), String> {
     let Some(refused) = args.get("refused") else {
         return result.map_err(display);
@@ -534,6 +563,23 @@ impl ScenarioPeer for CoreScenarioPeer {
                 };
                 refusal(result.map(|_| ()), args)
             }
+            "markNotified" => {
+                self.options.notified.store(false, Ordering::SeqCst);
+                Ok(())
+            }
+            "resendRequest" => {
+                let page = core
+                    .outbox()
+                    .list(OutboxFilter {
+                        kind: Some("friend-request".into()),
+                        target: Some(key("to")?),
+                        ..OutboxFilter::default()
+                    })
+                    .await
+                    .map_err(display)?;
+                let item = page.items.last().ok_or("no friend request to that peer")?;
+                refusal(core.outbox().retry(&item.id).await.map(|_| ()), args)
+            }
             "writeOwnAvatar" => {
                 let mut picture = probe::PICTURE.to_owned();
                 if let Some(bytes) = args.get("bytes") {
@@ -586,11 +632,16 @@ impl ScenarioPeer for CoreScenarioPeer {
                 if args.contains_key("target") {
                     message["target"] = json!(key("target")?);
                 }
+                let mut then = args.get("then").cloned();
+                if let (Some(then), true) = (then.as_mut(), args.contains_key("thenTarget")) {
+                    then["target"] = json!(key("thenTarget")?);
+                }
                 let reply = probe::relay(
                     &self.network,
                     self.options.signer.key(),
                     &key("to")?,
                     message,
+                    then,
                 )
                 .await?;
                 *self.relay_reply.lock().await = Some(reply);
@@ -822,13 +873,18 @@ impl ScenarioPeer for CoreScenarioPeer {
         view.limits = Some(serde_json::to_value(snapshot.limits).map_err(display)?);
         let now = self.options.clock.now().get();
         view.access = Some(access::view(&snapshot, now));
-        let items = core.outbox().list(OutboxFilter::default()).await.map_err(display)?.items
-            .into_iter().map(|item| {
+        let outbox_items = core
+            .outbox()
+            .list(OutboxFilter::default())
+            .await
+            .map_err(display)?
+            .items;
+        let items = outbox_items.iter().map(|item| {
                 let mut value = json!({
                     "id": item.id, "kind": item.kind, "status": item.status, "target": name_of(&item.target)?,
                     "attempts": item.attempts, "nextInMs": item.next_attempt_at.map(|at| at.get() - now),
                 });
-                if let Some(error) = item.last_error {
+                if let Some(error) = &item.last_error {
                     value["lastError"] = json!(error);
                 }
                 Ok(value)
@@ -1010,12 +1066,25 @@ impl ScenarioPeer for CoreScenarioPeer {
             .into_iter()
             .filter(|record| record.envelope.deleted_at.is_none())
         {
+            let status = record.body.status.as_str();
+            let item = outbox_items.iter().find(|item| {
+                item.kind == "friend-request" && item.payload_ref == record.envelope.id
+            });
             view.requests.outgoing.push(OutgoingRequest {
                 to: name_of(&record.body.to.key)?,
-                status: record.body.status.as_str().to_owned(),
+                // a decline is never shown to the sender: it stays an open request.
+                status: if status == "rejected" {
+                    "pending"
+                } else {
+                    status
+                }
+                .to_owned(),
                 expires_at: record.body.expires_at,
+                delivery: matches!(status, "pending" | "rejected")
+                    .then(|| request_delivery(status, item)),
             });
         }
+        view.notified = Some(self.options.notified.load(Ordering::SeqCst));
         view.friends.sort_by(|a, b| a.peer.cmp(&b.peer));
         view.requests.incoming.sort_by(|a, b| a.from.cmp(&b.from));
         let (open, handled) = view

@@ -13,7 +13,8 @@
 //! whether the handing peer is a friend, and whether a proof's signature checks, are the
 //! caller's checks, and only the author's signature inside the payload is ever trusted.
 //! [`put_proof_bytes`] and [`retract_proof_bytes`] are what a write key signs, and
-//! [`RelayHubPolicy`] the class table a write-key kind is held under.
+//! [`forget_proof_bytes`] what a device key signs so a relay forgets it (`RelayStore::forget`).
+//! [`RelayHubPolicy`] is the class table a write-key kind is held under.
 //!
 //! never depends on the social engine, the protocol or a transport (only `identity::PeerKey`
 //! and `social::UnixMillis` as value types), so a relay can hold kinds it does not understand.
@@ -37,7 +38,7 @@ pub use kinds::{
     RELAY_KINDS,
 };
 pub use memory::MemoryRelayStore;
-pub use proof::{put_proof_bytes, retract_proof_bytes};
+pub use proof::{forget_proof_bytes, put_proof_bytes, retract_proof_bytes};
 pub use store::{
     relay_item_id, PurgeScope, RelayHoldFor, RelayItem, RelayPolicy, RelayPutResult, RelayRefusal,
     RelayStore, SlotBinding, VerifiedProof,

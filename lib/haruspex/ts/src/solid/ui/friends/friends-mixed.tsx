@@ -1,6 +1,7 @@
 import { createMemo, createSignal, Show, type Component, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import type { FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
+import type { OutgoingFriendRequestView } from "../../../panel/view-models/friend-requests.js";
 import { AppRow, type AppRowView } from "../apps/app-row.jsx";
 import { GroupRow, matchingGroups, type PanelGroup } from "../groups/group-row.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
@@ -34,6 +35,7 @@ export interface FriendListProps {
 type Item =
   | { kind: "section"; id: string; label: string; count: number; expanded: boolean }
   | { kind: "friend"; friend: FriendView; tag?: string }
+  | { kind: "pending"; request: OutgoingFriendRequestView }
   | { kind: "group"; entry: PanelGroup }
   | { kind: "app"; app: AppRowView };
 
@@ -57,6 +59,10 @@ export interface FriendsMixedProps extends FriendListProps {
   appList?: readonly AppRowView[];
   selectedAppId?: string;
   onOpenApp?: (app: AppRowView) => void;
+  /** sent requests not answered yet, listed in their own section until they become friends. */
+  pending?: readonly OutgoingFriendRequestView[];
+  selectedPendingId?: string;
+  onOpenPending?: (id: string) => void;
   groupUnavailable?: string;
   onOpenProfile?: (id: string) => void;
   friendMenu?: (friend: FriendView) => readonly MenuAction[];
@@ -137,6 +143,9 @@ export function FriendsMixed(props: FriendsMixedProps) {
     const { byTag, untagged, offline } = buckets();
     for (const tag of tags()) section(tagId(tag), tag, byTag.get(tag) ?? []);
     section("untagged", t("panel-untagged"), untagged);
+    if (![...selected()].some(id => id.startsWith("tag:"))) section("pending", t("friends-list-pending"), (props.pending ?? [])
+      .filter(request => !needle() || request.person.name.toLocaleLowerCase().includes(needle()))
+      .map(request => ({ kind: "pending", request })));
     if (selected().has("groups")) section("groups", t("groups-list"), groups().map(entry => ({ kind: "group", entry })));
     section("offline", t("friends-list-offline"), offline, Boolean(needle()));
     if (selected().has("apps")) section("apps", t("directory-apps"), (props.appList ?? [])
@@ -144,7 +153,7 @@ export function FriendsMixed(props: FriendsMixedProps) {
     return result;
   });
   const label = () => props.ariaLabel ?? t("friends-list-title");
-  const empty = () => friends().length === 0 && !props.groupList?.length;
+  const empty = () => friends().length === 0 && !props.groupList?.length && !props.pending?.length;
   const source = memorySource(rows);
   const tools = () => <div class="hx-friend-list__tools">
     <SearchField value={props.onQueryChange ? props.query ?? "" : query()} onValueChange={props.onQueryChange ?? setQuery}
@@ -161,6 +170,7 @@ export function FriendsMixed(props: FriendsMixedProps) {
     <div onKeyDown={activateRow}>
       <VirtualList source={source} label={label()} estimateSize={52} windowFrom={DEFAULT_LIST_CHUNK}
         key={item => item.kind === "friend" ? `friend:${item.friend.person.id}`
+          : item.kind === "pending" ? `pending:${item.request.id}`
           : item.kind === "group" ? `group:${item.entry.group.id}`
           : item.kind === "app" ? `app:${item.app.id ?? item.app.app}` : `section:${item.id}`}
         empty={<EmptyState title={t(empty() ? "friends-list-empty" : "friends-list-no-match")}
@@ -176,6 +186,15 @@ export function FriendsMixed(props: FriendsMixedProps) {
             metadata={props.presentation?.metadata("group", item.entry.group.id)} />;
           if (item.kind === "app") return <AppRow app={item.app} selected={props.selectedAppId === (item.app.id ?? item.app.app)}
             onOpen={props.onOpenApp ? () => props.onOpenApp?.(item.app) : undefined} />;
+          if (item.kind === "pending") {
+            const { request } = item;
+            return <Row class="hx-people-row hx-people-row--pending" tabIndex={-1} selected={props.selectedPendingId === request.id}
+              actions={{ primary: () => props.onOpenPending?.(request.id) }}
+              leading={<PersonProfileRef person={request.person} avatarOnly avatarClass="hx-people-row__avatar" />}
+              title={<span class="hx-people-row__name"><strong>{request.person.name}</strong></span>}
+              subtitle={t(`friends-pending-${request.delivery ?? "sent"}`)}
+              trailing={<span class="hx-people-row__trail"><Icon name="chevron-right" /></span>} />;
+          }
           const { friend, tag } = item;
           const { person, presence } = friend;
           const open = () => props.onOpen?.(person.id);

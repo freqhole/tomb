@@ -117,6 +117,13 @@ it("shows the empty state and reveals a long list in chunks", async () => {
   await vi.waitFor(() => expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(30));
 });
 
+it("keeps the unread count beside a muted marker", () => {
+  const host = mount(() => <ChatConversationList conversations={[{ ...sluggo, muted: true }]} onOpen={() => {}} />);
+  const row = host.querySelector('[role="listitem"]')!;
+  expect(row.textContent).toContain("muted");
+  expect(text(row)).toContain("2 unread messages");
+});
+
 it("offers the new-chat action in the empty state and beside search, without replacing no-match", () => {
   const onNew = vi.fn();
   const empty = mount(() => <ChatConversationList conversations={[]} onOpen={() => {}} onNew={onNew} />);

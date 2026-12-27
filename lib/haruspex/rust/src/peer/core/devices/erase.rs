@@ -1,12 +1,15 @@
 //! erase this device: remove its own key with the existing device op, retract its backup slot,
-//! send the signed history once to its siblings, relays and friends within one window, then shut
-//! the core down and hand the deletion to the host's wipe port. the library deletes nothing.
+//! send the signed history once to its siblings, relays and friends within one window (a relay
+//! also gets a signed relay-forget, so it drops and refuses what it holds for this device), then
+//! shut the core down and hand the deletion to the host's wipe port. the library deletes nothing.
 
 use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::{identity::PeerKey, social::UnixMillis};
+use crate::{
+    identity::PeerKey, protocol::RelayMessage, relay::forget_proof_bytes, social::UnixMillis,
+};
 
 use super::{friend, replay, PeerCore, PeerError};
 
@@ -28,7 +31,8 @@ pub enum EraseRecipient {
     Friend,
 }
 
-/// `sent` means the frame left this device; device-ops carries no acknowledgement.
+/// `sent` means the frame left this device (device-ops carries no acknowledgement) and, for a
+/// relay, that it answered the relay-forget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -140,6 +144,26 @@ impl PeerCore {
     }
 }
 
+/// asks `relay` to drop and refuse what it holds for this device, signed by the device key.
+async fn forget_at(ctx: &super::Context, relay: &PeerKey) -> bool {
+    let signer = &ctx.options.signer;
+    let message = signer.key().canonical_text().ok().and_then(|device| {
+        let bytes = forget_proof_bytes(&relay.canonical_text().ok()?, &device)?;
+        Some(RelayMessage::Forget {
+            v: 2,
+            sig: signer.sign(&bytes).ok()?,
+            device,
+        })
+    });
+    let Some(message) = message else {
+        return false;
+    };
+    matches!(
+        super::super::relay::exchange(ctx, relay, &message).await,
+        Some(RelayMessage::Removed { .. })
+    )
+}
+
 /// sends `ops` to every recipient at once and stops waiting when the window closes.
 async fn announce(
     ctx: &Arc<super::Context>,
@@ -153,6 +177,8 @@ async fn announce(
         let runtime = ctx.runtime.clone();
         sends.spawn_on(
             async move {
+                // before the history: a relay that has seen it may no longer serve this device.
+                let forgot = to != EraseRecipient::Relay || forget_at(&ctx, &peer).await;
                 let stream = match to {
                     EraseRecipient::Device => ctx.options.transport.dial(&peer).await.ok(),
                     _ => ctx.dial_identity(&peer).await.ok(),
@@ -164,7 +190,7 @@ async fn announce(
                 stream.close();
                 (
                     index,
-                    if sent.is_ok() {
+                    if sent.is_ok() && forgot {
                         EraseOutcome::Sent
                     } else {
                         EraseOutcome::Failed

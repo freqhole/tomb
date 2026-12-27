@@ -109,7 +109,14 @@ export function ChatMessageActionBar(props: ChatMessageActionBarProps) {
   const t = useT();
   return (
     <div class="hx-chat-messages__actions" role="toolbar" aria-label={t("chat-message-actions")}
-      data-open={props.menu.open() ? "true" : undefined}>
+      data-open={props.menu.open() ? "true" : undefined} onPointerDown={event => {
+        if (event.pointerType !== "mouse" || event.button !== 0) return;
+        const button = event.target instanceof Element ? event.target.closest("button") : null;
+        if (!button) return;
+        // WebKit otherwise focuses the message row after the menu opens, dismissing it.
+        event.preventDefault();
+        button.focus({ preventScroll: true });
+      }}>
       <Show when={props.onReact}>
         {react => <IconButton icon="smile" label={t("chat-add-reaction")} title={t("chat-add-reaction")}
           onClick={event => react()(event.currentTarget)} />}

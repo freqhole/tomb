@@ -161,3 +161,48 @@ export const Removing: Story = {
   args: { removeStep: "removing" },
   parameters: { docs: { description: { story: "while removal is in progress the confirm button is disabled." } } },
 };
+export const PendingQueued: Story = {
+  args: { pending: { delivery: "queued", onResend: fn() } },
+  parameters: { docs: { description: { story: "a request you sent that has not reached the friend or a relay yet. resend hands it back to the outbox for another try; the friend controls show once they accept." } } },
+  play: async ({ args, canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText(t("friends-pending-queued"))).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: t("friends-detail-add-tag") })).toBeNull();
+    await expect(canvas.queryByRole("button", { name: t("friends-detail-remove") })).toBeNull();
+    await userEvent.click(canvas.getByRole("button", { name: t("friends-pending-resend") }));
+    await expect(args.pending?.onResend).toHaveBeenCalled();
+  },
+};
+export const PendingResending: Story = {
+  args: { pending: { delivery: "queued", onResend: fn(), resending: true } },
+  parameters: { docs: { description: { story: "while the resend is handed to the outbox the button is disabled." } } },
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    await expect(within(canvasElement).getByRole("button", { name: t("friends-pending-resending") })).toBeDisabled();
+  },
+};
+const pendingStory = (delivery: "sent" | "held" | "waiting", story: string): Story => ({
+  args: { pending: { delivery } },
+  parameters: { docs: { description: { story } } },
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText(t(`friends-pending-${delivery}`))).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: t("friends-pending-resend") })).toBeNull();
+  },
+});
+export const PendingSent = pendingStory("sent", "the request is on its way; nothing to do but wait.");
+export const PendingHeld = pendingStory("held", "a relay holds the request until the friend comes online.");
+export const PendingWaiting = pendingStory("waiting", "the friend has the request. a decline or ignore is never shown, so it stays waiting.");
+export const PendingCancel: Story = {
+  args: { pending: { delivery: "held" }, removeStep: "confirming" },
+  parameters: { docs: { description: { story: "cancelling a sent request asks for confirmation inline, the same as removing a friend. a queued copy never leaves; a later accept is dropped." } } },
+  play: async ({ args, canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const confirm = within(canvasElement).getByRole("group", { name: t("friends-pending-remove-confirm-title") });
+    await expect(confirm).toHaveTextContent(t("friends-pending-remove-confirm-detail"));
+    await userEvent.click(within(confirm).getByRole("button", { name: t("friends-pending-remove-confirm") }));
+    await expect(args.onRemoveConfirm).toHaveBeenCalled();
+  },
+};

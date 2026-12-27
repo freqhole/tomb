@@ -1,10 +1,15 @@
-import { createEffect, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
+import { createContext, createEffect, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
 import type { PeerNotifications } from "../../../inbox/read-model/contracts.js";
 
-/** needs: CHAT-CORE-1 supplies peer.notifications.setContext on local and remote peers. */
+export const NotificationThread = createContext<{
+  focused: Accessor<boolean>;
+  view(thread: string): () => void;
+}>();
+
 export function useNotificationContext(
-  notifications: (PeerNotifications & { setContext?: (context: { focused: boolean; thread?: string }) => unknown }) | undefined,
+  notifications: PeerNotifications | undefined,
   thread: Accessor<string | undefined>,
+  hostFocused?: Accessor<boolean | undefined>,
 ) {
   const [focused, setFocused] = createSignal(false);
   onMount(() => {
@@ -22,14 +27,13 @@ export function useNotificationContext(
   });
   const report = (context: { focused: boolean; thread?: string }) => {
     try {
-      void Promise.resolve(notifications?.setContext?.(context)).then(result => {
-        if (typeof result === "object" && result !== null && "ok" in result && result.ok === false) {
-          console.error("notification viewing context refused", result);
-        }
+      void Promise.resolve(notifications?.setContext(context)).then(result => {
+        if (result?.ok === false) console.error("notification viewing context refused", result);
       }).catch(error => console.error("notification viewing context failed", error));
     } catch (error) { console.error("notification viewing context failed", error); }
   };
-  createEffect(() => report({ focused: focused(), thread: thread() }));
-  onCleanup(() => report({ focused: focused() }));
-  return focused;
+  const currentFocus = () => hostFocused?.() ?? focused();
+  createEffect(() => report({ focused: currentFocus(), thread: thread() }));
+  onCleanup(() => report({ focused: false }));
+  return currentFocus;
 }

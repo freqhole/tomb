@@ -1,12 +1,13 @@
 import type { PeerKey } from "../identity/index.js";
 import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-friend.js";
 import type { FriendView } from "../panel/view-models/friend-list.js";
-import { sharedApps, type IncomingFriendRequestView, type OutgoingFriendRequestView, type SharedAppsView } from "../panel/view-models/friend-requests.js";
+import { requestDelivery, sharedApps, type IncomingFriendRequestView, type OutgoingFriendRequestView, type SharedAppsView } from "../panel/view-models/friend-requests.js";
 import type { SocialSnapshot } from "../social/core/contracts.js";
 import { DEFAULT_SOCIAL_LIMITS, type SocialLimits } from "../social/core/limits.js";
 import type { ProfileStatus } from "../social/profile/profile.js";
 import { outboundIntroduction, requestApps, REQUEST_APPS_KEY } from "../social/request/wire.js";
 import type { PeerSnapshot } from "./api.js";
+import type { OutboxItem, PeerOutbox } from "./outbox.js";
 import type { CoreSnapshot } from "./core/core.js";
 import { projectGroups } from "./core/groups/view.js";
 import { projectChat } from "./core/chat/view.js";
@@ -31,7 +32,21 @@ export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity" | "grou
   readonly connection?: "online" | "connecting" | "offline";
   /** the effective limits; the defaults when the source does not report them. */
   readonly limits?: SocialLimits;
+  /** the friend request outbox items, for how far each pending request got. */
+  readonly requestOutbox?: readonly Pick<OutboxItem, "id" | "payloadRef" | "status" | "lastError">[];
 };
+
+/** every friend request outbox item, page by page. */
+export async function listRequestOutbox(outbox: Pick<PeerOutbox, "list">): Promise<OutboxItem[]> {
+  const items: OutboxItem[] = [];
+  let after: string | undefined;
+  do {
+    const page = await outbox.list({ kind: "friend-request", limit: 100, ...(after === undefined ? {} : { after }) });
+    items.push(...page.items);
+    after = page.next ?? undefined;
+  } while (after !== undefined);
+  return items;
+}
 
 /** the card fields a person shows beside the name, leaving out the ones that are empty. */
 const cardDetails = ({ bio, accent }: { bio?: string | null; accent?: number | null } = {},
@@ -58,7 +73,7 @@ function commonRequestStatus(status: string): "pending" | "accepted" | "declined
 }
 
 export function projectSnapshot(
-  { snapshot, avatars, profiles, identity, online, groups, groupAvatars, chat, sealed, sealStatus, registeredApps = [], audience, reachability, settings, limits, findings, devices, versionNotices, connection }: ProjectionInput,
+  { snapshot, avatars, profiles, identity, online, groups, groupAvatars, chat, sealed, sealStatus, registeredApps = [], audience, reachability, settings, limits, findings, devices, versionNotices, connection, requestOutbox = [] }: ProjectionInput,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -121,7 +136,10 @@ export function projectSnapshot(
     const expired = request.status === "pending" && request.expires_at != null &&
       request.deleted_at != null && request.deleted_at >= request.expires_at;
     if (request.deleted_at != null && !expired) continue;
-    const status = expired || request.status === "expired" ? "expired" : commonRequestStatus(request.status);
+    // a decline is never shown to the sender: it stays a pending request waiting for an answer.
+    const declined = request.status === "rejected";
+    const status = expired || request.status === "expired" ? "expired"
+      : declined ? "pending" : commonRequestStatus(request.status);
     if (status === undefined) {
       unmapped.push({ code: "unsupported_request_status", detail: `${request.id}: ${request.status}` });
       continue;
@@ -129,9 +147,14 @@ export function projectSnapshot(
     const target = person(request.to.key);
     const introduction = outboundIntroduction(request);
     if (request.deleted_at == null) {
+      const item = declined ? undefined : requestOutbox.find(({ payloadRef }) => payloadRef === request.id);
       outgoing.push({
         direction: "outgoing", id: request.id, person: target, status, introduction,
         sentAt: request.sent_at, expiresAt: request.expires_at ?? undefined,
+        ...(status === "pending" && {
+          delivery: declined ? "waiting" as const : requestDelivery(item),
+          ...(item && { outboxId: item.id }),
+        }),
       });
     }
     const previous = attempts.get(target.id);

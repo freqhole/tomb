@@ -2,6 +2,7 @@ import { createSignal, createUniqueId, For, Match, Show, splitProps, Switch } fr
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendDetailView, SharedGroupView } from "../../../panel/view-models/friend-detail.js";
 import type { FriendPresence } from "../../../panel/view-models/friend-list.js";
+import type { RequestDelivery } from "../../../panel/view-models/friend-requests.js";
 import { joinClasses } from "../join-classes.js";
 import { useT } from "../i18n/context.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
@@ -75,6 +76,8 @@ export interface FriendDetailProps {
   onBlock?: () => void;
   onRemoveConfirm: () => void;
   onRemoveCancel: () => void;
+  /** a sent request not answered yet: shows how far it got, and a resend button while it is queued, in place of the friend controls. */
+  pending?: { delivery: RequestDelivery; onResend?: () => void; resending?: boolean };
   class?: string;
   classes?: FriendDetailClasses;
 }
@@ -122,8 +125,20 @@ export function FriendDetail(props: FriendDetailProps) {
       />
       <HxPersonAbout person={props.person} />
       <Show when={props.onChat}><div><Button variant="primary" onClick={() => props.onChat?.()}>{t("friends-menu-start-conversation")}</Button></div></Show>
+      <Show when={props.pending}>{pending => <div class="hx-friend-detail__pending">
+        <p role="status"><strong>{t(`friends-pending-${pending().delivery}`)}</strong></p>
+        <p class="hx-friend-detail__muted">
+          {t(pending().delivery === "queued" ? "friends-pending-queued-detail" : "friends-pending-detail")}
+        </p>
+        <Show when={pending().delivery === "queued" && pending().onResend}>
+          <div><Button variant="primary" disabled={pending().resending} onClick={() => pending().onResend?.()}>
+            {t(pending().resending ? "friends-pending-resending" : "friends-pending-resend")}
+          </Button></div>
+        </Show>
+      </div>}</Show>
 
       <dl class="hx-friend-detail__rows">
+        <Show when={!props.pending}>
         <div class={joinClasses(rowClass(), props.aliasEditing ? undefined : "hx-friend-detail__row--inline")}>
           <Show when={props.aliasEditing || props.alias}>
             <dt class={labelClass()}>
@@ -165,6 +180,7 @@ export function FriendDetail(props: FriendDetailProps) {
             </Show>
           </dd>
         </div>
+        </Show>
 
         <div class={rowClass()}>
           <dt class={labelClass()}>{t("friends-detail-peer-id")}</dt>
@@ -175,6 +191,7 @@ export function FriendDetail(props: FriendDetailProps) {
           </dd>
         </div>
 
+        <Show when={!props.pending}>
         <div class={rowClass()}>
           <dt class={labelClass()}>{t("friends-detail-tags")}</dt>
           <dd class="hx-friend-detail__value hx-friend-detail__chips" tabIndex={props.initialFocus === "tags" ? -1 : undefined}
@@ -208,6 +225,7 @@ export function FriendDetail(props: FriendDetailProps) {
             <LimitNotice limit="tags" {...limits().tags} />
           </dd>}</Show>
         </div>
+        </Show>
         <Show when={props.sharedGroups?.length}>
           <div class={rowClass()}>
             <dt class={labelClass()}>{t("friends-detail-shared-groups")}</dt>
@@ -228,23 +246,30 @@ export function FriendDetail(props: FriendDetailProps) {
         )}</Show>
       </dl>
 
+      <Show when={!props.pending}>
       <p class={joinClasses("hx-friend-detail__added", props.classes?.added)}><time dateTime={props.addedAt}>{props.addedLabel}</time></p>
+      </Show>
 
       <div class={joinClasses("hx-friend-detail__remove", props.classes?.remove)}>
         <Switch>
           <Match when={props.removeStep === "idle"}>
-            <button type="button" class={buttonClass("hx-friend-detail__button--danger-outline")} onClick={() => props.onRemove()}>{t("friends-detail-remove")}</button>
+            <button type="button" class={buttonClass("hx-friend-detail__button--danger-outline")} onClick={() => props.onRemove()}>
+              {t(props.pending ? "friends-pending-remove" : "friends-detail-remove")}
+            </button>
             <Show when={props.onBlock}><button type="button" class={buttonClass("hx-friend-detail__button--danger-outline")}
               onClick={() => props.onBlock?.()}>{t("chat-friend-block")}</button></Show>
           </Match>
           <Match when={props.removeStep !== "idle"}>
-            <div role="group" aria-label={t("friends-detail-remove-confirm-title")} class={joinClasses("hx-friend-detail__confirm", props.classes?.confirm)}>
-              <p>{t("friends-detail-remove-confirm-detail")}</p>
+            <div role="group" aria-label={t(props.pending ? "friends-pending-remove-confirm-title" : "friends-detail-remove-confirm-title")}
+              class={joinClasses("hx-friend-detail__confirm", props.classes?.confirm)}>
+              <p>{t(props.pending ? "friends-pending-remove-confirm-detail" : "friends-detail-remove-confirm-detail")}</p>
               <div class="hx-actions">
                 <button type="button" class={buttonClass()} disabled={props.removeStep === "removing"} onClick={() => props.onRemoveCancel()}>{t("friends-detail-cancel")}</button>
                 <button type="button" class={buttonClass("hx-friend-detail__button--danger")} disabled={props.removeStep === "removing"}
                   ref={button => focusEntry("remove", button)} onClick={() => props.onRemoveConfirm()}>
-                  {t(props.removeStep === "removing" ? "friends-detail-removing" : "friends-detail-remove-confirm")}
+                  {t(props.removeStep === "removing"
+                    ? props.pending ? "friends-pending-removing" : "friends-detail-removing"
+                    : props.pending ? "friends-pending-remove-confirm" : "friends-detail-remove-confirm")}
                 </button>
               </div>
             </div>

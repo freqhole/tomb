@@ -97,10 +97,16 @@ export interface ScenarioView {
       readonly from: string; readonly status: string; readonly expiresAt: number | null;
       readonly relayed?: boolean; readonly sharedApps?: SharedAppsView | null;
     }[];
-    readonly outgoing: readonly { readonly to: string; readonly status: string; readonly expiresAt: number | null }[];
+    readonly outgoing: readonly {
+      readonly to: string; readonly status: string; readonly expiresAt: number | null;
+      /** how far a pending request got: queued, sent, held or waiting. */
+      readonly delivery?: string;
+    }[];
     readonly open?: ScenarioView["requests"]["incoming"];
     readonly handled?: ScenarioView["requests"]["incoming"];
   };
+  /** whether a change notice reached subscribers since the last `markNotified`. */
+  readonly notified?: boolean;
   /** who may see this peer online. */
   readonly audience: string;
   readonly reachability?: string;

@@ -244,6 +244,21 @@ describe("chat message actions", () => {
   const closeMenu = () => document.querySelector('[role="menu"]')?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
   const actions = () => ({ onReply: vi.fn(), onCopy: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn() });
 
+  it.each(["mouse", "touch"])("opens more on the first %s press without WebKit moving focus to the row", async pointerType => {
+    const { host } = mount(() => <ChatMessageList groups={day([mine("own", 0)])} actions={actions()} />);
+    const row = host.querySelector<HTMLElement>("[data-message-id]")!;
+    const button = row.querySelector<HTMLButtonElement>('button[aria-haspopup="true"]')!;
+    const down = new MouseEvent("pointerdown", { bubbles: true, cancelable: true, button: 0 });
+    Object.defineProperty(down, "pointerType", { value: pointerType });
+    button.dispatchEvent(down);
+    if (pointerType === "mouse" && !down.defaultPrevented) row.focus();
+    button.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+    button.click();
+    await settle();
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(menuLabels()).toEqual(["reply", "copy text", "edit", "delete"]);
+  });
+
   it("opens one menu per row on right click: edit and delete for everyone on own messages, none on tombstones or past the edit cap", async () => {
     const handlers = actions();
     const groups = day([

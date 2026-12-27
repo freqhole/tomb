@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import type { FriendAction, FriendView } from "../../../panel/view-models/friend-list.js";
 import type { FriendDetailView } from "../../../panel/view-models/friend-detail.js";
+import type { OutgoingFriendRequestView } from "../../../panel/view-models/friend-requests.js";
 import { FriendDetail, type FriendDetailProps, type FriendDetailRemoveStep } from "../friends/friend-detail.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 
@@ -77,5 +78,48 @@ export function FriendDetailPanel(props: {
         });
       }}
     />
+  );
+}
+
+const noop = () => undefined;
+
+/** a sent request not answered yet, opened from its pending row; resend hands the queued request back to the outbox, remove cancels it. */
+export function PendingDetailPanel(props: {
+  request: OutgoingFriendRequestView;
+  onBack: () => void;
+  resend?: (outboxId: string) => Promise<boolean>;
+  remove?: () => Promise<boolean>;
+}) {
+  const [copied, setCopied] = createSignal(false);
+  const [resending, setResending] = createSignal(false);
+  const [removeStep, setRemoveStep] = createSignal<FriendDetailRemoveStep>("idle");
+  const id = () => props.request.person.id;
+  const outboxId = () => props.request.outboxId;
+  return (
+    <FriendDetail person={props.request.person} presence="unknown"
+      shortId={id().length > 24 ? `${id().slice(0, 14)}…${id().slice(-6)}` : id()} fullId={id()} copied={copied()}
+      tags={[]} availableTags={[]} addedLabel="" addedAt="" removeStep={removeStep()} onBack={props.onBack}
+      pending={{
+        delivery: props.request.delivery ?? "sent",
+        resending: resending(),
+        onResend: props.resend && outboxId() ? () => {
+          setResending(true);
+          void props.resend?.(outboxId()!).finally(() => setResending(false));
+        } : undefined,
+      }}
+      onCopyId={fullId => {
+        void navigator.clipboard?.writeText(fullId).then(() => setCopied(true), () => setCopied(false));
+      }}
+      onRemove={() => setRemoveStep("confirming")}
+      onRemoveCancel={() => setRemoveStep("idle")}
+      onRemoveConfirm={() => {
+        setRemoveStep("removing");
+        void (props.remove?.() ?? Promise.resolve(false)).then(ok => {
+          if (ok) props.onBack();
+          else setRemoveStep("idle");
+        });
+      }}
+      onAliasEdit={noop} onAliasDraftChange={noop} onAliasSave={noop} onAliasCancel={noop}
+      onAddTag={noop} onRemoveTag={noop} onCreateTag={noop} />
   );
 }

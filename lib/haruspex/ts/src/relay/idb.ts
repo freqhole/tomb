@@ -9,11 +9,13 @@ import type {
 // version 1: the relay_items store keyed by id, with indexes for target order, handing peer and
 // expiry. version 2: relay_items keyed by [target, id] with suite and slot, and relay_slots, the
 // write-key bindings keyed by [kind, locator]. version 3 retains bindings until item expiry.
+// version 4 adds relay_forgotten, the devices that signed a relay-forget, keyed by device.
 // a later version adds its own block in
 // onupgradeneeded, keyed on event.oldVersion.
-const RELAY_DATABASE_VERSION = 3;
+const RELAY_DATABASE_VERSION = 4;
 const ITEMS = "relay_items";
 const SLOTS = "relay_slots";
+const FORGOTTEN = "relay_forgotten";
 
 type ItemKey = [RelayTarget, string];
 type StoredSlot = RelaySlotBinding & { readonly expiresAt: UnixMillis };
@@ -76,6 +78,7 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
           };
         }
       }
+      if (event.oldVersion < 4) db.createObjectStore(FORGOTTEN);
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -91,13 +94,15 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
     };
   });
 
-  async function write<T>(run: (items: IDBObjectStore, slots: IDBObjectStore) => Promise<T>): Promise<T> {
-    const tx = (await open()).transaction([ITEMS, SLOTS], "readwrite");
+  async function write<T>(
+    run: (items: IDBObjectStore, slots: IDBObjectStore, forgotten: IDBObjectStore) => Promise<T>,
+  ): Promise<T> {
+    const tx = (await open()).transaction([ITEMS, SLOTS, FORGOTTEN], "readwrite");
     const done = new Promise<void>((resolve, reject) => {
       tx.oncomplete = () => resolve();
       tx.onabort = () => reject(tx.error ?? new Error("relay transaction aborted"));
     });
-    const result = await run(tx.objectStore(ITEMS), tx.objectStore(SLOTS));
+    const result = await run(tx.objectStore(ITEMS), tx.objectStore(SLOTS), tx.objectStore(FORGOTTEN));
     await done;
     return result;
   }
@@ -160,6 +165,15 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
     retract: (handedBy, ids) => dropWhere("handedBy", handedBy, (held) => ids.includes(held.id)),
     purge: ({ target, handedBy }) =>
       dropWhere("target", targetRange(target), (held) => handedBy === undefined || held.handedBy === handedBy),
+    forget: (device, kinds) => write(async (items, _, forgotten) => {
+      forgotten.put(true, device);
+      const held = await request(items.index("target").getAll(targetRange(device))) as RelayItem[];
+      return drop(items, held.filter((item) => kinds.includes(item.kind)).map(keyOf));
+    }),
+    async forgotten(device) {
+      const tx = (await open()).transaction(FORGOTTEN, "readonly");
+      return await request(tx.objectStore(FORGOTTEN).count(device)) > 0;
+    },
     expire: (now) => sweep(now, (keys) => keys.length),
     expireIds: (now) => sweep(now, (keys) => keys.map(([, id]) => id)),
     bindAndPut: (item, proof, policy) => write(async (items, slots) => {

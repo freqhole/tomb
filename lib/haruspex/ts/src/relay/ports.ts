@@ -100,6 +100,12 @@ export interface RelayStore {
   /** deletes the items among `ids` that `handedBy` handed over, for any target; returns how many. */
   retract(handedBy: PeerKey, ids: readonly string[]): Promise<number>;
   purge(scope: RelayPurgeScope): Promise<number>;
+  /**
+   * marks `device` gone for good and deletes what is held for it among `kinds` (the
+   * device-addressed kinds); returns how many. whether the device signed it is the caller's check.
+   */
+  forget(device: PeerKey, kinds: readonly RelayKind[]): Promise<number>;
+  forgotten(device: PeerKey): Promise<boolean>;
   /** deletes items whose expiresAt has passed; returns how many. */
   expire(now: UnixMillis): Promise<number>;
   expireIds?(now: UnixMillis): Promise<readonly string[]>;

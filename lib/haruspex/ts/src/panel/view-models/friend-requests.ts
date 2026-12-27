@@ -47,10 +47,30 @@ export type IncomingFriendRequestView = RequestDetails & {
   image?: string;
 };
 
+/**
+ * how far a pending request got: queued (not with the friend or a relay yet, so it can be resent),
+ * sent (on its way), held (a relay holds it) or waiting (the friend has it). a decline or ignore is
+ * never shown to the sender, so it stays waiting.
+ */
+export type RequestDelivery = "queued" | "sent" | "held" | "waiting";
+
+/** the delivery state of a pending request from its outbox item; mirrors the rust scenario view. */
+export function requestDelivery(item: { readonly status: string; readonly lastError?: string } | undefined): RequestDelivery {
+  if (item === undefined) return "sent";
+  if (item.status === "delivered") return "held";
+  if (item.lastError === "awaiting_outcome" || item.lastError === "expired") return "waiting";
+  if (item.status === "cancelled" || (item.lastError === undefined && item.status !== "failed")) return "sent";
+  return "queued";
+}
+
 export type OutgoingFriendRequestView = RequestDetails & {
   direction: "outgoing";
   status: "pending" | "accepted" | "declined" | "expired" | "queued offline"; // needs: peer.requestOutcomes
   sentAt?: number;
+  /** set on pending requests. */
+  delivery?: RequestDelivery;
+  /** the outbox item to retry while the request is queued. */
+  outboxId?: string;
 };
 
 export type FriendRequestView = IncomingFriendRequestView | OutgoingFriendRequestView;

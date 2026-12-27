@@ -1,16 +1,18 @@
 // the relay's side: holding a put under its kind's registry row, and answering get, list, retract,
-// purge and info. a friend statement is verified before it is stored and its author and deadline
-// come from the signed statement. a write-key kind (backup slots) is held under a signed proof and
-// the storing identity's hub class.
+// purge, forget and info. a friend statement is verified before it is stored and its author and
+// deadline come from the signed statement. a write-key kind (backup slots) is held under a signed
+// proof and the storing identity's hub class.
 
 import { base64url, fromBase64url } from "../../../identity/foundation/base64url.js";
 import { parsePeerKey, verifySignature, type PeerKey } from "../../../identity/index.js";
 import { classPolicy, hubPolicy, relayClass, rowPolicy, type RelayClassRule } from "../../../relay/hub.js";
-import { parseRelayTarget, putProofBytes, relayHeaderAad, relayItemId, retractProofBytes } from "../../../relay/id.js";
+import {
+  forgetProofBytes, parseRelayTarget, putProofBytes, relayHeaderAad, relayItemId, retractProofBytes,
+} from "../../../relay/id.js";
 import {
   MAX_RELAY_BATCH, MAX_RELAY_LIST, RELAY_ITEMS_VERSION,
-  type RelayAck, type RelayGet, type RelayInfo, type RelayItems, type RelayLimits, type RelayList,
-  type RelayListing, type RelayPurge, type RelayPut, type RelayRemoved, type RelayRetract,
+  type RelayAck, type RelayForget, type RelayGet, type RelayInfo, type RelayItems, type RelayLimits,
+  type RelayList, type RelayListing, type RelayPurge, type RelayPut, type RelayRemoved, type RelayRetract,
 } from "../../../relay/messages.js";
 import { slotRetryAfterMs } from "../../../relay/policy.js";
 import type {
@@ -22,10 +24,13 @@ import type { UnixMillis } from "../../../social/core/primitives.js";
 import type { CoreContext } from "../context.js";
 import { FRIEND_OUTCOME_KIND, FRIEND_REQUEST_KIND, readFriendPayload } from "./payload.js";
 
-export type RelayRequest = RelayGet | RelayList | RelayRetract | RelayPurge | RelayInfo;
+export type RelayRequest = RelayGet | RelayList | RelayRetract | RelayPurge | RelayForget | RelayInfo;
 export type RelayAnswer = RelayItems | RelayListing | RelayRemoved | RelayLimits;
 
-const REQUESTS = new Set(["haruspex:relay-get", "haruspex:relay-list", "haruspex:relay-retract", "haruspex:relay-purge", "haruspex:relay-info"]);
+const REQUESTS = new Set([
+  "haruspex:relay-get", "haruspex:relay-list", "haruspex:relay-retract", "haruspex:relay-purge", "haruspex:relay-forget",
+  "haruspex:relay-info",
+]);
 export const isRelayRequest = (message: { readonly type: string }): message is RelayRequest => REQUESTS.has(message.type);
 
 const friendKind = (kind: string) => kind === FRIEND_REQUEST_KIND || kind === FRIEND_OUTCOME_KIND;
@@ -91,6 +96,16 @@ async function retractSlot(ctx: CoreContext, store: RelayStore, message: RelayRe
   return store.retractSlot(kind, target as RelayLocator, slot, bound.writePub, proof.seq, ctx.clock.now());
 }
 
+/** the kinds a relay-forget drops and refuses; identity-addressed items stay (the first device's key is the identity's too). */
+const DEVICE_KINDS = RELAY_KINDS.filter((row) => row.target === "device").map((row) => row.kind);
+
+/** drops and refuses the device-addressed kinds held for the device when it signed the forget. */
+async function forget(ctx: CoreContext, store: RelayStore, { device, sig }: RelayForget): Promise<number> {
+  const parsed = parsePeerKey(device);
+  if (!parsed.ok || !verifySignature(parsed.peer_key, forgetProofBytes({ relay: ctx.key, device }), sig)) return 0;
+  return store.forget(parsed.peer_key, DEVICE_KINDS);
+}
+
 async function liveFriend(ctx: CoreContext, peer: PeerKey): Promise<boolean> {
   const status = liveEdge(await ctx.read([peer]), peer)?.status;
   return status === "accepted" || status === "allowed";
@@ -115,6 +130,7 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
   const target = parseRelayTarget(put.target);
   if (target === undefined) return refuse("invalid");
   if (isLocator(target) !== (row.target === "locator")) return refuse("target_not_allowed");
+  if (row.target === "device" && await config.store.forgotten(target as PeerKey)) return refuse("target_not_allowed");
   if (payload.length > row.caps.maxPayloadBytes) return refuse("too_large");
 
   const now = ctx.clock.now();
@@ -278,6 +294,8 @@ export async function serve(
       for (const target of mine) removed += await store.purge({ target, ...(handedBy !== undefined && { handedBy }) });
       return { type: "haruspex:relay-removed", v: 2, removed };
     }
+    case "haruspex:relay-forget":
+      return { type: "haruspex:relay-removed", v: 2, removed: await forget(ctx, store, message) };
     case "haruspex:relay-info": {
       const friend = ctx.relayPolicy.holdFor === "friends" && await liveFriend(ctx, from);
       const hub = hubPolicy(config.hub);

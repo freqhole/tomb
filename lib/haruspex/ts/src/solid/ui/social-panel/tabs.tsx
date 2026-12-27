@@ -147,8 +147,10 @@ function PeerConversations(props: TabContext) {
       if (person) return { ...person.person, kind: "direct" as const, presence: person.presence };
     };
     return <Show when={conversation()}>{view => <WorkspaceDetail>
-      <PeerChatThread peer={props.panel.peer} snapshot={props.snapshot} thread={thread()} friend={friend()?.person ?? selection.friend?.person}>
-        {(body, composer) => <ChatConversationView conversation={view()} composer={composer} onBack={() => select()}
+      <PeerChatThread peer={props.panel.peer} snapshot={props.snapshot} thread={thread()} friend={friend()?.person ?? selection.friend?.person}
+        onOpenPerson={layout?.wide() && profiles?.friend(view().personId ?? view().id)
+          ? () => profiles.open(view().personId ?? view().id) : undefined}>
+        {(body, composer, actions) => <ChatConversationView conversation={view()} composer={composer} actions={actions} onBack={() => select()}
           onOpenPerson={layout?.wide() && profiles?.friend(view().personId ?? view().id) ? profiles.open : undefined}>
           {body}
         </ChatConversationView>}

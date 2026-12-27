@@ -274,6 +274,11 @@ relay_schemas! {
         )],
     ),
     RelayRemoved => frame("haruspex:relay-removed", V2, &[("removed", UINT)]),
+    RelayForget => frame(
+        "haruspex:relay-forget",
+        V2,
+        &[("device", &text(MAX_TARGET)), ("sig", "SignatureWireSchema")],
+    ),
     RelayInfo => frame("haruspex:relay-info", V2, &[]),
     RelayLimits => limits(),
 }

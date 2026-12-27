@@ -243,15 +243,28 @@ impl PeerCore {
         Ok(())
     }
 
-    /// removes a friend through the social service's existing removal.
+    /// removes a friend through the social service's existing removal; a request still waiting for
+    /// them is cancelled with its outbox item, so a late answer is dropped.
     pub async fn remove_friend(&self, peer: &PeerKey) -> Result<(), PeerError> {
         let ctx = &self.inner;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
-        ctx.social()
+        let decision = ctx
+            .social()
             .remove_friend(peer, &ctx.scope([peer]), ctx.options.clock.now())
             .await?;
+        for op in decision.delta.operations {
+            if let DeltaOperation::Tombstone {
+                record_kind: SocialRecordKind::OutboundRequest,
+                id,
+                ..
+            } = op
+            {
+                ctx.outbox_cancel_matching(id.as_str(), FRIEND_OUTBOX, peer)
+                    .await?;
+            }
+        }
         ctx.capture_local_change(&state).await;
         ctx.sweep_avatars(&mut state).await?;
         ctx.reconcile(&mut state).await

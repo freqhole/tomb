@@ -91,7 +91,7 @@ export function InlineChat(props: {
         },
         get badge() {
           return (
-            unread() > 0 && (
+            <><Show when={thread()?.muted}><span>{t("chat-muted")}</span></Show>{unread() > 0 && (
               <span class="hx-chat-inline__badge">
                 <BadgeCount
                   count={unread()}
@@ -101,7 +101,7 @@ export function InlineChat(props: {
                   {null}
                 </BadgeCount>
               </span>
-            )
+            )}</>
           );
         },
       };
@@ -170,14 +170,14 @@ export function InlineChat(props: {
                   }}
                 </Show>
               );
-            const render = (body: JSX.Element, composer: JSX.Element) => (
+            const render = (body: JSX.Element, composer: JSX.Element, actions?: JSX.Element) => (
               <WorkspaceDetail><Screen
                 class={`hx-chat-inline hx-chat-inline--${current.kind}`}
                 title={title()}
                 onBack={back}
                 backLabel={t("chat-inline-back")}
                 actions={
-                  current.kind === "group" && (
+                  <>{actions}{current.kind === "group" && (
                     <Button
                       variant="ghost"
                       onClick={() => {
@@ -187,7 +187,7 @@ export function InlineChat(props: {
                     >
                       {t("groups-detail")}
                     </Button>
-                  )
+                  )}</>
                 }
                 stickyBottom={composer}
               >
@@ -196,7 +196,10 @@ export function InlineChat(props: {
             );
             if (current.kind === "direct" && props.live) {
               return <PeerChatThread peer={props.live!.peer} snapshot={props.live!.snapshot}
-                friend={friend()?.person} thread={direct().get(id() ?? "")}>{render}</PeerChatThread>;
+                friend={friend()?.person} thread={direct().get(id() ?? "")} onOpenPerson={() => {
+                  setTarget(undefined);
+                  current.profile();
+                }}>{render}</PeerChatThread>;
             }
             return render(
                 <Show

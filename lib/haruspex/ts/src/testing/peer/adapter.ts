@@ -46,6 +46,9 @@ export function createScenarioPeer<Name extends CastAddress>(
 ): ScenarioPeer<Name> {
   const chat = createChatScenario(peer, keyOf, nameOf, seedChat, sealedChat, castAddressSigner(name).key, deviceName);
   const backup = createBackupScenario(name, peer, keyOf, nameOf);
+  // set by every change notice; `markNotified` clears it so a step can ask whether subscribers heard.
+  let notified = false;
+  peer.subscribe(() => { notified = true; });
   return {
     name,
     async run(command, args) {
@@ -53,6 +56,17 @@ export function createScenarioPeer<Name extends CastAddress>(
       if (isChatCommand(command)) return chat.run(command, args);
       if (isBackupCommand(command)) return backup.run(command, args);
       switch (command) {
+        case "markNotified":
+          // let a notice already on its way land first, so only later changes count.
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          notified = false;
+          return { ok: true };
+        case "resendRequest": {
+          const to = keyOf(args.to);
+          const request = (await peer.snapshot()).requests.outgoing.find((item) => item.person.id === to && item.outboxId);
+          if (!request?.outboxId) return { ok: false, error: "no friend request to that peer" };
+          return commandResult(await peer.outbox.retry(request.outboxId), args.refused);
+        }
         case "knock": {
           const to = keyOf(args.to);
           if (!to) return { ok: false, error: "unknown knock recipient" };
@@ -185,12 +199,17 @@ export function createScenarioPeer<Name extends CastAddress>(
           if (probe === undefined || to === undefined) return { ok: false, error: "probeRelay requires a known target" };
           const target = args.target === undefined ? undefined : keyOf(args.target, true);
           if (args.target !== undefined && target === undefined) return { ok: false, error: "unknown relay target" };
-          return probe.relay(to, target === undefined ? args.message : { ...(args.message as object), target });
+          const thenTarget = args.thenTarget === undefined ? undefined : keyOf(args.thenTarget, true);
+          if (args.thenTarget !== undefined && thenTarget === undefined) return { ok: false, error: "unknown relay target" };
+          return probe.relay(to, target === undefined ? args.message : { ...(args.message as object), target },
+            thenTarget === undefined ? args.then : { ...(args.then as object), target: thenTarget });
         }
         default: return { ok: false, error: `unknown command: ${command}` };
       }
     },
     async view() {
+      // the facade tells subscribers on the next task, so a notice may still be on its way.
+      if (!notified) await new Promise((resolve) => setTimeout(resolve, 0));
       const { friends, blocked, requests, presence, reachability, settings, limits, findings, versionNotices, groups, outbox, access, inbox } = await peer.snapshot();
       const connections = await peer.settings.connections();
       const page = outboxFixture && await peer.outbox.list();
@@ -241,8 +260,10 @@ export function createScenarioPeer<Name extends CastAddress>(
           handled: incoming(filterFriendRequests(requests, true)),
           outgoing: requests.outgoing.map((request) => ({
             to: nameOf(request.person.id), status: scenarioStatus(request.status), expiresAt: request.expiresAt ?? null,
+            ...(request.delivery && { delivery: request.delivery }),
           })).sort((a, b) => a.to.localeCompare(b.to)),
         },
+        notified,
         audience: presence.audience,
         reachability,
         settings,

@@ -27,6 +27,8 @@ export function NotificationSettings(props: { controls: NotificationControls }) 
     <Show when={failed()}><p role="alert">{t("panel-command-failed")}</p></Show>
     <ToggleRow label={t("settings-notifications-enabled")} checked={preferences().enabled}
       onChange={checked => update("enabled", checked)} />
+    <ToggleRow label={t("settings-notifications-chats")} checked={preferences().chats}
+      disabled={!preferences().enabled} onChange={checked => update("chats", checked)} />
     <h3 class="hx-settings__section-heading">{t("settings-notifications-sounds")}</h3>
     <ul class="hx-settings__toggles">
       <For each={["friendOnline", "notification", "chatMessage"] as const}>{key => <li><ToggleRow label={t(labels[key])} checked={preferences()[key]}

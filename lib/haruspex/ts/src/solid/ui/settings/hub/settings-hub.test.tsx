@@ -29,13 +29,13 @@ function settingsProps(overrides: Partial<SettingsModeProps> = {}): SettingsMode
 }
 
 describe("settings hub", () => {
-  it("renders the four notification switches in their own screen, not inside erase", () => {
+  it("renders the five notification switches in their own screen, not inside erase", () => {
     const { host, dispose } = mount(() => <SettingsHub {...settingsProps({
       screen: "notifications", notifications: createNotificationControls(),
     })} />);
     try {
       expect(host.querySelector("h2")?.textContent).toBe("notifications");
-      expect(host.querySelectorAll('[role="switch"]')).toHaveLength(4);
+      expect(host.querySelectorAll('[role="switch"]')).toHaveLength(5);
       expect(host.querySelector(".hx-danger-zone")).toBeNull();
     } finally { dispose(); }
   });

@@ -17,20 +17,13 @@ use crate::{
         signing::{base64url_decode, base64url_encode},
         PeerKey,
     },
-    protocol::{
-        CoreMessage, RelayAckReason, RelayAckResult, RelayGetBy, RelayMessage, RELAY_ITEMS_FEATURE,
-        RELAY_LOCATOR_KIND,
-    },
+    protocol::{RelayAckReason, RelayAckResult, RelayGetBy, RelayMessage, RELAY_LOCATOR_KIND},
     record::{canonical_json, RecordLimits},
     relay::relay_header_aad,
     social::{OpaqueSocialRecord, RecordId, UnixMillis},
 };
 
-use super::{
-    frame::{decode_wire as decode, encode as encode_frame, WireMessage},
-    relay::relays_in_use as hubs,
-    Context, PeerCore, PeerError,
-};
+use super::{relay::relays_in_use as hubs, Context, PeerCore, PeerError};
 
 const STATE_KIND: &str = "backup_state";
 const STATE_ID: &str = "local";
@@ -357,47 +350,9 @@ async fn exchange(
     hub: &PeerKey,
     message: &RelayMessage,
 ) -> Result<RelayMessage, BackupReason> {
-    let stream = ctx
-        .dial_identity(hub)
+    super::relay::exchange(ctx, hub, message)
         .await
-        .map_err(|_| BackupReason::HubUnreachable)?;
-    let result = async {
-        let hello = CoreMessage::Hello {
-            v: 1,
-            node_id: ctx.key().canonical_text().ok()?,
-            username: None,
-            avatar_blob_id: None,
-            capabilities: super::relay::local_capabilities(ctx),
-        };
-        stream.send(encode_frame(&hello).ok()?).await.ok()?;
-        let frame = stream.next_frame().await.ok()??;
-        let WireMessage::Core(reply) = decode(&frame).ok()? else {
-            return None;
-        };
-        let CoreMessage::HelloOk { capabilities, .. } = *reply else {
-            return None;
-        };
-        ctx.observe_version(hub, &capabilities);
-        if capabilities
-            .features
-            .get(RELAY_ITEMS_FEATURE)
-            .is_none_or(|version| *version < 2)
-        {
-            return None;
-        }
-        stream
-            .send(super::relay::encode(message).ok()?)
-            .await
-            .ok()?;
-        let frame = stream.next_frame().await.ok()??;
-        match decode(&frame).ok()? {
-            WireMessage::Relay(reply) => Some(reply),
-            _ => None,
-        }
-    }
-    .await;
-    stream.close();
-    result.ok_or(BackupReason::HubUnreachable)
+        .ok_or(BackupReason::HubUnreachable)
 }
 
 /// builds the bundle and puts it at every hub of every target; updates `stored` on success.

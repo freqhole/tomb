@@ -92,8 +92,12 @@ export function createProbe(transport: Transport) {
       return { ok: true as const };
     },
     readProfile: () => profileReply,
-    /** says hello with relay-items 2 and sends `message` to `to`: the reply, or "silent". */
-    async relay(to: PeerKey, message: unknown) {
+    /**
+     * says hello with relay-items 2 and sends `message` to `to`: the reply, or "silent". with
+     * `then`, `message` goes out raw and `then` follows on the same stream; the first reply is
+     * recorded, so any answer to `message` would come before the one to `then`.
+     */
+    async relay(to: PeerKey, message: unknown, then?: unknown) {
       const dial = await transport.dial(to);
       if (!dial.ok) return { ok: false as const, error: "could not dial relay probe" };
       try {
@@ -104,7 +108,8 @@ export function createProbe(transport: Transport) {
         const first = await frames.next();
         if (first.done || decodeWire(first.value)?.type !== "hello-ok") relayReply = "silent";
         else {
-          await stream.send(encodeWire(message as WireMessage));
+          if (then !== undefined) await stream.send(new TextEncoder().encode(JSON.stringify(message)));
+          await stream.send(encodeWire((then ?? message) as WireMessage));
           const response = await frames.next();
           relayReply = (response.done ? undefined : decodeWire(response.value)) ?? "silent";
         }

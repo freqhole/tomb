@@ -5,6 +5,8 @@
 .hx-friend-detail__header h2 { font-size: var(--hx-type-heading); }
 .hx-friend-detail__alias { color: var(--hx-text-muted); font-weight: 400; }
 .hx-friend-detail__rows { display: grid; gap: var(--hx-space-3); margin: 0; }
+.hx-friend-detail__pending { display: grid; gap: var(--hx-space-2); }
+.hx-friend-detail__pending p { margin: 0; }
 .hx-friend-detail__row { display: grid; gap: var(--hx-space-1); }
 .hx-friend-detail__row--inline { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-2); }
 .hx-friend-detail__row--inline > .hx-friend-detail__label { font-size: var(--hx-type-small); }

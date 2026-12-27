@@ -1,18 +1,18 @@
 //! the relay's side: holding a put under its kind's registry row, and answering get, list,
-//! retract, purge and info. a write-key kind (backup slots) is held under a signed proof and the
-//! storing identity's hub class.
+//! retract, purge, forget and info. a write-key kind (backup slots) is held under a signed proof
+//! and the storing identity's hub class.
 
 use crate::{
-    identity::{signing::base64url_decode, verify_signature, PeerKey},
+    identity::{signing::base64url_decode, verify_signature, PeerKey, Signature},
     protocol::{
         RelayAckReason, RelayAckResult, RelayApps, RelayAppsAny, RelayClass, RelayGetBy,
         RelayKindLimits, RelayListingEntry, RelayMessage, RelayProof, RelayPurgeScope,
         RelayWireItem, MAX_RELAY_LIST, RELAY_ITEMS_VERSION,
     },
     relay::{
-        put_proof_bytes, relay_header_aad, relay_item_id, relay_kind, retract_proof_bytes,
-        row_policy, PurgeScope, RelayClassRule, RelayDelivery, RelayHandOver, RelayHoldFor,
-        RelayItem, RelayMode, RelayPutResult, RelayRefusal, RelayStore, RelayTarget,
+        forget_proof_bytes, put_proof_bytes, relay_header_aad, relay_item_id, relay_kind,
+        retract_proof_bytes, row_policy, PurgeScope, RelayClassRule, RelayDelivery, RelayHandOver,
+        RelayHoldFor, RelayItem, RelayMode, RelayPutResult, RelayRefusal, RelayStore, RelayTarget,
         RelayTargetForm, SlotBinding, VerifiedProof, RELAY_KINDS,
     },
     social::{SignedOriginVerifier, UnixMillis, MAX_UNIX_MILLIS},
@@ -190,6 +190,11 @@ pub(in crate::peer::core) async fn hold(
     if matches!(target, RelayTarget::Locator(_)) != (row.target == RelayTargetForm::Locator) {
         return Ok(refuse(RelayAckReason::TargetNotAllowed));
     }
+    if let (RelayTargetForm::Device, RelayTarget::Peer(device)) = (row.target, &target) {
+        if options.store.forgotten(device).await? {
+            return Ok(refuse(RelayAckReason::TargetNotAllowed));
+        }
+    }
     if payload.len() as u64 > row.caps.max_payload_bytes {
         return Ok(refuse(RelayAckReason::TooLarge));
     }
@@ -347,6 +352,34 @@ fn wire(item: RelayItem, now: UnixMillis) -> RelayWireItem {
 
 /// answers get, list, retract, purge and info. the asker is the target of what it reads or
 /// purges: its identity or the device it speaks from. `None`: not a request this serves.
+/// drops and refuses the device-addressed kinds held for `device` when it signed the forget; a
+/// bad signature changes nothing. identity-addressed items stay: the first device's key is the
+/// identity's too.
+async fn forget(
+    ctx: &Context,
+    store: &dyn RelayStore,
+    device: &str,
+    sig: &Signature,
+) -> Result<u64, PeerError> {
+    let Ok(key) = PeerKey::parse(device) else {
+        return Ok(0);
+    };
+    let signed = ctx
+        .key()
+        .canonical_text()
+        .ok()
+        .and_then(|relay| forget_proof_bytes(&relay, device));
+    if !signed.is_some_and(|bytes| verify_signature(&key, &bytes, sig)) {
+        return Ok(0);
+    }
+    let kinds: Vec<&str> = RELAY_KINDS
+        .iter()
+        .filter(|row| row.target == RelayTargetForm::Device)
+        .map(|row| row.kind)
+        .collect();
+    Ok(store.forget(&key, &kinds).await?)
+}
+
 pub(in crate::peer::core) async fn serve(
     ctx: &Context,
     from: &PeerKey,
@@ -470,6 +503,10 @@ pub(in crate::peer::core) async fn serve(
             }
             RelayMessage::Removed { v: 2, removed }
         }
+        RelayMessage::Forget { device, sig, .. } => RelayMessage::Removed {
+            v: 2,
+            removed: forget(ctx, store, &device, &sig).await?,
+        },
         RelayMessage::Info { .. } => {
             let holding = super::settings::holding_policy(ctx, options).await?;
             let friend = holding.hold_for == RelayHoldFor::Friends

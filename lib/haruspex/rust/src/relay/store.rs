@@ -236,6 +236,10 @@ pub trait RelayStore: Send + Sync {
     /// deletes the items among `ids` that `handed_by` handed over, for any target; returns how many.
     async fn retract(&self, handed_by: &PeerKey, ids: &[String]) -> Result<u64, StoreError>;
     async fn purge(&self, scope: PurgeScope) -> Result<u64, StoreError>;
+    /// marks `device` gone for good and deletes what is held for it among `kinds` (the
+    /// device-addressed kinds); returns how many. whether the device signed it is the caller's check.
+    async fn forget(&self, device: &PeerKey, kinds: &[&str]) -> Result<u64, StoreError>;
+    async fn forgotten(&self, device: &PeerKey) -> Result<bool, StoreError>;
     /// deletes items whose deadline is at or before `now`; returns how many.
     async fn expire(&self, now: UnixMillis) -> Result<u64, StoreError>;
     /// a slotted put to a locator under a verified write-key proof: binds the slot at the first

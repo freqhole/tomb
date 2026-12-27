@@ -19,12 +19,13 @@ function mount(view: () => JSX.Element) {
 }
 
 describe("settings pieces", () => {
-  it("offers exactly the notification master and three independent sounds, preserving them while disabled", () => {
+  it("offers the master, chat notifications and three sounds, preserving them while disabled", () => {
     const controls = createNotificationControls();
     const { host, dispose } = mount(() => <NotificationSettings controls={controls} />);
     try {
       const switches = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="switch"]'));
-      expect(switches).toHaveLength(4);
+      expect(switches).toHaveLength(5);
+      expect(host.querySelector(`#${switches[1].getAttribute("aria-labelledby")}`)?.textContent).toBe("notify about chats");
       expect(host.textContent).toContain("friend came online");
       expect(host.textContent).toContain("new notification");
       expect(host.textContent).toContain("new chat message");
@@ -36,10 +37,24 @@ describe("settings pieces", () => {
       expect(switches.slice(1).every(toggle => toggle.disabled)).toBe(true);
       switches[0].click();
       expect(switches.slice(1).every(toggle => !toggle.disabled && toggle.getAttribute("aria-checked") === "false")).toBe(true);
-      switches[2].click();
-      expect(controls.read()).toEqual({ enabled: true, friendOnline: false, notification: true, chatMessage: false });
+      switches[3].click();
+      expect(controls.read()).toEqual({ enabled: true, chats: false, friendOnline: false, notification: true, chatMessage: false });
       controls.update({ enabled: false });
       expect(switches[0].getAttribute("aria-checked")).toBe("false");
+    } finally { dispose(); }
+  });
+
+  it("keeps an enabled chat notification choice when the master is off", () => {
+    const controls = createNotificationControls();
+    const { host, dispose } = mount(() => <NotificationSettings controls={controls} />);
+    try {
+      const switches = host.querySelectorAll<HTMLButtonElement>('[role="switch"]');
+      switches[0].click();
+      expect(switches[1].disabled).toBe(true);
+      expect(switches[1].getAttribute("aria-checked")).toBe("true");
+      switches[0].click();
+      expect(switches[1].disabled).toBe(false);
+      expect(controls.read().chats).toBe(true);
     } finally { dispose(); }
   });
 

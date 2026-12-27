@@ -1,0 +1,8 @@
+{
+  "about": "the relay-forget proof: the canonical bytes a device key signs so one relay drops and refuses what it holds for that device, and the ed25519-v1 signature of the seed over them. `device` is the seed's public key.",
+  "seed": "0101010101010101010101010101010101010101010101010101010101010101",
+  "device": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
+  "relay": "ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222",
+  "bytes": "{\"device\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"domain\":\"haruspex/relay-forget/v1\",\"relay\":\"ed25519-v1:2222222222222222222222222222222222222222222222222222222222222222\"}",
+  "sig": "5F_a5iXNeljSeYnIq3sRbVhPbcYq0-leEnB-xA0DnGY4dIM_r-7oxkeDj7NPnOjHX5iXq0aOsyYq4kqjFRwqAg"
+}

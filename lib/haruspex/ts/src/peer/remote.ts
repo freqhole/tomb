@@ -29,7 +29,7 @@ import type {
   LocalPeer, Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerFinding, PeerResult, PeerSnapshot, ProfileUpdateError,
 } from "./api.js";
 import type { BridgeReply, Cancel, Channel } from "./ports.js";
-import { projectSnapshot } from "./snapshot.js";
+import { listRequestOutbox, projectSnapshot } from "./snapshot.js";
 import { createRemoteChat, wireChatThread } from "./chat-remote.js";
 import { createRemoteNotifications, wireInboxCounts, wireShareCounts } from "./notifications-remote.js";
 import { createRemoteAccess, wireAccess } from "./access-remote.js";
@@ -496,11 +496,18 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       supportsAppAccess = wire.access !== undefined && wire.registeredApps !== undefined;
       const key = peerKey(wire.key);
       const edge = friendEdgeSchema();
+      const outboundRequests = wire.outboundRequests.map((record) => outboundRequestFromWire(record));
+      // only pending requests show how far they got; a bridge that cannot list its outbox still gets a snapshot.
+      const requestOutbox = wire.outbox === undefined || !outboundRequests.some((request) => request.status === "pending")
+        ? [] : await listRequestOutbox(remote.outbox).catch((error: unknown) => {
+          console.warn("request outbox unavailable", error);
+          return [];
+        });
       const snapshot = projectSnapshot({
         snapshot: {
           edges: wire.edges.map((record) => edge.parse(record)),
           pendingRequests: wire.pendingRequests.map((record) => pendingRequestFromWire(record)),
-          outboundRequests: wire.outboundRequests.map((record) => outboundRequestFromWire(record)),
+          outboundRequests,
         },
         groups: (wire.groups ?? { owned: [], memberOf: [], invites: [] }) as CoreSnapshot["groups"],
         groupAvatars: new Map(Object.entries(wire.groupAvatars ?? {})),
@@ -527,6 +534,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         findings: wire.findings,
         versionNotices: wire.versionNotices ?? {},
         devices: wire.devices ?? { currentKey: wire.deviceKey === undefined ? key : peerKey(wire.deviceKey), now: 0 },
+        requestOutbox,
       });
       supportsProfiles = wire.profile !== undefined;
       supportsOutbox = wire.outbox !== undefined;

@@ -17,6 +17,7 @@ export interface ChatConversation extends PresentationCard {
   // epoch milliseconds of the latest activity; the list is sorted by it, newest first.
   lastActivityAt?: number;
   unread?: number;
+  muted?: boolean;
 }
 
 export type ChatMessageStatus = "pending" | "failed" | "sent" | "delivered";

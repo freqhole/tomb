@@ -7,6 +7,7 @@ import { buildWorld } from "../../../testing/peer/world.js";
 import { castAddressSigner } from "../../../testing/peer/cast.js";
 import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
 import { createRemotePeer } from "../../../peer/remote.js";
+import { SettingsTab } from "./settings-tab.jsx";
 import { stubListLayout } from "../list/test-layout.js";
 import { SocialPanel } from "./social-panel.jsx";
 
@@ -21,6 +22,26 @@ const button = (host: HTMLElement, text: string) => {
   expect(found, text).toBeDefined();
   return found!;
 };
+
+it("keeps profile settings usable when a story peer has no apps port", async () => {
+  const { peers: { nancy } } = buildWorld(["nancy"]);
+  const view = await nancy.snapshot();
+  const peer = { ...nancy };
+  Reflect.deleteProperty(peer, "apps");
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SettingsTab view={view} panel={{ peer }}
+    run={async command => (await command()).ok} profile={() => <p data-profile>profile content</p>}
+    update={() => {}} />, host);
+  try {
+    expect(host.querySelector('[data-settings-row="apps"]')).toBeNull();
+    host.querySelector<HTMLButtonElement>('[data-tour="settings-profile"]')!.click();
+    expect(host.querySelector("[data-profile]")?.textContent).toBe("profile content");
+  } finally {
+    dispose();
+    host.remove();
+    await nancy.close();
+  }
+});
 
 it("lists devices, confirms removal, and accepts a link offer", async () => {
   const world = await buildDeviceWorld({

@@ -15,7 +15,12 @@ export function notificationPreferenceStorage(storage: Pick<Storage, "getItem" |
         !("chatMessage" in value) || typeof value.chatMessage !== "boolean") {
         throw new Error("invalid notification preferences");
       }
-      return value as NotificationPreferences;
+      const chats = "chats" in value ? value.chats : true;
+      if (typeof chats !== "boolean") throw new Error("invalid notification preferences");
+      return {
+        enabled: value.enabled, chats,
+        friendOnline: value.friendOnline, notification: value.notification, chatMessage: value.chatMessage,
+      };
     },
     save: (preferences: NotificationPreferences) => storage.setItem(key, JSON.stringify(preferences)),
   };

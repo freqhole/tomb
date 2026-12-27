@@ -100,6 +100,7 @@ pub(super) async fn relay(
     from: &PeerKey,
     to: &PeerKey,
     message: Value,
+    then: Option<Value>,
 ) -> Result<Value, String> {
     let stream = network
         .probe_transport_for(from.clone())
@@ -115,6 +116,18 @@ pub(super) async fn relay(
             Some(reply) if reply["type"] == "hello-ok" => {}
             _ => return Ok(json!("silent")),
         }
+        // with `then`, a frame the relay answers nothing to is followed on the same stream by
+        // `then`; the first reply is recorded, so any answer to `message` would come first.
+        let message = match then {
+            Some(then) => {
+                stream
+                    .send(serde_json::to_vec(&message).map_err(|error| error.to_string())?)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                then
+            }
+            None => message,
+        };
         Ok(exchange(stream.as_ref(), message)
             .await?
             .unwrap_or_else(|| json!("silent")))

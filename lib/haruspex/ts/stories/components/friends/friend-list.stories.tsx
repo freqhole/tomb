@@ -1,4 +1,4 @@
-import { FriendList, FriendsMixed, type FriendListViewModel, type FriendView, type PersonView } from "@freqhole/haruspex/solid/ui";
+import { FriendList, FriendsMixed, type FriendListViewModel, type FriendView, type OutgoingFriendRequestView, type PersonView } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { storyTranslator } from "../../_support/pseudo";
@@ -140,4 +140,31 @@ export const Empty: Story = {
   name: "empty",
   args: { model: { groups: [] } },
   parameters: { docs: { description: { story: "the list explains where accepted requests will appear." } } },
+};
+
+const pendingPerson = (name: string, tone: PersonView["tone"]): PersonView =>
+  ({ id: `pending-${name}`, name, initials: name[0]!.toUpperCase(), tone, description: "" });
+const pending: OutgoingFriendRequestView[] = [
+  { id: "request-queued", direction: "outgoing", status: "pending", delivery: "queued", outboxId: "outbox-queued", person: pendingPerson("vic", "teal") },
+  { id: "request-sent", direction: "outgoing", status: "pending", delivery: "sent", person: pendingPerson("wren", "rose") },
+  { id: "request-held", direction: "outgoing", status: "pending", delivery: "held", person: pendingPerson("xan", "blue") },
+  { id: "request-waiting", direction: "outgoing", status: "pending", delivery: "waiting", person: pendingPerson("yuki", "green") },
+];
+
+const openPending = fn();
+export const PendingRequests: Story = {
+  name: "pending requests",
+  args: { model: generated(3) },
+  parameters: { docs: { description: { story: "requests you sent show in their own section from the moment they are sent, each with how far it got: not sent yet, request sent, held by a relay or waiting for an answer. a decline is never shown; it stays waiting. once accepted the person moves to the friends above." } } },
+  render: args => <div style={{ "max-inline-size": "28rem" }}><FriendsMixed {...args} pending={pending} onOpenPending={openPending} /></div>,
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const list = within(await within(canvasElement).findByRole("list", { name: "friends" }));
+    await expect(list.getByRole("button", { name: new RegExp(`^${t("friends-list-pending")}`) })).toBeVisible();
+    for (const state of ["queued", "sent", "held", "waiting"] as const) {
+      await expect(list.getByText(t(`friends-pending-${state}`))).toBeVisible();
+    }
+    await userEvent.click(list.getAllByRole("button", { name: /^vic/ })[0]!);
+    await expect(openPending).toHaveBeenCalledWith("request-queued");
+  },
 };

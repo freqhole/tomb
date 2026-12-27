@@ -224,8 +224,8 @@ export async function buildDeviceWorld(
             return [label(ref), { active: keys("active"), suspended: keys("suspended"), removed: keys("removed"), storedOps: held.length }];
           })),
         );
-        const held = await Promise.all(identities.map(async (ref) =>
-          (await world.held[name].forTarget(castKey(ref), 1)).length ? [ref] : []));
+        const held = await Promise.all(names.map(async (ref) =>
+          (await world.held[name].forTarget(key(ref), 1)).length ? [ref] : []));
         const presenceTransitions = world.trace[name].flatMap((event) =>
           event.kind === "presence" ? [{ peer: label(event.peer), online: event.online }] : []);
         const link = links.get(name);

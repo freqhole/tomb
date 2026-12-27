@@ -7,6 +7,7 @@ const destinations = {
   "knock-outcome": ["inbox", "app"],
   app: ["apps", "app"],
   conversation: ["conversations", "conversation"],
+  "chat-message": ["conversations", "conversation"],
   "admin-event": ["inbox", "entry"],
   security: ["settings", "security"],
   "device-link": ["settings", "device-link"],

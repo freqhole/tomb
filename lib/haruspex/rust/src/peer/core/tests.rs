@@ -807,3 +807,84 @@ async fn commands_and_inbound_streams_call_the_change_hook() {
     network.settle().await.unwrap();
     assert_eq!(count.load(Ordering::SeqCst), 2);
 }
+
+#[tokio::test]
+async fn an_accepted_request_notifies_before_the_stream_ends() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let case: Case = serde_json::from_value(json!({
+        "name": "accept", "request_id": "outcome-accepted", "outcome": "accepted",
+        "outbound_pending": true, "outbound_expires_at": 2000, "event_deadline": 2000,
+        "blocked": false, "now": 1000
+    }))
+    .unwrap();
+    let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let remote = Arc::new(Ed25519Signer::from_seed(&[2; 32]));
+    let clock = ManualClock::new(case.now);
+
+    // capture the signed accept frames without a receiving core.
+    let capture = LoopbackNetwork::default();
+    let frames = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = frames.clone();
+    let _listening = capture
+        .transport_for(local.key().clone())
+        .on_stream(Arc::new(move |_, stream| {
+            let kept = kept.clone();
+            Box::pin(async move {
+                while let Some(frame) = stream.next_frame().await? {
+                    kept.lock().unwrap().push(frame);
+                }
+                Ok(())
+            })
+        }));
+    let sender = PeerCore::open(options(
+        Arc::new(crate::social::MemorySocialStore::new(remote.key().clone()).unwrap()),
+        &capture,
+        remote.clone(),
+        clock.clone(),
+    ))
+    .unwrap();
+    sender
+        .inner
+        .send(local.key(), fixture_body(&case, remote.key()).1)
+        .await
+        .unwrap();
+    capture.settle().await.unwrap();
+
+    let network = LoopbackNetwork::default();
+    let store = Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap());
+    seed(store.as_ref(), &case, remote.key()).await;
+    let count = Arc::new(AtomicUsize::new(0));
+    let counted = count.clone();
+    let mut peer_options = options(store, &network, local.clone(), clock);
+    peer_options.on_change = Some(Arc::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+    }));
+    let receiver = PeerCore::open(peer_options).unwrap();
+    let stream = network
+        .transport_for(remote.key().clone())
+        .dial(local.key())
+        .await
+        .unwrap();
+    let pending: Vec<_> = frames.lock().unwrap().drain(..).collect();
+    for frame in pending {
+        stream.send(frame).await.unwrap();
+    }
+    // the stream stays open, as a sender's would while it waits for replies.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while count.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("a new friend notifies subscribers while the stream is still open");
+    let snapshot = receiver.snapshot().await.unwrap();
+    assert!(snapshot
+        .social
+        .edges
+        .iter()
+        .any(|edge| edge.peer_key.as_ref() == Some(remote.key())
+            && edge.status == FriendStatus::Accepted));
+    stream.close();
+    network.settle().await.unwrap();
+}

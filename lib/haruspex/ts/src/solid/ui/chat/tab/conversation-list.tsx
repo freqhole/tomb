@@ -124,7 +124,7 @@ export function ChatConversationList(props: ChatConversationListProps) {
                     </>
                   }
                   subtitle={row().lastMessage}
-                  meta={time()}
+                  meta={<><Show when={row().muted}><span>{t("chat-muted")}</span></Show>{time()}</>}
                   trailing={
                     unread() > 0 && (
                       <span aria-hidden="true">

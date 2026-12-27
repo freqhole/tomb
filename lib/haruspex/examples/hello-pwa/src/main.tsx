@@ -1,5 +1,5 @@
 import { render } from "solid-js/web";
-import { createSignal, onCleanup } from "solid-js";
+import { createSignal } from "solid-js";
 import "@freqhole/haruspex/theme.css";
 import { Button, FirstRunFlow, Icon, navigate, Workspace, type SocialPanelRoute } from "@freqhole/haruspex/solid/ui";
 import type { Peer, RemotePeer } from "@freqhole/haruspex/peer";
@@ -14,18 +14,15 @@ function HelloPwa(props: { peer: Peer | RemotePeer }) {
     "Notification" in window && Notification.permission === "default" &&
       localStorage.getItem("hello-notifications-not-now") !== "yes",
   );
-  const notifications = props.peer.notifications;
-  if (!notifications) throw new Error("peer notifications are unavailable");
-  const stop = notifications.subscribe(notificationSink((title, body, target) => {
-    if (!("Notification" in window) || !document.hidden || Notification.permission !== "granted") return;
-    const notification = new Notification(title, { body });
+  const show = notificationSink((title, body, target) => {
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+    const notification = new Notification(title, { body, tag: `${target.kind}:${target.id}` });
     notification.onclick = () => {
       window.focus();
       setRoute(navigate(target));
       notification.close();
     };
-  }), ({ kind }) => kind === "friend-request" || kind === "request-outcome");
-  onCleanup(stop);
+  });
   const allow = () => {
     void Notification.requestPermission().then(() => setPrompt(false)).catch(console.error);
   };
@@ -44,7 +41,7 @@ function HelloPwa(props: { peer: Peer | RemotePeer }) {
         <Button variant="primary" onClick={allow}>{t("inbox-notification-permission-allow")}</Button>
       </div>
     </div>}
-    <Workspace peer={props.peer} chat="tab" route={route()} onRouteChange={setRoute} />
+    <Workspace peer={props.peer} chat="tab" route={route()} onRouteChange={setRoute} notificationSink={show} />
   </main>;
 }
 

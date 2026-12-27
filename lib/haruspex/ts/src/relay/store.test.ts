@@ -10,7 +10,7 @@ import { verifySignature } from "../identity/index.js";
 import { relayKind } from "../seal/kinds.js";
 import type { UnixMillis } from "../social/core/primitives.js";
 import { classPolicy, hubPolicy, relayClass, type RelayHubPolicy } from "./hub.js";
-import { putProofBytes, relayHeaderAad, relayItemId, retractProofBytes } from "./id.js";
+import { forgetProofBytes, putProofBytes, relayHeaderAad, relayItemId, retractProofBytes } from "./id.js";
 import { createIndexedDbRelayStore } from "./idb.js";
 import { createMemoryRelayStore } from "./memory.js";
 import {
@@ -43,6 +43,8 @@ type Step =
   | { readonly remove: readonly string[]; readonly target?: string }
   | { readonly retract: readonly string[]; readonly handedBy: string; readonly expect: number }
   | { readonly purge: string; readonly handedBy?: string; readonly expect: number }
+  | { readonly forget: string; readonly kinds: readonly string[]; readonly expect: number }
+  | { readonly forgotten: string; readonly expect: boolean }
   | { readonly slot: string; readonly kind: string;
     readonly expect: { readonly writePub: string; readonly seq: number; readonly updatedAt: number } | null }
   | { readonly expire: number; readonly expect: number };
@@ -129,6 +131,17 @@ describe("backup write-key proofs", () => {
   });
 });
 
+describe("relay-forget proof", () => {
+  it("matches the shared bytes and signature", async () => {
+    const vector = JSON.parse(readFileSync(new URL("../../../rust/fixtures/relay/v2/forget.json", import.meta.url), "utf8"));
+    const signer = ed25519Signer(hexToBytes(vector.seed));
+    expect(signer.key).toBe(vector.device);
+    const bytes = forgetProofBytes({ relay: vector.relay, device: vector.device });
+    expect(new TextDecoder().decode(bytes)).toBe(vector.bytes);
+    expect(await signer.sign(bytes)).toEqual({ suite: "ed25519-v1", value: vector.sig });
+  });
+});
+
 /** the case's store policy: a `hub` case holds the backup row under the named class, or the row alone. */
 function storePolicy(overrides: object, hub?: Partial<RelayHubPolicy>, name?: string): RelayPolicy {
   const policy = { ...DEFAULT_RELAY_POLICY, ...overrides };
@@ -193,6 +206,10 @@ async function runCase(store: RelayStore, { peers }: Fixture, policy: RelayPolic
     } else if ("purge" in step) {
       const scope = { target: peers[step.purge]!, ...(step.handedBy !== undefined && { handedBy: peer(step.handedBy) }) };
       expect(await store.purge(scope), at).toBe(step.expect);
+    } else if ("forget" in step) {
+      expect(await store.forget(peer(step.forget), step.kinds), at).toBe(step.expect);
+    } else if ("forgotten" in step) {
+      expect(await store.forgotten(peer(step.forgotten)), at).toBe(step.expect);
     } else if ("slot" in step) {
       const locator = peers[step.slot] as RelayLocator;
       const expected = step.expect && {

@@ -422,20 +422,17 @@ impl CoreScenarioPeer {
         view.stored_authority = Some(sets.keys().cloned().collect());
         view.device_sets = Some(sets);
         let mut held_for = Vec::new();
-        for &identity in self.device_world.initial.keys() {
+        for &held in self.device_world.stores.keys() {
             if !self
                 .options
                 .relay
                 .store
-                .for_target(
-                    &crate::relay::RelayTarget::Peer(cast_key(identity).clone()),
-                    1,
-                )
+                .for_target(&crate::relay::RelayTarget::Peer(cast_key(held).clone()), 1)
                 .await
                 .map_err(display)?
                 .is_empty()
             {
-                held_for.push(identity.as_str());
+                held_for.push(held.as_str());
             }
         }
         view.relay_held_for = Some(held_for);

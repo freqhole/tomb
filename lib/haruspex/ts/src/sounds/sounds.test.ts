@@ -73,7 +73,30 @@ describe("notification controls", () => {
     expect(play).toHaveBeenCalledExactlyOnceWith("chatMessage");
     expect(show).not.toHaveBeenCalled();
     controls.notify(notification);
+    expect(show).not.toHaveBeenCalled();
+  });
+
+  it("gates only chat display with the chats switch, leaving chat sound independent", () => {
+    const play = vi.fn(), show = vi.fn();
+    const controls = createNotificationControls({ sound: { play }, show });
+    controls.update({ chats: false });
+    controls.notify({ ...notification, kind: "chat-message" });
+    controls.chatSound();
+    expect(play.mock.calls).toEqual([["chatMessage"], ["chatMessage"]]);
+    expect(show).not.toHaveBeenCalled();
+    controls.notify(notification);
     expect(show).toHaveBeenCalledExactlyOnceWith(notification);
+    controls.update({ chatMessage: false });
+    controls.chatSound();
+    expect(play).toHaveBeenCalledTimes(3);
+    controls.update({ enabled: false, chats: true });
+    controls.chatSound();
+    controls.notify({ ...notification, kind: "chat-message" });
+    expect(show).toHaveBeenCalledOnce();
+    controls.update({ enabled: true });
+    controls.notify({ ...notification, kind: "chat-message" });
+    expect(show).toHaveBeenCalledTimes(2);
+    expect(play).toHaveBeenCalledTimes(3);
   });
 
   it("persists per identity and does not report success when storage fails", () => {
@@ -92,6 +115,10 @@ describe("notification controls", () => {
     expect(broken.read().enabled).toBe(true);
     storage.setItem("haruspex.notifications.nancy", '{"enabled":"yes"}');
     expect(() => preferences.load()).toThrow("invalid notification preferences");
+    storage.setItem("haruspex.notifications.nancy", '{"enabled":false,"friendOnline":true,"notification":false,"chatMessage":true}');
+    expect(preferences.load()).toMatchObject({ enabled: false, chats: true, notification: false });
+    controls.update({ chats: false });
+    expect(preferences.load().chats).toBe(false);
   });
 });
 

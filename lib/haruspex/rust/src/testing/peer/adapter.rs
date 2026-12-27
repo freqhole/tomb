@@ -93,6 +93,9 @@ pub struct ScenarioView {
     pub sync: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<Value>,
+    /// whether subscribers heard a change since the last `markNotified`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notified: Option<bool>,
 }
 
 impl ScenarioView {
@@ -187,6 +190,9 @@ pub struct OutgoingRequest {
     pub to: String,
     pub status: String,
     pub expires_at: Option<UnixMillis>,
+    /// queued, sent, held or waiting while the request is open; omitted once it is answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<String>,
 }
 
 #[derive(Debug, Default, Clone, Serialize)]

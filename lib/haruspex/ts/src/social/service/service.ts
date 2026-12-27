@@ -233,7 +233,7 @@ export class SocialService {
       decideBlockPeer(snapshot, { peer }, now, ids));
   }
 
-  /** removing a friend tombstones the edge. */
+  /** removing a friend tombstones the edge and cancels a request still waiting for them. */
   async removeFriend(
     peerInput: PeerKey,
     scopeInput: SocialScope,

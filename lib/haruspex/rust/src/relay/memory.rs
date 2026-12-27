@@ -1,6 +1,6 @@
 //! a relay store in a map; for tests and peers that keep nothing across restarts.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
@@ -25,6 +25,7 @@ struct Held {
     items: HashMap<(RelayTarget, String), RelayItem>,
     slots: HashMap<(String, [u8; 32]), SlotBinding>,
     slot_expiries: HashMap<(String, [u8; 32]), UnixMillis>,
+    forgotten: HashSet<PeerKey>,
 }
 
 impl Held {
@@ -137,6 +138,17 @@ impl RelayStore for MemoryRelayStore {
                 &held.target == target && &held.handed_by == peer
             }
         }))
+    }
+
+    async fn forget(&self, device: &PeerKey, kinds: &[&str]) -> Result<u64, StoreError> {
+        let mut held = self.held();
+        held.forgotten.insert(device.clone());
+        let target = RelayTarget::Peer(device.clone());
+        Ok(held.delete(|item| item.target == target && kinds.contains(&item.kind.as_str())))
+    }
+
+    async fn forgotten(&self, device: &PeerKey) -> Result<bool, StoreError> {
+        Ok(self.held().forgotten.contains(device))
     }
 
     async fn expire(&self, now: UnixMillis) -> Result<u64, StoreError> {

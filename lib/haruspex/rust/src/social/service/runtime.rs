@@ -332,7 +332,7 @@ impl<'a> SocialRuntime<'a> {
         .await
     }
 
-    /// removing a friend soft-deletes the edge.
+    /// removing a friend soft-deletes the edge and cancels a request still waiting for them.
     pub async fn remove_friend(
         &self,
         peer: &PeerKey,

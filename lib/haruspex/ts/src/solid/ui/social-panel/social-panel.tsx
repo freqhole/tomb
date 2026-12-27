@@ -1,4 +1,4 @@
-import { createEffect, createMemo, on, untrack, createResource, createSignal, createUniqueId, onCleanup, onMount, For, Show, useContext, type ComponentProps, type JSX } from "solid-js";
+import { createEffect, createMemo, mergeProps, on, untrack, createResource, createSignal, createUniqueId, onCleanup, onMount, For, Show, useContext, type ComponentProps, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import type { Peer, PeerFailure, PeerResult, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
@@ -22,7 +22,8 @@ import { statusLineText } from "../presentation/presentation-card.jsx";
 import { createNotificationControls, type NotificationControls } from "../../../sounds/sounds.js";
 import { createWebAudioSoundPort } from "../../../sounds/web-audio.js";
 import { notificationPreferenceStorage } from "../../../sounds/preferences.js";
-import { useNotificationContext } from "./notification-context.js";
+import type { NotificationSink } from "../../../inbox/read-model/contracts.js";
+import { NotificationThread, useNotificationContext } from "./notification-context.js";
 
 
 // PROFILE_PRESENTATION_NAMESPACE, written out so the core UI chunk stays free of zod.
@@ -118,6 +119,10 @@ export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
   extraTabs?: readonly { id: string; label: string; content: JSX.Element }[];
   /** share these controls with the host notification sink to honor the master switch. */
   notifications?: NotificationControls;
+  /** system display runs through the same controls as settings and sounds. */
+  notificationSink?: NotificationSink;
+  /** desktop shells can report their window focus instead of webview document focus. */
+  notificationFocused?: boolean;
   /** host-owned or inline thread, where the panel does not own the conversation route. */
   viewingThread?: string;
 }
@@ -252,25 +257,29 @@ function ConnectedPanel(props: SocialPanelProps & {
       },
     };
     const activeConversation = createMemo(() => {
-      if (!layout) return conversation();
       const target = route().screens?.at(-1);
-      if (route().tab !== "conversations" || target?.screen !== "conversation") return undefined;
+      if (route().tab !== "conversations" || target?.screen !== "conversation") return layout ? undefined : conversation();
       const friend = friends().get(target.id);
       return { id: target.id, ...(friend ? { friend } : {}) };
     }, undefined, { equals: (a, b) => a?.id === b?.id });
     const openConversation = (next?: { id: string; friend?: FriendView }) => {
-      if (layout) select(next ? navigate({ kind: "conversation", id: next.id }) : { tab: layout.wide() ? "friends" : "conversations" });
+      if (layout || props.onRouteChange) select(next ? navigate({ kind: "conversation", id: next.id }) : { tab: layout?.wide() ? "friends" : "conversations" });
       else setConversation(next);
     };
     const directThread = (id: string) => view.snapshot.chat.threads
       .find(thread => thread.members.length === 1 && thread.members[0].id === id);
+    const [viewingThread, setViewingThread] = createSignal<string>();
     const focused = useNotificationContext(peer.notifications, () => {
       if (!layout?.wide() && !open() || props.chat === "off") return undefined;
-      if (props.viewingThread) return props.viewingThread;
-      if (route().tab !== "conversations") return undefined;
-      const selection = activeConversation();
-      return selection?.friend ? directThread(selection.id)?.id : selection?.id;
-    });
+      return props.viewingThread ?? viewingThread();
+    }, () => props.notificationFocused);
+    const viewing = {
+      focused,
+      view(thread: string) {
+        setViewingThread(thread);
+        return () => { if (viewingThread() === thread) setViewingThread(undefined); };
+      },
+    };
     const audio = props.notifications ? undefined : createWebAudioSoundPort();
     let storage: ReturnType<typeof notificationPreferenceStorage> | undefined;
     let initial;
@@ -280,9 +289,14 @@ function ConnectedPanel(props: SocialPanelProps & {
         initial = storage.load();
       } catch (error) { console.error("could not load notification preferences", error); }
     }
-    const notifications = props.notifications ?? createNotificationControls({ initial, save: storage?.save, sound: audio, focused });
+    const notifications = props.notifications ?? createNotificationControls({
+      initial, save: storage?.save, sound: audio, focused, show: props.notificationSink,
+    });
     createEffect(() => notifications.presence([...friends().values()]));
     if (peer.notifications) onCleanup(peer.notifications.subscribe(notifications.notify));
+    if (peer.subscribeEvents) onCleanup(peer.subscribeEvents(event => {
+      if (event.type === "chat.sound") notifications.chatSound();
+    }));
     onMount(() => {
       if (!audio) return;
       const remove = () => {
@@ -313,7 +327,7 @@ function ConnectedPanel(props: SocialPanelProps & {
           if (item.target) select(navigate({ kind: item.target.kind ?? item.kind, id: item.target.id }));
           else return props.inbox?.onOpen(item);
         }} /> : entry.component({
-          panel: { ...props, notifications },
+          panel: mergeProps(props, { notifications }),
           get conversations() { return conversations ?? (typeof props.conversations === "function" ? undefined : props.conversations); },
           get conversation() { return activeConversation(); },
           onConversation: openConversation,
@@ -339,6 +353,14 @@ function ConnectedPanel(props: SocialPanelProps & {
             get showUnavailable() { return props.showUnavailable; },
             addFriend: (key, intro) => run(() => peer.addFriend(key, intro), addFriendFailure),
             manage: (id, action, value) => run(() => peer.manageFriend(id, action, value)),
+            get pending() { return view.snapshot.requests.outgoing.filter(request => request.status === "pending"); },
+            get resend() {
+              const outbox = peer.outbox;
+              return outbox ? (id: string) => run(async () => {
+                const result = await outbox.retry(id);
+                return result.ok ? { ok: true } : "limit" in result ? result : { ok: false, reason: "failed", detail: result.detail };
+              }) : undefined;
+            },
             get startConversation() {
               return props.chat === "tab" && (!props.conversations || props.onStartConversation)
                 ? (id: string) => {
@@ -356,6 +378,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             },
             onProfileOpened: () => setRequestedProfile(undefined),
             unreadOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.unread ?? 0 : undefined,
+            mutedOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.muted ?? false : undefined,
             previewOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.lastMessage?.text : undefined,
             get apps() { return layout?.wide() ? directoryRows(props.appDirectory) : undefined; },
             get selectedApp() { return route().tab === "apps" ? route().screens?.at(-1)?.id : undefined; },
@@ -520,7 +543,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             <Show when={layout?.wide()}>
               <div class="hx-workspace__head" ref={setHead} hidden={sidebar() === "settings"} />
             </Show>
-            <PersonProfiles.Provider value={profiles}>
+            <NotificationThread.Provider value={viewing}><PersonProfiles.Provider value={profiles}>
               <TabBar label={t("panel-tabs")} tabs={tabs()} selected={selected()} onSelect={choose}
                 badgeMax={view.snapshot.limits?.effective.notificationDisplay} grouped={layout?.wide()}
                 showSection={sidebarSection}>{id => {
@@ -546,7 +569,7 @@ function ConnectedPanel(props: SocialPanelProps & {
                 </div>
                 return scoped ? <WorkspaceLayout.Provider value={scoped}>{content()}</WorkspaceLayout.Provider> : content();
               }}</TabBar>
-            </PersonProfiles.Provider>
+            </PersonProfiles.Provider></NotificationThread.Provider>
           </section>
         </Dynamic>
       </div>

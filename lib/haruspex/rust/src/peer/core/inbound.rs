@@ -290,6 +290,7 @@ impl Context {
                     | RelayMessage::List { .. }
                     | RelayMessage::Retract { .. }
                     | RelayMessage::Purge { .. }
+                    | RelayMessage::Forget { .. }
                     | RelayMessage::Info { .. }) => {
                         if silent && !sibling {
                             return Ok(false);
@@ -565,6 +566,9 @@ impl Context {
                             }
                             self.reconcile(&mut state).await?;
                             self.capture_local_change(&state).await;
+                            // tell subscribers now: the stream's own notice waits for the
+                            // presence dials below and for the sender to end the stream.
+                            self.changed();
                             if accepted && !silent {
                                 if let Err(error) = self.beat_to(&mut state, from).await {
                                     self.finding("presence_send_failed", error);

@@ -522,7 +522,10 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
   });
 
   it("projects the fixture snapshot into the panel view-models", async () => {
+    const queued = { id: "butch-request", kind: "friend-request", target: KEYS.butch, payloadRef: '["nancy","request","10"]', status: "pending",
+      attempts: 1, maxAttempts: 5, nextAttemptAt: 1, expiresAt: 2, createdAt: 0, firstSentAt: 0, updatedAt: 1, lastError: "unreachable" };
     const peer = createRemotePeer(createLoopbackChannel(({ method }) => {
+      if (method === "outboxList") return { ok: true, value: { items: [queued], next: null } };
       expect(method).toBe("snapshot");
       return { ok: true, value: fixture("snapshot.json") };
     }));
@@ -556,6 +559,8 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
       [KEYS.butch, "pending"],
       [KEYS.fritzi, "accepted"],
     ]);
+    expect(snapshot.requests.outgoing.find(({ person }) => person.id === KEYS.butch))
+      .toMatchObject({ delivery: "queued", outboxId: "butch-request" });
     expect(snapshot.attempts[KEYS.butch]).toMatchObject({ state: "pending", introduction: "hi butch, it is nancy" });
     expect(snapshot.blocked.map((person) => person.id)).toEqual([KEYS.irma]);
     expect(snapshot.presence).toEqual({ audience: "everyone" });
@@ -630,7 +635,7 @@ describe("createRemotePeer", () => {
       deviceOps: _deviceOps, deviceLink: _deviceLink, ...base
     } = fixture("snapshot.json") as Record<string, unknown>;
     let snapshot: unknown = base;
-    const call = vi.fn(() => ({ ok: true as const, value: snapshot }));
+    const call = vi.fn((_request: BridgeRequest): BridgeReply => ({ ok: true, value: snapshot }));
     const peer = createRemotePeer(createLoopbackChannel(call));
 
     const view = await peer.snapshot();
@@ -640,7 +645,7 @@ describe("createRemotePeer", () => {
     expect(await peer.profile.update({ bio: "new bio" })).toEqual({
       ok: false, reason: "not_implemented", capability: "setProfile",
     });
-    expect(call).toHaveBeenCalledTimes(1);
+    expect(call.mock.calls.map(([request]) => request.method)).not.toContain("setProfile");
 
     snapshot = { ...base, profile: own };
     await expect(peer.snapshot()).rejects.toThrow();

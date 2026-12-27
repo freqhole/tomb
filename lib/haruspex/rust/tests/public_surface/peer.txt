@@ -37,6 +37,12 @@ use DeviceLinkError
 use DevicePlatform
 use DialError
 use DialErrorKind
+use ERASE_WINDOW_MS
+use EraseNotice
+use EraseOutcome
+use EraseRecipient
+use EraseReport
+use EraseRetract
 use GroupCreateOptions
 use GroupError
 use GroupErrorCode
@@ -80,6 +86,7 @@ use LinkRequestHook
 use ManagedSeal
 use NewDeviceLink
 use Notification
+use NotificationContext
 use NotificationFilter
 use NotificationPolicy
 use NotificationPreview
@@ -166,6 +173,7 @@ use ThreadSummary
 use Transport
 use TransportStatus
 use VersionNotice
+use WipePort
 use admin
 use changed_event
 use load_or_create_key

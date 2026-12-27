@@ -1,3 +1,4 @@
+import type { PeerKey } from "../identity/index.js";
 import type { UnixMillis } from "../social/core/primitives.js";
 import {
   boundLocator, checkBinding, checkRelayPut, heldExpiry, oldestFirst, replaces, tallyRelayHeld,
@@ -14,6 +15,7 @@ export function createMemoryRelayStore(): RelayStore {
   const items = new Map<string, RelayItem>();
   const slots = new Map<string, RelaySlotBinding>();
   const slotExpiries = new Map<string, UnixMillis>();
+  const gone = new Set<PeerKey>();
 
   function expireSlot(key: string, now: UnixMillis) {
     const expiresAt = slotExpiries.get(key);
@@ -66,6 +68,11 @@ export function createMemoryRelayStore(): RelayStore {
     retract: async (handedBy, ids) => remove((held) => held.handedBy === handedBy && ids.includes(held.id)).length,
     purge: async ({ target, handedBy }) =>
       remove((held) => held.target === target && (handedBy === undefined || held.handedBy === handedBy)).length,
+    async forget(device, kinds) {
+      gone.add(device);
+      return remove((held) => held.target === device && kinds.includes(held.kind)).length;
+    },
+    forgotten: async (device) => gone.has(device),
     expire: async (now) => sweep(now).length,
     expireIds: async (now) => sweep(now),
     async bindAndPut(item, proof, policy): Promise<RelayPutResult> {

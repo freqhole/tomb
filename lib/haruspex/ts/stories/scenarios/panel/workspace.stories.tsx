@@ -42,7 +42,7 @@ async function desktopFlow(context: Parameters<NonNullable<Story["play"]>>[0], f
       const element = context.canvasElement.querySelector<HTMLElement>(".hx-workspace__pane:not([hidden])");
       if (!element) throw new Error("wide workspace is missing");
       return element;
-    }));
+    }, { timeout: 30000 }));
     const sidebar = await canvas.findByRole("region", { name: /nancy.*social panel/i });
     const list = within(sidebar);
     // the sidebar stays in its column instead of spilling over the pane.

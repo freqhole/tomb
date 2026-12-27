@@ -102,7 +102,7 @@ export interface CoreContextOptions extends VersionOptions, ConsentOptions, Knoc
   readonly reachability?: Reachability;
   readonly inboundBudget?: InboundBudgetOptions;
   readonly devices?: DeviceOptions;
-  /** the host's deletion of this device's data (idb and caches, or the data directory); without one, erase is refused. */
+  /** needs: peer.wipe - the host deletes this device's data; without this port, erase is refused. */
   readonly wipe?: () => Promise<void>;
   readonly sync?: DeviceSyncOptions;
   /** picture storage for this peer instance; defaults to memory. */

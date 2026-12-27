@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, For, onMount, Show, useContext 
 import { parsePeerKey, type PeerKey } from "../../../identity/foundation/index.js";
 import type { FriendAction, FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
 import { friendDetailView } from "../../../panel/view-models/friend-detail.js";
+import type { OutgoingFriendRequestView } from "../../../panel/view-models/friend-requests.js";
 import type { PeerSnapshot } from "../../../peer/api.js";
 import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
 import { findApp, type AppDirectory, type AppView } from "../apps/app-directory.js";
@@ -19,7 +20,7 @@ import { Screen } from "../patterns/screen/index.jsx";
 import { sharedGroupNames } from "../people/person-profile-ref.jsx";
 import { BadgeCount, Button } from "../primitives/index.js";
 import { LimitNotice } from "../shared/limit-notice.jsx";
-import { FriendDetailPanel, type FriendDetailEntry } from "./friend-detail-panel.jsx";
+import { FriendDetailPanel, PendingDetailPanel, type FriendDetailEntry } from "./friend-detail-panel.jsx";
 import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
 
 export function FriendsTab(props: {
@@ -48,12 +49,17 @@ export function FriendsTab(props: {
   canOpenGroupChat?: (id: string) => boolean;
   /** unread messages in the direct chat with a friend, badged on their row in the wide layout. */
   unreadOf?: (personId: string) => number;
+  mutedOf?: (personId: string) => boolean;
   /** the last message in the direct chat with a friend, shown on their row in the wide layout. */
   previewOf?: (personId: string) => string | undefined;
   /** the host's apps, listed in their own section of the wide layout's list. */
   apps?: readonly AppRowView[];
   selectedApp?: string;
   onOpenApp?: (id: string) => void;
+  /** sent requests not answered yet, listed as pending rows until they become friends. */
+  pending?: readonly OutgoingFriendRequestView[];
+  /** retries a queued request through the outbox. */
+  resend?: (outboxId: string) => Promise<boolean>;
 }) {
   const t = useT();
   const layout = useContext(WorkspaceLayout);
@@ -69,6 +75,24 @@ export function FriendsTab(props: {
   const [copied, setCopied] = createSignal(false);
   const [openApp, setOpenApp] = createSignal<FriendAppView>();
   const [lastApp, setLastApp] = createSignal<string>();
+  const [pendingId, setPendingId] = createSignal<string>();
+  const [pendingShown, setPendingShown] = createSignal(false);
+  const openPending = () => pendingShown() && props.pending?.find(request => request.id === pendingId());
+  const openPendingRow = (id: string) => {
+    layout?.activate?.();
+    setForm(undefined);
+    setShowing(false);
+    setInviteTarget(undefined);
+    props.rows?.closeThread?.();
+    props.onSelectedGroupChange(undefined);
+    setPendingId(id);
+    setPendingShown(true);
+  };
+  const closePending = () => {
+    setPendingShown(false);
+    queueMicrotask(() => listHost?.querySelector('.hx-people-row--pending[aria-current="true"]')
+      ?.closest<HTMLElement>('[role="listitem"]')?.focus());
+  };
   const appKey = (app: FriendAppView) => app.id ?? app.app;
   // an app the host has no entry for still opens, showing what the profile told us.
   const appView = (): AppView | undefined => {
@@ -106,6 +130,7 @@ export function FriendsTab(props: {
       props.onSelectedGroupChange(undefined);
     }
     setForm(next);
+    setPendingShown(false);
     queueMicrotask(() => (layout?.wide() ? layout.pane() : listHost?.parentElement)?.querySelector<HTMLElement>(next === "add"
       ? '[data-tour="friend-id"]' : '[data-screen-header] button')?.focus({ preventScroll: true }));
   };
@@ -138,6 +163,7 @@ export function FriendsTab(props: {
       props.onSelectedGroupChange(undefined);
     }
     setEntry(next);
+    setPendingShown(false);
     setOpened(id);
     setShowing(true);
   };
@@ -188,6 +214,7 @@ export function FriendsTab(props: {
     ];
   };
   const openFriendRow = (id: string) => {
+    setPendingShown(false);
     if (layout?.wide()) setForm(undefined);
     if (layout?.wide() && !props.rows && props.startConversation) {
       setOpened(id);
@@ -219,24 +246,27 @@ export function FriendsTab(props: {
         }] : []),
       ]} />;
   const renderList = (groups?: Parameters<GroupPanelProps["children"]>[0]) => <>
-    <div hidden={Boolean(!layout?.wide() && (form() || openFriend() || inviteTarget()))} ref={element => { listHost = element; }}>
+    <div hidden={Boolean(!layout?.wide() && (form() || openFriend() || inviteTarget() || openPending()))} ref={element => { listHost = element; }}>
       <LimitNotice limit="friends" limits={props.limits} />
       <FriendsMixed model={props.model} query={layout?.wide() ? layout.query?.() ?? "" : undefined}
         onQueryChange={layout?.wide() ? value => layout.setQuery?.(value) : undefined}
         searchLabel={layout?.wide() ? t("directory-search") : undefined} toolsHost={toolsHost()}
         unreadOf={layout?.wide() && !props.rows && props.unreadOf ? friend => {
           const count = props.unreadOf?.(friend.person.id) ?? 0;
-          return count > 0 && <span class="hx-chat-inline__badge">
+          return <><Show when={props.mutedOf?.(friend.person.id)}><span>{t("chat-muted")}</span></Show>{count > 0 && <span class="hx-chat-inline__badge">
             <BadgeCount count={count} offset="none" label={t("chat-conversations-unread", { count })}>{null}</BadgeCount>
-          </span>;
+          </span>}</>;
         } : undefined}
         previewOf={layout?.wide() && !props.rows && props.previewOf ? friend => props.previewOf?.(friend.person.id) : undefined}
         appList={props.apps} selectedAppId={props.selectedApp} onOpenApp={app => {
           setForm(undefined);
           setShowing(false);
+          setPendingShown(false);
           setInviteTarget(undefined);
           props.onOpenApp?.(app.id ?? app.app);
         }}
+        pending={props.pending} selectedPendingId={pendingShown() || !layout?.wide() ? pendingId() : undefined}
+        onOpenPending={openPendingRow}
         selectedId={layout?.wide() ? props.activeFriend ?? (layout.active?.() ? opened() : undefined) : opened()} groupsOf={id => sharedGroups().get(id)}
         presentation={props.rows} onOpenProfile={openProfile} onOpen={openFriendRow}
         appsOf={props.appsOf ? friend => props.appsOf?.(friend.person.id)?.map(entry => entry.app) ?? [] : undefined}
@@ -288,6 +318,10 @@ export function FriendsTab(props: {
         <AppDetail app={app()} actions={props.appDirectory} username={props.self?.name} selfId={props.self?.id} onBack={closeApp} />
       )}</Show>
     </div></WorkspaceDetail></Show>
+    <Show when={openPending()}>{request => <WorkspaceDetail>
+      <PendingDetailPanel request={request()} onBack={closePending} resend={props.resend}
+        remove={props.manage ? () => props.manage!(request().person.id, "remove") : undefined} />
+    </WorkspaceDetail>}</Show>
     <Show when={form() === "add"}><WorkspaceDetail>
       <LimitNotice limit="friends" limits={props.limits} />
       <Show when={invalid()}><p role="alert">{t("panel-add-id-invalid")}</p></Show>

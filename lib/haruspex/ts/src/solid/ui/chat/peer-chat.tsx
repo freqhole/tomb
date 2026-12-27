@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, onCleanup, Show, useContext, type JSX } from "solid-js";
 import { parsePeerKey } from "../../../identity/index.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { chatMessage } from "../../../panel/view-models/chat.js";
@@ -7,9 +7,12 @@ import type { ChatCursor, ChatThreadView, StoredChatMessage } from "../../../pee
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { Button } from "../primitives/index.js";
 import { Loading } from "../primitives/loading/index.js";
+import { NotificationThread } from "../social-panel/notification-context.js";
+import { WorkspaceLayout } from "../social-panel/workspace-layout.jsx";
 import { ChatComposer } from "./composer/composer.jsx";
 import { isChatSealBlocked, type ChatSealStatus } from "./composer/seal-status.jsx";
 import { ChatThread } from "./thread/thread.jsx";
+import { ChatThreadMenu } from "./conversation-header.jsx";
 import type { ChatMessage, ChatMessageDay } from "./types.js";
 
 export interface PeerChatBinding {
@@ -24,9 +27,12 @@ const same = (cursor: ChatCursor | undefined, message: StoredChatMessage) =>
 export function PeerChatThread(props: PeerChatBinding & {
   thread?: ChatThreadView;
   friend?: PersonView;
-  children: (body: JSX.Element, composer: JSX.Element) => JSX.Element;
+  onOpenPerson?: () => void;
+  children: (body: JSX.Element, composer: JSX.Element, actions?: JSX.Element) => JSX.Element;
 }) {
   const t = useT();
+  const viewing = useContext(NotificationThread);
+  const layout = useContext(WorkspaceLayout);
   const date = useDateFormatter();
   const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
   const other = () => props.friend ?? props.thread?.members[0];
@@ -52,6 +58,10 @@ export function PeerChatThread(props: PeerChatBinding & {
     const remote = remoteOpen();
     return props.thread?.id ?? opened() ?? (remote?.ok ? remote.value : undefined);
   };
+  createEffect(() => {
+    const thread = id();
+    if (thread && layout?.active?.() !== false && viewing) onCleanup(viewing.view(thread));
+  });
   const [revision, refresh] = createSignal(0);
   const [pages, setPages] = createSignal(1);
   const [draft, setDraft] = createSignal("");
@@ -157,6 +167,7 @@ export function PeerChatThread(props: PeerChatBinding & {
     }
   };
   const read = (messageId: string) => {
+    if (viewing && (!viewing.focused() || layout?.active?.() === false)) return;
     const thread = id();
     const message = history.latest?.items?.find(item => item.id === messageId);
     if (thread && message && !same(props.thread?.readUpTo, message)) {
@@ -193,5 +204,8 @@ export function PeerChatThread(props: PeerChatBinding & {
     state={sending() ? "sending" : !blocked() && props.snapshot.connection === "offline" ? "offline" : "ready"}
     sealStatus={sealStatus()} maxLength={props.snapshot.limits?.effective.chatText}
     panel={!refused() && error() ? <p role="alert">{error()}</p> : undefined} />;
-  return props.children(body(), composer());
+  const actions = <Show when={id()}>{thread => <ChatThreadMenu name={other()?.name ?? ""}
+    muted={props.thread?.muted} onOpenPerson={props.onOpenPerson}
+    onMute={() => void perform(() => props.peer.chat.mute(thread(), !props.thread?.muted), t("panel-command-failed"))} />}</Show>;
+  return props.children(body(), composer(), actions);
 }

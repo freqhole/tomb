@@ -34,7 +34,7 @@ export function SettingsTab(props: {
   const now = useNow();
   const layout = useContext(WorkspaceLayout);
   const peer = props.panel.peer;
-  const consent = "revoke" in peer.apps ? peer.apps : undefined;
+  const consent = peer.apps && "revoke" in peer.apps ? peer.apps : undefined;
   const [registrations] = createResource(
     () => consent && section() === "apps" && props.view.access,
     async () => {

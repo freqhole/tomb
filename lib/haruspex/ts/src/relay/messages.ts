@@ -1,23 +1,23 @@
 // the relay wire: haruspex-namespaced messages, sent only on a stream whose hello and hello-ok both
 // advertised RELAY_ITEMS_FEATURE. a put is answered by an ack, a batch of items by the ids taken;
-// version 2 adds the header fields and the get, list, retract, purge and info exchanges. the
-// schemas are generated from the rust types; a version 1 message reads exactly as before.
+// version 2 adds the header fields and the get, list, retract, purge, forget and info exchanges.
+// the schemas are generated from the rust types; a version 1 message reads exactly as before.
 
 import type { z } from "zod";
 
 import type { KindEntry } from "../protocol/messages.js";
 import {
-  RelayAckSchema, RelayGetSchema, RelayInfoSchema, RelayItemsSchema, RelayLimitsSchema,
+  RelayAckSchema, RelayForgetSchema, RelayGetSchema, RelayInfoSchema, RelayItemsSchema, RelayLimitsSchema,
   RelayListingSchema, RelayListSchema, RelayPurgeSchema, RelayPutSchema, RelayRemovedSchema,
   RelayRetractSchema, RelayTakenSchema,
-  type RelayAck, type RelayGet, type RelayInfo, type RelayItems, type RelayLimits, type RelayList,
-  type RelayListing, type RelayPurge, type RelayPut, type RelayRemoved, type RelayRetract,
+  type RelayAck, type RelayForget, type RelayGet, type RelayInfo, type RelayItems, type RelayLimits,
+  type RelayList, type RelayListing, type RelayPurge, type RelayPut, type RelayRemoved, type RelayRetract,
   type RelayTaken,
 } from "../protocol/codegen/schema.js";
 import { reserveHaruspexKinds } from "../protocol/registry.js";
 
 export type {
-  RelayAck, RelayGet, RelayInfo, RelayItems, RelayLimits, RelayList, RelayListing, RelayPurge,
+  RelayAck, RelayForget, RelayGet, RelayInfo, RelayItems, RelayLimits, RelayList, RelayListing, RelayPurge,
   RelayPut, RelayRemoved, RelayRetract, RelayTaken,
 };
 
@@ -36,7 +36,7 @@ export const RELAY_LOCATOR_KIND = "haruspex:backup";
 
 export type RelayMessage =
   | RelayPut | RelayAck | RelayItems | RelayTaken | RelayGet | RelayList | RelayListing
-  | RelayRetract | RelayPurge | RelayRemoved | RelayInfo | RelayLimits;
+  | RelayRetract | RelayPurge | RelayRemoved | RelayForget | RelayInfo | RelayLimits;
 
 function entry<M extends RelayMessage>(
   ty: M["type"],
@@ -59,6 +59,7 @@ export const RELAY_ITEM_KINDS: readonly KindEntry<RelayMessage>[] = reserveHarus
   entry("haruspex:relay-retract", true, RelayRetractSchema),
   entry("haruspex:relay-purge", true, RelayPurgeSchema),
   entry("haruspex:relay-removed", false, RelayRemovedSchema),
+  entry("haruspex:relay-forget", true, RelayForgetSchema),
   entry("haruspex:relay-info", true, RelayInfoSchema),
   entry("haruspex:relay-limits", false, RelayLimitsSchema),
 ]);

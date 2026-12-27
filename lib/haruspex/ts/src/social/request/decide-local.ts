@@ -188,6 +188,12 @@ function settleRequests(
       },
     });
   }
+  return { ok: true, value: [...operations, ...cancelOutgoing(snapshot, peer, now)] };
+}
+
+/** a live outgoing request is cancelled by soft deletion; a late answer to it is then dropped. */
+function cancelOutgoing(snapshot: SocialSnapshot, peer: PeerKey, now: UnixMillis): DeltaOperation[] {
+  const operations: DeltaOperation[] = [];
   for (const request of snapshot.outboundRequests) {
     if (request.to.key !== peer || request.deleted_at != null || request.status !== "pending") continue;
     operations.push({
@@ -198,7 +204,7 @@ function settleRequests(
       deleted_at: UnixMillisSchema.parse(now),
     });
   }
-  return { ok: true, value: operations };
+  return operations;
 }
 
 /** unblocking soft-deletes a blocked edge so the peer may ask again; any other state is left as it is. */
@@ -213,7 +219,7 @@ export function decideUnblockPeer(
   return { ok: true, value: claimlessDecision(operations.value) };
 }
 
-/** removing a friend tombstones the edge; it does not touch requests. */
+/** removing a friend tombstones the edge and cancels a request still waiting for them; an incoming request is left alone. */
 export function decideRemoveFriend(
   snapshot: SocialSnapshot,
   event: RemoveFriendEvent,
@@ -221,5 +227,5 @@ export function decideRemoveFriend(
 ): Result<Decision, SocialError> {
   const operations = removeEdge(snapshot, event.peer, now);
   if (!operations.ok) return operations;
-  return { ok: true, value: claimlessDecision(operations.value) };
+  return { ok: true, value: claimlessDecision([...operations.value, ...cancelOutgoing(snapshot, event.peer, now)]) };
 }

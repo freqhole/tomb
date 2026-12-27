@@ -173,6 +173,23 @@
       ]
     },
     {
+      "name": "forget drops a device's held items of the given kinds and is remembered",
+      "policy": {},
+      "steps": [
+        { "forgotten": "alice", "expect": false },
+        { "put": { "kind": "haruspex:app", "suite": "hpke-1", "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1100 }, "expect": { "kind": "stored" } },
+        { "put": { "kind": "haruspex:app", "suite": "hpke-1", "payload": "c", "target": "bob", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1200 }, "expect": { "kind": "stored" } },
+        { "forget": "alice", "kinds": ["haruspex:mls", "haruspex:app"], "expect": 1 },
+        { "forTarget": "alice", "limit": 10, "expect": [{ "payload": "b" }] },
+        { "forTarget": "bob", "limit": 10, "expect": [{ "payload": "c" }] },
+        { "forgotten": "alice", "expect": true },
+        { "forgotten": "bob", "expect": false },
+        { "forget": "alice", "kinds": ["haruspex:app"], "expect": 0 },
+        { "forgotten": "alice", "expect": true }
+      ]
+    },
+    {
       "name": "a write-key slot binds at its first put, then needs the bound key and a higher seq",
       "policy": {},
       "steps": [

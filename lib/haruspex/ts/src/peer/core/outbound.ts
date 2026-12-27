@@ -227,7 +227,11 @@ async function blockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult
 
 async function removeFriend(ctx: CoreContext, peer: PeerKey): Promise<CommandResult> {
   const removed = await ctx.service.removeFriend(peer, scopeFor(ctx.key, [peer]), ctx.clock.now());
-  return removed.ok ? { ok: true } : commandError(ctx, removed.error);
+  if (!removed.ok) return commandError(ctx, removed.error);
+  for (const op of removed.value.delta.operations) {
+    if (op.op === "tombstone" && op.record_kind === "outbound_request") await ctx.outbox.api.cancel(op.id);
+  }
+  return { ok: true };
 }
 
 async function unblockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult> {

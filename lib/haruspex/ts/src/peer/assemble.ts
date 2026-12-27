@@ -9,7 +9,7 @@ import { createPeerCore, type PeerCore } from "./core/core.js";
 import { PeerLinkError } from "./core/devices/link.js";
 import type { CoreCommand } from "./core/outbound.js";
 import type { RelayChange } from "./core/settings/connections.js";
-import { projectSnapshot, type PeerDirectory } from "./snapshot.js";
+import { listRequestOutbox, projectSnapshot, type PeerDirectory } from "./snapshot.js";
 import { LinkHostError, type LinkHost, type LinkHostResult } from "./link-host.js";
 import type { NotifyOptions } from "./core/notifications/service.js";
 import { bindPeerAdmin, type LocalAdminAuthority } from "./admin.js";
@@ -124,11 +124,12 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     },
     async snapshot() {
       const current = await core.read();
+      const requestOutbox = await listRequestOutbox(core.outbox);
       void options.chat?.seal.start?.().catch((error: unknown) => {
         console.error("seal initialization failed", error instanceof Error ? error.message : String(error));
       });
       const snapshot = {
-        ...projectSnapshot(current, options.directory), access: current.access, outbox: current.outbox,
+        ...projectSnapshot({ ...current, requestOutbox }, options.directory), access: current.access, outbox: current.outbox,
         inbox: current.inbox, shares: current.shares,
       };
       // the local snapshot is complete before transport startup is queued.
