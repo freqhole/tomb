@@ -19,13 +19,15 @@ async fn active_account(
     ).bind(identity_id.to_string()).fetch_one(connection).await?)
 }
 
+/// group-local admins exist only on groups of the existing kind; an access
+/// group is administered by its resource's admins, never through these ops.
 async fn active_group_admin(
     connection: &mut SqliteConnection,
     actor: Uuid,
     group_id: Uuid,
 ) -> Result<bool, StoreError> {
     Ok(sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM membershipz m JOIN identityz i ON i.id = m.identity_id WHERE m.group_id = ?1 AND m.identity_id = ?2 AND m.is_admin = 1 AND i.deleted_at IS NULL AND i.username IS NOT NULL)",
+        "SELECT EXISTS(SELECT 1 FROM membershipz m JOIN identityz i ON i.id = m.identity_id JOIN groupz g ON g.id = m.group_id WHERE m.group_id = ?1 AND m.identity_id = ?2 AND m.is_admin = 1 AND i.deleted_at IS NULL AND i.username IS NOT NULL AND g.resource_kind IS NULL)",
     ).bind(group_id.to_string()).bind(actor.to_string())
         .fetch_one(connection).await?)
 }
@@ -67,6 +69,9 @@ impl ManagedGroupStore for SqliteGroupStore {
     ) -> Result<Group, GroupManagementError> {
         if group.name.trim().is_empty() {
             return Err(GroupManagementError::InvalidName);
+        }
+        if group.resource.is_some() {
+            return Err(GroupManagementError::NotAuthorized);
         }
         let mut tx = self
             .pool
@@ -170,7 +175,7 @@ impl ManagedGroupStore for SqliteGroupStore {
 
     async fn admins_of(&self, group_id: Uuid) -> Result<Vec<Uuid>, StoreError> {
         let ids: Vec<String> = sqlx::query_scalar(
-            "SELECT m.identity_id FROM membershipz m JOIN identityz i ON i.id = m.identity_id WHERE m.group_id = ?1 AND m.is_admin = 1 AND i.deleted_at IS NULL AND i.username IS NOT NULL ORDER BY m.identity_id",
+            "SELECT m.identity_id FROM membershipz m JOIN identityz i ON i.id = m.identity_id JOIN groupz g ON g.id = m.group_id WHERE m.group_id = ?1 AND m.is_admin = 1 AND i.deleted_at IS NULL AND i.username IS NOT NULL AND g.resource_kind IS NULL ORDER BY m.identity_id",
         ).bind(group_id.to_string()).fetch_all(&self.pool).await?;
         ids.into_iter()
             .map(|id| {

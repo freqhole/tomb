@@ -82,12 +82,12 @@ pub async fn ensure_current_pairing_code(state: &SharedPairingState, hint: Optio
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     match crate::users::pairing::current_code(hint.as_deref(), now).await {
         Ok(invite) => {
-            let role = invite.grants_role;
             let mut guard = state.lock().unwrap_or_else(|p| p.into_inner());
-            guard.current_code = Some(PairingCode {
-                code: invite.code,
-                grants_role: user_role_to_peer_role(role),
-            });
+            guard.current_code =
+                user_role_to_peer_role(invite.grants_role).map(|grants_role| PairingCode {
+                    code: invite.code,
+                    grants_role,
+                });
         }
         Err(error) => {
             warn!(

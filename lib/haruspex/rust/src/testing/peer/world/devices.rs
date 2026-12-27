@@ -221,12 +221,17 @@ impl CoreScenarioPeer {
                 });
                 self.device_probe("deviceOps", args, history).await
             }
-            "eraseDevice" => {
+            "eraseDevice" | "destroyIdentity" | "wipeLocal" => {
                 let progress = std::sync::atomic::AtomicUsize::new(0);
                 let count = |_: &crate::peer::EraseNotice| {
                     progress.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 };
-                let actual = match core.erase_device(Some(&count)).await {
+                let result = match command {
+                    "destroyIdentity" => core.destroy_identity(Some(&count)).await,
+                    "wipeLocal" => core.wipe_local().await,
+                    _ => core.erase_device(Some(&count)).await,
+                };
+                let actual = match result {
                     Ok(report) => {
                         let mut notified = serde_json::Map::new();
                         for notice in &report.notified {

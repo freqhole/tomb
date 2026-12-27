@@ -32,11 +32,18 @@
 //! `None` (no access), never a fallback role. an app that wants "viewer by
 //! default for docs already shared" implements that at the `RoleResolver`
 //! level (see `resolver`), not by changing this evaluator's default.
+//!
+//! # blocked and removed come first
+//!
+//! a direct identity row that is `Role::Blocked` or has `removed_at` on the
+//! exact resource means no access before any union. action scopes (see
+//! `scopes`) follow from a live role only.
 
 pub mod access_change_bus;
 pub mod caller;
 pub mod evaluator;
 pub mod resolver;
+pub mod scopes;
 pub mod sqlite;
 pub mod store;
 
@@ -44,4 +51,5 @@ pub use access_change_bus::{AccessChangeBus, AccessChangeSubject};
 pub use caller::Caller;
 pub use evaluator::AclEvaluator;
 pub use resolver::RoleResolver;
+pub use scopes::{effective_scopes, ActionScope, ActionScopes, EffectiveAccess, MAX_ACTION_SCOPES};
 pub use store::{GrantStore, Resource, Role, RoleGrant, Subject};

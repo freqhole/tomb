@@ -6,11 +6,17 @@ import { createLoopbackNetwork } from "../../../testing/peer/loopback.js";
 import { peerKeyFromNodeId } from "../../../transport/node-key.js";
 import type { Peer } from "../../api.js";
 import { createBootstrap } from "../bootstrap.js";
-import { castShares, castWorld } from "./cast.generated.js";
+import { personaCommandNames, world as castWorld } from "../../../testing/world/world.generated.js";
 import { seedBootstrap } from "./seed.js";
+import { pairThread } from "../../core/chat/content.js";
+import type { PeerKey } from "../../../identity/index.js";
 
 function fixture(file: string): unknown {
   return JSON.parse(readFileSync(new URL(`../../../../../rust/fixtures/world/${file}.json`, import.meta.url), "utf8"));
+}
+
+function vocabulary(): { commands: Record<string, unknown> } {
+  return JSON.parse(readFileSync(new URL("../../../../../rust/fixtures/scenarios/vocabulary.json", import.meta.url), "utf8"));
 }
 
 const opened: Peer[] = [];
@@ -58,16 +64,15 @@ function harness() {
   };
 }
 
-it("packages the same cast as Rust's fixture", () => {
-  expect(castWorld).toEqual(fixture("cast"));
-  expect(castShares).toEqual(fixture("cast-shares"));
+it("packages the shared world and scenario vocabulary without drift", () => {
+  expect(castWorld).toEqual(fixture("world"));
+  expect(personaCommandNames).toEqual(Object.keys(vocabulary().commands));
 });
 
 it("seeds two local shares addressed only to nancy", async () => {
   const { open } = harness();
-  const world = { ...castWorld, ...castShares };
-  const nancy = await open("nancy", world);
-  const sluggo = await open("sluggo", world);
+  const nancy = await open("nancy");
+  const sluggo = await open("sluggo");
   expect((await nancy.snapshot()).shares).toEqual({ unread: 2, total: 2 });
   expect((await sluggo.snapshot()).shares).toEqual({ unread: 0, total: 0 });
 });
@@ -197,8 +202,10 @@ it("two independently seeded friends see each other online without sending frien
   expect(messages).toContain("heartbeat");
   expect(messages.filter(message => ["friend-request", "friend-accept", "friend-reject"].includes(message))).toEqual([]);
   const { chat } = await nancy.snapshot();
-  expect(chat.threads.map(({ id, unread, members }) => ({ id, unread, members: members.map(({ name }) => name) }))).toEqual([
-    { id: "chat-nancy-rollo", unread: 2, members: ["rollo"] }, { id: "chat-nancy-sluggo", unread: 1, members: ["sluggo"] },
+  expect(chat.threads.map(({ id, unread, members }) => ({
+    derived: id === pairThread(nancy.key, members[0].id as PeerKey), unread, members: members.map(({ name }) => name),
+  }))).toEqual([
+    { derived: true, unread: 2, members: ["rollo"] }, { derived: true, unread: 1, members: ["sluggo"] },
   ]);
   expect((await sluggo.snapshot()).chat.unreadTotal).toBe(0);
 });
@@ -237,11 +244,24 @@ it("two memory bootstraps get identical keys without sharing their state", async
 
 it("fails bootstrap before transport startup if a friend edge tag fails validation", async () => {
   const transport = vi.fn();
-  const invalid = { ...castWorld, friends: [{ from: "nancy", to: "sluggo", tags: [" "] }] };
+  const invalid = {
+    ...castWorld,
+    friends: castWorld.friends.map(friend =>
+      friend.from === "nancy" && friend.to === "sluggo" ? { ...friend, tags: [" "] } : friend),
+  };
   const bootstrap = createBootstrap(seedBootstrap(invalid, "nancy", {
     clock: createManualClock(), ids: createSeqIds("nancy"), storage: "memory", transport,
   }));
   expect(await bootstrap.open()).toMatchObject({ ok: false, reason: "failed", detail: expect.stringContaining("a tag is 1 to 32") });
   expect(bootstrap.state().phase).toBe("failed");
+  expect(transport).not.toHaveBeenCalled();
+});
+
+it("fails bootstrap if persona labels do not match world people", async () => {
+  const transport = vi.fn();
+  const invalid = { ...castWorld, personas: { ...castWorld.personas, extra: {} } };
+  expect(() => seedBootstrap(invalid, "nancy", {
+    clock: createManualClock(), ids: createSeqIds("nancy"), storage: "memory", transport,
+  })).toThrow(/personas must match the people/);
   expect(transport).not.toHaveBeenCalled();
 });

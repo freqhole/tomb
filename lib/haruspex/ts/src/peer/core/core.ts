@@ -43,7 +43,7 @@ import { CHAT_CONTENT_TYPE, type PeerChat, type SealedThread, type ThreadSummary
 import { createChat, readThreads } from "./chat/service.js";
 import type { PeerBackup } from "../backup.js";
 import { createBackup } from "./backup/service.js";
-import { announceErase } from "./devices/erase.js";
+import { announceErase, eraseRecipients } from "./devices/erase.js";
 import type { OutboxChanged, OutboxCounts, OutboxKind, PeerOutbox } from "../outbox.js";
 import type { InboxCounts, PeerEvent, PeerInbox, PeerNotifications } from "../../inbox/read-model/contracts.js";
 import { createInboxService, type NotifyOptions } from "./notifications/service.js";
@@ -115,9 +115,16 @@ export interface PeerCore {
   refresh(): Promise<void>;
   /** testing: seals chat content the harness wrote and carries it like any item (rust's `send_content`). */
   sendSealedContent(to: PeerKey, body: Uint8Array): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
+  /** testing: replays kept chat content with a reader that also knows `future-text`. */
+  upgradeChatForScenario(): Promise<void>;
+  /** testing: kept unknown chat content and waiting chat content per target. */
+  chatBacklogForScenario(): Promise<{ readonly unknown: number; readonly targets: Readonly<Record<string, number>> }>;
   restart(): Promise<void>;
   /** removes this device, opts its backup out, announces, closes and wipes; see `PeerDevices`. */
-  eraseDevice(progress?: (notice: EraseNotice) => void): Promise<Exclude<CommandResult, { ok: true }> | { readonly ok: true; readonly value: EraseReport }>;
+  erase(
+    action: "eraseDevice" | "destroyIdentity" | "wipeLocal",
+    progress?: (notice: EraseNotice) => void,
+  ): Promise<PeerResult<EraseReport>>;
   close(): Promise<void>;
   idle(): Promise<void>;
   trace: TraceFeed;
@@ -161,6 +168,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
   let inboxContext: CoreContext | undefined;
   let links: ReturnType<typeof createLinks>;
   let stop: () => void = () => undefined;
+  let finishTransport: () => Promise<void>;
   let connection: TransportStatus = "online";
   let commandTail = Promise.resolve();
   const outboxKinds = new Map<string, OutboxKind>();
@@ -243,6 +251,8 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       }), current);
     });
     const streams = new Set<Stream>();
+    let shutdown: Promise<void> | undefined;
+    finishTransport = () => shutdown ??= Promise.resolve().then(() => options.transport.shutdown?.());
     let stopped = false;
     let cancelActivity: Cancel = () => undefined;
     // the next write is armed once the last one settles, so a clock jump costs one write, not one per missed interval.
@@ -302,11 +312,12 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       current.sync?.close();
       closeProfileRequests(current);
       current.avatars.close();
+      chat.close(current);
     };
     current.onRetired = () => {
       stop();
       connection = "offline";
-      current.track(Promise.resolve().then(() => options.transport.shutdown?.()).catch((error: unknown) => {
+      current.track(finishTransport().catch((error: unknown) => {
         current.emergent("transport_shutdown_failed", error instanceof Error ? error.message : String(error));
       }));
       options.onChange?.();
@@ -384,6 +395,8 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
   }
 
   const consent = createConsent(() => ready.then(() => ctx), options, enqueue);
+  let wiping = false;
+  let wiped = false;
   const core: PeerCore = {
     key: options.identity.key,
     get retired() { return ctx.retired; },
@@ -468,7 +481,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         ? await current.inbox.listApps() : undefined;
       const knocks = await current.knocksAccess.records();
       return {
-        connection,
+        connection: current.retired ? "offline" : connection,
         snapshot, avatars: await current.avatars.read(snapshot), profiles: await readProfiles(current, snapshot),
         registeredApps: apps?.ok ? apps.value : [],
         access: {
@@ -515,28 +528,66 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       await ready;
       return await ctx.sealed?.send(to, CHAT_CONTENT_TYPE, body) ?? { ok: false, reason: "chat is not configured" };
     },
+    upgradeChatForScenario: () => chat.upgradeForScenario(),
+    chatBacklogForScenario: () => chat.backlog(),
     async restart() {
       await this.close();
       ready = open();
       await ready;
     },
-    async eraseDevice(progress) {
+    async erase(action, progress) {
       const wipe = options.wipe;
-      if (wipe === undefined) return { ok: false, reason: "refused", detail: "no wipe port" };
-      // the removal is the only guard: a second erase finds this device no longer active.
-      const erased = await enqueue(async () => {
-        const current = await quiet();
-        const removed = await runCommand(current, { kind: "removeDevice", key: options.transport.self });
-        if (!removed.ok) return removed;
-        // the store is wiped next; a hub list that cannot be read leaves nothing to report.
-        const retracted = await backup.retractForErase(current).catch(() => []);
-        return { ok: true as const, retracted, notified: await announceErase(current, progress) };
-      });
-      if (!erased.ok) return erased;
-      await this.close().catch(() => undefined);
-      const wiped = await wipe().then(() => true, () => false);
-      const backupResults = erased.retracted.map(([hub, reason]) => ({ hub, outcome: reason?.code ?? "retracted" }));
-      return { ok: true, value: { notified: erased.notified, backup: backupResults, wiped } };
+      if (!options.devices) return { ok: false, reason: "not_implemented", capability: "deviceOps" };
+      if (!wipe) return { ok: false, reason: "not_implemented", capability: "wipe" };
+      if (wiping) return { ok: false, reason: "refused", detail: "a wipe is in progress" };
+      if (wiped) return action === "wipeLocal" ? { ok: true, value: { notified: [], backup: [], wiped } }
+        : { ok: false, reason: "not_active", detail: "this device has been wiped" };
+      wiping = true;
+      try {
+        const erased = await enqueue(async () => {
+          const current = await quiet();
+          if (!current.devices) return { ok: false as const, reason: "not_implemented" as const, capability: "deviceOps" as const };
+          const me = current.options.signer.key;
+          if (action === "wipeLocal") {
+            const { set } = await current.devices.readOwn();
+            if (!set?.retired && !set?.devices.some(entry => entry.key === me && entry.status === "removed")) {
+              return { ok: false as const, reason: "not_active" as const, detail: "this device has not been removed" };
+            }
+            return { ok: true as const, notified: [], backup: [] };
+          }
+          const targets = await eraseRecipients(current);
+          current.announcingRetirement = action === "destroyIdentity";
+          const removed = action === "destroyIdentity"
+            ? await current.devices.changeOwn(action, current.key, current.options.signer)
+            : await runCommand(current, { kind: "removeDevice", key: me });
+          if (!removed.ok) return removed;
+          if (current.announcingRetirement) await current.freezeIfRetired();
+          const { ops } = await current.devices.ownHistory();
+          const retracted = await backup.retractForErase(current).catch((error: unknown) => {
+            current.emergent("backup_retract_failed", String(error));
+            return [];
+          });
+          return { ok: true as const, notified: await announceErase(current, targets, ops, progress),
+            backup: retracted.map(([hub, reason]) => ({ hub, outcome: reason?.code ?? "retracted" })) };
+        });
+        if (!erased.ok) return erased;
+        await this.close();
+        await finishTransport();
+        try {
+          await wipe();
+          wiped = true;
+        } catch (error) {
+          ctx.emergent("wipe_failed", String(error));
+        }
+        return { ok: true, value: { notified: erased.notified, backup: erased.backup, wiped } };
+      } finally {
+        wiping = false;
+        if (ctx.announcingRetirement) {
+          ctx.announcingRetirement = false;
+          if (!wiped && ctx.retired) ctx.onRetired?.();
+          else if (!wiped) await ctx.freezeIfRetired();
+        }
+      }
     },
     async close() {
       try {
@@ -544,7 +595,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         ctx.outbox.close();
         await commandTail;
         // the last activity write is best effort: a sibling that is away learns it on the next sync.
-        if (!ctx.retired) await ctx.writeActivity().catch(() => undefined);
+        if (!ctx.retired && !wiping) await ctx.writeActivity().catch(() => undefined);
       } finally {
         stop();
         await ctx.settled();

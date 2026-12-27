@@ -14,16 +14,12 @@ use crate::users::models::{AuthResult, User, UserRole};
 /// instance roles are always recorded as granted by the instance root.
 pub(crate) const ACCOUNT_GRANTED_BY: &str = haruspex::account::ROOT_GRANTOR;
 
-/// a configured role name as a role. unset, unrecognized and `root` all give
-/// the least privileged role: a typo or a bad config never grants more access,
-/// and no setting can make new accounts root.
+/// a configured role name as a role. unset, unrecognized, `blocked` and `root`
+/// all give the least privileged role: a typo or a bad config never grants
+/// more access, and no setting can make new accounts root or blocked.
 pub fn role_from_setting(setting: &str) -> UserRole {
-    let highest_role = UserRole::ALL
-        .into_iter()
-        .max()
-        .expect("there is at least one role");
     match setting.trim().parse::<UserRole>() {
-        Ok(role) if !role.has_privilege(highest_role) => role,
+        Ok(role) if role.is_assignable() => role,
         _ => UserRole::least_privileged(),
     }
 }
@@ -88,7 +84,7 @@ mod tests {
     fn a_configured_role_name_must_be_a_real_non_root_role() {
         assert_eq!(role_from_setting("member"), UserRole::Member);
         assert_eq!(role_from_setting(" Admin "), UserRole::Admin);
-        for unusable in ["", "visitor", "root", "ROOT"] {
+        for unusable in ["", "visitor", "root", "ROOT", "blocked"] {
             assert_eq!(role_from_setting(unusable), UserRole::least_privileged());
         }
     }

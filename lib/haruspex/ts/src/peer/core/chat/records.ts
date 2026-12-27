@@ -1,16 +1,17 @@
 // chat history at rest: a thread is an owner-bound opaque social record, its messages are one
 // ordered stream (kind `chat_message`, stream = thread id), and the read marker is the synced
 // `chat_read` record. none of these leave the device except the read marker, to siblings. an own
-// message's delivery status (`chat_status`) and its sealed items waiting for a carrier
-// (`chat_sealed`, ciphertext only) are opaque records keyed by message id.
+// message's delivery status (`chat_status`) and its outbox body (`chat_out`: the content until it
+// is sealed, then only the ciphertext items waiting for a carrier) are opaque records keyed by
+// message id.
 
 import { z } from "zod";
 import { peerKeyText } from "../../../devices/wire.js";
-import { DEFAULT_RECORD_LIMITS } from "../../../record/extra.js";
+import { DEFAULT_RECORD_LIMITS, measureJson } from "../../../record/extra.js";
 import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../../../social/core/contracts.js";
 import type { JsonValue } from "../../../social/policy/validate.js";
 import { SOCIAL_LIMIT_BOUNDS } from "../../../social/core/limits.js";
-import { ORDERED_PAGE_MAX, type OrderedPage } from "../../../social/core/ordered.js";
+import type { OrderedPage } from "../../../social/core/ordered.js";
 import { RecordIdSchema } from "../../../social/core/primitives.js";
 import { SocialStoreError } from "../../../social/core/store-error.js";
 import type { PeerKey } from "../../../identity/index.js";
@@ -18,7 +19,9 @@ import {
   CHAT_CONTENT_TYPE, ciphertextFromSealed, type ChatCarrierEnvelope, type ChatCursor, type ChatMessageStatus,
   type StoredChatMessage,
 } from "../../chat.js";
+import { CHAT_EXT_MAX, parse, type ChatContent } from "./content.js";
 
+export const CHAT_OUTBOX = "chat-message";
 export const THREAD_KIND = "chat_thread";
 export const MESSAGE_KIND = "chat_message";
 
@@ -36,6 +39,18 @@ const threadBody = z.strictObject({
 });
 export type ThreadRecord = z.output<typeof threadBody>;
 
+/** the other member of a two-member thread holding `me`. */
+export function pairPeer({ members }: ThreadRecord, me: PeerKey): PeerKey | undefined {
+  const [a, b] = members as PeerKey[];
+  if (members.length !== 2) return undefined;
+  return a === me && b !== me ? b : b === me && a !== me ? a : undefined;
+}
+
+const extBody = z.record(z.string(), z.unknown()).refine((ext) => {
+  const size = measureJson(ext);
+  return size.bytes <= CHAT_EXT_MAX && size.depth <= DEFAULT_RECORD_LIMITS.maxDepth;
+});
+
 export const chatMessageSchema = z.strictObject({
   id: chatId,
   threadId: chatId,
@@ -43,6 +58,7 @@ export const chatMessageSchema = z.strictObject({
   sentAt: at,
   text: z.string().refine((text) => textLength(text) <= SOCIAL_LIMIT_BOUNDS.chatText.max),
   contentType: z.literal(CHAT_CONTENT_TYPE),
+  ext: extBody.optional(),
   status: z.enum(["pending", "sent", "delivered", "failed"]).optional(),
 });
 
@@ -77,7 +93,7 @@ export async function putThread(tx: SocialTransaction, body: ThreadRecord): Prom
 /** stores one message in its thread's history; false when the thread already holds its id. */
 export function putMessage(tx: SocialTransaction, message: StoredChatMessage): Promise<boolean> {
   const value = chatMessageSchema.parse(message);
-  return tx.putOrdered(MESSAGE_KIND, value.threadId, { id: value.id, at: value.sentAt, value });
+  return tx.putOrdered(MESSAGE_KIND, value.threadId, { id: value.id, at: value.sentAt, value: value as JsonValue });
 }
 
 export async function pageMessages(
@@ -97,30 +113,31 @@ export async function pageMessages(
   }));
 }
 
-/** an own message by id, found among the messages written at `sentAt`. */
-export async function findMessage(
-  tx: SocialTransaction, thread: string, id: string, sentAt: number,
-): Promise<StoredChatMessage | undefined> {
-  const page = await pageMessages(tx, thread, { before: { at: sentAt + 1, id: "0" }, limit: ORDERED_PAGE_MAX });
-  return page.filter((message) => message.sentAt === sentAt).find((message) => message.id === id);
+const STATUS_KIND = "chat_status";
+const OUT_KIND = "chat_out";
+// one carrier item per device, plus the seal's control items.
+const OUT_LIMITS = { maxBytes: 16 * 1024 * 1024, maxDepth: 10 };
+const statusBody = z.strictObject({ status: z.enum(["pending", "sent", "delivered", "failed"]) });
+const sealedItem = z.strictObject({
+  to: peerKeyText, device: z.string(), out: z.int().nonnegative(), sealed: z.string().regex(/^(?:[0-9a-f]{2})*$/),
+});
+const outBody = z.union([
+  z.strictObject({ conversation: z.string(), content: z.record(z.string(), z.unknown()) }),
+  z.strictObject({ items: z.array(sealedItem) }),
+]);
+
+export function corrupt(id: string, message: string): SocialStoreError {
+  return new SocialStoreError("corrupt_record", message, RecordIdSchema.parse(id));
 }
 
-const STATUS_KIND = "chat_status";
-const SEALED_KIND = "chat_sealed";
-const statusBody = z.strictObject({ status: z.enum(["pending", "sent", "delivered", "failed"]) });
-const sealedBody = z.strictObject({
-  items: z.array(z.strictObject({
-    to: peerKeyText, device: z.string(), out: z.int().nonnegative(), sealed: z.string().regex(/^(?:[0-9a-f]{2})*$/),
-  })),
-});
-
-function putRecord(tx: SocialTransaction, kind: string, id: string, value: JsonValue, previous: OpaqueSocialRecord | undefined,
-  at: number, deleted = false): Promise<void> {
+export function putRecord(tx: SocialTransaction, kind: string, id: string, value: JsonValue, previous: OpaqueSocialRecord | undefined,
+  at: number, deleted = false, limits = DEFAULT_RECORD_LIMITS): Promise<OpaqueSocialRecord> {
   const key = RecordIdSchema.parse(id);
-  return tx.compareExchangeOpaque(kind, key, previous?.revision ?? null, {
+  const row: OpaqueSocialRecord = {
     recordKind: kind, id: key, value, updatedAt: at, version: 1, revision: (previous?.revision ?? -1) + 1,
     deletedAt: deleted ? at : null,
-  }, DEFAULT_RECORD_LIMITS);
+  };
+  return tx.compareExchangeOpaque(kind, key, previous?.revision ?? null, row, limits).then(() => row);
 }
 
 async function loadRecord(tx: SocialTransaction, kind: string, id: string): Promise<OpaqueSocialRecord | undefined> {
@@ -147,25 +164,40 @@ export async function putStatus(tx: SocialTransaction, message: string, status: 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 const unhex = (text: string) => Uint8Array.from(text.match(/../g) ?? [], (pair) => parseInt(pair, 16));
 
-/** the sealed items of a message still waiting for the carrier; absent when it was never sealed. */
-export async function loadSealed(tx: SocialTransaction, message: string) {
-  const row = await loadRecord(tx, SEALED_KIND, message);
+/** a message's outbox body: its content before the seal, then the ciphertext items still to carry. */
+export type OutBody =
+  | { readonly conversation: string; readonly content: ChatContent }
+  | { readonly items: readonly ChatCarrierEnvelope[] };
+
+/**
+ * a message's outbox record; `body` is absent on the tombstone, which means the carrier finished
+ * before the generic outbox recorded acceptance.
+ */
+export async function loadOut(tx: SocialTransaction, message: string): Promise<{ row: OpaqueSocialRecord; body?: OutBody } | undefined> {
+  const key = RecordIdSchema.safeParse(message);
+  const row = key.success ? await tx.loadOpaque(OUT_KIND, key.data, OUT_LIMITS) : null;
   if (!row) return undefined;
-  const body = sealedBody.safeParse(row.value);
-  if (!body.success) throw new SocialStoreError("corrupt_record", "invalid chat sealed record", row.id);
-  const items: ChatCarrierEnvelope[] = body.data.items.map(({ to, device, out, sealed }) => ({
-    to: to as PeerKey, device, out, sealed: ciphertextFromSealed(unhex(sealed)),
-  }));
-  return { items, row };
+  if (row.version !== 1) throw corrupt(message, "unsupported chat outbox record version");
+  if (row.deletedAt !== null) return { row };
+  const body = outBody.safeParse(row.value);
+  if (!body.success) throw corrupt(message, "invalid chat outbox record");
+  if ("items" in body.data) {
+    return { row, body: { items: body.data.items.map(({ to, device, out, sealed }) => ({
+      to: to as PeerKey, device, out, sealed: ciphertextFromSealed(unhex(sealed)),
+    })) } };
+  }
+  const content = parse(new TextEncoder().encode(JSON.stringify(body.data.content)), SOCIAL_LIMIT_BOUNDS.chatText.max);
+  if (content.type !== "known") throw corrupt(message, "invalid chat outbox record");
+  return { row, body: { conversation: body.data.conversation, content: content.content } };
 }
 
-/** keeps the items still to carry; the record stays, deleted, once all were carried. */
-export function putSealed(tx: SocialTransaction, message: string, items: readonly ChatCarrierEnvelope[],
-  previous: OpaqueSocialRecord | undefined, at: number): Promise<void> {
-  const value = sealedBody.parse({
-    items: items.map(({ to, device, out, sealed }) => ({ to, device, out, sealed: hex(sealed) })),
-  });
-  return putRecord(tx, SEALED_KIND, message, value, previous, at, items.length === 0);
+/** writes a message's outbox body, or its tombstone when `body` is absent. */
+export function putOut(tx: SocialTransaction, message: string, body: OutBody | undefined,
+  previous: OpaqueSocialRecord | undefined, at: number): Promise<OpaqueSocialRecord> {
+  const value: JsonValue = body === undefined ? null : "items" in body
+    ? { items: body.items.map(({ to, device, out, sealed }) => ({ to, device, out, sealed: hex(sealed) })) }
+    : { conversation: body.conversation, content: body.content as unknown as JsonValue };
+  return putRecord(tx, OUT_KIND, message, value, previous, at, body === undefined, OUT_LIMITS);
 }
 
 export const cursorOf = ({ sentAt, id }: StoredChatMessage): ChatCursor => ({ at: sentAt, id });

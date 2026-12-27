@@ -616,7 +616,7 @@ mod storage {
         #[tokio::test]
         async fn all_cast_members_seed_with_the_frozen_typescript_keys() {
             let world: Value =
-                serde_json::from_str(include_str!("../fixtures/world/cast.json")).unwrap();
+                serde_json::from_str(include_str!("../fixtures/world/world.json")).unwrap();
             for (name, expected) in vectors() {
                 let bootstrap = open_bootstrap(options(&name)).await.unwrap();
                 let BootstrapState::Ready { peer } = bootstrap.state() else {

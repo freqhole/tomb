@@ -7,6 +7,7 @@ import { parsePeerKey } from "../../../identity/index.js";
 import type { CoreContext } from "../context.js";
 import type { OutboxItem } from "../../outbox.js";
 import { personView, projectDevices } from "../../projections.js";
+import { CHAT_OUTBOX } from "../chat/records.js";
 import { entry } from "./entry.js";
 
 const acceptDecline = [
@@ -113,7 +114,7 @@ export async function readInboxSources(ctx: CoreContext): Promise<InboxEntry[]> 
       kind: "security", createdAt: at, from: personView(key, undefined),
       summary: { key: "inbox-notification-security" }, resolution: { how: kind, at },
     })),
-    ...(await ctx.outbox.failedRows()).map(({ item, at }) => failed(item, at, now)),
+    ...(await ctx.outbox.failedRows()).filter(({ item }) => item.kind !== CHAT_OUTBOX).map(({ item, at }) => failed(item, at, now)),
   ];
 }
 

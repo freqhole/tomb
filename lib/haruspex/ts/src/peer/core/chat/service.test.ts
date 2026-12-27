@@ -4,6 +4,7 @@ import { buildAddressWorld, buildWorld } from "../../../testing/peer/world.js";
 import type { PeerKey } from "../../../identity/index.js";
 import { ciphertextFromSealed, type PeerChatOptions } from "../../chat.js";
 import { writeChatHistory } from "./records.js";
+import { encode, pairThread, textContent } from "./content.js";
 
 const worlds: { peers: Record<string, { close(): Promise<void> }> }[] = [];
 afterEach(async () => {
@@ -127,7 +128,7 @@ it("applies viewing context and mute to incoming chat notifications", async () =
       async seal() { return []; },
       async acked() { return []; },
       async open(body) {
-        return { chats: [{ sender, contentType: "haruspex:chat", body }], carry: [], taken: true };
+        return { chats: [{ sender, peer, contentType: "haruspex:chat", body }], carry: [], taken: true };
       },
     },
   };
@@ -135,6 +136,8 @@ it("applies viewing context and mute to incoming chat notifications", async () =
     (name) => name === "nancy" ? { chat, notify } : {});
   worlds.push(world);
   const { nancy, sluggo } = world.peers;
+  const peer = sluggo.key;
+  const thread = pairThread(nancy.key, sluggo.key);
   const events = vi.fn();
   nancy.subscribeEvents(events);
   sender = sluggo.key;
@@ -146,9 +149,7 @@ it("applies viewing context and mute to incoming chat notifications", async () =
   let sequence = 0;
   const receive = async () => {
     const n = ++sequence;
-    const body = new TextEncoder().encode(JSON.stringify({
-      v: 1, threadId: "thread", messageId: `message-${n}`, sentAt: n, text: `private ${n}`,
-    }));
+    const body = encode(textContent(n.toString(16).padStart(32, "0"), n, `private ${n}`));
     expect(await nancy.chat.receive(ciphertextFromSealed(body))).toEqual({ ok: true });
     await settleScenario(world.env);
   };
@@ -157,30 +158,33 @@ it("applies viewing context and mute to incoming chat notifications", async () =
   expect((await nancy.chat.threads())[0].unread).toBe(1);
   expect(notify).not.toHaveBeenCalled();
   expect(events.mock.calls.filter(([event]) => event.type === "chat.sound")).toHaveLength(1);
-  await nancy.notifications.setContext({ focused: true, thread: "thread" });
+  await nancy.notifications.setContext({ focused: true, thread });
   expect((await nancy.chat.threads())[0].unread).toBe(0);
   await receive();
   expect((await nancy.chat.threads())[0].unread).toBe(0);
-  await nancy.notifications.setContext({ focused: false, thread: "thread" });
-  expect(await nancy.chat.mute("thread", true)).toEqual({ ok: true });
+  await nancy.notifications.setContext({ focused: false, thread });
+  expect(await nancy.chat.mute(thread, true)).toEqual({ ok: true });
   expect((await nancy.chat.threads())[0].muted).toBe(true);
   await receive();
   expect((await nancy.chat.threads())[0].unread).toBe(1);
   expect(notify).not.toHaveBeenCalled();
-  expect(await nancy.chat.mute("thread", false)).toEqual({ ok: true });
+  expect(await nancy.chat.mute(thread, false)).toEqual({ ok: true });
   expect((await nancy.chat.threads())[0].muted).toBe(false);
   await receive();
   await receive();
   expect(notify).toHaveBeenCalledTimes(1);
   expect(events.mock.calls.filter(([event]) => event.type === "chat.sound")).toHaveLength(1);
   expect(notify.mock.calls[0][0]).toMatchObject({
-    kind: "chat-message", actor: { id: sluggo.key }, target: { id: "thread" },
+    kind: "chat-message", actor: { id: sluggo.key }, target: { id: thread },
     body: { key: "inbox-notification-open" },
   });
   sender = nancy.key;
+  const unread = (await nancy.chat.threads())[0].unread;
   await receive();
   expect(notify).toHaveBeenCalledTimes(1);
+  expect((await nancy.chat.threads())[0].unread).toBe(unread);
+  expect((await nancy.chat.messages(thread).before(undefined, 1)).items[0]).toMatchObject({ author: nancy.key });
   expect((await nancy.notifications.list((item) => item.kind === "chat-message"))).toHaveLength(1);
-  await nancy.notifications.setContext({ focused: true, thread: "thread" });
+  await nancy.notifications.setContext({ focused: true, thread });
   expect(await nancy.notifications.list((item) => item.kind === "chat-message")).toEqual([]);
 });

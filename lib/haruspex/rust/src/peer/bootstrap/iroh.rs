@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     io,
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
@@ -642,7 +642,9 @@ struct CastWorld {
     ignored: Vec<CastIgnored>,
     groups: Vec<CastGroup>,
     chats: Vec<chat::CastChat>,
+    shares: Vec<CastShare>,
     settings: BTreeMap<String, CastSettings>,
+    personas: BTreeMap<String, CastPersona>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -697,18 +699,131 @@ struct CastSettings {
     presence_audience: PresenceAudience,
 }
 
-#[derive(Clone)]
-struct CastSeed {
-    name: String,
-    world: CastWorld,
-    shares: Vec<CastShare>,
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CastPersona {
+    #[serde(default)]
+    pub(crate) friend_request: Option<CastPersonaFriendRequest>,
+    #[serde(default)]
+    pub(crate) chat: Option<CastPersonaChat>,
+    #[serde(default)]
+    pub(crate) presence: Option<CastPersonaPresence>,
+    #[serde(default)]
+    pub(crate) app_use: Option<Vec<CastPersonaAppUse>>,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CastPersonaAnswer {
+    Accept,
+    Decline,
+    Never,
+    Delayed,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CastPersonaDecision {
+    Accept,
+    Decline,
 }
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CastShares {
+pub(crate) struct CastPersonaFriendRequest {
+    pub(crate) answer: CastPersonaAnswer,
+    #[serde(default)]
+    pub(crate) decision: Option<CastPersonaDecision>,
+    #[serde(default)]
+    pub(crate) after: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CastPersonaChatBehavior {
+    Reply,
+    NoReply,
+    Emoji,
+    Cycle,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CastPersonaCommandScope {
+    Anyone,
+    Owner,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CastPersonaCommands {
+    pub(crate) scope: CastPersonaCommandScope,
+    pub(crate) enabled: Vec<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CastPersonaChat {
+    pub(crate) behavior: CastPersonaChatBehavior,
+    #[serde(default)]
+    pub(crate) replies: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) reactions: Option<Vec<String>>,
+    #[serde(default)]
+    pub(crate) commands: Option<CastPersonaCommands>,
+    #[serde(default)]
+    pub(crate) triggers: Option<Vec<CastPersonaTrigger>>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CastPersonaTrigger {
+    pub(crate) phrase: String,
+    #[serde(default)]
+    pub(crate) reply: Option<String>,
+    #[serde(default)]
+    pub(crate) reaction: Option<String>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CastPersonaPresenceBehavior {
+    Flap,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CastPersonaPresence {
+    pub(crate) behavior: CastPersonaPresenceBehavior,
+    pub(crate) online_for: String,
+    pub(crate) offline_for: String,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct CastPersonaAppUse {
+    pub(crate) app: String,
+    pub(crate) action: String,
+    pub(crate) every: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastCommandVocabulary {
     version: u8,
-    shares: Vec<CastShare>,
+    commands: BTreeMap<String, CastCommandDefinition>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CastCommandDefinition {
+    args: serde_json::Value,
+}
+
+#[derive(Clone)]
+pub(crate) struct CastSeed {
+    name: String,
+    world: CastWorld,
 }
 
 #[derive(Clone, Deserialize)]
@@ -723,16 +838,11 @@ struct CastShare {
 }
 
 impl CastSeed {
-    fn load(name: String) -> Result<Self, BootstrapError> {
-        let world: CastWorld =
-            serde_json::from_str(include_str!("../../../fixtures/world/cast.json"))
-                .map_err(BootstrapError::failed)?;
-        let CastShares { version, shares } =
-            serde_json::from_str(include_str!("../../../fixtures/world/cast-shares.json"))
-                .map_err(BootstrapError::failed)?;
-        if world.version != 5 || version != 6 {
-            return Err(BootstrapError::failed("unsupported cast world version"));
-        }
+    pub(crate) fn load(name: String) -> Result<Self, BootstrapError> {
+        let world = parse_cast_world(
+            include_str!("../../../fixtures/world/world.json"),
+            include_str!("../../../fixtures/scenarios/vocabulary.json"),
+        )?;
         let names: Vec<_> = world.people.keys().cloned().collect();
         if !world.people.contains_key(&name) {
             return Err(BootstrapError::UnknownCastName {
@@ -810,7 +920,7 @@ impl CastSeed {
         validate_cast_groups(&world)?;
         chat::validate_cast_chats(&world)?;
         let mut share_ids = HashSet::new();
-        for share in &shares {
+        for share in &world.shares {
             let friends = world.friends.iter().any(|friend| {
                 (friend.from == share.from && friend.to == share.to)
                     || (friend.from == share.to && friend.to == share.from)
@@ -819,12 +929,152 @@ impl CastSeed {
                 return Err(BootstrapError::failed("invalid cast share"));
             }
         }
-        Ok(Self {
-            name,
-            world,
-            shares,
-        })
+        Ok(Self { name, world })
     }
+}
+
+fn parse_cast_world(world_json: &str, vocabulary_json: &str) -> Result<CastWorld, BootstrapError> {
+    let world: CastWorld = serde_json::from_str(world_json).map_err(BootstrapError::failed)?;
+    let vocabulary: CastCommandVocabulary =
+        serde_json::from_str(vocabulary_json).map_err(BootstrapError::failed)?;
+    if world.version != 7 || vocabulary.version != 1 {
+        return Err(BootstrapError::failed(
+            "unsupported cast world or vocabulary version",
+        ));
+    }
+    validate_cast_personas(&world, &vocabulary.commands)?;
+    Ok(world)
+}
+
+fn validate_cast_personas(
+    world: &CastWorld,
+    commands: &BTreeMap<String, CastCommandDefinition>,
+) -> Result<(), BootstrapError> {
+    if world.people.len() != world.personas.len()
+        || world
+            .people
+            .keys()
+            .any(|person| !world.personas.contains_key(person))
+    {
+        return Err(BootstrapError::failed(
+            "cast personas must match the people",
+        ));
+    }
+    if commands.is_empty() || commands.keys().any(|name| !name.starts_with('/')) {
+        return Err(BootstrapError::failed("invalid persona command vocabulary"));
+    }
+    if commands.values().any(|command| !command.args.is_object()) {
+        return Err(BootstrapError::failed("invalid persona command arguments"));
+    }
+
+    for (name, persona) in &world.personas {
+        if let Some(request) = &persona.friend_request {
+            match request.answer {
+                CastPersonaAnswer::Delayed => {
+                    let Some(decision) = request.decision else {
+                        return Err(BootstrapError::failed(format!(
+                            "delayed cast request needs a decision: {name}"
+                        )));
+                    };
+                    match decision {
+                        CastPersonaDecision::Accept | CastPersonaDecision::Decline => {}
+                    }
+                    let Some(after) = request.after.as_deref() else {
+                        return Err(BootstrapError::failed(format!(
+                            "delayed cast request needs a duration: {name}"
+                        )));
+                    };
+                    crate::peer::parse_duration(after).map_err(BootstrapError::failed)?;
+                }
+                _ if request.decision.is_some() || request.after.is_some() => {
+                    return Err(BootstrapError::failed(format!(
+                        "non-delayed cast request cannot have a decision or duration: {name}"
+                    )));
+                }
+                _ => {}
+            }
+        }
+        if let Some(chat) = &persona.chat {
+            let has_replies = chat.replies.as_ref().is_some_and(|items| !items.is_empty());
+            let has_reactions = chat
+                .reactions
+                .as_ref()
+                .is_some_and(|items| !items.is_empty());
+            let content_valid = match chat.behavior {
+                CastPersonaChatBehavior::Reply => has_replies && !has_reactions,
+                CastPersonaChatBehavior::NoReply => !has_replies && !has_reactions,
+                CastPersonaChatBehavior::Emoji => !has_replies && has_reactions,
+                CastPersonaChatBehavior::Cycle => has_replies || has_reactions,
+            };
+            if !content_valid
+                || chat.replies.as_ref().is_some_and(|items| {
+                    items.is_empty() || items.iter().any(|item| item.trim().is_empty())
+                })
+                || chat.reactions.as_ref().is_some_and(|items| {
+                    items.is_empty() || items.iter().any(|item| item.trim().is_empty())
+                })
+            {
+                return Err(BootstrapError::failed(format!(
+                    "invalid cast chat behavior content: {name}"
+                )));
+            }
+            if let Some(configured) = &chat.commands {
+                let mut enabled = BTreeSet::new();
+                match configured.scope {
+                    CastPersonaCommandScope::Anyone | CastPersonaCommandScope::Owner => {}
+                }
+                if configured.enabled.is_empty()
+                    || configured
+                        .enabled
+                        .iter()
+                        .any(|command| !commands.contains_key(command) || !enabled.insert(command))
+                {
+                    return Err(BootstrapError::failed(format!(
+                        "invalid cast chat command whitelist: {name}"
+                    )));
+                }
+            }
+            if let Some(triggers) = &chat.triggers {
+                let mut phrases = BTreeSet::new();
+                for trigger in triggers {
+                    if trigger.phrase.trim().is_empty()
+                        || !phrases.insert(&trigger.phrase)
+                        || (trigger.reply.is_some() == trigger.reaction.is_some())
+                        || trigger
+                            .reply
+                            .as_ref()
+                            .is_some_and(|text| text.trim().is_empty())
+                        || trigger
+                            .reaction
+                            .as_ref()
+                            .is_some_and(|text| text.trim().is_empty())
+                    {
+                        return Err(BootstrapError::failed(format!(
+                            "invalid cast chat trigger: {name}"
+                        )));
+                    }
+                }
+            }
+        }
+        if let Some(presence) = &persona.presence {
+            match presence.behavior {
+                CastPersonaPresenceBehavior::Flap => {}
+            }
+            crate::peer::parse_duration(&presence.online_for).map_err(BootstrapError::failed)?;
+            crate::peer::parse_duration(&presence.offline_for).map_err(BootstrapError::failed)?;
+        }
+        if let Some(actions) = &persona.app_use {
+            for action in actions {
+                if action.app.trim().is_empty() || action.action.trim().is_empty() {
+                    return Err(BootstrapError::failed(format!(
+                        "invalid cast app action: {name}"
+                    )));
+                }
+                crate::peer::parse_duration(&action.every).map_err(BootstrapError::failed)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn cast_group_id(name: &str) -> String {
@@ -1351,7 +1601,12 @@ async fn seed_social(
         .map_err(BootstrapError::failed)?;
     chat::seed_chats(seed, store, &material.key, now).await?;
     let inbox = SocialInboxStore::for_peer(social);
-    for share in seed.shares.iter().filter(|share| share.to == seed.name) {
+    for share in seed
+        .world
+        .shares
+        .iter()
+        .filter(|share| share.to == seed.name)
+    {
         let item = InboxItemDelivery {
             source_item_id: share.id.clone(),
             kind: "share".into(),

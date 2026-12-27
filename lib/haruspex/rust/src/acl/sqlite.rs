@@ -61,25 +61,6 @@ fn subject_from_columns(kind: &str, id: &str) -> Result<Subject, StoreError> {
     }
 }
 
-fn role_as_str(role: Role) -> &'static str {
-    match role {
-        Role::Viewer => "viewer",
-        Role::Member => "member",
-        Role::Admin => "admin",
-        Role::Root => "root",
-    }
-}
-
-fn role_from_str(s: &str) -> Result<Role, StoreError> {
-    match s {
-        "viewer" => Ok(Role::Viewer),
-        "member" => Ok(Role::Member),
-        "admin" => Ok(Role::Admin),
-        "root" => Ok(Role::Root),
-        other => Err(StoreError::Conflict(format!("invalid role: {other}"))),
-    }
-}
-
 #[derive(sqlx::FromRow)]
 struct GrantRow {
     subject_kind: String,
@@ -90,6 +71,7 @@ struct GrantRow {
     granted_by: String,
     granted_at: i64,
     expires_at: Option<i64>,
+    removed_at: Option<i64>,
 }
 
 impl TryFrom<GrantRow> for RoleGrant {
@@ -102,34 +84,71 @@ impl TryFrom<GrantRow> for RoleGrant {
                 kind: row.resource_kind,
                 id: row.resource_id,
             },
-            role: role_from_str(&row.role)?,
+            role: Role::parse(&row.role)
+                .ok_or_else(|| StoreError::Conflict(format!("invalid role: {}", row.role)))?,
             granted_by: row.granted_by,
             granted_at: row.granted_at,
             expires_at: row.expires_at,
+            removed_at: row.removed_at,
         })
     }
+}
+
+/// a block or a removal is a standing of one identity on one resource: only a
+/// durable direct identity row carries it. a group subject must be an existing
+/// group kind, never a resource's access group.
+async fn check_grant(
+    connection: &mut SqliteConnection,
+    grant: &RoleGrant,
+) -> Result<(), StoreError> {
+    let identity = matches!(grant.subject, Subject::Identity { .. });
+    if grant.role == Role::Blocked && (!identity || grant.expires_at.is_some()) {
+        return Err(StoreError::Conflict(
+            "only a non-expiring identity grant can be blocked".to_string(),
+        ));
+    }
+    if grant.removed_at.is_some() && !identity {
+        return Err(StoreError::Conflict(
+            "only an identity grant can be removed".to_string(),
+        ));
+    }
+    if let Subject::Group { group_id } = grant.subject {
+        let access_group: Option<i64> =
+            sqlx::query_scalar("SELECT 1 FROM groupz WHERE id = ?1 AND resource_kind IS NOT NULL")
+                .bind(group_id.to_string())
+                .fetch_optional(&mut *connection)
+                .await?;
+        if access_group.is_some() {
+            return Err(StoreError::Conflict(
+                "an access group cannot hold a role grant".to_string(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 async fn grant_on(
     connection: &mut SqliteConnection,
     grant: RoleGrant,
 ) -> Result<RoleGrant, StoreError> {
+    check_grant(connection, &grant).await?;
     let id = Uuid::new_v4().to_string();
     let (subject_kind, subject_id) = subject_columns(&grant.subject);
-    let role = role_as_str(grant.role);
 
     let row: GrantRow = sqlx::query_as(
         r#"
             INSERT INTO role_grantz
-                (id, subject_kind, subject_id, resource_kind, resource_id, role, granted_by, granted_at, expires_at)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                (id, subject_kind, subject_id, resource_kind, resource_id, role, granted_by,
+                 granted_at, expires_at, removed_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
             ON CONFLICT(subject_kind, subject_id, resource_kind, resource_id) DO UPDATE SET
                 role = excluded.role,
                 granted_by = excluded.granted_by,
                 granted_at = excluded.granted_at,
-                expires_at = excluded.expires_at
+                expires_at = excluded.expires_at,
+                removed_at = excluded.removed_at
             RETURNING subject_kind, subject_id, resource_kind, resource_id, role, granted_by,
-                      granted_at, expires_at
+                      granted_at, expires_at, removed_at
             "#,
     )
     .bind(&id)
@@ -137,10 +156,11 @@ async fn grant_on(
     .bind(&subject_id)
     .bind(&grant.resource.kind)
     .bind(&grant.resource.id)
-    .bind(role)
+    .bind(grant.role.as_str())
     .bind(&grant.granted_by)
     .bind(grant.granted_at)
     .bind(grant.expires_at)
+    .bind(grant.removed_at)
     .fetch_one(connection)
     .await?;
 
@@ -176,7 +196,7 @@ impl GrantStore for SqliteGrantStore {
         let rows: Vec<GrantRow> = sqlx::query_as(
             r#"
             SELECT subject_kind, subject_id, resource_kind, resource_id, role, granted_by,
-                   granted_at, expires_at
+                   granted_at, expires_at, removed_at
             FROM role_grantz WHERE subject_kind = ?1 AND subject_id = ?2
             "#,
         )
@@ -192,7 +212,7 @@ impl GrantStore for SqliteGrantStore {
         let rows: Vec<GrantRow> = sqlx::query_as(
             r#"
             SELECT subject_kind, subject_id, resource_kind, resource_id, role, granted_by,
-                   granted_at, expires_at
+                   granted_at, expires_at, removed_at
             FROM role_grantz WHERE resource_kind = ?1 AND resource_id = ?2
             "#,
         )
@@ -222,7 +242,77 @@ mod tests {
             granted_by: "admin-node".to_string(),
             granted_at: 100,
             expires_at: None,
+            removed_at: None,
         }
+    }
+
+    #[tokio::test]
+    async fn blocked_and_removed_rows_are_direct_identity_rows_only() {
+        let store = store().await;
+        let identity_id = Uuid::new_v4();
+        let resource = Resource {
+            kind: "app".to_string(),
+            id: "wall".to_string(),
+        };
+        let blocked = identity_grant(identity_id, resource.clone(), Role::Blocked);
+        assert_eq!(store.grant(blocked.clone()).await.unwrap(), blocked);
+        let expiring = RoleGrant {
+            expires_at: Some(500),
+            ..blocked.clone()
+        };
+        assert!(store.grant(expiring).await.is_err());
+        for subject in [
+            Subject::Everyone,
+            Subject::Group {
+                group_id: Uuid::new_v4(),
+            },
+        ] {
+            let grant = RoleGrant {
+                subject,
+                ..blocked.clone()
+            };
+            assert!(store.grant(grant.clone()).await.is_err());
+            let removed = RoleGrant {
+                role: Role::Viewer,
+                removed_at: Some(200),
+                ..grant
+            };
+            assert!(store.grant(removed).await.is_err());
+        }
+
+        let removed = RoleGrant {
+            role: Role::Member,
+            expires_at: Some(900),
+            removed_at: Some(200),
+            ..blocked
+        };
+        store.grant(removed.clone()).await.unwrap();
+        assert_eq!(store.grants_on(resource).await.unwrap(), vec![removed]);
+    }
+
+    #[tokio::test]
+    async fn an_access_group_cannot_hold_a_role_grant() {
+        let pool = test_pool().await;
+        let store = SqliteGrantStore::new(pool.clone());
+        let group_id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO groupz (id, name, created_at, resource_kind, resource_id)
+             VALUES (?1, 'painters', 1, 'app', 'wall')",
+        )
+        .bind(group_id.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let grant = RoleGrant {
+            subject: Subject::Group { group_id },
+            resource: Resource::doc("doc-1"),
+            role: Role::Member,
+            granted_by: "admin-node".to_string(),
+            granted_at: 100,
+            expires_at: None,
+            removed_at: None,
+        };
+        assert!(store.grant(grant).await.is_err());
     }
 
     #[tokio::test]
@@ -329,6 +419,7 @@ mod tests {
             granted_by: "admin-node".to_string(),
             granted_at: 100,
             expires_at: None,
+            removed_at: None,
         };
         store.grant(grant.clone()).await.unwrap();
         store.grant(grant.clone()).await.unwrap();
@@ -348,6 +439,7 @@ mod tests {
             granted_by: "admin-node".to_string(),
             granted_at: 100,
             expires_at: Some(200),
+            removed_at: None,
         };
         store.grant(grant.clone()).await.unwrap();
 

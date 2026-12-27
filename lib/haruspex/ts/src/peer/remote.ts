@@ -26,7 +26,7 @@ import type { GroupResult } from "./groups.js";
 import type { OutboxCounts, OutboxResult } from "./outbox.js";
 import type { ShareCounts } from "./shares.js";
 import type {
-  LocalPeer, Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerFinding, PeerResult, PeerSnapshot, ProfileUpdateError,
+  EraseNotice, LocalPeer, Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerFinding, PeerResult, PeerSnapshot, ProfileUpdateError,
 } from "./api.js";
 import type { BridgeReply, Cancel, Channel } from "./ports.js";
 import { listRequestOutbox, projectSnapshot } from "./snapshot.js";
@@ -144,6 +144,15 @@ const wireRelayConnections = z.object({
   }),
 });
 const wireBackup = z.array(z.int().min(0).max(255)).transform(bytes => Uint8Array.from(bytes));
+const eraseKey = z.string().transform(peerKey);
+const wireErase = z.object({
+  notified: z.array(z.object({
+    peer: eraseKey, to: z.enum(["device", "relay", "friend"]),
+    outcome: z.enum(["sent", "unreachable", "timed_out", "failed"]),
+  })),
+  backup: z.array(z.object({ hub: eraseKey, outcome: z.string() })),
+  wiped: z.boolean(),
+});
 const wireDeviceSet = z.object({
   identity: z.string().transform(peerKey),
   rules: z.number().int().nonnegative(),
@@ -243,6 +252,7 @@ const baseSnapshot = z.object({
   relaySettings: z.boolean().optional(),
   deviceOps: z.boolean().optional(),
   deviceLink: z.boolean().optional(),
+  wipe: z.boolean().optional(),
   devices: wireDevices.optional(),
   registeredApps: z.array(z.object({
     app: z.string(), name: z.string(), icon: z.string().optional(), visibility: wireAppVisibility,
@@ -380,6 +390,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
   let supportsRelaySettings = false;
   let supportsDeviceOps = false;
   let supportsDeviceLink = false;
+  let supportsWipe = false;
   let supportsAppAccess = false;
 
   async function read(method: "snapshot" | "profileGet" | "settings_get" | "outboxList", params = {}): Promise<unknown> {
@@ -415,6 +426,13 @@ export function createRemotePeer(channel: Channel): RemotePeer {
   async function relayCommand(method: string, params: Record<string, unknown>): Promise<PeerResult> {
     const result = await settingsCall(method, params, z.null());
     return result.ok ? { ok: true } : result;
+  }
+
+  // the bridge returns the report only; progress replays it.
+  async function erase(method: "eraseDevice" | "destroyIdentity" | "wipeLocal", progress?: (notice: EraseNotice) => void) {
+    const result = await settingsCall(method, {}, wireErase);
+    if (result.ok) result.value.notified.forEach(notice => progress?.(notice));
+    return result;
   }
 
   async function appCommand<T>(
@@ -494,6 +512,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       supportsRelaySettings = wire.relaySettings === true;
       supportsDeviceOps = wire.deviceOps === true;
       supportsDeviceLink = wire.deviceLink === true;
+      supportsWipe = wire.wipe === true;
       supportsAppAccess = wire.access !== undefined && wire.registeredApps !== undefined;
       const key = peerKey(wire.key);
       const edge = friendEdgeSchema();
@@ -624,20 +643,9 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       },
       removeDevice: (key) => command("removeDevice", { key }),
       restoreDevice: (key) => command("restoreDevice", { key }),
-      // the bridge returns the report only; progress replays it.
-      async eraseDevice(progress) {
-        const key = z.string().transform(peerKey);
-        const result = await settingsCall("eraseDevice", {}, z.object({
-          notified: z.array(z.object({
-            peer: key, to: z.enum(["device", "relay", "friend"]),
-            outcome: z.enum(["sent", "unreachable", "timed_out", "failed"]),
-          })),
-          backup: z.array(z.object({ hub: key, outcome: z.string() })),
-          wiped: z.boolean(),
-        }));
-        if (result.ok) result.value.notified.forEach((notice) => progress?.(notice));
-        return result;
-      },
+      eraseDevice: progress => erase("eraseDevice", progress),
+      destroyIdentity: progress => erase("destroyIdentity", progress),
+      wipeLocal: () => erase("wipeLocal"),
     },
     capabilities: () => new Set([
       "addFriend", "respondToRequest", "ignoreRequest", "requestInbox", "requestOutcomes", "friendDirectory",
@@ -645,6 +653,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       "settings", "groups",
       ...(supportsDeviceOps ? ["devices", "deviceOps"] as const : []),
       ...(supportsDeviceLink ? ["deviceLink"] as const : []),
+      ...(supportsWipe ? ["wipe"] as const : []),
       ...(supportsAppAccess ? ["appConsent", "accessRequests"] as const : []),
       ...(supportsRelaySettings ? ["relayList", "relayPolicy"] as const : []),
       ...(supportsOutbox ? ["retry"] as const : []),

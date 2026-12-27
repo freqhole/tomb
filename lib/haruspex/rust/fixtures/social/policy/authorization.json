@@ -48,5 +48,11 @@
   {"name":"malformed grant denies family access","family_apps":["family"],"app":"family","scope":{"kind":"dataset","name":"inbox"},"verb":"read","grants":[null],"now":100,"expected":"deny"},
   {"name":"empty grant app denies family access","family_apps":["family"],"app":"family","scope":{"kind":"dataset","name":"inbox"},"verb":"read","grants":[{"app":"","scopes":[],"granted_at":0,"expires_at":null}],"now":100,"expected":"deny"},
   {"name":"unknown field in grant denies","family_apps":[],"app":"calendar","scope":{"kind":"dataset","name":"inbox"},"verb":"read","grants":[{"app":"calendar","scopes":[{"scope":{"kind":"dataset","name":"inbox"},"verb":"read"}],"granted_at":0,"expires_at":null,"unexpected":true}],"now":100,"expected":"deny"},
-  {"name":"fractional now denies","family_apps":["family"],"app":"family","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[],"now":1.5,"expected":"deny"}
+  {"name":"fractional now denies","family_apps":["family"],"app":"family","scope":{"kind":"dataset","name":"profile"},"verb":"read","grants":[],"now":1.5,"expected":"deny"},
+  {"name":"family gets no default action","family_apps":["family"],"app":"family","scope":{"kind":"action","name":"wall:paint"},"verb":"write","grants":[],"now":100,"expected":"needs_prompt"},
+  {"name":"deny unlisted denies family action","family_apps":[],"policy":{"family_apps":["family"],"unlisted":"deny"},"app":"family","scope":{"kind":"action","name":"wall:paint"},"verb":"write","grants":[],"now":100,"expected":"deny"},
+  {"name":"explicit action grant","family_apps":[],"app":"wall","scope":{"kind":"action","name":"status:write"},"verb":"write","grants":[{"app":"wall","scopes":[{"scope":{"kind":"action","name":"status:write"},"verb":"write"}],"granted_at":50,"expires_at":null}],"now":100,"expected":"allow"},
+  {"name":"action grant matches exact name","family_apps":[],"app":"wall","scope":{"kind":"action","name":"wall:paint"},"verb":"write","grants":[{"app":"wall","scopes":[{"scope":{"kind":"action","name":"wall:reset"},"verb":"write"}],"granted_at":50,"expires_at":null}],"now":100,"expected":"needs_prompt"},
+  {"name":"malformed action name denies","family_apps":["family"],"app":"family","scope":{"kind":"action","name":"Wall paint"},"verb":"write","grants":[],"now":100,"expected":"deny"},
+  {"name":"action name needs an area","family_apps":[],"app":"wall","scope":{"kind":"action","name":"paint"},"verb":"write","grants":[],"now":100,"expected":"deny"}
 ]

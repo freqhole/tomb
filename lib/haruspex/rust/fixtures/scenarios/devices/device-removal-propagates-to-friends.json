@@ -13,6 +13,10 @@
     { "peer": "sluggo", "expect": { "deviceSets": { "nancy": { "active": ["nancy"], "removed": ["nancy.phone"] } } } },
     { "peer": "nancy.phone", "do": "probe", "args": { "to": "sluggo", "message": "hello" } },
     { "peer": "nancy.phone", "expect": { "probe": { "replies": 0 } } },
-    { "peer": "sluggo", "expect": { "findings": ["reachability_dropped"] } }
+    { "peer": "sluggo", "expect": { "findings": ["reachability_dropped"] } },
+    { "peer": "nancy", "do": "deviceOps", "args": { "to": "nancy.phone" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "devices": { "retired": false }, "wipes": 0, "deviceSets": { "nancy": { "removed": ["nancy.phone"] } } } },
+    { "peer": "nancy.phone", "do": "wipeLocal", "args": { "report": { "notified": {}, "backup": {}, "progress": 0, "wiped": true } } }
   ]
 }

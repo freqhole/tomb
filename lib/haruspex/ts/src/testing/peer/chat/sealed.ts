@@ -53,20 +53,28 @@ export async function buildSealedChatWorld(scenario: DeclaredScenario<CastAddres
     now: () => clock(),
     sent: (text) => void texts.push(text),
     sendSealed: (...args) => send(...args),
+    upgrade: (device) => core(device).upgradeChatForScenario(),
+    backlog: (device) => core(device).chatBacklogForScenario(),
     view(key) {
       const readable = texts.map((text) => encoder.encode(text));
       let items = 0;
       let ticketsTraded = false;
       let plaintext = false;
+      const sealedIds = new Set<string>();
+      const taken = new Set<string>();
       for (const frame of wire) {
         try {
           const message = JSON.parse(new TextDecoder().decode(frame)) as Record<string, unknown>;
           if (message.type === "haruspex:seal-tickets") ticketsTraded = true;
+          if (message.type === "haruspex:relay-taken" && Array.isArray(message.ids)) {
+            for (const id of message.ids) if (typeof id === "string") taken.add(id);
+          }
           const entries = message.type === "haruspex:relay-items" && Array.isArray(message.items) ? message.items
             : message.type === "haruspex:relay-put" ? [message] : [];
           for (const item of entries as Record<string, unknown>[]) {
             if (item.kind !== "haruspex:mls") continue;
             items++;
+            if (typeof item.id === "string") sealedIds.add(item.id);
             const payload = typeof item.payload === "string" ? fromBase64url(item.payload) : undefined;
             if (payload && readable.some((text) => contains(payload, text))) plaintext = true;
             delete item.payload;
@@ -78,7 +86,7 @@ export async function buildSealedChatWorld(scenario: DeclaredScenario<CastAddres
       }
       return {
         events: events.get(key) ?? [],
-        wire: { items, plaintext, ticketsTraded },
+        wire: { items, taken: [...taken].filter((id) => sealedIds.has(id)).length, plaintext, ticketsTraded },
       };
     },
   };
@@ -86,8 +94,14 @@ export async function buildSealedChatWorld(scenario: DeclaredScenario<CastAddres
   const world = await buildDeviceWorld(scenario, (name) => options.get(name)!, chatWorld);
   wire = world.network.tap();
   clock = () => world.clock.now();
+  const nameOf = (device: PeerKey) => names.find((address) => castAddressSigner(address).key === device);
+  function core(device: PeerKey) {
+    const name = nameOf(device);
+    if (!name) throw new Error("not a sealed peer");
+    return world.cores[name];
+  }
   send = async (from, to, content) => {
-    const name = names.find((address) => castAddressSigner(address).key === from);
+    const name = nameOf(from);
     if (!name) return { ok: false, error: "sendSealed needs a sealed peer" };
     const result = await world.cores[name].sendSealedContent(to, encoder.encode(JSON.stringify(content)));
     return result.ok ? result : { ok: false, error: result.reason };

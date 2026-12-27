@@ -30,7 +30,7 @@ pub struct AdminInviteOptions {
 }
 
 fn visible(code: &InviteCode) -> bool {
-    code.code_type == InviteCodeType::Invite && code.grants_role != Role::Root
+    code.code_type == InviteCodeType::Invite && code.grants_role.is_assignable()
 }
 
 fn active(code: &InviteCode, now: i64) -> bool {

@@ -51,7 +51,7 @@ describe("notification viewing context", () => {
       let sender: PeerKey;
       const chat: PeerChatOptions = { seal: {
         seal: async () => [], acked: async () => [],
-        open: async body => ({ chats: [{ sender, contentType: "haruspex:chat", body }], carry: [], taken: true }),
+        open: async body => ({ chats: [{ sender, peer: sluggo.key, contentType: "haruspex:chat", body }], carry: [], taken: true }),
       } };
       const world = buildAddressWorld(["nancy", "sluggo"], undefined, undefined,
         name => name === "nancy" ? { chat } : {});
@@ -66,11 +66,12 @@ describe("notification viewing context", () => {
       const host = document.body.appendChild(document.createElement("div"));
       let dispose = () => {};
       let sequence = 0;
+      let thread: string;
       const receive = async () => {
         world.clock.advance(60_000);
         const n = ++sequence;
         const body = new TextEncoder().encode(JSON.stringify({
-          v: 1, threadId: "thread", messageId: `message-${n}`, sentAt: n, text: `private ${n}`,
+          v: 2, kind: "text", nonce: n.toString(16).padStart(32, "0"), at: n, text: `private ${n}`,
         }));
         expect(await nancy.chat.receive(ciphertextFromSealed(body))).toEqual({ ok: true });
         await settleScenario(world.env);
@@ -80,6 +81,9 @@ describe("notification viewing context", () => {
         await settleScenario(world.env);
         await sluggo.respondToRequest((await sluggo.snapshot()).requests.incoming[0].id, "accept");
         await settleScenario(world.env);
+        const opened = await nancy.chat.open(sluggo.key);
+        if (!opened.ok) throw new Error(opened.detail);
+        thread = opened.value;
         dispose = render(() => <WorkspaceLayout.Provider value={mode === "wide" ? { wide: () => true, pane: () => undefined } : undefined}>
           <SocialPanel peer={nancy} open chat={chatMode} route={route()} onRouteChange={setRoute}
             notifications={controls} notificationFocused={chatMode === "tab" ? shellFocused() : undefined} />
@@ -89,7 +93,7 @@ describe("notification viewing context", () => {
         await receive();
         expect(show).not.toHaveBeenCalled();
         expect(play).toHaveBeenCalledExactlyOnceWith("chatMessage");
-        if (chatMode === "tab") setRoute(navigate({ kind: "chat-message", id: "thread" }));
+        if (chatMode === "tab") setRoute(navigate({ kind: "chat-message", id: thread }));
         else host.querySelector<HTMLButtonElement>(".hx-people-row--friend [data-row-trigger]")!.click();
         await vi.waitFor(() => expect(host.querySelector(".hx-chat-thread")).not.toBeNull());
         await vi.waitFor(async () => expect((await nancy.chat.threads())[0].unread).toBe(0));
@@ -105,7 +109,7 @@ describe("notification viewing context", () => {
         await settleScenario(world.env);
         await receive();
         expect(show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-          kind: "chat-message", target: { kind: "chat-message", id: "thread" },
+          kind: "chat-message", target: { kind: "chat-message", id: thread },
           body: { key: "inbox-notification-open" },
         }));
         expect(play).toHaveBeenCalledExactlyOnceWith("chatMessage");

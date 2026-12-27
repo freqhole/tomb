@@ -24,6 +24,7 @@ import { createWebAudioSoundPort } from "../../../sounds/web-audio.js";
 import { notificationPreferenceStorage } from "../../../sounds/preferences.js";
 import type { NotificationSink } from "../../../inbox/read-model/contracts.js";
 import { NotificationThread, useNotificationContext } from "./notification-context.js";
+import type { JoinInviteSource } from "../requests/join-invite.jsx";
 
 
 // PROFILE_PRESENTATION_NAMESPACE, written out so the core UI chunk stays free of zod.
@@ -105,6 +106,8 @@ export function SocialPanelFlyout(props: SocialPanelFlyoutProps) {
 
 export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
   peer: Peer | RemotePeer;
+  /** needs: authority-backed invite inspection and redemption. */
+  inviteSource?: JoinInviteSource;
   onLinkDevice?: () => void;
   security?: SecurityDevicesSectionProps;
   /** the host owns this route when supplied, including back and tab changes. */
@@ -352,6 +355,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             get busy() { return busy(); },
             get showUnavailable() { return props.showUnavailable; },
             addFriend: (key, intro) => run(() => peer.addFriend(key, intro), addFriendFailure),
+            get inviteSource() { return props.inviteSource; },
             manage: (id, action, value) => run(() => peer.manageFriend(id, action, value)),
             get pending() { return view.snapshot.requests.outgoing.filter(request => request.status === "pending"); },
             get resend() {

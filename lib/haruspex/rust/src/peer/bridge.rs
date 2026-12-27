@@ -249,8 +249,9 @@ const METHODS: &[(&str, Method)] = &[
     }),
     ("settings_export_backup", |core, _| {
         Box::pin(async move {
-            json_value(core.export_backup().map_err(|error| match error {
+            json_value(core.export_backup().await.map_err(|error| match error {
                 BackupExportError::NotAvailable => BridgeError::new("not_available", error),
+                _ => BridgeError::new("failed", error),
             })?)
         })
     }),
@@ -338,7 +339,15 @@ const METHODS: &[(&str, Method)] = &[
     ("removeDevice", |core, params| {
         Box::pin(change_device(core, params, false))
     }),
-    ("eraseDevice", |core, _| Box::pin(erase_device(core))),
+    ("eraseDevice", |core, _| {
+        Box::pin(wipe_command(core, "eraseDevice"))
+    }),
+    ("destroyIdentity", |core, _| {
+        Box::pin(wipe_command(core, "destroyIdentity"))
+    }),
+    ("wipeLocal", |core, _| {
+        Box::pin(wipe_command(core, "wipeLocal"))
+    }),
     ("restoreDevice", |core, params| {
         Box::pin(change_device(core, params, true))
     }),
@@ -790,6 +799,7 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         "shares": snapshot.shares,
         "deviceOps": core.devices_configured(),
         "deviceLink": core.devices_configured(),
+        "wipe": core.wipe_configured(),
         "settings": snapshot.settings,
         "appVisibility": true,
         "relaySettings": core.has_relay_settings(),
@@ -860,15 +870,19 @@ async fn change_device(core: &PeerCore, value: Value, restore: bool) -> Result<V
 }
 
 /// the report only; progress stays in process.
-async fn erase_device(core: &PeerCore) -> Result<Value, BridgeError> {
+async fn wipe_command(core: &PeerCore, action: &str) -> Result<Value, BridgeError> {
     if !core.devices_configured() {
         return Err(BridgeError::not_implemented("deviceOps"));
     }
     if !core.wipe_configured() {
         return Err(BridgeError::not_implemented("wipe"));
     }
-    serde_json::to_value(core.erase_device(None).await?)
-        .map_err(|error| BridgeError::new("failed", error))
+    json_value(match action {
+        "eraseDevice" => core.erase_device(None).await?,
+        "destroyIdentity" => core.destroy_identity(None).await?,
+        "wipeLocal" => core.wipe_local().await?,
+        _ => unreachable!(),
+    })
 }
 
 async fn link_new_device(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {

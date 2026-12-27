@@ -208,6 +208,7 @@ mod tests {
                 granted_by: "test".into(),
                 granted_at: 1000,
                 expires_at: None,
+                removed_at: None,
             })
             .await
             .unwrap();

@@ -1,4 +1,4 @@
-import { createUniqueId, Match, Switch } from "solid-js";
+import { createUniqueId, Match, Switch, type JSX } from "solid-js";
 import { HxKnockRequestFields } from "./knock-request-fields.jsx";
 import { useT } from "../i18n/context.jsx";
 
@@ -8,6 +8,8 @@ export function AccessRequest(props: {
   scope?: "group";
   status: "draft" | "pending" | "approved" | "denied" | "expired" | "failed"; // needs: peer.accessRequests
   onSubmit: (name: string, message: string) => void;
+  /** extra choices sent with the request, shown above the submit button. */
+  children?: JSX.Element;
 }) {
   const id = createUniqueId();
   const t = useT();
@@ -23,6 +25,7 @@ export function AccessRequest(props: {
             props.onSubmit(String(data.get("username") ?? ""), String(data.get("message") ?? ""));
           }}>
             <HxKnockRequestFields idPrefix={id} initialUsername={props.name} scope={props.scope} />
+            {props.children}
             <button type="submit" class="hx-button hx-button--primary">{label()}</button>
           </form>
         </Match>

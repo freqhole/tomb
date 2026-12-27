@@ -8,6 +8,7 @@
   "deviceKey": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
   "deviceLink": true,
   "deviceOps": true,
+  "wipe": true,
   "devices": {
     "currentKey": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
     "history": {

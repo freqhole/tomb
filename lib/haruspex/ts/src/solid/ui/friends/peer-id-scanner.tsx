@@ -3,7 +3,13 @@ import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { parsePeerKey } from "../../../identity/foundation/index.js";
 import { useT } from "../i18n/context.jsx";
 
-export function PeerIdScanner(props: { onScan(value: string): void; onClose(): void }) {
+export function PeerIdScanner(props: {
+  onScan(value: string): void;
+  onClose(): void;
+  parse?: (value: string) => string | null;
+  instructions?: string;
+  invalid?: string;
+}) {
   const t = useT();
   const [error, setError] = createSignal<"camera" | "invalid">();
   let video!: HTMLVideoElement;
@@ -23,8 +29,12 @@ export function PeerIdScanner(props: { onScan(value: string): void; onClose(): v
     try {
       current = new QrScanner(video, result => {
         if (!active || currentAttempt !== attempt) return;
-        const key = parsePeerKey(result.data.trim());
-        if (!key.ok) {
+        const text = result.data.trim();
+        const key = props.parse ? props.parse(text) : (() => {
+          const parsed = parsePeerKey(text);
+          return parsed.ok ? parsed.peer_key : null;
+        })();
+        if (key === null) {
           ++attempt;
           if (current) stop(current);
           setError("invalid");
@@ -32,7 +42,7 @@ export function PeerIdScanner(props: { onScan(value: string): void; onClose(): v
         }
         ++attempt;
         if (current) stop(current);
-        props.onScan(key.peer_key);
+        props.onScan(key);
       }, { preferredCamera: "environment", returnDetailedScanResult: true });
       scanner = current;
       await current.start();
@@ -54,11 +64,11 @@ export function PeerIdScanner(props: { onScan(value: string): void; onClose(): v
 
   return (
     <section class="hx-peer-id-scanner" aria-label={t("friends-add-scan")}>
-      <p>{t("friends-add-scan-instructions")}</p>
+      <p>{props.instructions ?? t("friends-add-scan-instructions")}</p>
       <video ref={element => { video = element; }} muted playsinline />
       <Show when={error()}>{kind => (
         <>
-          <p role="alert">{t(kind() === "invalid" ? "friends-add-scan-invalid" : "friends-add-scan-camera-error")}</p>
+          <p role="alert">{kind() === "invalid" ? props.invalid ?? t("friends-add-scan-invalid") : t("friends-add-scan-camera-error")}</p>
           <button type="button" class="hx-button hx-button--secondary" onClick={() => { void start(); }}>{t("friends-add-scan-retry")}</button>
         </>
       )}</Show>

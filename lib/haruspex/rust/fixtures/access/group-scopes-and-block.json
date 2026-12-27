@@ -1,0 +1,168 @@
+{
+  "description": "ACCESS-1-FINISH row 1 decision vectors: block and removal precedence, role and action-scope union, access groups as bounded scope sets on one resource. each case seeds grants and groups, then runs its steps in order against real stores. identities and groups are names; a null role means no access; a scope name in groups and expectations means that declared action with its declared verb.",
+  "actions": [
+    {
+      "scope": { "scope": { "kind": "action", "name": "wall:view" }, "verb": "read" },
+      "min_role": "viewer",
+      "default_role": "viewer",
+      "group_assignable": false
+    },
+    {
+      "scope": { "scope": { "kind": "action", "name": "wall:paint" }, "verb": "write" },
+      "min_role": "member",
+      "default_role": "member",
+      "group_assignable": false
+    },
+    {
+      "scope": { "scope": { "kind": "action", "name": "wall:share" }, "verb": "write" },
+      "min_role": "member",
+      "default_role": "admin",
+      "group_assignable": true
+    },
+    {
+      "scope": { "scope": { "kind": "action", "name": "wall:reset" }, "verb": "write" },
+      "min_role": "admin",
+      "default_role": "admin",
+      "group_assignable": false
+    }
+  ],
+  "cases": [
+    {
+      "name": "two same-resource groups with an overlapping scope: removing one keeps the allow, removing the last revokes",
+      "groups": [
+        { "name": "sharers", "resource": { "kind": "app", "id": "wall" }, "scopes": ["wall:share"], "members": ["alice"] },
+        { "name": "hosts", "resource": { "kind": "app", "id": "wall" }, "scopes": ["wall:share"], "members": ["alice"] }
+      ],
+      "grants": [{ "subject": "alice", "resource": { "kind": "app", "id": "wall" }, "role": "member" }],
+      "steps": [
+        { "op": "expect", "identity": "alice", "resource": { "kind": "app", "id": "wall" }, "role": "member", "scopes": ["wall:view", "wall:paint", "wall:share"] },
+        { "op": "remove_member", "group": "sharers", "identity": "alice" },
+        { "op": "expect", "identity": "alice", "resource": { "kind": "app", "id": "wall" }, "role": "member", "scopes": ["wall:view", "wall:paint", "wall:share"] },
+        { "op": "remove_member", "group": "hosts", "identity": "alice" },
+        { "op": "expect", "identity": "alice", "resource": { "kind": "app", "id": "wall" }, "role": "member", "scopes": ["wall:view", "wall:paint"] }
+      ]
+    },
+    {
+      "name": "a group never raises the role or hands a scope below its minimum",
+      "groups": [
+        { "name": "sharers", "resource": { "kind": "app", "id": "wall" }, "scopes": ["wall:share"], "members": ["bob"] }
+      ],
+      "grants": [{ "subject": "bob", "resource": { "kind": "app", "id": "wall" }, "role": "viewer" }],
+      "steps": [
+        { "op": "expect", "identity": "bob", "resource": { "kind": "app", "id": "wall" }, "role": "viewer", "scopes": ["wall:view"] }
+      ]
+    },
+    {
+      "name": "group scopes do not leak to another resource",
+      "groups": [
+        { "name": "sharers", "resource": { "kind": "app", "id": "wall" }, "scopes": ["wall:share"], "members": ["alice"] }
+      ],
+      "grants": [
+        { "subject": "alice", "resource": { "kind": "app", "id": "wall" }, "role": "member" },
+        { "subject": "alice", "resource": { "kind": "app", "id": "mural" }, "role": "member" }
+      ],
+      "steps": [
+        { "op": "expect", "identity": "alice", "resource": { "kind": "app", "id": "mural" }, "role": "member", "scopes": ["wall:view", "wall:paint"] }
+      ]
+    },
+    {
+      "name": "access-group membership alone grants nothing",
+      "groups": [
+        { "name": "sharers", "resource": { "kind": "app", "id": "wall" }, "scopes": ["wall:share"], "members": ["carol"] }
+      ],
+      "grants": [],
+      "steps": [
+        { "op": "expect", "identity": "carol", "resource": { "kind": "app", "id": "wall" }, "role": null, "scopes": [] }
+      ]
+    },
+    {
+      "name": "an admin holds every declared scope without a group",
+      "groups": [],
+      "grants": [{ "subject": "dana", "resource": { "kind": "app", "id": "wall" }, "role": "admin" }],
+      "steps": [
+        { "op": "expect", "identity": "dana", "resource": { "kind": "app", "id": "wall" }, "role": "admin", "scopes": ["wall:view", "wall:paint", "wall:share", "wall:reset"] }
+      ]
+    },
+    {
+      "name": "block wins over everyone, a legacy group grant, an ancestor, a resolver and access-group scopes",
+      "groups": [
+        { "name": "editors", "resource": null, "scopes": [], "members": ["mallory", "erin"] },
+        { "name": "sharers", "resource": { "kind": "app", "id": "wall" }, "scopes": ["wall:share"], "members": ["mallory"] }
+      ],
+      "grants": [
+        { "subject": "everyone", "resource": { "kind": "app", "id": "wall" }, "role": "viewer" },
+        { "subject": "group:editors", "resource": { "kind": "app", "id": "wall" }, "role": "member" },
+        { "subject": "mallory", "resource": { "kind": "collection", "id": "walls" }, "role": "admin" },
+        { "subject": "mallory", "resource": { "kind": "app", "id": "wall" }, "role": "blocked" }
+      ],
+      "steps": [
+        { "op": "expect", "identity": "mallory", "resource": { "kind": "app", "id": "wall" }, "ancestors": [{ "kind": "collection", "id": "walls" }], "role": null, "scopes": [] },
+        { "op": "expect", "identity": "mallory", "resource": { "kind": "app", "id": "wall" }, "ancestors": [{ "kind": "collection", "id": "walls" }], "resolver": "admin", "role": null, "scopes": [] },
+        { "op": "expect", "identity": "erin", "resource": { "kind": "app", "id": "wall" }, "role": "member", "scopes": ["wall:view", "wall:paint"] },
+        { "op": "expect", "identity": "frank", "resource": { "kind": "app", "id": "wall" }, "role": "viewer", "scopes": ["wall:view"] }
+      ]
+    },
+    {
+      "name": "a block on an ancestor is not a deny on its descendants",
+      "groups": [],
+      "grants": [
+        { "subject": "mallory", "resource": { "kind": "collection", "id": "walls" }, "role": "blocked" },
+        { "subject": "mallory", "resource": { "kind": "app", "id": "wall" }, "role": "member" }
+      ],
+      "steps": [
+        { "op": "expect", "identity": "mallory", "resource": { "kind": "app", "id": "wall" }, "ancestors": [{ "kind": "collection", "id": "walls" }], "role": "member", "scopes": ["wall:view", "wall:paint"] },
+        { "op": "expect", "identity": "mallory", "resource": { "kind": "collection", "id": "walls" }, "role": null, "scopes": [] }
+      ]
+    },
+    {
+      "name": "a resolver answering blocked is not access and not a stored block",
+      "groups": [],
+      "grants": [{ "subject": "everyone", "resource": { "kind": "app", "id": "wall" }, "role": "viewer" }],
+      "steps": [
+        { "op": "expect", "identity": "grace", "resource": { "kind": "app", "id": "wall" }, "resolver": "blocked", "role": null, "scopes": [] },
+        { "op": "expect", "identity": "grace", "resource": { "kind": "app", "id": "wall" }, "role": "viewer", "scopes": ["wall:view"] }
+      ]
+    },
+    {
+      "name": "an expired grant gives nothing at its boundary",
+      "groups": [],
+      "grants": [{ "subject": "heidi", "resource": { "kind": "app", "id": "wall" }, "role": "member", "expires_at": 1000 }],
+      "steps": [
+        { "op": "expect", "identity": "heidi", "resource": { "kind": "app", "id": "wall" }, "now": 999, "role": "member", "scopes": ["wall:view", "wall:paint"] },
+        { "op": "expect", "identity": "heidi", "resource": { "kind": "app", "id": "wall" }, "now": 1000, "role": null, "scopes": [] }
+      ]
+    },
+    {
+      "name": "removal is app-local, wins over fallback allows, and restore is a fresh direct row",
+      "groups": [],
+      "grants": [
+        { "subject": "everyone", "resource": { "kind": "app", "id": "wall" }, "role": "viewer" },
+        { "subject": "ivan", "resource": { "kind": "app", "id": "wall" }, "role": "member", "removed_at": 500 },
+        { "subject": "ivan", "resource": { "kind": "app", "id": "notes" }, "role": "member" }
+      ],
+      "steps": [
+        { "op": "expect", "identity": "ivan", "resource": { "kind": "app", "id": "wall" }, "role": null, "scopes": [] },
+        { "op": "expect", "identity": "ivan", "resource": { "kind": "app", "id": "notes" }, "role": "member", "scopes": ["wall:view", "wall:paint"] },
+        { "op": "grant", "subject": "ivan", "resource": { "kind": "app", "id": "wall" }, "role": "member" },
+        { "op": "expect", "identity": "ivan", "resource": { "kind": "app", "id": "wall" }, "role": "member", "scopes": ["wall:view", "wall:paint"] }
+      ]
+    },
+    {
+      "name": "blob access requires an actual allowed role on a referencing doc",
+      "groups": [
+        { "name": "sharers", "resource": { "kind": "doc", "id": "canvas-1" }, "scopes": ["wall:share"], "members": ["judy", "mallory"] }
+      ],
+      "grants": [
+        { "subject": "everyone", "resource": { "kind": "doc", "id": "canvas-1" }, "role": "viewer" },
+        { "subject": "mallory", "resource": { "kind": "doc", "id": "canvas-1" }, "role": "blocked" },
+        { "subject": "mallory", "resource": { "kind": "doc", "id": "canvas-2" }, "role": "member" }
+      ],
+      "steps": [
+        { "op": "expect_blob", "identity": "mallory", "docs": [{ "kind": "doc", "id": "canvas-1" }], "role": null },
+        { "op": "expect_blob", "identity": "mallory", "docs": [{ "kind": "doc", "id": "canvas-1" }, { "kind": "doc", "id": "canvas-2" }], "role": "member" },
+        { "op": "expect_blob", "identity": "judy", "docs": [{ "kind": "doc", "id": "canvas-3" }], "role": null },
+        { "op": "expect_blob", "identity": "judy", "docs": [{ "kind": "doc", "id": "canvas-1" }], "role": "viewer" }
+      ]
+    }
+  ]
+}

@@ -21,7 +21,7 @@ import type { Reachability } from "../../social/profile/reachability.js";
 import type { Peer } from "../api.js";
 import type { Bootstrap, BootstrapMaterial, BootstrapPorts, BootstrapStore } from "./bootstrap.js";
 import { createBootstrap } from "./bootstrap.js";
-import { castShares, castWorld } from "./world/cast.generated.js";
+import { world } from "../../testing/world/world.generated.js";
 import { seedBootstrap, SeedBootstrapError } from "./world/seed.js";
 import { createIndexedDbSealStore } from "../../seal/idb.js";
 import { createMemorySealStore } from "../../seal/memory.js";
@@ -343,7 +343,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
     return { seal: lazy };
   };
 
-  const seeded = options.seed === undefined ? undefined : seedBootstrap({ ...castWorld, ...castShares }, options.seed, {
+  const seeded = options.seed === undefined ? undefined : seedBootstrap(world, options.seed, {
     storage: options.storage ?? "memory", clock, ids, limits: options.limits,
     transport: async material => lazyTransport(material),
     chat: chatOptions,

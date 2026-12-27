@@ -29,12 +29,18 @@ export interface FriendAppView extends AppRegistration {
 
 export const FRIEND_APPS_PREVIEW_LIMIT = 3;
 
+/** a known role at or above viewer; `blocked` is a row, not access. */
+function isAccessLevel(role: string): role is FreqholeRole {
+  return Object.hasOwn(FREQHOLE_ROLE_HIERARCHY, role) &&
+    FREQHOLE_ROLE_HIERARCHY[role as FreqholeRole] <= FREQHOLE_ROLE_HIERARCHY.viewer;
+}
+
 /** projects host-confirmed app access, never request claims or registrations alone. */
 export function projectFriendApps(access: readonly FriendAppAccess[]): readonly FriendAppView[] {
   return access.flatMap(app => {
     const { id, name, description, icon, visibility, ownerRole, viewerRole } = app;
-    if (typeof ownerRole !== "string" || !Object.hasOwn(FREQHOLE_ROLE_HIERARCHY, ownerRole)) return [];
-    const shared = typeof viewerRole === "string" && Object.hasOwn(FREQHOLE_ROLE_HIERARCHY, viewerRole);
+    if (typeof ownerRole !== "string" || !isAccessLevel(ownerRole)) return [];
+    const shared = typeof viewerRole === "string" && isAccessLevel(viewerRole);
     const discoverable = isDiscoverableApp(app);
     return shared || discoverable ? [{ id, name, description, icon, visibility, shared, canRequestAccess: discoverable && viewerRole === null }] : [];
   }).sort((a, b) => compareInboxIds(a.name, b.name) || compareInboxIds(a.id, b.id));

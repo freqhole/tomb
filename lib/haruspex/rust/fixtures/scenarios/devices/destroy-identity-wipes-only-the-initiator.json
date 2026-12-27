@@ -1,0 +1,30 @@
+{
+  "name": "destroy-identity-wipes-only-the-initiator",
+  "cast": ["nancy", "nancy.phone", "sluggo", "rollo"],
+  "peers": {
+    "nancy": { "relays": ["rollo"] },
+    "nancy.phone": { "identity": "nancy", "device": "phone" }
+  },
+  "steps": [
+    { "peer": "nancy.phone", "do": "wipeLocal", "args": { "refused": "not_active" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "destroyIdentity", "args": { "report": {
+      "notified": {
+        "nancy.phone": ["device", "sent"], "rollo": ["relay", "sent"], "sluggo": ["friend", "sent"]
+      },
+      "backup": {}, "progress": 3, "wiped": true
+    } } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "devices": { "retired": true }, "connection": "offline", "wipes": 0,
+      "deviceSets": { "nancy": { "retired": true, "removed": ["nancy.phone"], "storedOps": 4 } } } },
+    { "peer": "rollo", "expect": { "deviceSets": { "nancy": { "retired": true } } } },
+    { "peer": "sluggo", "expect": { "deviceSets": { "nancy": { "retired": true } } } },
+    { "peer": "nancy.phone", "do": "wipeLocal", "args": { "report": { "notified": {}, "backup": {}, "progress": 0, "wiped": true } } },
+    { "peer": "nancy.phone", "do": "wipeLocal", "args": { "report": { "notified": {}, "backup": {}, "progress": 0, "wiped": true } } }
+  ]
+}

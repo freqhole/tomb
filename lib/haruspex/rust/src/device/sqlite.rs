@@ -239,7 +239,7 @@ impl ManagedDeviceStore for SqliteDeviceStore {
         if !is_node_id(&request.node_id) {
             return Err(DeviceManagementError::InvalidNodeId);
         }
-        if request.role == Role::Root {
+        if !request.role.is_assignable() {
             return Err(DeviceManagementError::RootNotGrantable);
         }
         let node_id = request.node_id.as_str();

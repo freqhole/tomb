@@ -20,6 +20,7 @@ import { Screen } from "../patterns/screen/index.jsx";
 import { sharedGroupNames } from "../people/person-profile-ref.jsx";
 import { BadgeCount, Button } from "../primitives/index.js";
 import { LimitNotice } from "../shared/limit-notice.jsx";
+import { JoinInvite, type JoinInviteSource } from "../requests/join-invite.jsx";
 import { FriendDetailPanel, PendingDetailPanel, type FriendDetailEntry } from "./friend-detail-panel.jsx";
 import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
 
@@ -32,6 +33,7 @@ export function FriendsTab(props: {
   onSelectedGroupChange: (id: string | undefined) => void;
   busy: boolean;
   addFriend: (key: PeerKey, introduction: string) => Promise<boolean>;
+  inviteSource?: JoinInviteSource;
   manage?: (personId: string, action: FriendAction, value?: string) => Promise<boolean>;
   showUnavailable?: boolean;
   separateGroups?: boolean;
@@ -66,7 +68,7 @@ export function FriendsTab(props: {
   const [peerId, setPeerId] = createSignal("");
   const [intro, setIntro] = createSignal("");
   const [invalid, setInvalid] = createSignal(false);
-  const [form, setForm] = createSignal<"add" | "scan">();
+  const [form, setForm] = createSignal<"add" | "scan" | "invite">();
   const [cameraSupported, setCameraSupported] = createSignal(false);
   const [opened, setOpened] = createSignal<string>();
   const [showing, setShowing] = createSignal(false);
@@ -121,7 +123,7 @@ export function FriendsTab(props: {
     setForm(undefined);
     queueMicrotask(() => (toolsHost() ?? listHost)?.querySelector<HTMLElement>("[data-search-action] button")?.focus());
   };
-  const openForm = (next: "add" | "scan") => {
+  const openForm = (next: "add" | "scan" | "invite") => {
     layout?.activate?.();
     if (layout?.wide()) {
       setShowing(false);
@@ -236,6 +238,7 @@ export function FriendsTab(props: {
     <Menu label={t("friends-add-actions")} icon="plus" variant="primary" tourId="friend-actions" disabled={props.busy}
       items={[
         { id: "friend", label: t("friends-add-title"), tourId: "add-friend", onSelect: () => openForm("add") },
+        { id: "invite", label: t("invite-join-title"), onSelect: () => openForm("invite") },
         ...(groups ? [{ id: "group", label: t("groups-new"), onSelect: () => { layout?.activate?.(); groups.create(); } }] : []),
         { id: "scan", label: t("friends-add-scan"), onSelect: () => openForm("scan") },
         ...(layout?.wide() && (props.rows || props.startConversation) ? [{
@@ -275,6 +278,7 @@ export function FriendsTab(props: {
         searchAction={actions(groups)}
         emptyAction={!layout?.wide() && <div class="hx-actions">
           <Show when={groups}>{api => <Button variant="secondary" disabled={props.busy} onClick={() => api().create()}>{t("groups-new")}</Button>}</Show>
+          <Button variant="secondary" disabled={props.busy} onClick={() => openForm("invite")}>{t("invite-join-title")}</Button>
           <Button variant="secondary" disabled={props.busy} onClick={() => openForm("scan")}>{t("friends-add-scan")}</Button>
           <Button variant="primary" data-tour="add-friend" disabled={props.busy} onClick={() => openForm("add")}>{t("friends-list-empty-add")}</Button>
         </div>}
@@ -340,6 +344,9 @@ export function FriendsTab(props: {
           }} />
         </Show>
       </Screen>
+    </WorkspaceDetail></Show>
+    <Show when={form() === "invite"}><WorkspaceDetail>
+      <JoinInvite source={props.inviteSource} onClose={closeForm} />
     </WorkspaceDetail></Show>
   </>;
 

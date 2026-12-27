@@ -143,6 +143,10 @@ export interface PeerDevices {
    * effects on the last active device. `progress` sees each recipient's outcome as it is known.
    */
   eraseDevice(progress?: (notice: EraseNotice) => void): Promise<PeerResult<EraseReport>>;
+  /** revokes all devices, announces retirement, then wipes this device only. */
+  destroyIdentity(progress?: (notice: EraseNotice) => void): Promise<PeerResult<EraseReport>>;
+  /** wipes an already removed or retired device without announcing. */
+  wipeLocal(): Promise<PeerResult<EraseReport>>;
 }
 
 export type EraseRecipient = "device" | "relay" | "friend";

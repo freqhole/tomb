@@ -1,4 +1,5 @@
 import { DEVICE_OPS_KINDS, DEVICE_OPS_VERSION } from "../../../devices/messages.js";
+import type { DeviceOp } from "../../../devices/ops.js";
 import type { PeerKey } from "../../../identity/index.js";
 import { encodeMessageWithRegistry } from "../../../protocol/codec.js";
 import { forgetProofBytes } from "../../../relay/id.js";
@@ -13,7 +14,7 @@ import { isFriend } from "./directory.js";
 export const ERASE_WINDOW_MS = 10_000;
 
 /** the recipients of this device's last history: own siblings, relays in use, then live friends. */
-async function recipients(ctx: CoreContext): Promise<[PeerKey, EraseRecipient][]> {
+export async function eraseRecipients(ctx: CoreContext): Promise<[PeerKey, EraseRecipient][]> {
   const me = ctx.options.transport.self;
   const found = new Map<PeerKey, EraseRecipient>();
   const add = (peer: PeerKey, to: EraseRecipient) => {
@@ -30,59 +31,86 @@ async function recipients(ctx: CoreContext): Promise<[PeerKey, EraseRecipient][]
 }
 
 /** asks `relay` to forget this device; true once it answers removed. */
-async function forgetAt(ctx: CoreContext, relay: PeerKey): Promise<boolean> {
+async function forgetAt(
+  ctx: CoreContext, relay: PeerKey, watch: (close: () => void) => () => void, expired: () => boolean,
+): Promise<boolean> {
   const { signer } = ctx.options;
   const session = await openSession(ctx, relay).catch(() => "unreachable" as const);
   if (typeof session === "string") return false;
+  const done = watch(() => session.close());
   try {
-    if (session.version < 2) return false;
+    if (expired() || session.version < 2) return false;
     const sig = await signer.sign(forgetProofBytes({ relay, device: signer.key }));
+    if (expired()) return false;
     await session.send({ type: "haruspex:relay-forget", v: 2, device: signer.key, sig });
     return (await session.reply())?.type === "haruspex:relay-removed";
   } catch {
     return false;
   } finally {
+    done();
     session.close();
   }
 }
 
 /**
- * sends the signed history, which now removes this device, to every recipient at once and stops
+ * sends the signed removal or retirement history to every recipient at once and stops
  * waiting when the window closes. call after the removal. a relay is first asked to forget this
  * device (before it may refuse it); `sent` means the frame left this device, and for a relay
  * that it answered the forget.
  */
 export async function announceErase(
   ctx: CoreContext,
+  targets: readonly [PeerKey, EraseRecipient][],
+  ops: readonly DeviceOp[],
   progress?: (notice: EraseNotice) => void,
 ): Promise<EraseNotice[]> {
-  const { ops } = await ctx.devices!.ownHistory();
-  const frame = encodeMessageWithRegistry({
-    kind: "core", message: { type: "haruspex:device-ops", v: DEVICE_OPS_VERSION, identity: ctx.key, ops },
-  }, DEVICE_OPS_KINDS);
-  const targets = await recipients(ctx);
+  let expired = false;
+  const closing = new Set<() => void>();
+  const watch = (close: () => void) => {
+    if (expired) close();
+    else closing.add(close);
+    return () => { closing.delete(close); };
+  };
   const outcomes: (EraseNotice | undefined)[] = targets.map(() => undefined);
   const settle = (index: number, outcome: EraseOutcome) => {
     if (outcomes[index] !== undefined) return;
     const [peer, to] = targets[index]!;
     outcomes[index] = { peer, to, outcome };
-    progress?.(outcomes[index]);
+    try {
+      progress?.(outcomes[index]);
+    } catch (error) {
+      ctx.emergent("erase_progress_failed", String(error));
+    }
   };
+  let frame: ReturnType<typeof encodeMessageWithRegistry> | undefined;
+  try {
+    frame = encodeMessageWithRegistry({
+      kind: "core", message: { type: "haruspex:device-ops", v: DEVICE_OPS_VERSION, identity: ctx.key, ops },
+    }, DEVICE_OPS_KINDS);
+  } catch (error) {
+    ctx.emergent("device_ops_send_failed", String(error));
+  }
   const send = async (index: number) => {
     const [peer, to] = targets[index]!;
-    const forgot = to !== "relay" || await forgetAt(ctx, peer);
+    const forgot = to !== "relay" || await forgetAt(ctx, peer, watch, () => expired);
+    if (expired) return;
+    if (frame === undefined) return settle(index, "failed");
     let stream;
     if (to === "device") {
       const dialed = await ctx.dial(peer);
       if (dialed.ok) stream = dialed.stream;
     } else stream = (await dialIdentity(ctx, peer))?.stream;
     if (stream === undefined) return settle(index, "unreachable");
+    const active = stream;
+    const done = watch(() => active.close());
     try {
+      if (expired) return;
       await stream.send(frame);
       settle(index, forgot ? "sent" : "failed");
     } catch {
       settle(index, "failed");
     } finally {
+      done();
       stream.close();
     }
   };
@@ -92,6 +120,8 @@ export async function announceErase(
   });
   const sends = targets.map((_, index) => send(index).catch(() => settle(index, "failed")));
   await Promise.race([Promise.all(sends), window]);
+  expired = true;
+  for (const close of closing) close();
   cancel();
   targets.forEach((_, index) => settle(index, "timed_out"));
   return outcomes as EraseNotice[];

@@ -318,6 +318,37 @@ fn identity_id(ctx: &Context) -> Result<uuid::Uuid, PeerError> {
     Ok(uuid::Builder::from_random_bytes(bytes).into_uuid())
 }
 
+pub(super) async fn export(ctx: &Context) -> Result<Vec<u8>, super::BackupExportError> {
+    let (stored, _) = load(ctx).await?;
+    let key = stored
+        .dataset_key()
+        .filter(|_| !stored.slots.is_empty())
+        .ok_or(super::BackupExportError::NotAvailable)?;
+    let datasets = datasets(ctx).await?;
+    Ok(build_bundle(ctx, &stored, &key, &datasets)??)
+}
+
+fn build_bundle(
+    ctx: &Context,
+    stored: &Stored,
+    key: &DatasetKey,
+    datasets: &Datasets,
+) -> Result<Result<Vec<u8>, BackupError>, PeerError> {
+    Ok(build(
+        &BuildInput {
+            identity_id: identity_id(ctx)?,
+            created_at: u64::try_from(ctx.options.clock.now().get()).unwrap_or_default(),
+            generation: stored.generation,
+            key,
+            slots: &stored.slots,
+            datasets,
+        },
+        &DatasetRegistry::standard(),
+        &SizePolicy::default(),
+        &mut BackupRng::Os,
+    ))
+}
+
 fn hub_bound(target: &BackupTarget, hub: &PeerKey) -> bool {
     let Ok(text) = hub.canonical_text() else {
         return false;
@@ -368,20 +399,7 @@ async fn put(ctx: &Context, stored: &mut Stored) -> Result<(), PeerError> {
     carried.last_seq = seq;
     carried.last_ok_at = u64::try_from(now).ok();
     datasets.insert(CONTROL_DATASET.to_owned(), serde_json::to_value(&carried)?);
-    let built = build(
-        &BuildInput {
-            identity_id: identity_id(ctx)?,
-            created_at: u64::try_from(now).unwrap_or_default(),
-            generation: stored.generation,
-            key: &key,
-            slots: &stored.slots,
-            datasets: &datasets,
-        },
-        &DatasetRegistry::standard(),
-        &SizePolicy::default(),
-        &mut BackupRng::Os,
-    );
-    let bytes = match built {
+    let bytes = match build_bundle(ctx, stored, &key, &datasets)? {
         Ok(bytes) => bytes,
         Err(error) => {
             stored.reason = Some(error.into());

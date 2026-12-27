@@ -26,6 +26,8 @@ export interface StoredChatMessage {
   readonly sentAt: number;
   readonly text: string;
   readonly contentType: typeof CHAT_CONTENT_TYPE;
+  /** app data the sender attached, bounded to `CHAT_EXT_MAX` bytes. */
+  readonly ext?: Readonly<Record<string, unknown>>;
   /** for a message this identity wrote: how far it got. absent on a message received. */
   readonly status?: ChatMessageStatus;
 }
@@ -150,6 +152,8 @@ export interface CiphertextCarrier {
 /** what an opened item held: the sending identity and the content. */
 export interface OpenedChat {
   readonly sender: PeerKey;
+  /** the other identity in the authenticated pair, even when the sender is a sibling. */
+  readonly peer: PeerKey;
   readonly contentType: string;
   readonly body: Uint8Array;
 }

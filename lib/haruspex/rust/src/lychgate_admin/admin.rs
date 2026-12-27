@@ -58,6 +58,7 @@ impl LychgateAdmin<'_> {
                     granted_by: self.local_node_id.clone(),
                     granted_at: now,
                     expires_at: None,
+                    removed_at: None,
                 })
                 .await
                 .map(|_| ())

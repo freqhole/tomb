@@ -6,9 +6,11 @@ import { storyTranslator } from "../../_support/pseudo";
 import { Pane, Stage } from "../../_stage/stage";
 import { appConsentRequest, connectedApps, createAppConsentExample } from "../../_stage/app-consent-example";
 
-function AppConsentDemo(props: Parameters<typeof AppConsent>[0] & Parameters<typeof ConnectedApps>[0]) {
+type AppConsentDemoProps = Parameters<typeof AppConsent>[0] & Parameters<typeof ConnectedApps>[0];
+
+function AppConsentDemo(props: AppConsentDemoProps) {
   const translate = useT();
-  const example = createAppConsentExample(() => props.request, props.apps, props.onDecision, props.onRevoke);
+  const example = createAppConsentExample(() => props.request, props.apps, props.onDecision, props.onRevoke, props.onRelayUse);
   return (
     <UiI18nProvider translate={translate} locale="en-US" timeZone="UTC" now={() => Date.parse("2026-12-22T12:00:00Z")}>
       <Stage ariaLabel="app consent and connected apps">
@@ -16,7 +18,7 @@ function AppConsentDemo(props: Parameters<typeof AppConsent>[0] & Parameters<typ
           <AppConsent request={example.request()} onDecision={example.decide} />
         </Pane>
         <Pane cast="nancy" name={`${people.nancy.name} · connected apps`}>
-          <ConnectedApps apps={example.apps()} onRevoke={example.revoke} />
+          <ConnectedApps apps={example.apps()} onRevoke={example.revoke} onRelayUse={example.relayUse} />
         </Pane>
       </Stage>
     </UiI18nProvider>
@@ -28,9 +30,9 @@ const meta = {
   component: AppConsent,
   tags: ["autodocs"],
   parameters: { haruspex: { flow: "F8", needs: ["peer.appConsent"] } },
-  args: { request: appConsentRequest, apps: [], onDecision: fn(), onRevoke: fn() },
+  args: { request: appConsentRequest, apps: [], onDecision: fn(), onRevoke: fn(), onRelayUse: fn() },
   render: args => <AppConsentDemo {...args} />,
-} satisfies Meta<Parameters<typeof AppConsent>[0] & Parameters<typeof ConnectedApps>[0]>;
+} satisfies Meta<AppConsentDemoProps>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -64,5 +66,37 @@ export const ConnectedList: Story = {
     await userEvent.click(canvas.getByRole("button", { name: /revoke .*record shelf/ }));
     await expect(args.onRevoke).toHaveBeenCalledWith("record-shelf");
     await expect(canvas.queryByText("record shelf")).not.toBeInTheDocument();
+  },
+};
+
+/** an app that can hold messages while you are offline asks whether to use it as a relay; on unless turned off. */
+export const RelayRequest: Story = {
+  args: { request: { ...appConsentRequest, relay: true } },
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole("switch", { name: t("apps-relay-use") })).toBeChecked();
+    await userEvent.click(canvas.getByRole("button", { name: t("consent-grant") }));
+    await expect(args.onDecision).toHaveBeenCalledWith("granted", { useRelay: true });
+    await userEvent.click(canvas.getByRole("button", { name: new RegExp(`open .*${appConsentRequest.app}`) }));
+    await expect(canvas.getByRole("switch", { name: t("apps-relay-use") })).toBeChecked();
+  },
+};
+
+/** a connected app's screen holds its relay choice; apps that do not relay show none. */
+export const ConnectedRelay: Story = {
+  args: { apps: connectedApps },
+  play: async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { name: /open .*skein/ }));
+    const use = canvas.getByRole("switch", { name: t("apps-relay-use") });
+    await expect(use).not.toBeChecked();
+    await userEvent.click(use);
+    await expect(args.onRelayUse).toHaveBeenCalledWith("skein", true);
+    await expect(use).toBeChecked();
+    await userEvent.click(canvas.getByRole("button", { name: t("consent-back") }));
+    await userEvent.click(canvas.getByRole("button", { name: /open .*record shelf/ }));
+    await expect(canvas.queryByRole("switch", { name: t("apps-relay-use") })).toBeNull();
   },
 };

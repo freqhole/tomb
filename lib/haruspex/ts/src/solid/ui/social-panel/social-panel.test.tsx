@@ -7,6 +7,7 @@ import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
 import { stubListLayout } from "../list/test-layout.js";
 import type { Peer, PeerSnapshot } from "../../../peer/api.js";
 import { createRemotePeer } from "../../../peer/remote.js";
+import { defaultUiTranslator } from "../../../i18n/index.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
 import { navigate, type SocialPanelRoute } from "./route.js";
 import { SocialPanel } from "./social-panel.jsx";
@@ -226,6 +227,29 @@ it("requests a single back step without changing the controlled route", async ()
     setRoute(onRouteChange.mock.calls[0]![0]);
     expect(detail.isConnected).toBe(false);
     expect(host.textContent).toContain("this notification is no longer available.");
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it("tells someone an admin added them to an app and opens the app from the notice", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const added = { by: { id: "agnes", name: "agnes", initials: "A", tone: "teal" as const, description: "" }, at: 0 };
+  const [route, setRoute] = createSignal<SocialPanelRoute>({ tab: "inbox" });
+  const dispose = render(() => <SocialPanel peer={peer} open route={route()} onRouteChange={setRoute}
+    appDirectory={{ apps: [{ id: "club", name: "record club", access: "member", added }] }} />, host);
+  try {
+    const notice = await vi.waitFor(() => {
+      const article = Array.from(host.querySelectorAll("article"))
+        .find(node => node.getAttribute("aria-label") === defaultUiTranslator("apps-added", { name: "agnes", app: "record club" }));
+      expect(article, host.textContent ?? "").toBeDefined();
+      return article!;
+    });
+    Array.from(notice.querySelectorAll("button"))
+      .find(button => button.textContent === defaultUiTranslator("apps-open", { app: "record club" }))!.click();
+    expect(route()).toEqual(navigate({ kind: "app", id: "club" }));
   } finally {
     dispose();
     host.remove();

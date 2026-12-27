@@ -22,7 +22,9 @@ AddFriendViewModel
 AddSecurityKeyFlow
 AddSecurityKeyProps
 AppAccess
+AppAddedView
 AppConsent
+AppConsentChoice
 AppDetail
 AppDetailActions
 AppDetailProps
@@ -32,6 +34,7 @@ AppKnockCard
 AppKnockDecision
 AppKnockView
 AppMemberView
+AppRelayView
 AppRole
 AppRow
 AppRowView
@@ -75,6 +78,7 @@ ChatConversationListProps
 ChatConversationView
 ChatConversationViewProps
 ChatDeleteScope
+ChatHeldBy
 ChatMessage
 ChatMessageActions
 ChatMessageDay
@@ -230,6 +234,8 @@ InlineProps
 InstanceTrust
 InstanceTrustReference
 InstanceTrustView
+JoinInvite
+JoinInviteSource
 KeyRotationPicker
 KeyRotationPickerProps
 LifetimeChoice
@@ -315,9 +321,6 @@ RadioListProps
 ReachabilityChoice
 ReachabilityChoiceProps
 ReachabilityView
-RelaySettings
-RelaySettingsProps
-RelaySettingsView
 RequestCard
 RequestCardClasses
 RequestCardProps
@@ -378,6 +381,11 @@ StackProps
 StatusBadge
 StatusBadgeClasses
 StatusBadgeProps
+StorageReport
+StorageSettings
+StorageUsage
+StorageUsageBar
+StorageUsageBarProps
 Switch
 SwitchProps
 SyncNoticeView

@@ -1,7 +1,8 @@
 import { Show } from "solid-js";
 import type { PeerSnapshot } from "../../../peer/api.js";
 import type { PeerGroups } from "../../../peer/groups.js";
-import { knockTime, type AppDirectory } from "../apps/app-directory.js";
+import { addedTime, knockTime, type AppDirectory } from "../apps/app-directory.js";
+import { AppAddedCard } from "../apps/app-added-card.jsx";
 import { AppKnockCard } from "../apps/app-knock-card.jsx";
 import { GroupInvitations } from "../groups/group-invitations.jsx";
 import { useT } from "../i18n/context.jsx";
@@ -21,6 +22,8 @@ export function InboxTab(props: {
   groups?: PeerGroups;
   shares?: ShareListProps;
   apps?: AppDirectory;
+  /** opens an app's detail from a notice that someone added you to it. */
+  onOpenApp?: (id: string) => void;
   actions?: RequestListProps["actions"];
   onAction?: RequestListProps["onAction"];
   /** something other than a share is still waiting and has not been marked read. */
@@ -73,6 +76,18 @@ export function InboxTab(props: {
           render: () => <AppKnockCard app={app.name} knock={knock}
             onDecision={props.apps?.onKnockDecision && (decision => props.apps?.onKnockDecision?.(app.id, knock.id, decision))} />,
         }))),
+      }] : [],
+      ...props.apps?.apps.some(app => app.added) ? [{
+        kind: "added",
+        label: t("inbox-apps-added"),
+        entries: props.apps.apps.flatMap(app => app.added && app.access !== "none" ? [{
+          id: `added:${app.id}`,
+          at: addedTime(app.added),
+          text: [app.added.by.name, app.name].join(" "),
+          app: app.name,
+          render: () => <AppAddedCard app={app.name} added={app.added!}
+            onOpen={props.onOpenApp && (() => props.onOpenApp?.(app.id))} />,
+        }] : []),
       }] : [],
     ];
   };

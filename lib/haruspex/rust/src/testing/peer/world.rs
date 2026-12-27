@@ -807,6 +807,7 @@ impl ScenarioPeer for CoreScenarioPeer {
                     }
                     _ => core
                         .export_backup()
+                        .await
                         .map(|_| ())
                         .map_err(|_| RelaySettingsError::NotAvailable),
                 };

@@ -17,9 +17,9 @@ export { navigate, type SocialPanelRoute, type SocialPanelTarget } from "./socia
 export type { InlineChatData } from "./chat/inline/chat-inline.jsx";
 export { HxKnockRequestFields, type HxKnockRequestFieldsProps } from "./access/knock-request-fields.jsx";
 export { AccessRequest } from "./access/access-request.jsx";
-export { AppConsent, ConnectedApps } from "./consent/app-consent.jsx";
+export { AppConsent, type AppConsentChoice, ConnectedApps } from "./consent/app-consent.jsx";
 export { AppDetail, type AppDetailActions, type AppDetailProps } from "./apps/app-detail.jsx";
-export type { AppAccess, AppDetailsPatch, AppDirectory, AppKnockDecision, AppKnockView, AppMemberView, AppRole, AppView } from "./apps/app-directory.js";
+export type { AppAccess, AppAddedView, AppDetailsPatch, AppDirectory, AppKnockDecision, AppKnockView, AppMemberView, AppRelayView, AppRole, AppView } from "./apps/app-directory.js";
 export { AppKnockCard } from "./apps/app-knock-card.jsx";
 export { AppRow, AppRows, type AppRowView } from "./apps/app-row.jsx";
 export { BackupRecovery } from "./devices/backup-recovery.jsx";
@@ -113,6 +113,7 @@ export { createChatCompose, type ChatComposeOptions, type ChatComposerContext } 
 export type {
   ChatConversation,
   ChatDeleteScope,
+  ChatHeldBy,
   ChatMessageActions,
   ChatReaction,
   ChatReactionOption,
@@ -201,6 +202,7 @@ export {
   type AvatarPickerState,
 } from "./profile/avatar-picker.jsx";
 export { RequestCard, type RequestCardClasses, type RequestCardProps } from "./requests/request-card.jsx";
+export { JoinInvite, type JoinInviteSource } from "./requests/join-invite.jsx";
 export { RequestList, type RequestListClasses, type RequestListEntry, type RequestListExtra, type RequestListProps } from "./requests/request-list.jsx";
 export { EmptyState, type EmptyStateClasses, type EmptyStateProps } from "./shared/empty-state.jsx";
 export { SegmentedChoice, type SegmentedChoiceClasses, type SegmentedChoiceOption, type SegmentedChoiceProps } from "./settings/segmented-choice.jsx";
@@ -212,11 +214,12 @@ export { notificationPreferenceStorage } from "../../sounds/preferences.js";
 export { useNotificationContext } from "./social-panel/notification-context.js";
 export { ReachabilityChoice, type ReachabilityChoiceProps } from "./settings/reachability-choice.jsx";
 export { PresenceAudienceChoice, type PresenceAudienceChoiceProps } from "./settings/presence-audience-choice.jsx";
-export { RelaySettings, type RelaySettingsProps } from "./settings/relay-settings.jsx";
-export type { ReachabilityView, RelaySettingsView } from "../../panel/view-models/settings.js";
+export { StorageUsageBar, type StorageUsage, type StorageUsageBarProps } from "./relays/storage-usage.jsx";
+export type { ReachabilityView } from "../../panel/view-models/settings.js";
 export { ConnectionRow, type ConnectionRowClasses, type ConnectionRowProps, type ConnectionStatus } from "./settings/connection-row.jsx";
 export { BackupRow, type BackupRowClasses, type BackupRowProps, type BackupStatus } from "./settings/backup-row.jsx";
 export { BackupSettings } from "./settings/backup-settings.jsx";
+export { StorageSettings, type StorageReport } from "./settings/storage/storage-settings.jsx";
 export {
   DangerZone,
   DestroyConfirmSheet,

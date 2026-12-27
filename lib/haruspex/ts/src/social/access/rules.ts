@@ -50,7 +50,18 @@ function validScope(value: unknown): value is Scope {
     return hasKeys(value, ["kind", "namespace"]) &&
       typeof value.namespace === "string" && value.namespace.length > 0;
   }
+  if (value.kind === "action") {
+    return hasKeys(value, ["kind", "name"]) && validActionName(value.name);
+  }
   return false;
+}
+
+const MAX_ACTION_NAME = 64;
+const ACTION_NAME = /^[a-z0-9_-]+:[a-z0-9_-]+$/;
+
+/** `<area>:<action>`, each part lowercase ascii letters, digits, `_` or `-`. */
+function validActionName(name: unknown): name is string {
+  return typeof name === "string" && name.length <= MAX_ACTION_NAME && ACTION_NAME.test(name);
 }
 
 export function validGrantFields(value: unknown): value is AppGrantBody {
@@ -72,10 +83,16 @@ function validGrant(value: unknown): value is AppGrantBody {
 }
 
 function scopesMatch(left: Scope, right: Scope): boolean {
-  return left.kind === right.kind &&
-    (left.kind === "dataset"
-      ? right.kind === "dataset" && left.name === right.name
-      : right.kind === "ext_namespace" && left.namespace === right.namespace);
+  switch (left.kind) {
+    case "dataset":
+      return right.kind === "dataset" && left.name === right.name;
+    case "ext_namespace":
+      return right.kind === "ext_namespace" && left.namespace === right.namespace;
+    case "action":
+      return right.kind === "action" && left.name === right.name;
+    default:
+      return false;
+  }
 }
 
 function grantMatches(grant: AppGrantBody, caller: Caller, scope: Scope, verb: Verb): boolean {
@@ -111,7 +128,7 @@ export function authorize(
       (grant.expires_at === null || grant.expires_at > now))) return "allow";
   if (matching.length > 0) return "deny";
   if (scope.kind === "ext_namespace" && verb === "write" && caller.app === owner) return "allow";
-  if (apps.family_apps.includes(caller.app)) {
+  if (scope.kind !== "action" && apps.family_apps.includes(caller.app)) {
     if (scope.kind === "dataset" && scope.name === "policy" && verb === "write") return "deny";
     if (scope.kind === "ext_namespace" && scope.namespace && owner !== caller.app) return "deny";
     return "allow";

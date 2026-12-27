@@ -17,7 +17,7 @@ fn validate_offer(
 ) -> Result<(), ShareError> {
     match offer {
         InboxOffer::Resource { resource, role, .. } => {
-            if resource.is_empty() || *role == Role::Root {
+            if resource.is_empty() || !role.is_assignable() {
                 return Err(ShareError::InvalidOffer);
             }
             if *role == Role::Admin && assertion.is_none() {

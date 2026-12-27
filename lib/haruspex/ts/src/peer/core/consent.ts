@@ -11,7 +11,7 @@ import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 
 const MAX_PENDING = 256;
 const failure = (reason: "failed" | "not_found", detail: string) => ({ ok: false, reason, detail } as const);
-const scopeLabel = (scope: Scope) => scope.kind === "dataset" ? scope.name : scope.namespace;
+const scopeLabel = (scope: Scope) => scope.kind === "ext_namespace" ? scope.namespace : scope.name;
 
 export function createConsent(
   context: () => Promise<CoreContext>,

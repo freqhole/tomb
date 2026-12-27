@@ -6,6 +6,7 @@ use crate::acl::RoleGrant;
 use crate::acl::Subject;
 use crate::group::GroupManagementError;
 use crate::group::ManagedGroupStore;
+use crate::social::{ScopedVerb, Verb};
 use crate::sqlite::test_pool;
 
 async fn store() -> (SqliteGroupStore, SqlitePool) {
@@ -19,6 +20,8 @@ fn new_group(name: &str) -> Group {
         name: name.to_string(),
         color: None,
         created_at: 100,
+        resource: None,
+        scopes: Vec::new(),
     }
 }
 
@@ -228,6 +231,7 @@ async fn managed_group_supports_multiple_admins_and_live_group_grant_revocation(
             granted_by: alice.to_string(),
             granted_at: 100,
             expires_at: None,
+            removed_at: None,
         })
         .await
         .unwrap();
@@ -378,4 +382,121 @@ async fn raw_membership_does_not_imply_group_administration() {
         Err(GroupManagementError::NotAuthorized)
     ));
     assert_eq!(store.members_of(group.id).await.unwrap(), vec![alice]);
+}
+
+fn access_group(name: &str, resource: Resource, scopes: &[&str]) -> Group {
+    Group {
+        resource: Some(resource),
+        scopes: scopes
+            .iter()
+            .map(|name| ScopedVerb::new(Scope::action(*name), Verb::Write))
+            .collect(),
+        ..new_group(name)
+    }
+}
+
+fn wall() -> Resource {
+    Resource {
+        kind: "app".to_string(),
+        id: "wall".to_string(),
+    }
+}
+
+#[tokio::test]
+async fn access_groups_stay_out_of_the_legacy_directory() {
+    let (store, pool) = store().await;
+    let (alice, _, _) = accounts(&pool).await;
+    let legacy = store.create_group(new_group("team")).await.unwrap();
+    let sharers = access_group("sharers", wall(), &["wall:share"]);
+    store.create_group(sharers.clone()).await.unwrap();
+    store.add_member(legacy.id, alice, 100).await.unwrap();
+    store.add_member(sharers.id, alice, 100).await.unwrap();
+
+    assert_eq!(
+        store.get_group(sharers.id).await.unwrap(),
+        Some(sharers.clone())
+    );
+    assert_eq!(store.list_groups().await.unwrap(), vec![legacy.clone()]);
+    assert_eq!(store.groups_for(alice).await.unwrap(), vec![legacy.id]);
+    assert_eq!(
+        store.access_groups_for(alice, &wall()).await.unwrap(),
+        vec![sharers]
+    );
+    let mural = Resource {
+        kind: "app".to_string(),
+        id: "mural".to_string(),
+    };
+    assert!(store
+        .access_groups_for(alice, &mural)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn group_scopes_are_bounded_declared_action_shapes() {
+    let (store, _pool) = store().await;
+    let mut legacy_with_scopes = new_group("team");
+    legacy_with_scopes.scopes = access_group("x", wall(), &["wall:share"]).scopes;
+    let too_many: Vec<String> = (0..=MAX_GROUP_SCOPES)
+        .map(|n| format!("wall:a{n}"))
+        .collect();
+    let too_many: Vec<&str> = too_many.iter().map(String::as_str).collect();
+    let mut dataset = access_group("x", wall(), &[]);
+    dataset.scopes = vec![ScopedVerb::new(
+        Scope::Dataset {
+            name: "profile".to_string(),
+        },
+        Verb::Read,
+    )];
+    for invalid in [
+        legacy_with_scopes,
+        access_group("dup", wall(), &["wall:share", "wall:share"]),
+        access_group("bad", wall(), &["Wall Share"]),
+        access_group("big", wall(), &too_many),
+        dataset,
+    ] {
+        assert!(
+            matches!(
+                store.create_group(invalid.clone()).await,
+                Err(StoreError::Conflict(_))
+            ),
+            "{invalid:?}"
+        );
+    }
+    let at_bound = access_group("full", wall(), &too_many[..MAX_GROUP_SCOPES]);
+    store.create_group(at_bound).await.unwrap();
+}
+
+#[tokio::test]
+async fn group_management_never_reaches_an_access_group() {
+    let (store, pool) = store().await;
+    let (alice, bob, _) = accounts(&pool).await;
+    assert!(matches!(
+        store
+            .create_group_as(alice, access_group("sharers", wall(), &["wall:share"]))
+            .await,
+        Err(GroupManagementError::NotAuthorized)
+    ));
+    let sharers = access_group("sharers", wall(), &["wall:share"]);
+    store.create_group(sharers.clone()).await.unwrap();
+    store.add_member(sharers.id, alice, 100).await.unwrap();
+    sqlx::query("UPDATE membershipz SET is_admin = 1 WHERE group_id = ?1")
+        .bind(sharers.id.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(store.admins_of(sharers.id).await.unwrap().is_empty());
+    assert!(matches!(
+        store.members_as(alice, sharers.id).await,
+        Err(GroupManagementError::NotAuthorized)
+    ));
+    assert!(matches!(
+        store.add_member_as(alice, sharers.id, bob, 101).await,
+        Err(GroupManagementError::NotAuthorized)
+    ));
+    assert!(matches!(
+        store.remove_member_as(alice, sharers.id, alice).await,
+        Err(GroupManagementError::NotAuthorized)
+    ));
 }

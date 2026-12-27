@@ -1,6 +1,6 @@
 import { addFriendStage, addFriendStateFixtures as fixtures, cast } from "@freqhole/haruspex/testing";
 import { storyTranslator } from "../../_support/pseudo";
-import { AddFriendSheet, SocialPanel, type AddFriendSheetProps } from "@freqhole/haruspex/solid/ui";
+import { AddFriendSheet, JoinInvite as JoinInviteScreen, SocialPanel, type AddFriendSheetProps } from "@freqhole/haruspex/solid/ui";
 import { createSignal, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
@@ -149,4 +149,29 @@ export const Outcomes: Story = {
     fritzi: { ...fixtures.expired, person: people.nancy },
   },
   parameters: { haruspex: { flow: "F2" } },
+};
+
+export const JoinInvite: Story = {
+  name: "join with an invite",
+  parameters: {
+    haruspex: { flow: "invite", needs: ["authority-backed invite inspection and redemption"] },
+    docs: { description: { story: "a fake source previews an invitation; no authority or admission is connected." } },
+  },
+  render: () => <Stage ariaLabel="invite example"><Pane cast="nancy">
+    <JoinInviteScreen onClose={() => {}} source={{
+      inspect: async input => input.text === "sample invite"
+        ? { authority: "example hub", resource: "wall", role: "viewer", join: async () => true }
+        : null,
+    }} />
+  </Pane></Stage>,
+  play: async ({ canvasElement, globals, userEvent }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    await userEvent.type(canvas.getByRole("textbox", { name: t("invite-join-input") }), "sample invite");
+    await userEvent.click(canvas.getByRole("button", { name: t("invite-join-review") }));
+    await expect(await canvas.findByText(t("invite-join-preview-resource", { resource: "wall" }))).toBeVisible();
+    await expect(canvas.getByText(t("invite-join-preview-role", { role: "viewer" }))).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: t("invite-join-confirm") }));
+    await expect(await canvas.findByRole("status")).toHaveTextContent(t("invite-join-success"));
+  },
 };

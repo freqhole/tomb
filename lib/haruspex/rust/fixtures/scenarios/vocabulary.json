@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "commands": {
+    "/accept-next": { "args": {} },
+    "/decline-next": { "args": {} },
+    "/ignore-next": { "args": {} },
+    "/delay": {
+      "args": {
+        "type": "object",
+        "properties": { "duration": { "type": "string", "format": "scenario-duration" } },
+        "required": ["duration"],
+        "additionalProperties": false
+      }
+    },
+    "/status": {
+      "args": {
+        "type": "object",
+        "properties": { "text": { "type": "string" } },
+        "required": ["text"],
+        "additionalProperties": false
+      }
+    },
+    "/offline": {
+      "args": {
+        "type": "object",
+        "properties": { "duration": { "type": "string", "format": "scenario-duration" } },
+        "required": ["duration"],
+        "additionalProperties": false
+      }
+    },
+    "/online": { "args": {} },
+    "/paint": {
+      "args": {
+        "type": "object",
+        "properties": { "name": { "type": "string" } },
+        "required": ["name"],
+        "additionalProperties": false
+      }
+    },
+    "/share-wall": { "args": {} },
+    "/mode": {
+      "args": {
+        "type": "object",
+        "properties": { "mode": { "type": "string", "enum": ["reply", "noreply", "emoji", "cycle"] } },
+        "required": ["mode"],
+        "additionalProperties": false
+      }
+    },
+    "/help": { "args": {} },
+    "/reset": { "args": {} }
+  }
+}

@@ -9,11 +9,24 @@ use sqlx::SqlitePool;
 
 const GRANTER: &str = "granter-node";
 
+mod group_scopes_and_block;
+
 async fn evaluator() -> (AclEvaluator, SqlitePool) {
     let pool = test_pool().await;
     let grants: Arc<dyn GrantStore> = Arc::new(SqliteGrantStore::new(pool.clone()));
     let groups: Arc<dyn GroupStore> = Arc::new(SqliteGroupStore::new(pool.clone()));
     (AclEvaluator::new(grants, groups), pool)
+}
+
+fn editors() -> Group {
+    Group {
+        id: Uuid::new_v4(),
+        name: "editors".to_string(),
+        color: None,
+        created_at: 100,
+        resource: None,
+        scopes: Vec::new(),
+    }
 }
 
 async fn seed_identity(pool: &SqlitePool) -> Uuid {
@@ -36,6 +49,7 @@ fn grant(subject: crate::acl::Subject, resource: Resource, role: Role) -> RoleGr
         granted_by: GRANTER.to_string(),
         granted_at: 100,
         expires_at: None,
+        removed_at: None,
     }
 }
 
@@ -126,12 +140,7 @@ async fn grant_for_a_different_identity_does_not_apply() {
 async fn group_grant_applies_to_a_live_member() {
     let (eval, pool) = evaluator().await;
     let identity_id = seed_identity(&pool).await;
-    let group = Group {
-        id: Uuid::new_v4(),
-        name: "editors".to_string(),
-        color: None,
-        created_at: 100,
-    };
+    let group = editors();
     eval.groups.create_group(group.clone()).await.unwrap();
     eval.groups
         .add_member(group.id, identity_id, 100)
@@ -159,12 +168,7 @@ async fn group_grant_does_not_apply_to_a_non_member() {
     let (eval, pool) = evaluator().await;
     let member = seed_identity(&pool).await;
     let non_member = seed_identity(&pool).await;
-    let group = Group {
-        id: Uuid::new_v4(),
-        name: "editors".to_string(),
-        color: None,
-        created_at: 100,
-    };
+    let group = editors();
     eval.groups.create_group(group.clone()).await.unwrap();
     eval.groups.add_member(group.id, member, 100).await.unwrap();
     eval.grants
@@ -188,12 +192,7 @@ async fn group_grant_does_not_apply_to_a_non_member() {
 async fn adding_membership_grants_access_immediately() {
     let (eval, pool) = evaluator().await;
     let identity_id = seed_identity(&pool).await;
-    let group = Group {
-        id: Uuid::new_v4(),
-        name: "editors".to_string(),
-        color: None,
-        created_at: 100,
-    };
+    let group = editors();
     eval.groups.create_group(group.clone()).await.unwrap();
     eval.grants
         .grant(grant(
@@ -228,12 +227,7 @@ async fn adding_membership_grants_access_immediately() {
 async fn removing_membership_revokes_access_immediately() {
     let (eval, pool) = evaluator().await;
     let identity_id = seed_identity(&pool).await;
-    let group = Group {
-        id: Uuid::new_v4(),
-        name: "editors".to_string(),
-        color: None,
-        created_at: 100,
-    };
+    let group = editors();
     eval.groups.create_group(group.clone()).await.unwrap();
     eval.groups
         .add_member(group.id, identity_id, 100)
@@ -272,12 +266,7 @@ async fn removing_membership_revokes_access_immediately() {
 async fn max_privilege_wins_across_multiple_matching_grants() {
     let (eval, pool) = evaluator().await;
     let identity_id = seed_identity(&pool).await;
-    let group = Group {
-        id: Uuid::new_v4(),
-        name: "editors".to_string(),
-        color: None,
-        created_at: 100,
-    };
+    let group = editors();
     eval.groups.create_group(group.clone()).await.unwrap();
     eval.groups
         .add_member(group.id, identity_id, 100)
@@ -596,12 +585,7 @@ async fn revoking_a_direct_grant_removes_access_immediately() {
 async fn revoking_a_group_grant_removes_access_for_every_member_immediately() {
     let (eval, pool) = evaluator().await;
     let identity_id = seed_identity(&pool).await;
-    let group = Group {
-        id: Uuid::new_v4(),
-        name: "editors".to_string(),
-        color: None,
-        created_at: 100,
-    };
+    let group = editors();
     eval.groups.create_group(group.clone()).await.unwrap();
     eval.groups
         .add_member(group.id, identity_id, 100)

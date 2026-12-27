@@ -73,7 +73,24 @@ pub(super) fn valid_scope(scope: &Scope) -> bool {
             "profile" | "friends" | "contacts" | "groups" | "inbox" | "policy"
         ),
         Scope::ExtNamespace { namespace } => !namespace.is_empty(),
+        Scope::Action { name } => valid_action_name(name),
     }
+}
+
+const MAX_ACTION_NAME: usize = 64;
+
+/// `<area>:<action>`, each part lowercase ascii letters, digits, `_` or `-`.
+fn valid_action_name(name: &str) -> bool {
+    let part = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
+    };
+    name.len() <= MAX_ACTION_NAME
+        && name
+            .split_once(':')
+            .is_some_and(|(area, action)| part(area) && part(action))
 }
 
 fn valid_grant(grant: &AppGrantBody) -> bool {
@@ -120,14 +137,15 @@ pub fn authorize(
     }
     let owner = match scope {
         Scope::ExtNamespace { namespace } => registry.get(namespace).map(|spec| spec.owner),
-        Scope::Dataset { .. } => None,
+        Scope::Dataset { .. } | Scope::Action { .. } => None,
     };
     if let Some(owner) = owner {
         if verb == Verb::Write && owner == caller.app {
             return AuthorizationDecision::Allow;
         }
     }
-    if policy.family_apps.iter().any(|app| app == &caller.app) {
+    let defaulted = !matches!(scope, Scope::Action { .. });
+    if defaulted && policy.family_apps.iter().any(|app| app == &caller.app) {
         match scope {
             Scope::Dataset { name } if name == "policy" && verb == Verb::Write => {
                 AuthorizationDecision::Deny
@@ -135,7 +153,9 @@ pub fn authorize(
             Scope::ExtNamespace { .. } if owner != Some(caller.app.as_str()) => {
                 AuthorizationDecision::Deny
             }
-            Scope::Dataset { .. } | Scope::ExtNamespace { .. } => AuthorizationDecision::Allow,
+            Scope::Dataset { .. } | Scope::ExtNamespace { .. } | Scope::Action { .. } => {
+                AuthorizationDecision::Allow
+            }
         }
     } else {
         match policy.unlisted {

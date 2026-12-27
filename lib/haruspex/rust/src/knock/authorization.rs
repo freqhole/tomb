@@ -71,11 +71,11 @@ pub fn group_grant_requires_strong(
 ) -> Result<bool, GrantPreviewError> {
     if group.is_empty()
         || preview.group != group
-        || preview.max_role == Role::Root
+        || !preview.max_role.is_assignable()
         || preview.resources.iter().any(|grant| {
             grant.app.is_empty()
                 || grant.resource.is_empty()
-                || grant.role == Role::Root
+                || !grant.role.is_assignable()
                 || grant.role > preview.max_role
         })
     {

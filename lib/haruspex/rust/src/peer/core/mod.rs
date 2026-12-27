@@ -358,6 +358,8 @@ struct Context {
     network_started: AtomicBool,
     network_stopped: CancellationToken,
     network_subscriptions: Mutex<Vec<Cancel>>,
+    local_wipe: AsyncMutex<bool>,
+    announcing_retirement: AtomicBool,
     inbound_budget: Mutex<reachability::Budget>,
     tasks: Mutex<JoinSet<()>>,
     outbox: outbox::Outbox,
@@ -436,6 +438,8 @@ impl PeerCore {
             network_started: AtomicBool::default(),
             network_stopped: CancellationToken::new(),
             network_subscriptions: Mutex::default(),
+            local_wipe: AsyncMutex::default(),
+            announcing_retirement: AtomicBool::default(),
             inbound_budget: Mutex::default(),
             tasks: Mutex::default(),
             outbox: outbox::Outbox::with_kinds([
@@ -705,7 +709,7 @@ impl Context {
     }
 
     fn freeze_retired(&self) {
-        if !self.stop_network() {
+        if self.announcing_retirement.load(Ordering::Acquire) || !self.stop_network() {
             return;
         }
         // the transport may wait for its inbound handlers to return.

@@ -224,7 +224,7 @@ export const panelTabs = [
     icon: "bell",
     badge: snapshot => snapshot.unreadShares +
       Math.max(0, snapshot.requests.pendingCount + invitations(snapshot) + snapshot.appKnocks - snapshot.seenWaiting),
-    component: props => <InboxTab snapshot={props.snapshot} shares={props.panel.shares} apps={props.panel.appDirectory}
+    component: props => <InboxTab snapshot={props.snapshot} shares={props.panel.shares} apps={props.panel.appDirectory} onOpenApp={props.onOpenApp}
       unseen={props.unseen} onMarkAllSeen={props.markAllSeen}
       groups={"groups" in props.panel.peer ? props.panel.peer.groups : undefined} actions={requests}
       onAction={props.friends.busy ? undefined : (action, id) => { void props.run(() => props.panel.peer.respondToRequest(id, action)); }} />,

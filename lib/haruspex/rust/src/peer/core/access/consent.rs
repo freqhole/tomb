@@ -114,6 +114,7 @@ fn label(scope: &Scope) -> String {
     match scope {
         Scope::Dataset { name } => name.clone(),
         Scope::ExtNamespace { namespace } => namespace.clone(),
+        Scope::Action { name } => name.clone(),
     }
 }
 

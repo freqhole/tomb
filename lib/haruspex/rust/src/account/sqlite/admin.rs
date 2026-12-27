@@ -82,7 +82,7 @@ pub(crate) async fn register_on(
     role: Role,
     now: i64,
 ) -> Result<Account, AccountManagementError> {
-    if role == Role::Root {
+    if !role.is_assignable() {
         return Err(AccountManagementError::RootNotGrantable);
     }
     validate_username(username)?;
@@ -194,7 +194,7 @@ impl ManagedAccountStore for SqliteAccountStore {
             .await
             .map_err(store)?;
         admin_actor(&mut tx, actor).await?;
-        if role == Role::Root {
+        if !role.is_assignable() {
             return Err(AccountManagementError::RootNotGrantable);
         }
         let account = target_account(&mut tx, target).await?;

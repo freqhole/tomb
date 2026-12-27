@@ -184,19 +184,13 @@ describe("settings pieces", () => {
       {...props}
       reachability={{ value: "friends", relayCount: 0, onChange: onReachabilityChange }}
       presenceAudience={{ value: "friends", onChange: onPresenceChange }}
-      relays={{
-        holdsForFriends: false, caps: { items: 5, perPeer: 2, bytes: 1024, days: 7 }, relays: [], addValue: "",
-        onHoldsForFriendsChange: vi.fn(), onAddValueChange: vi.fn(), onAdd: vi.fn(),
-        onRemove: vi.fn(), onRemoveConfirm: vi.fn(), onRemoveCancel: vi.fn(),
-      }}
     />);
     try {
       expect(shown.host.querySelector(".hx-settings__heading")?.textContent).toBe("settings");
       expect(hidden.host.querySelector(".hx-settings__heading")).toBeNull();
-      expect(shown.host.querySelector(".hx-relay-settings")).toBeNull();
       expect(shown.host.querySelector(".hx-network-choice")).toBeNull();
       expect(Array.from(network.host.querySelectorAll("[data-section]")).map(section => section.getAttribute("data-section")))
-        .toEqual(["connection", "privacy", "relays", "preferences", "backup"]);
+        .toEqual(["connection", "privacy", "preferences", "backup"]);
       const privacy = network.host.querySelector('[data-section="privacy"]')!;
       expect(privacy.querySelectorAll('[role="radiogroup"]')).toHaveLength(4);
       const choices = privacy.querySelectorAll(".hx-network-choice");

@@ -1,6 +1,11 @@
 export type Scope =
   | { readonly kind: "dataset"; readonly name: string }
-  | { readonly kind: "ext_namespace"; readonly namespace: string };
+  | { readonly kind: "ext_namespace"; readonly namespace: string }
+  /**
+   * a named app action such as `wall:paint`, declared by the host's trusted
+   * app composition. never granted by family or extension-owner defaults.
+   */
+  | { readonly kind: "action"; readonly name: string };
 
 export type Verb = "read" | "write";
 

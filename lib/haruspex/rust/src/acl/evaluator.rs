@@ -6,11 +6,12 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::acl::GrantStore;
-use crate::acl::{Resource, Role, Subject};
+use crate::acl::{Resource, Role, RoleGrant, Subject};
 use crate::error::StoreError;
 use crate::group::GroupStore;
 
 use super::resolver::RoleResolver;
+use super::scopes::{effective_scopes, ActionScopes, EffectiveAccess};
 
 /// evaluates `effective_role` against a `GrantStore` + `GroupStore` pair.
 /// stateless beyond those two handles - see the module docs for why there is
@@ -35,22 +36,21 @@ impl AclEvaluator {
             .collect())
     }
 
-    /// max role granted to `identity_id` on exactly `resource` (no ancestry,
-    /// no resolver) - unexpired grants only, as of `now`.
-    async fn role_on(
-        &self,
+    /// max role granted to `identity_id` by `grants` (one resource's rows) -
+    /// unexpired, unremoved grants of an access level only, as of `now`. a
+    /// blocked row here (e.g. on an ancestor) is not a deny for anything else.
+    fn role_in(
+        grants: &[RoleGrant],
         identity_id: Uuid,
-        resource: &Resource,
         member_group_ids: &HashSet<Uuid>,
         now: i64,
-    ) -> Result<Option<Role>, StoreError> {
-        let grants = self.grants.grants_on(resource.clone()).await?;
+    ) -> Option<Role> {
         let mut best = None;
         for grant in grants {
-            if let Some(expires_at) = grant.expires_at {
-                if expires_at <= now {
-                    continue;
-                }
+            if grant.expires_at.is_some_and(|expires_at| expires_at <= now)
+                || grant.removed_at.is_some()
+            {
+                continue;
             }
             let applies = match &grant.subject {
                 Subject::Identity { identity_id: gid } => *gid == identity_id,
@@ -61,7 +61,18 @@ impl AclEvaluator {
                 best = merge(best, Some(grant.role));
             }
         }
-        Ok(best)
+        best
+    }
+
+    async fn role_on(
+        &self,
+        identity_id: Uuid,
+        resource: &Resource,
+        member_group_ids: &HashSet<Uuid>,
+        now: i64,
+    ) -> Result<Option<Role>, StoreError> {
+        let grants = self.grants.grants_on(resource.clone()).await?;
+        Ok(Self::role_in(&grants, identity_id, member_group_ids, now))
     }
 
     /// `effective_role(identity, resource) = max-privilege over RoleGrants
@@ -82,6 +93,9 @@ impl AclEvaluator {
     ///
     /// returns `None` if nothing grants any access at all - the evaluator's
     /// default is no access, never a fallback role (see module docs).
+    /// a direct identity row on `resource` that is blocked or removed returns
+    /// `None` before the resolver, groups, everyone or ancestors are read, so
+    /// the result is never `Some(Role::Blocked)`.
     /// callers must authenticate and reject deleted identities separately;
     /// grants may remain stored when an identity is soft-deleted.
     pub async fn effective_role(
@@ -92,6 +106,10 @@ impl AclEvaluator {
         now: i64,
         resolver: Option<&dyn RoleResolver>,
     ) -> Result<Option<Role>, StoreError> {
+        let grants = self.grants.grants_on(resource.clone()).await?;
+        if grants.iter().any(|grant| bars(grant, identity_id)) {
+            return Ok(None);
+        }
         let member_group_ids = self.subjects_for(identity_id).await?;
         let mut best = None;
 
@@ -102,10 +120,10 @@ impl AclEvaluator {
         match resolved {
             Some(role) => best = merge(best, Some(role)),
             None => {
-                let role = self
-                    .role_on(identity_id, resource, &member_group_ids, now)
-                    .await?;
-                best = merge(best, role);
+                best = merge(
+                    best,
+                    Self::role_in(&grants, identity_id, &member_group_ids, now),
+                );
             }
         }
 
@@ -119,11 +137,36 @@ impl AclEvaluator {
         Ok(best)
     }
 
+    /// the live role and the declared action scopes it holds on exactly
+    /// `resource` (see `effective_scopes`), or `None` with no live role.
+    /// access-group membership is read afresh on every call.
+    pub async fn effective_access(
+        &self,
+        identity_id: Uuid,
+        resource: &Resource,
+        ancestors: &[Resource],
+        now: i64,
+        resolver: Option<&dyn RoleResolver>,
+        actions: &ActionScopes,
+    ) -> Result<Option<EffectiveAccess>, StoreError> {
+        let Some(role) = self
+            .effective_role(identity_id, resource, ancestors, now, resolver)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let groups = self.groups.access_groups_for(identity_id, resource).await?;
+        Ok(Some(EffectiveAccess {
+            role,
+            scopes: effective_scopes(Some(role), actions, &groups, resource),
+        }))
+    }
+
     /// the derived blob-access rule: `effective_role(identity, doc) >=
     /// viewer` for any doc referencing the blob - never a stored grant.
     /// `referencing_docs` is `(doc_resource, doc's_ancestors)` pairs, again
     /// caller-supplied for the same reason `effective_role`'s `ancestors`
-    /// argument is. `Role::Viewer` is the lowest storable role, so
+    /// argument is. `effective_role` never returns a role below viewer, so
     /// `Some(_)` already means "at least viewer" - callers just check
     /// `.is_some()`; the specific role returned is the best found across
     /// every referencing doc.
@@ -145,12 +188,17 @@ impl AclEvaluator {
     }
 }
 
+/// a direct identity row that blocks or removes this identity here.
+fn bars(grant: &RoleGrant, identity_id: Uuid) -> bool {
+    matches!(grant.subject, Subject::Identity { identity_id: gid } if gid == identity_id)
+        && (grant.role == Role::Blocked || grant.removed_at.is_some())
+}
+
+/// the better of two roles; anything below viewer is not access and drops out.
 fn merge(a: Option<Role>, b: Option<Role>) -> Option<Role> {
-    match (a, b) {
-        (None, None) => None,
-        (Some(x), None) | (None, Some(x)) => Some(x),
-        (Some(x), Some(y)) => Some(x.max(y)),
-    }
+    let a = a.filter(|role| *role >= Role::Viewer);
+    let b = b.filter(|role| *role >= Role::Viewer);
+    a.max(b)
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import type { StorageUsage } from "../relays/storage-usage.jsx";
 
 /** how the person using the panel relates to an app. */
 export type AppAccess = "admin" | "member" | "pending" | "none";
@@ -19,6 +20,28 @@ export interface AppKnockView {
   receivedAt?: number | string;
 }
 
+/**
+ * an app that relays: it holds items while their recipients are offline. present only when the app
+ * offers relaying. needs: the app's relay key from its host or knock reply, bound to `peer.settings.setRelayPolicy`.
+ */
+export interface AppRelayView {
+  /** this device hands items to the app while friends are offline; on by default. */
+  use: boolean;
+  /** admins: the app holds items for its members while they are offline. needs: hub holding policy. */
+  holdsForMembers?: boolean;
+  /** how long the app keeps a held item. needs: hub class limits. */
+  retentionDays?: number;
+  /** admins: what the app's relay stores. needs: hub usage report. */
+  storage?: StorageUsage;
+}
+
+/** an admin let this person in without a request; shown under notifications. needs: peer.appGrants */
+export interface AppAddedView {
+  by: PersonView;
+  /** unix ms or an ISO date. */
+  at?: number | string;
+}
+
 export interface AppView {
   id: string;
   name: string;
@@ -30,6 +53,8 @@ export interface AppView {
   members?: readonly AppMemberView[];
   /** admins only: pending requests to get in. */
   knocks?: readonly AppKnockView[];
+  relay?: AppRelayView;
+  added?: AppAddedView;
   /** why the last action on this app failed, shown on its detail until the next one succeeds. */
   error?: string;
 }
@@ -50,7 +75,10 @@ export interface AppDirectory {
   apps: readonly AppView[];
   /** app ids or names a person uses, beyond the app namespaces on their profile. */
   usedBy?: (personId: string) => readonly string[] | undefined;
-  onKnock?: (appId: string, request: { username: string; message: string }) => void;
+  /** `useRelay` is sent only for an app that relays. */
+  onKnock?: (appId: string, request: { username: string; message: string; useRelay?: boolean }) => void;
+  onRelayUse?: (appId: string, use: boolean) => void;
+  onRelayHolding?: (appId: string, holdsForMembers: boolean) => void;
   onKnockDecision?: (appId: string, knockId: string, decision: AppKnockDecision) => void;
   onUpdate?: (appId: string, patch: AppDetailsPatch) => void;
   onMemberRole?: (appId: string, personId: string, role: AppRole) => void;
@@ -65,8 +93,11 @@ export function findApp(directory: AppDirectory | undefined, idOrName: string): 
   return directory?.apps.find(app => app.id.toLocaleLowerCase() === needle || app.name.toLocaleLowerCase() === needle);
 }
 
-export const knockTime = (knock: AppKnockView) => {
-  if (knock.receivedAt === undefined) return undefined;
-  const at = typeof knock.receivedAt === "number" ? knock.receivedAt : Date.parse(knock.receivedAt);
+const viewTime = (value: number | string | undefined) => {
+  if (value === undefined) return undefined;
+  const at = typeof value === "number" ? value : Date.parse(value);
   return Number.isNaN(at) ? undefined : at;
 };
+
+export const knockTime = (knock: AppKnockView) => viewTime(knock.receivedAt);
+export const addedTime = (added: AppAddedView) => viewTime(added.at);

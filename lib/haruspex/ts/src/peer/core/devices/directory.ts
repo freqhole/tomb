@@ -2,7 +2,8 @@ import { replayAuthority } from "../../../devices/authority.js";
 import type { DeviceOp, DeviceOptions, DeviceSet, IdentityRef } from "../../../devices/ops.js";
 import { DeviceRulesTooNew, deriveDeviceSet } from "../../../devices/replay/index.js";
 import { resolveSender } from "../../../devices/resolve.js";
-import { createRemoveKey, createRestoreKey } from "../../../devices/statement.js";
+import { createIdentityRetired, createRemoveKey, createRestoreKey } from "../../../devices/statement.js";
+import { admitDeviceOps } from "../../../devices/store.js";
 import type { PeerKey } from "../../../identity/index.js";
 import type { Signer } from "../../../identity/signing.js";
 import type { SocialSnapshot } from "../../../social/core/contracts.js";
@@ -88,7 +89,7 @@ export function createDeviceDirectory(view: {
         return { set: undefined, ops: [], frozen: true, rulesTooNew: true };
       }
     },
-    changeOwn(kind: "removeDevice" | "restoreDevice", key: PeerKey, signer: Signer): Promise<DeviceChangeResult> {
+    changeOwn(kind: "removeDevice" | "restoreDevice" | "destroyIdentity", key: PeerKey, signer: Signer): Promise<DeviceChangeResult> {
       return serialize(identity, async () => {
         const held = await ops.list(identity);
         let set;
@@ -100,6 +101,24 @@ export function createDeviceDirectory(view: {
         }
         if (set?.retired || !set?.devices.some((entry) => entry.key === signer.key && entry.status === "active")) {
           return { ok: false, reason: "not_active", detail: "this device is not active" };
+        }
+        if (kind === "destroyIdentity") {
+          let heads = set.heads;
+          const batch: DeviceOp[] = [];
+          for (const entry of set.devices) {
+            if (entry.key === signer.key || entry.status === "removed") continue;
+            const op = await createRemoveKey(identity, signer, entry.key, heads, view.clock.now());
+            batch.push(op);
+            heads = [op.id];
+          }
+          batch.push(await createIdentityRetired(identity, signer, heads, view.clock.now()));
+          const next = await derive(identity, [...held, ...batch]);
+          const admission = await admitDeviceOps(identity, held, batch, options.limits, options.verify);
+          if (!next.retired || batch.some(({ id }) => next.rejected.some(entry => entry.id === id)) ||
+              admission.refused.length || admission.invalid.length || !await add(identity, batch)) {
+            return { ok: false, reason: "refused", detail: "device retirement was not admitted" };
+          }
+          return { ok: true };
         }
         const status = set.devices.find((entry) => entry.key === key)?.status;
         const remove = kind === "removeDevice";

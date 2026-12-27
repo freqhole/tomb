@@ -205,7 +205,11 @@ impl PeerAccess<'_> {
                         KnockScope::Resource { requested_role, .. } => *requested_role,
                         _ => None,
                     };
-                    if matches!(options.role.or(requested), Some(Role::Admin | Role::Root)) {
+                    let role = options.role.or(requested);
+                    if role == Some(Role::Blocked) {
+                        return Err(KnockError::new(Refused, "a knock cannot grant blocked"));
+                    }
+                    if matches!(role, Some(Role::Admin | Role::Root)) {
                         return Err(KnockError::new(
                             StrongRequired,
                             "privileged grants require strong authorization",

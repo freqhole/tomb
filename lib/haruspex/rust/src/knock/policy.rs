@@ -161,6 +161,7 @@ impl<'a> GrantOnAcceptPolicy<'a> {
                 granted_by: self.granted_by.clone(),
                 granted_at: knock.created_at,
                 expires_at: None,
+                removed_at: None,
             })
             .await
             .map_err(|e| PolicyError::new(format!("failed to write grant: {e}")))?;
@@ -201,15 +202,15 @@ impl KnockPolicy for ApprovedResourceRolePolicy<'_, '_> {
 impl<'a> KnockPolicy for GrantOnAcceptPolicy<'a> {
     async fn on_accept(&self, knock: &KnockRecord) -> Result<KnockOutcome, PolicyError> {
         let grants_root = match &knock.scope {
-            KnockScope::Account { .. } => self.default_role == Role::Root,
+            KnockScope::Account { .. } => !self.default_role.is_assignable(),
             KnockScope::Resource { requested_role, .. } => {
-                requested_role.unwrap_or(self.default_role) == Role::Root
+                !requested_role.unwrap_or(self.default_role).is_assignable()
             }
             KnockScope::Browse => false,
         };
         if grants_root {
             return Err(PolicyError::new(
-                "root grants require an app-specific policy",
+                "root or blocked grants require an app-specific policy",
             ));
         }
         match &knock.scope {
@@ -247,6 +248,7 @@ impl<'a> KnockPolicy for GrantOnAcceptPolicy<'a> {
                         granted_by: self.granted_by.clone(),
                         granted_at: knock.created_at,
                         expires_at: None,
+                        removed_at: None,
                     })
                     .await
                     .map_err(|e| PolicyError::new(format!("failed to write grant: {e}")))?;

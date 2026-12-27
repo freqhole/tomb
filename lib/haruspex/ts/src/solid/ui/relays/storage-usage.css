@@ -1,0 +1,9 @@
+.hx-storage-usage { margin: 0; color: var(--hx-text-muted); font: var(--hx-type-small)/1.5 var(--hx-font); }
+.hx-storage-usage progress { display: block; appearance: none; inline-size: 100%; block-size: var(--hx-space-2); margin-block-start: var(--hx-space-2); overflow: hidden; border: 0; border-radius: var(--hx-radius-full); background: var(--hx-border); color: var(--hx-accent); }
+.hx-storage-usage progress::-webkit-progress-bar { border-radius: var(--hx-radius-full); background: var(--hx-border); }
+.hx-storage-usage progress::-webkit-progress-value { border-radius: var(--hx-radius-full); background: var(--hx-accent); }
+.hx-storage-usage progress::-moz-progress-bar { border-radius: var(--hx-radius-full); background: var(--hx-accent); }
+.hx-storage-usage__datasets { display: grid; gap: var(--hx-space-1); margin: 0; padding: 0; list-style: none; font-size: var(--hx-type-small); }
+.hx-storage-usage__datasets li { display: flex; justify-content: space-between; gap: var(--hx-gap-md); min-inline-size: 0; }
+.hx-storage-usage__datasets li > span:first-child { min-inline-size: 0; overflow-wrap: anywhere; }
+.hx-storage-usage__datasets li > span:last-child { flex: none; color: var(--hx-text-muted); font-variant-numeric: tabular-nums; }

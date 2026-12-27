@@ -1,9 +1,10 @@
-import { createResource, createSignal, For, Match, Show, Switch } from "solid-js";
+import { createResource, createSignal, Match, Show, Switch } from "solid-js";
 import { backupCatalogKey, backupFailure, type BackupReasonCode, type BackupRestored, type PeerBackup, type PrfUnavailable } from "../../../peer/backup.js";
 import { BackupRecovery } from "../devices/backup-recovery.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { Button } from "../primitives/index.js";
 import { Loading } from "../primitives/loading/index.js";
+import { StorageDatasetSizes, StorageUsageBar, type StorageUsage } from "../relays/storage-usage.jsx";
 
 type ReasonKey<Code extends string> = Code extends `backup_${infer Rest}` ? ReasonKey<Rest>
   : Code extends `${infer Start}_${infer End}` ? `${Start}-${ReasonKey<End>}` : Code;
@@ -11,7 +12,7 @@ type ReasonKey<Code extends string> = Code extends `backup_${infer Rest}` ? Reas
 export function BackupSettings(props: {
   backup: PeerBackup;
   hubName?: (id: string) => string | undefined;
-  usage?: { used: number; allowed: number; datasets: readonly { name: string; bytes: number }[] };
+  usage?: StorageUsage & { allowed: number };
 }) {
   const t = useT();
   const date = useDateFormatter();
@@ -93,7 +94,7 @@ export function BackupSettings(props: {
       </>}</Match>
       <Match when={showDatasets() && props.usage}>{usage => <>
         <h3>{t("backup-datasets-title")}</h3>
-        <ul><For each={usage().datasets}>{dataset => <li>{dataset.name}: {t("backup-bytes", { count: dataset.bytes })}</li>}</For></ul>
+        <StorageDatasetSizes datasets={usage().datasets} />
         <Button variant="ghost" onClick={() => setShowDatasets(false)}>{t("backup-datasets-back")}</Button>
       </>}</Match>
       <Match when={status.loading}><Loading variant="skeleton" rows={3} /></Match>
@@ -102,10 +103,7 @@ export function BackupSettings(props: {
         <Show when={value().hub}>{hub => <>
           <p>{t("backup-hub", { name: props.hubName?.(hub()) ?? hub() })}</p>
           <Show when={props.usage} fallback={<p>{t("backup-usage-unavailable")}</p>}>{usage => <>
-            <label>
-              {t("backup-usage", { used: usage().used, allowed: usage().allowed })}
-              <progress max={Math.max(1, usage().allowed)} value={Math.min(usage().used, Math.max(1, usage().allowed))} />
-            </label>
+            <StorageUsageBar used={usage().used} allowed={usage().allowed} />
             <Button variant="ghost" onClick={() => setShowDatasets(true)}>{t("backup-datasets-open")}</Button>
           </>}</Show>
         </>}</Show>

@@ -128,9 +128,10 @@ export async function buildDeviceWorld(
           await ops.put(identity, await stores.get(args.from)!.list(identity));
           return { ok: true as const };
         }
-        if (command === "eraseDevice") {
+        if (command === "eraseDevice" || command === "destroyIdentity" || command === "wipeLocal") {
           let progress = 0;
-          const result = await world.peers[name].devices.eraseDevice(() => { progress += 1; });
+          const devices = world.peers[name].devices;
+          const result = await (command === "wipeLocal" ? devices.wipeLocal() : devices[command](() => { progress += 1; }));
           const actual = result.ok ? { report: {
             notified: Object.fromEntries(result.value.notified.map(({ peer, to, outcome }) => [label(peer), [to, outcome]])),
             backup: Object.fromEntries(result.value.backup.map(({ hub, outcome }) => [label(hub), outcome])),

@@ -2,7 +2,7 @@ import type { FreqholeRole } from "../../permissions/role-table.js";
 import type { PersonView, PresentationCard } from "./add-friend.js";
 import type { GrantLifetime } from "./grant-lifetime.js";
 
-export type AccessRole = Exclude<FreqholeRole, "root">;
+export type AccessRole = Exclude<FreqholeRole, "root" | "blocked">;
 
 export interface AccessApprovalView {
   person: PersonView; // needs: peer.accessRequests

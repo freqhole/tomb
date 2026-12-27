@@ -142,6 +142,7 @@ mod tests {
                 granted_by: "test".to_string(),
                 granted_at: 100,
                 expires_at: None,
+                removed_at: None,
             })
             .await
             .unwrap();

@@ -331,7 +331,10 @@ async fn handle_stream(
         );
         return Ok(());
     };
-    let role = wire::user_role_to_peer_role(user.role);
+    let Some(role) = wire::user_role_to_peer_role(user.role) else {
+        warn!(target: "cenotaph", peer = %peer_id, kind = %kind, "blocked peer - ignoring stream");
+        return Ok(());
+    };
     let display_name = user.username.clone();
 
     if kind == "presence_query" {

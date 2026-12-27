@@ -23,6 +23,60 @@ use crate::{
 
 use super::*;
 
+#[test]
+fn shared_persona_contract_parses_and_rejects_unknown_behavior_commands_and_durations() {
+    use std::collections::BTreeSet;
+
+    use serde_json::{json, Value};
+
+    let world_json = include_str!("../../../fixtures/world/world.json");
+    let vocabulary_json = include_str!("../../../fixtures/scenarios/vocabulary.json");
+    let world = parse_cast_world(world_json, vocabulary_json).unwrap();
+    assert_eq!(world.personas.len(), world.people.len());
+
+    assert!(world.personas["nancy"].chat.is_some());
+
+    let vocabulary: CastCommandVocabulary = serde_json::from_str(vocabulary_json).unwrap();
+    let enabled = world
+        .personas
+        .values()
+        .filter_map(|persona| persona.chat.as_ref()?.commands.as_ref())
+        .flat_map(|commands| commands.enabled.iter().cloned())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        enabled,
+        vocabulary.commands.keys().cloned().collect::<BTreeSet<_>>()
+    );
+
+    let mut delayed_accept: Value = serde_json::from_str(world_json).unwrap();
+    delayed_accept["personas"]["sluggo"]["friendRequest"]["decision"] = json!("accept");
+    assert!(parse_cast_world(&delayed_accept.to_string(), vocabulary_json).is_ok());
+
+    let rejects = |mut update: Box<dyn FnMut(&mut Value)>| {
+        let mut world: Value = serde_json::from_str(world_json).unwrap();
+        update(&mut world);
+        assert!(parse_cast_world(&world.to_string(), vocabulary_json).is_err());
+    };
+    rejects(Box::new(|world| {
+        world["personas"]["nancy"]["chat"]["behavior"] = json!("random")
+    }));
+    rejects(Box::new(|world| {
+        world["personas"]["nancy"]["chat"]["commands"]["enabled"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("/not-registered"));
+    }));
+    rejects(Box::new(|world| {
+        world["personas"]["sluggo"]["friendRequest"]["after"] = json!("0s")
+    }));
+    rejects(Box::new(|world| {
+        world["personas"]["fritzi"]["presence"]["onlineFor"] = json!("1x")
+    }));
+    rejects(Box::new(|world| {
+        world["personas"]["rollo"]["appUse"][0]["every"] = json!("999999999999999999d")
+    }));
+}
+
 #[tokio::test]
 async fn deferred_transport_does_not_bind_after_shutdown() {
     let signer = Ed25519Signer::from_seed(&[7; 32]);
@@ -180,9 +234,11 @@ async fn seeded_bootstraps_exchange_sealed_chat_through_loopback() {
                 .windows(text.len())
                 .any(|part| part == text.as_bytes()));
         }
-        assert!(frames.iter().all(|frame| !frame
-            .windows(text.len())
-            .any(|part| part == text.as_bytes())));
+        assert!(frames.iter().all(|frame| {
+            !frame
+                .windows(text.len())
+                .any(|part| part == text.as_bytes())
+        }));
     }
     nancy.shutdown().await.unwrap();
     sluggo.shutdown().await.unwrap();
@@ -489,7 +545,7 @@ async fn shared_seed_and_share_intake_match_the_inbox() {
     let fixture: Value =
         serde_json::from_str(include_str!("../../../fixtures/peer/shares.json")).unwrap();
     let cast: Value =
-        serde_json::from_str(include_str!("../../../fixtures/world/cast-shares.json")).unwrap();
+        serde_json::from_str(include_str!("../../../fixtures/world/world.json")).unwrap();
     let network = LoopbackNetwork::default();
     let clock = Arc::new(ManualClock::default());
     let messages = Arc::new(Mutex::new(Vec::new()));

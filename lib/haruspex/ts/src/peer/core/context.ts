@@ -282,21 +282,24 @@ export class CoreContext {
     return result;
   }
 
+  announcingRetirement = false;
+
   async freezeIfRetired(): Promise<boolean> {
     if (this.retired) return true;
     if ((await this.devices?.readOwn())?.set?.retired && !this.retired) {
       this.retired = true;
-      this.onRetired?.();
+      if (!this.announcingRetirement) this.onRetired?.();
     }
     return this.retired;
   }
 
   async dial(to: PeerKey): Promise<DialResult> {
-    if (!this.retired) {
+    if (!this.retired || this.announcingRetirement) {
       const result = await this.options.transport.dial(to);
-      if (!this.retired) return result;
+      if (!this.retired || this.announcingRetirement) return result;
       if (result.ok) result.stream.close();
     }
+
     return { ok: false, error: { kind: "refused", detail: "this identity is retired" } };
   }
 

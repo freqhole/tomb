@@ -31,6 +31,28 @@ it("reports relay settings and backup export unavailable on an older bridge", as
   }
 });
 
+it("decodes backup bytes and calls the advertised lifecycle bridge methods", async () => {
+  const report = { notified: [], backup: [], wiped: true };
+  const call = vi.fn(({ method, params }: BridgeRequest): BridgeReply => {
+    expect(params).toEqual({});
+    switch (method) {
+      case "snapshot": return { ok: true, value: { ...fixture("device-snapshot.json") as object, wipe: true } };
+      case "settings_export_backup": return { ok: true, value: [0, 128, 255] };
+      case "destroyIdentity":
+      case "wipeLocal": return { ok: true, value: report };
+      default: throw new Error(`unexpected method: ${method}`);
+    }
+  });
+  const peer = createRemotePeer(createLoopbackChannel(call));
+  expect(peer.capabilities().has("wipe")).toBe(false);
+  await peer.snapshot();
+  expect(peer.capabilities().has("wipe")).toBe(true);
+  expect(await peer.settings.exportBackup()).toEqual({ ok: true, value: Uint8Array.of(0, 128, 255) });
+  expect(await peer.devices.destroyIdentity()).toEqual({ ok: true, value: report });
+  expect(await peer.devices.wipeLocal()).toEqual({ ok: true, value: report });
+  expect(call.mock.calls.map(([request]) => request.method)).toEqual(["snapshot", "settings_export_backup", "destroyIdentity", "wipeLocal"]);
+});
+
 it("advertises bridge relay support and projects settings results", async () => {
   const key = KEYS.sluggo as PeerKey;
   const holding = {

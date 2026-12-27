@@ -94,6 +94,7 @@ async fn backfill_instance_roles(
                 granted_by: granted_by.to_string(),
                 granted_at: now,
                 expires_at: None,
+                removed_at: None,
             })
             .await
             .expect("write backfilled grant");

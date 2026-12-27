@@ -4,15 +4,15 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { storyTranslator } from "../../_support/pseudo";
-import { confirmationWord, consequences, relayView, settingsToggles } from "./fixtures";
+import { confirmationWord, consequences, settingsToggles } from "./fixtures";
 
 const meta = {
   title: "Components/Settings/Settings screen",
   component: SettingsScreen,
   tags: ["autodocs"],
   parameters: {
-    docs: { description: { component: "settings grouped into connection, privacy, relays, preferences, backup and the danger zone last." } },
-    haruspex: { flow: "settings", needs: ["peer.settings", "peer.connectionControl", "peer.backupExport", "peer.destroyIdentity", "peer.relayPolicy", "peer.relayList"] },
+    docs: { description: { component: "settings grouped into connection, privacy, preferences, backup and the danger zone last." } },
+    haruspex: { flow: "settings", needs: ["peer.settings", "peer.connectionControl", "peer.backupExport", "peer.destroyIdentity"] },
   },
   args: {
     connection: { status: "online", address: "192.168.1.24:4747" },
@@ -105,11 +105,6 @@ export const NetworkSettings: Story = {
   args: {
     reachability: { value: "friends", relayCount: 0, onChange: fn() },
     presenceAudience: { value: "friends", onChange: fn() },
-    relays: {
-      ...relayView, relays: [], addValue: "",
-      onHoldsForFriendsChange: fn(), onAddValueChange: fn(), onAdd: fn(),
-      onRemove: fn(), onRemoveConfirm: fn(), onRemoveCancel: fn(),
-    },
   },
   play: async ({ canvasElement, args, globals }) => {
     const canvas = within(canvasElement);
@@ -118,6 +113,5 @@ export const NetworkSettings: Story = {
     await userEvent.click(reachability.getByRole("radio", { name: t("settings-reachability-nobody") }));
     await expect(args.reachability?.onChange).toHaveBeenCalledWith("nobody");
     await expect(await canvas.findByRole("note")).toHaveTextContent(t("settings-reachability-no-relays"));
-    await expect(canvas.getByText(t("settings-relay-empty"))).toBeVisible();
   },
 };

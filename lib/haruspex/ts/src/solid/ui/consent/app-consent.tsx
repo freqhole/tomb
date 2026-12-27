@@ -7,6 +7,7 @@ import { VirtualList } from "../list/virtual-list.jsx";
 import { ListSearch } from "../list-tools/list-search.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { EmptyState } from "../shared/empty-state.jsx";
+import { ToggleRow } from "../settings/toggle-row.jsx";
 import { useHostBack } from "../shared/host-back.jsx";
 import { activateRow } from "../patterns/row/activate-row.js";
 import { Row } from "../patterns/row/index.jsx";
@@ -25,11 +26,19 @@ function Scopes(props: { read: readonly string[]; write: readonly string[]; expi
   );
 }
 
+export interface AppConsentChoice {
+  /** set when the app relays: whether to use it as one. */
+  useRelay?: boolean;
+}
+
 export function AppConsent(props: {
   request: ConsentRequestView;
-  onDecision: (decision: "granted" | "read-only" | "declined") => void;
+  onDecision: (decision: "granted" | "read-only" | "declined", choice?: AppConsentChoice) => void;
 }) {
   const t = useT();
+  const [useRelay, setUseRelay] = createSignal(true);
+  const decide = (decision: "granted" | "read-only" | "declined") =>
+    props.onDecision(decision, ...props.request.relay && decision !== "declined" ? [{ useRelay: useRelay() }] : []);
   const outcome = () => {
     const status = props.request.status;
     return status === "pending" ? undefined : t(`consent-outcome-${status}`);
@@ -40,12 +49,15 @@ export function AppConsent(props: {
       <p><strong>{props.request.app}</strong>: {props.request.reason}</p>
       <Scopes read={props.request.read} write={props.request.write} expires={props.request.expires} />
       <Show when={props.request.status === "pending"} fallback={<p role="status">{outcome()}</p>}>
+        <Show when={props.request.relay}>
+          <ToggleRow label={t("apps-relay-use")} checked={useRelay()} onChange={setUseRelay} />
+        </Show>
         <div class="hx-actions">
-          <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onDecision("declined")}>{t("consent-decline")}</button>
+          <button type="button" class="hx-button hx-button--secondary" onClick={() => decide("declined")}>{t("consent-decline")}</button>
           <Show when={props.request.read.length && props.request.write.length}>
-            <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onDecision("read-only")}>{t("consent-read-only")}</button>
+            <button type="button" class="hx-button hx-button--secondary" onClick={() => decide("read-only")}>{t("consent-read-only")}</button>
           </Show>
-          <button type="button" class="hx-button hx-button--primary" onClick={() => props.onDecision("granted")}>{t("consent-grant")}</button>
+          <button type="button" class="hx-button hx-button--primary" onClick={() => decide("granted")}>{t("consent-grant")}</button>
         </div>
       </Show>
     </section>
@@ -62,7 +74,11 @@ const appCard = (app: ConnectedAppView) => ({
 });
 
 /** connected apps as a searchable list; a row opens the app's screen, where revoke lives. */
-export function ConnectedApps(props: { apps: readonly ConnectedAppView[]; onRevoke: (id: string) => void }) {
+export function ConnectedApps(props: {
+  apps: readonly ConnectedAppView[];
+  onRevoke: (id: string) => void;
+  onRelayUse?: (id: string, use: boolean) => void;
+}) {
   const t = useT();
   const date = useDateFormatter();
   const [query, setQuery] = createSignal("");
@@ -121,6 +137,10 @@ export function ConnectedApps(props: { apps: readonly ConnectedAppView[]; onRevo
           <Show when={!hosted}><BackButton label={t("consent-back")} onClick={back} /></Show>
           <HxPresentationCard card={{ ...appCard(app()), bio: description(app()) }} heading kindLabel={t("consent-app-detail")} />
           <Scopes read={app().read} write={app().write} expires={app().expires} />
+          <Show when={app().relayUse !== undefined}>
+            <ToggleRow label={t("apps-relay-use")} checked={app().relayUse ?? false} disabled={!props.onRelayUse}
+              onChange={use => props.onRelayUse?.(app().id, use)} />
+          </Show>
           <div class="hx-flow__actions">
             <button type="button" class="hx-button hx-button--danger" aria-label={t("consent-revoke-app", { app: app().app })}
               onClick={() => { props.onRevoke(app().id); setOpenId(undefined); }}>{t("consent-revoke")}</button>

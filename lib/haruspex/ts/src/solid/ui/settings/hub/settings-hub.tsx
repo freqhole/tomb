@@ -6,14 +6,13 @@ import type { SecurityDevicesSectionProps } from "../../devices/security-devices
 import { SecurityDevicesSection } from "../../devices/security-devices.jsx";
 import type { DangerZoneProps } from "../danger-zone.jsx";
 import { DangerZone } from "../danger-zone.jsx";
-import { ToggleRow } from "../toggle-row.jsx";
 import { BackupSettings } from "../backup-settings.jsx";
 import type { PeerBackup } from "../../../../peer/backup.js";
 import { WorkspaceDetail, WorkspaceLayout } from "../../social-panel/workspace-layout.jsx";
 import { NotificationSettings } from "../notifications/notification-settings.jsx";
 import type { NotificationControls } from "../../../../sounds/sounds.js";
 
-export type SettingsHubScreen = "reachability" | "presence" | "requests" | "connections" | "security" | "backup" | "erase" | "notifications";
+export type SettingsHubScreen = "reachability" | "presence" | "requests" | "security" | "backup" | "erase" | "notifications";
 export type SettingsReachability = "everyone" | "friends" | "nobody";
 export type SettingsRequests = "allowed" | "not_allowed";
 
@@ -43,11 +42,6 @@ interface SettingsHubData {
   requests?: {
     value: SettingsRequests;
     onChange: (value: SettingsRequests) => void;
-    lockedReason?: string;
-  };
-  connections?: {
-    relays: readonly { id: string; label: string; mayDeliverRequests: boolean }[];
-    onRelayChange: (id: string, mayDeliverRequests: boolean) => void;
     lockedReason?: string;
   };
   onLinkDevice?: () => void;
@@ -151,7 +145,6 @@ export function SettingsHub(props: SettingsHubProps) {
     if (active === "reachability") return t("settings-hub-reachability");
     if (active === "presence") return t("settings-hub-presence");
     if (active === "requests") return t("settings-hub-requests");
-    if (active === "connections") return t("settings-hub-connections");
     if (active === "security") return t("settings-hub-security");
     if (active === "backup") return t("settings-hub-backup");
     if (active === "erase") return t("settings-hub-erase");
@@ -180,13 +173,6 @@ export function SettingsHub(props: SettingsHubProps) {
       scope: t("settings-hub-all-devices"),
       lockedReason: props.requests.lockedReason,
       disabledReason: props.reachability.value === "nobody" ? t("settings-hub-requests-disabled") : undefined,
-    }] : []),
-    ...(props.connections ? [{
-      id: "connections",
-      label: t("settings-hub-connections"),
-      value: t("settings-hub-relay-count", { count: props.connections.relays.length }),
-      scope: t("settings-hub-this-device"),
-      lockedReason: props.connections.lockedReason,
     }] : []),
     ...(props.notifications ? [{
       id: "notifications",
@@ -232,7 +218,7 @@ export function SettingsHub(props: SettingsHubProps) {
     return ([
       { id: "lead", class: "hx-settings-hub__lead-group", rows: [...props.leadRows ?? []] },
       { id: "privacy", title: t("settings-section-privacy"), rows: withIds("reachability", "presence", "requests") },
-      { id: "device", title: t("settings-hub-device-group"), rows: withIds("connections", "notifications") },
+      { id: "device", title: t("settings-hub-device-group"), rows: withIds("notifications") },
       { id: "account", title: t("settings-hub-account"), rows: [...withIds("security", "backup"), ...props.accountRows ?? []] },
       { id: "danger", class: "hx-settings-hub__danger-group", rows: withIds("erase") },
     ] satisfies { id: string; class?: string; title?: string; rows: HubRow[] }[])
@@ -314,31 +300,6 @@ export function SettingsHub(props: SettingsHubProps) {
               )}
             </Show>
           </Show>
-          <Show when={screen() === "connections"}>
-            <Show when={props.connections}>
-              {connections => (
-                <>
-                  <p class="hx-settings-hub__summary">{t("settings-hub-connections-detail")}</p>
-                  <Show when={connections().lockedReason}>
-                    {reason => <p role="note" class="hx-settings-hub__reason">{t("settings-hub-locked-reason", { reason: reason() })}</p>}
-                  </Show>
-                  <ul class="hx-settings-hub__relay-list">
-                    <For each={connections().relays}>{relay => (
-                      <li>
-                        <ToggleRow
-                          label={relay.label}
-                          description={t("settings-hub-relay-delivery")}
-                          checked={relay.mayDeliverRequests}
-                          disabled={connections().lockedReason !== undefined}
-                          onChange={checked => connections().onRelayChange(relay.id, checked)}
-                        />
-                      </li>
-                    )}</For>
-                  </ul>
-                </>
-              )}
-            </Show>
-          </Show>
           <Show when={screen() === "security"}>
             <Show when={props.security}>
               {security => <SecurityDevicesSection {...security()} />}
@@ -346,7 +307,7 @@ export function SettingsHub(props: SettingsHubProps) {
           </Show>
           <Show when={screen() === "backup"}>
             <Show when={props.backup}>
-              {backup => <BackupSettings backup={backup()} hubName={id => props.connections?.relays.find(relay => relay.id === id)?.label} />}
+              {backup => <BackupSettings backup={backup()} />}
             </Show>
           </Show>
           <Show when={screen() === "erase"}>

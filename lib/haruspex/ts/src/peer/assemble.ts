@@ -77,9 +77,12 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
       ? run(() => ({ kind, key }))
       : Promise.resolve({ ok: false, reason: "not_implemented", capability: "deviceOps" });
 
-  const capabilities = options.relay ? IMPLEMENTED_CAPABILITIES : new Set(
-    [...IMPLEMENTED_CAPABILITIES].filter(capability => capability !== "relayList" && capability !== "relayPolicy"),
+  const capabilities = new Set(
+    [...IMPLEMENTED_CAPABILITIES].filter(capability => options.relay || capability !== "relayList" && capability !== "relayPolicy"),
   );
+  if (options.wipe) capabilities.add("wipe");
+  const erase = (action: Parameters<typeof core.erase>[0], progress?: Parameters<typeof core.erase>[1]) =>
+    core.erase(action, progress).catch(failed);
   const writeConnections = (change: RelayChange) => core.writeConnections(change).catch(failed);
   const facade: LocalPeer = {
     key: core.key,
@@ -102,11 +105,9 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
       linkNewDevice: (text, gate) => startLink(() => core.linkNewDevice(text, gate)),
       removeDevice: (key) => changeDevice("removeDevice", key),
       restoreDevice: (key) => changeDevice("restoreDevice", key),
-      eraseDevice: async (progress) => {
-        if (!options.devices) return { ok: false, reason: "not_implemented", capability: "deviceOps" };
-        if (!options.wipe) return { ok: false, reason: "not_implemented", capability: "wipe" };
-        return core.eraseDevice(progress).catch(failed);
-      },
+      eraseDevice: (progress) => erase("eraseDevice", progress),
+      destroyIdentity: (progress) => erase("destroyIdentity", progress),
+      wipeLocal: () => erase("wipeLocal"),
     },
     profile: {
       get: async () => (await core.read()).profiles.own,

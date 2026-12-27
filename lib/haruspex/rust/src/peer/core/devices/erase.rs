@@ -3,15 +3,21 @@
 //! also gets a signed relay-forget, so it drops and refuses what it holds for this device), then
 //! shut the core down and hand the deletion to the host's wipe port. the library deletes nothing.
 
-use std::sync::Arc;
+use std::sync::{atomic::Ordering, Arc};
 
 use serde::Serialize;
 
 use crate::{
-    identity::PeerKey, protocol::RelayMessage, relay::forget_proof_bytes, social::UnixMillis,
+    devices::{
+        admit_device_ops, device_op_id, DeviceOp, DeviceOpKind, DeviceOpStatement, DeviceStatus,
+    },
+    identity::PeerKey,
+    protocol::RelayMessage,
+    relay::forget_proof_bytes,
+    social::UnixMillis,
 };
 
-use super::{friend, replay, PeerCore, PeerError};
+use super::{friend, replay, status, Context, DeviceChangeRefusal, PeerCore, PeerError};
 
 /// how long the final announcement may take; recipients are tried together within it.
 pub const ERASE_WINDOW_MS: i64 = 10_000;
@@ -80,6 +86,58 @@ impl PeerCore {
         &self,
         progress: Option<&(dyn Fn(&EraseNotice) + Send + Sync)>,
     ) -> Result<EraseReport, PeerError> {
+        self.erase(false, progress).await
+    }
+
+    /// retires the identity and revokes its devices before announcing and wiping this device.
+    pub async fn destroy_identity(
+        &self,
+        progress: Option<&(dyn Fn(&EraseNotice) + Send + Sync)>,
+    ) -> Result<EraseReport, PeerError> {
+        self.erase(true, progress).await
+    }
+
+    /// wipes an already removed or retired device without sending any notices.
+    pub async fn wipe_local(&self) -> Result<EraseReport, PeerError> {
+        let ctx = &self.inner;
+        let wipe = ctx
+            .options
+            .wipe
+            .as_ref()
+            .ok_or(PeerError::Invalid("no wipe port"))?;
+        let mut wiped = ctx.local_wipe.lock().await;
+        if !*wiped {
+            let set = ctx
+                .device_set(ctx.key())
+                .await?
+                .ok_or(DeviceChangeRefusal::NotActive)?;
+            if !set.retired && status(&set, ctx.options.signer.key()) != Some(DeviceStatus::Removed)
+            {
+                return Err(DeviceChangeRefusal::NotActive.into());
+            }
+            *wiped = self.shutdown_and_wipe(wipe.as_ref()).await?;
+        }
+        Ok(EraseReport {
+            notified: Vec::new(),
+            backup: Vec::new(),
+            wiped: *wiped,
+        })
+    }
+
+    async fn shutdown_and_wipe(&self, wipe: &dyn WipePort) -> Result<bool, PeerError> {
+        self.shutdown().await?;
+        if let Err(error) = wipe.wipe().await {
+            self.inner.finding("wipe_failed", error);
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    async fn erase(
+        &self,
+        destroy: bool,
+        progress: Option<&(dyn Fn(&EraseNotice) + Send + Sync)>,
+    ) -> Result<EraseReport, PeerError> {
         let ctx = &self.inner;
         let wipe = ctx
             .options
@@ -92,24 +150,11 @@ impl PeerCore {
             .as_ref()
             .ok_or(super::DeviceChangeRefusal::NotActive)?;
         let me = ctx.options.signer.key().clone();
-        // the removal is the only guard: a second erase finds this device no longer active.
-        self.remove_device(&me).await?;
-        // the store is wiped next; a hub list that cannot be read leaves nothing to report.
-        #[cfg(feature = "backup")]
-        let backup = super::super::backup::retract_for_erase(ctx)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(hub, reason)| EraseRetract {
-                hub,
-                outcome: reason.as_ref().map_or("retracted", |reason| reason.code()),
-            })
-            .collect();
-        #[cfg(not(feature = "backup"))]
-        let backup = Vec::new();
-        let mut ops = devices.ops.list(ctx.key()).await?;
-        let set = replay(ctx.key(), &ops)?;
-        ops.retain(|op| !set.rejected.iter().any(|entry| entry.id == op.id));
+        let mut wiped = ctx.local_wipe.lock().await;
+        if *wiped {
+            return Err(DeviceChangeRefusal::NotActive.into());
+        }
+        ctx.ensure_hydrated().await?;
         let mut recipients: Vec<(PeerKey, EraseRecipient)> = Vec::new();
         let mut add = |peer: PeerKey, to| {
             if peer != me && !recipients.iter().any(|(known, _)| known == &peer) {
@@ -133,14 +178,123 @@ impl PeerCore {
                 add(peer.clone(), EraseRecipient::Friend);
             }
         }
+        let mut retirement = Retirement {
+            ctx,
+            committed: false,
+        };
+        let mut ops = if destroy {
+            let _gate = ctx.directory.gate.lock().await;
+            let mut held = devices.ops.list(ctx.key()).await?;
+            let set = replay(ctx.key(), &held)?;
+            if set.retired || status(&set, &me) != Some(DeviceStatus::Active) {
+                return Err(DeviceChangeRefusal::NotActive.into());
+            }
+            let mut heads = set.heads;
+            let mut batch = Vec::new();
+            let mut append = |key, kind| -> Result<(), PeerError> {
+                let statement = DeviceOpStatement::key_change(
+                    ctx.key(),
+                    &me,
+                    key,
+                    std::mem::take(&mut heads),
+                    ctx.options.clock.now(),
+                    kind,
+                );
+                let bytes = statement.bytes_for_signing()?;
+                let id = device_op_id(&bytes);
+                heads.push(id.clone());
+                batch.push(DeviceOp {
+                    id,
+                    signature: ctx.options.signer.sign(&bytes)?,
+                    statement,
+                    accepted: None,
+                });
+                Ok(())
+            };
+            for entry in set
+                .devices
+                .iter()
+                .filter(|entry| entry.key != me && entry.status != DeviceStatus::Removed)
+            {
+                append(&entry.key, DeviceOpKind::RemoveKey)?;
+            }
+            // retirement revokes the last signer's authority without weakening ordinary removal.
+            append(ctx.key(), DeviceOpKind::IdentityRetired)?;
+            let admitted = admit_device_ops(ctx.key(), &held, &batch, &devices.limits)?;
+            if !admitted.refused.is_empty() || !admitted.invalid.is_empty() {
+                return Err(DeviceChangeRefusal::Refused.into());
+            }
+            held.extend(batch.iter().cloned());
+            let next = replay(ctx.key(), &held)?;
+            if !next.retired
+                || batch
+                    .iter()
+                    .any(|op| next.rejected.iter().any(|entry| entry.id == op.id))
+            {
+                return Err(DeviceChangeRefusal::Refused.into());
+            }
+            ctx.announcing_retirement.store(true, Ordering::Release);
+            if !ctx.keep_authority(ctx.key(), &batch).await? {
+                return Err(DeviceChangeRefusal::Refused.into());
+            }
+            retirement.committed = true;
+            held
+        } else {
+            self.remove_device(&me).await?;
+            devices.ops.list(ctx.key()).await?
+        };
+        let set = replay(ctx.key(), &ops)?;
+        ops.retain(|op| !set.rejected.iter().any(|entry| entry.id == op.id));
+        #[cfg(feature = "backup")]
+        let backup = match super::super::backup::retract_for_erase(ctx).await {
+            Ok(results) => results
+                .into_iter()
+                .map(|(hub, reason)| EraseRetract {
+                    hub,
+                    outcome: reason.as_ref().map_or("retracted", |reason| reason.code()),
+                })
+                .collect(),
+            Err(error) => {
+                ctx.finding("backup_retract_failed", error);
+                Vec::new()
+            }
+        };
+        #[cfg(not(feature = "backup"))]
+        let backup = Vec::new();
         let notified = announce(ctx, recipients, ops, progress).await?;
-        let _ = self.shutdown().await;
-        let wiped = wipe.wipe().await.is_ok();
+        *wiped = self.shutdown_and_wipe(wipe.as_ref()).await?;
         Ok(EraseReport {
             notified,
             backup,
-            wiped,
+            wiped: *wiped,
         })
+    }
+}
+
+struct Retirement<'a> {
+    ctx: &'a Arc<Context>,
+    committed: bool,
+}
+
+impl Drop for Retirement<'_> {
+    fn drop(&mut self) {
+        if !self.ctx.announcing_retirement.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        if self.committed {
+            self.ctx.freeze_retired();
+        } else {
+            // the store may have committed before the caller was cancelled or the reread failed.
+            let ctx = Arc::clone(self.ctx);
+            self.ctx.runtime.spawn(async move {
+                let _gate = ctx.directory.gate.lock().await;
+                match ctx.device_set(ctx.key()).await {
+                    Ok(Some(set)) if set.retired => ctx.freeze_retired(),
+                    Ok(_) => {}
+                    Err(error) => ctx.finding("device_retirement_check_failed", error),
+                }
+            });
+        }
     }
 }
 

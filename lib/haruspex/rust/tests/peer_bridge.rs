@@ -844,6 +844,65 @@ async fn configured_device_calls_use_the_device_directory() {
     }
 }
 
+#[cfg(feature = "backup")]
+#[tokio::test]
+async fn bridge_exports_configured_encrypted_bytes_and_retracts_the_slot_on_destroy() {
+    use haruspex::backup::{EncryptedBundle, BUNDLE_V};
+
+    let scenario = parse_scenario(
+            r#"{"name":"destroy-backup","cast":["nancy","nancy.phone","rollo"],
+                "peers":{"nancy":{"relays":["rollo"]},"nancy.phone":{"identity":"nancy","device":"phone"}},
+                "steps":[
+                    {"peer":"nancy","do":"addFriend","args":{"to":"rollo"}},
+                    {"settle":true},
+                    {"peer":"rollo","do":"acceptRequest","args":{"from":"nancy"}},
+                    {"settle":true},
+                    {"peer":"nancy","do":"enableBackup"},
+                    {"settle":true}
+                ]}"#,
+        ).unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let mut stepper = ScenarioStepper::new(&scenario, &world);
+    while let Some(step) = stepper.next().await.unwrap() {
+        assert!(step.ok, "{:?}", step.message);
+    }
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let phone = world.peer(CastName::NancyPhone).unwrap();
+    let export = nancy
+        .bridge(json!({"method":"settings_export_backup"}))
+        .await
+        .unwrap();
+    assert_eq!(export["ok"], true, "{export}");
+    let bytes: Vec<u8> = serde_json::from_value(export["value"].clone()).unwrap();
+    let bundle: EncryptedBundle = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(bundle.v, BUNDLE_V);
+    assert!(!bundle.slots.is_empty());
+    assert!(bundle
+        .records
+        .iter()
+        .any(|record| record.dataset == "friends" && !record.ciphertext.is_empty()));
+    assert_eq!(
+        phone.bridge(json!({"method":"wipeLocal"})).await.unwrap()["error"]["code"],
+        "not_active"
+    );
+    let report = nancy
+        .bridge(json!({"method":"destroyIdentity"}))
+        .await
+        .unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+    assert_eq!(
+        report["value"]["backup"],
+        json!([{"hub":cast_key(CastName::Rollo),"outcome":"retracted"}])
+    );
+    assert_eq!(report["value"]["wiped"], true);
+    world.settle().await.unwrap();
+    let local = phone.bridge(json!({"method":"wipeLocal"})).await.unwrap();
+    assert_eq!(
+        local,
+        json!({"ok":true,"value":{"notified":[],"backup":[],"wiped":true}})
+    );
+}
+
 #[tokio::test]
 async fn bridge_snapshot_reports_newer_device_rules() {
     use haruspex::{

@@ -191,7 +191,7 @@ impl PeerAdmin {
 }
 
 fn check_role(role: Role) -> Result<(), AdminError> {
-    if role == Role::Root {
+    if !role.is_assignable() {
         Err(AdminError::InvalidRole)
     } else {
         Ok(())

@@ -83,7 +83,7 @@ impl ManagedInviteStore for SqliteInviteStore {
             .await
             .map_err(store)?;
         admin_actor(&mut tx, actor).await?;
-        if invite.grants_role == Role::Root {
+        if !invite.grants_role.is_assignable() {
             return Err(InviteManagementError::RootNotGrantable);
         }
         match (invite.code_type, invite.link_for_user_id) {
@@ -168,7 +168,7 @@ impl ManagedInviteStore for SqliteInviteStore {
         code: &str,
         now: i64,
     ) -> Result<InviteCode, InviteManagementError> {
-        if grants_role == Role::Root {
+        if !grants_role.is_assignable() {
             return Err(InviteManagementError::RootNotGrantable);
         }
         insert_one(
@@ -251,7 +251,7 @@ impl ManagedInviteStore for SqliteInviteStore {
             .await
             .map_err(store)?;
         admin_actor(&mut tx, actor).await?;
-        if role == Role::Root {
+        if !role.is_assignable() {
             return Err(InviteManagementError::RootNotGrantable);
         }
         sqlx::query(

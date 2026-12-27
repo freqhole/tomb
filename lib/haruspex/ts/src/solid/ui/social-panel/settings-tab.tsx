@@ -22,7 +22,6 @@ export function SettingsTab(props: {
   };
   run: (command: () => Promise<PeerResult>) => Promise<boolean>;
   profile: (options?: { statusRequest?: () => number }) => JSX.Element;
-  connections?: SettingsHubProps["connections"];
   danger?: SettingsHubProps["danger"];
   backup?: SettingsHubProps["backup"];
   update: (patch: SettingsPatch) => void;
@@ -34,6 +33,52 @@ export function SettingsTab(props: {
   const now = useNow();
   const layout = useContext(WorkspaceLayout);
   const peer = props.panel.peer;
+  const [eraseAction, setEraseAction] = createSignal<"eraseDevice" | "destroyIdentity">();
+  const [typed, setTyped] = createSignal("");
+  const [erasing, setErasing] = createSignal(false);
+  const [erased, setErased] = createSignal(false);
+  const currentStatus = () => props.view.devices?.entries.find(entry => entry.isCurrent)?.status;
+  const localOnly = () => props.view.devices?.retired || currentStatus() === "removed";
+  const confirmationWord = () => t(eraseAction() === "eraseDevice" ? "settings-danger-erase-word" : "settings-danger-destroy-word");
+  const selectErase = (action?: ReturnType<typeof eraseAction>) => {
+    setTyped("");
+    setEraseAction(action);
+  };
+  const runErase = async (action: "wipeLocal" | NonNullable<ReturnType<typeof eraseAction>>) => {
+    if (erasing() || erased()) return;
+    setErasing(true);
+    try {
+      setErased(await props.run(async () => {
+        const result = await peer.devices[action]();
+        return result.ok ? (result.value.wiped ? { ok: true } : { ok: false, reason: "failed", detail: "this device's data was not erased" }) : result;
+      }));
+    } finally {
+      setErasing(false);
+      selectErase();
+    }
+  };
+  const danger: NonNullable<SettingsHubProps["danger"]> = {
+    get confirmOpen() { return eraseAction() !== undefined; },
+    get typed() { return typed(); },
+    get confirmationWord() { return confirmationWord(); },
+    get consequences() { return eraseAction() === "eraseDevice" ? [t("settings-danger-erase-detail")]
+      : [t("settings-danger-destroy-devices"), t("settings-danger-erase-detail")]; },
+    get destroying() { return erasing(); },
+    get erased() { return erased(); },
+    get eraseDevice() { return eraseAction() === "eraseDevice"; },
+    get onRequestErase() { return props.view.devices?.entries.some(entry => !entry.isCurrent && entry.status === "active")
+      ? () => selectErase("eraseDevice") : undefined; },
+    get onWipeLocal() { return localOnly() ? () => { void runErase("wipeLocal"); } : undefined; },
+    onRequestDestroy: () => selectErase("destroyIdentity"),
+    onTypedChange: setTyped,
+    onConfirmDestroy: () => {
+      const action = eraseAction();
+      if (action && typed() === confirmationWord()) void runErase(action);
+    },
+    onCancel: () => selectErase(),
+  };
+  const dangerProps = () => props.danger ?? (peer.capabilities().has("wipe") &&
+    peer.capabilities().has("deviceOps") && (erased() || erasing() || localOnly() || currentStatus() === "active") ? danger : undefined);
   const consent = peer.apps && "revoke" in peer.apps ? peer.apps : undefined;
   const [registrations] = createResource(
     () => consent && section() === "apps" && props.view.access,
@@ -53,8 +98,8 @@ export function SettingsTab(props: {
       const app = registered?.ok ? registered.value.find(item => item.id === grant.app) : undefined;
       return {
         id: grant.app, app: app?.name ?? grant.app, description: app?.description, icon: app?.icon,
-        read: grant.scopes.filter(item => item.verb === "read").map(({ scope }) => scope.kind === "dataset" ? scope.name : scope.namespace),
-        write: grant.scopes.filter(item => item.verb === "write").map(({ scope }) => scope.kind === "dataset" ? scope.name : scope.namespace),
+        read: grant.scopes.filter(item => item.verb === "read").map(({ scope }) => scope.kind === "ext_namespace" ? scope.namespace : scope.name),
+        write: grant.scopes.filter(item => item.verb === "write").map(({ scope }) => scope.kind === "ext_namespace" ? scope.namespace : scope.name),
         expires: grant.expires_at === null ? t("consent-never") : new Date(grant.expires_at).toJSON() ?? String(grant.expires_at),
       };
     });
@@ -135,6 +180,7 @@ export function SettingsTab(props: {
             .map(item => ({ id: item.id, label: t(item.label), onOpen: () => open(item.id) }))}
           screen={screen()}
           onScreenChange={value => {
+            if (value !== "erase" && !erasing()) selectErase();
             if (value) {
               layout?.activate?.();
               setSection(undefined);
@@ -149,10 +195,9 @@ export function SettingsTab(props: {
           presence={privacy().presence}
           onLinkDevice={props.panel.onLinkDevice}
           requests={privacy().requests}
-          connections={props.connections}
           security={props.panel.security}
           backup={props.backup}
-          danger={props.danger}
+          danger={dangerProps()}
           notifications={props.panel.notifications}
         />
       </div>

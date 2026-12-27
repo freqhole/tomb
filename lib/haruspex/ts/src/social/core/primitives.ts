@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const MAX_UNIX_MILLIS = Number.MAX_SAFE_INTEGER;
+
 export const RecordIdSchema = z.string().min(1).brand<"RecordId">();
 export type RecordId = z.output<typeof RecordIdSchema>;
 
@@ -13,6 +15,6 @@ export type EffectId = z.output<typeof EffectIdSchema>;
 export const UnixMillisSchema = z.number()
   .int()
   .min(0)
-  .max(Number.MAX_SAFE_INTEGER)
+  .max(MAX_UNIX_MILLIS)
   .brand<"UnixMillis">();
 export type UnixMillis = z.output<typeof UnixMillisSchema>;

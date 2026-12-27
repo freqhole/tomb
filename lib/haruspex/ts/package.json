@@ -142,6 +142,7 @@
     },
     "scripts": {
         "generate:i18n": "node scripts/generate-i18n.mjs",
+        "generate:world": "node scripts/generate-world.mjs",
         "generate:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- generate",
         "check:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- check",
         "build:seal-wasm": "wasm-pack build ../seal-wasm --target web --release --no-pack --out-name seal --out-dir ../ts/src/seal/wasm/pkg && node -e \"require('node:fs').rmSync('src/seal/wasm/pkg/.gitignore', { force: true })\"",

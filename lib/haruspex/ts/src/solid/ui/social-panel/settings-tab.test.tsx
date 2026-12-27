@@ -43,6 +43,45 @@ it("keeps profile settings usable when a story peer has no apps port", async () 
   }
 });
 
+it.each(["eraseDevice", "destroyIdentity", "wipeLocal"] as const)("routes %s to the device facade", async action => {
+  const world = await buildDeviceWorld({
+    name: "settings wipe", cast: ["nancy", "nancy.phone"],
+    peers: { "nancy.phone": { identity: "nancy", device: "phone" } }, steps: [],
+  });
+  const peer = world.peers.nancy;
+  const snapshot = await peer.snapshot();
+  const view = { ...snapshot, devices: { ...snapshot.devices, retired: action === "wipeLocal" } };
+  const command = vi.spyOn(peer.devices, action).mockResolvedValue({
+    ok: true, value: { notified: [], backup: [], wiped: true },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SettingsTab view={view} panel={{ peer }}
+    run={async work => (await work()).ok} profile={() => null} update={() => {}} />, host);
+  try {
+    host.querySelector<HTMLButtonElement>('[data-settings-row="erase"]')!.click();
+    if (action === "wipeLocal") {
+      expect(host.querySelector('[role="alertdialog"]')).toBeNull();
+      button(host, "erase this device's data").click();
+    } else {
+      const destroy = action === "destroyIdentity";
+      button(host, destroy ? "destroy identity…" : "erase this device…").click();
+      const confirm = button(host, destroy ? "destroy identity and data" : "erase this device's data");
+      expect(confirm.disabled).toBe(true);
+      const input = host.querySelector<HTMLInputElement>('[role="alertdialog"] input')!;
+      input.value = destroy ? "destroy" : "erase";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(confirm.disabled).toBe(false);
+      confirm.click();
+    }
+    expect(command).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(host.querySelector('[role="status"]')?.textContent).toContain("was erased"));
+  } finally {
+    dispose();
+    host.remove();
+    await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+  }
+});
+
 it("lists devices, confirms removal, and accepts a link offer", async () => {
   const world = await buildDeviceWorld({
     name: "settings devices", cast: ["nancy", "nancy.phone", "nancy.tablet"],

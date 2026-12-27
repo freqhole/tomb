@@ -3,6 +3,7 @@
 import { batch, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { defaultUiTranslator } from "../../../../i18n/index.js";
 import { stubListLayout, type ListLayout } from "../../list/test-layout.js";
 import { ChatMessageList } from "./message-list.jsx";
 import { ChatThread } from "./thread.jsx";
@@ -363,6 +364,21 @@ describe("chat message actions", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("shows the relays holding a message on the same line as its receipts until the host clears them", () => {
+    const relays = [{ id: "freqhole", name: "freqhole" }, { id: "skein", name: "skein" }];
+    const held = { id: "a", direction: "own", text: "held", timeLabel: "10:00", status: "sent", heldBy: relays } as const;
+    const [groups, setGroups] = createSignal<ChatMessageDay[]>(day([held]));
+    const { host } = mount(() => <ChatMessageList groups={groups()} />);
+    expect(host.querySelector('[data-receipt="held"] [role="img"]')?.getAttribute("aria-label")).toBe(defaultUiTranslator("chat-held-by", { name: "freqhole, skein" }));
+    setGroups(day([{ ...held, deliveredTo: [{ id: "irma", name: "irma" }] }]));
+    const line = host.querySelectorAll(".hx-chat-messages__readers");
+    expect(line).toHaveLength(1);
+    expect(line[0].getAttribute("data-receipt")).toBe("delivered");
+    expect(line[0].querySelector(".hx-chat-messages__held")).not.toBeNull();
+    setGroups(day([{ ...held, heldBy: undefined, deliveredTo: [{ id: "irma", name: "irma" }] }]));
+    expect(host.querySelector(".hx-chat-messages__held")).toBeNull();
   });
 
   it("jumps from a loaded quote to the quoted message, and shows missing quotes as text", async () => {

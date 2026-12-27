@@ -8,6 +8,7 @@ import type { PeerKey } from "../../../identity/index.js";
 import type { Peer } from "../../../peer/api.js";
 import type { ChatCursor, ChatEvent, ChatPage, ChatResult } from "../../../peer/chat.js";
 import type { ChatHistorySeed } from "../../../peer/core/chat/records.js";
+import { id as chatId, pairThread } from "../../../peer/core/chat/content.js";
 import { isRefusal, matchRefusal } from "../refusal.js";
 
 /** the sealed chat operations and observations used by the scenario adapter. */
@@ -15,10 +16,14 @@ export interface SealedChatWorld {
   now(): number;
   sent(text: string): void;
   sendSealed(from: PeerKey, to: PeerKey, content: unknown, now: number): Promise<{ ok: true } | { ok: false; error: string }>;
-  view(key: PeerKey): { events: ChatEvent[]; wire: { items: number; plaintext: boolean; ticketsTraded: boolean } };
+  /** replays the device's kept chat content with a reader that also knows `future-text`. */
+  upgrade(device: PeerKey): Promise<void>;
+  /** the device's kept unknown chat content and waiting content per target. */
+  backlog(device: PeerKey): Promise<{ unknown: number; targets: Readonly<Record<string, number>> }>;
+  view(key: PeerKey): { events: ChatEvent[]; wire: { items: number; taken: number; plaintext: boolean; ticketsTraded: boolean } };
 }
 
-const commands = ["seedChat", "sendMessage", "sendSealed", "openChat", "markRead", "pageMessages",
+const commands = ["seedChat", "sendMessage", "sendSealed", "upgradeChat", "openChat", "markRead", "pageMessages",
   "setChatContext", "muteChat"] as const;
 type ChatScenarioCommand = typeof commands[number];
 
@@ -56,12 +61,14 @@ export function createChatScenario(
         if (seed === undefined) return error("this world cannot seed chat history");
         const members = [peer.key, ...(Array.isArray(args.with) ? args.with : []).map((name) => keyOf(name))];
         if (members.some((key) => key === undefined)) return error("seedChat names an unknown member");
-        const messages = (Array.isArray(args.messages) ? args.messages : []) as { from: string; text: string; at: number }[];
+        const messages = (Array.isArray(args.messages) ? args.messages : []) as { from: string; text: string; at: number; nonce?: string }[];
+        const conversation = members.length === 2 ? pairThread(members[0]!, members[1]!) : thread;
         await seed({
-          thread: { threadId: thread, members: members as PeerKey[], createdAt: Number(args.createdAt ?? messages[0]?.at ?? 0) },
-          messages: messages.map(({ from, text, at }, index) => {
+          thread: { threadId: conversation, members: members as PeerKey[], createdAt: Number(args.createdAt ?? messages[0]?.at ?? 0) },
+          messages: messages.map(({ from, text, at, nonce }, index) => {
             const author = keyOf(from) ?? peer.key;
-            return { id: `${thread}-${index + 1}`, author, sentAt: at, text, ...(author === peer.key && { status: "delivered" as const }) };
+            const id = typeof nonce === "string" ? chatId(author, nonce) : `${thread}-${index + 1}`;
+            return { id, author, sentAt: at, text, ...(author === peer.key && { status: "delivered" as const }) };
           }),
         });
         return ok;
@@ -79,16 +86,21 @@ export function createChatScenario(
       case "sendSealed": {
         const to = keyOf(args.to);
         if (!sealed || !to) return error("sendSealed needs a sealed world and a known peer");
-        const text = String(args.text ?? "");
         const now = sealed.now();
-        sealed.sent(text);
-        const result = await sealed.sendSealed(device, to, {
-          v: 1, threadId: args.threadId ?? "probe-thread", messageId: args.messageId ?? "probe-message",
-          sentAt: args.sentAt ?? now, text,
-        }, now);
+        const content = (args.body ?? {
+          v: 2, kind: "text", nonce: typeof args.nonce === "string" ? args.nonce : "00000000000000000000000000000001",
+          at: typeof args.at === "number" ? args.at : now, text: typeof args.text === "string" ? args.text : "",
+        }) as Record<string, unknown>;
+        if (typeof content.text === "string" && content.text !== "") sealed.sent(content.text);
+        const result = await sealed.sendSealed(device, to, content, now);
         const outcome = result.ok ? result : { ok: false, reason: result.error };
         if (isRefusal(args.refused)) return matchRefusal(outcome, args.refused);
         return result;
+      }
+      case "upgradeChat": {
+        if (!sealed) return error("upgradeChat needs a sealed world");
+        await sealed.upgrade(device);
+        return ok;
       }
       case "openChat": {
         const friend = keyOf(args.with);
@@ -132,6 +144,7 @@ export function createChatScenario(
 
   async function view() {
     const { chat } = await peer.snapshot();
+    const backlog = sealed && await sealed.backlog(device);
     return {
       threads: chat.threads.map(({ id, members, unread, muted, lastMessage, lastActivityAt }) => ({
         id, with: members.map(({ id: member }) => nameOf(member)), unread, muted, last: lastMessage?.text ?? null, lastActivityAt,
@@ -150,6 +163,11 @@ export function createChatScenario(
           texts: page.items.map(({ text }) => text).join(","),
           next: page.next ?? null,
         },
+      }),
+      ...(backlog && {
+        unknown: backlog.unknown,
+        waiting: Object.values(backlog.targets).reduce((sum, count) => sum + count, 0),
+        waitingTargets: backlog.targets,
       }),
       ...(sealed?.view(device)),
     };

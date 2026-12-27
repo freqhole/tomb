@@ -1,7 +1,8 @@
 import { DangerZone } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { useArgs } from "storybook/preview-api";
-import { fn } from "storybook/test";
+import { createSignal } from "solid-js";
+import { expect, fn, userEvent, within } from "storybook/test";
+import { defaultUiTranslator as t } from "@freqhole/haruspex/i18n";
 import { confirmationWord, consequences } from "./fixtures";
 
 const meta = {
@@ -10,7 +11,7 @@ const meta = {
   tags: ["autodocs"],
   parameters: {
     docs: { description: { component: "the destroy identity control and its typed confirmation sheet; the host owns the open state and typed text." } },
-    haruspex: { flow: "settings", needs: ["peer.destroyIdentity"] },
+    haruspex: { flow: "settings" },
   },
   args: {
     confirmOpen: false,
@@ -23,21 +24,25 @@ const meta = {
     onCancel: fn(),
   },
   render: args => {
-    const [, updateArgs] = useArgs();
+    const [confirmOpen, setConfirmOpen] = createSignal<boolean>();
+    const [typed, setTyped] = createSignal<string>();
     return (
       <DangerZone
         {...args}
+        confirmOpen={confirmOpen() ?? args.confirmOpen}
+        typed={typed() ?? args.typed}
         onRequestDestroy={() => {
           args.onRequestDestroy();
-          updateArgs({ confirmOpen: true });
+          setConfirmOpen(true);
         }}
         onTypedChange={typed => {
           args.onTypedChange(typed);
-          updateArgs({ typed });
+          setTyped(typed);
         }}
         onCancel={() => {
           args.onCancel();
-          updateArgs({ confirmOpen: false, typed: "" });
+          setConfirmOpen(false);
+          setTyped("");
         }}
       />
     );
@@ -53,6 +58,14 @@ export const Closed: Story = {
 export const Confirming: Story = {
   args: { confirmOpen: true },
   parameters: { docs: { description: { story: "the confirmation sheet lists the consequences; destroy stays disabled until the word is typed." } } },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const confirm = canvas.getByRole("button", { name: t("settings-danger-confirm-action") });
+    await expect(confirm).toBeDisabled();
+    await userEvent.type(canvas.getByRole("textbox"), confirmationWord);
+    await userEvent.click(confirm);
+    await expect(args.onConfirmDestroy).toHaveBeenCalledOnce();
+  },
 };
 export const TypedWrongWord: Story = {
   args: { confirmOpen: true, typed: "destory" },
@@ -65,4 +78,15 @@ export const ReadyToDestroy: Story = {
 export const Destroying: Story = {
   args: { confirmOpen: true, typed: confirmationWord, destroying: true },
   parameters: { docs: { description: { story: "while the host destroys the identity, every control is disabled." } } },
+};
+
+export const RetiredDevice: Story = {
+  args: { onWipeLocal: fn() },
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await expect(canvas.queryByRole("button", { name: t("settings-danger-action") })).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: t("settings-danger-erase-confirm") }));
+    await expect(args.onWipeLocal).toHaveBeenCalledOnce();
+  },
 };

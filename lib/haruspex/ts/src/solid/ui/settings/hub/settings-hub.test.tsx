@@ -162,25 +162,6 @@ describe("settings hub", () => {
     }
   });
 
-  it("separates relay delivery from direct reach and calls only the selected relay", () => {
-    const onRelayChange = vi.fn();
-    const props = settingsProps({
-      screen: "connections",
-      connections: {
-        relays: [{ id: "relay-a", label: "relay a", mayDeliverRequests: false }],
-        onRelayChange,
-      },
-    });
-    const { host, dispose } = mount(() => <SettingsHub {...props} />);
-    try {
-      expect(host.textContent).toContain("relay deliveries are separate from the direct reach setting");
-      host.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
-      expect(onRelayChange).toHaveBeenCalledWith("relay-a", true);
-    } finally {
-      dispose();
-    }
-  });
-
   it("reuses the security section without repeating its heading", () => {
     const props = settingsProps({
       screen: "security",

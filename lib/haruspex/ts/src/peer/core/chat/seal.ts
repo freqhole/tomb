@@ -235,10 +235,15 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
       const item = unframe(sealed, now);
       if (!item) return { chats: [], carry: [], taken: false };
       const { carry, effects } = await step(now, () => manager.call("on_items", { items: [item], allowed, now }));
-      const chats = (effects?.deliver ?? []).flatMap((delivery) => {
+      const deliveries = effects?.deliver ?? [];
+      const book = deliveries.length > 0 ? manager.call("snapshot", {}).threads : [];
+      const chats = deliveries.flatMap((delivery) => {
+        const audience = book.find((each) => each.thread === delivery.thread)?.peer;
         const sender = parsePeerKey(delivery.sender.identity);
+        const peer = parsePeerKey(audience ?? "");
         const body = fromBase64url(delivery.body);
-        return sender.ok && body ? [{ sender: sender.peer_key, contentType: delivery.content_type, body }] : [];
+        return sender.ok && peer.ok && body
+          ? [{ sender: sender.peer_key, peer: peer.peer_key, contentType: delivery.content_type, body }] : [];
       });
       return { chats, carry, taken: effects?.taken.includes(item.id) ?? false };
     }),

@@ -16,6 +16,7 @@ import {
   PAGED_TOTAL,
   pagedThread,
   reactionThread,
+  reader,
   receiptsThread,
   theirs,
   unreadThread,
@@ -24,6 +25,10 @@ import { createLiveChat } from "./live-chat";
 import { PlaceholderPicture } from "./placeholder-picture";
 import { ReactionThread } from "./reaction-thread";
 import { people } from "../../_data/cast";
+import { freqholeIcon, skeinIcon } from "../../_data/apps/sample-apps";
+
+const freqholeRelay = { id: "freqhole", name: "freqhole", icon: freqholeIcon };
+const skeinRelay = { id: "skein", name: "skein", icon: skeinIcon };
 
 const PAGE = 20;
 // long enough that the "new" line stays while you look at the story.
@@ -302,6 +307,55 @@ export const ReadReceipts: Story = {
   parameters: {
     ...about("each reader shows once, under the latest message they read. fritzi stopped early; six others read the last message, so the stack ends in an overflow count."),
     haruspex: { needs: ["peer.sendMessage", "peer.readMarkers"] },
+  },
+};
+
+export const HeldByRelay: Story = {
+  name: "held by a relay",
+  args: {
+    conversationId: "sluggo-held",
+    groups: byDay([
+      theirs("h1", people.sluggo, at(3, 21, 2), "heading out, phone is dying"),
+      own("h2", at(3, 21, 40), "found the record you wanted", { status: "sent" }),
+      own("h3", at(3, 21, 41), "saving it for saturday", { status: "sent", heldBy: [freqholeRelay] }),
+    ]),
+  },
+  parameters: {
+    ...about("sluggo is offline, so the freqhole app holds the latest message; its icon follows the arrow until a delivery receipt replaces it."),
+    haruspex: { needs: ["peer.sendMessage", "peer.relayDelivery"] },
+  },
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    await expect(await within(canvasElement).findByRole("img", { name: t("chat-held-by", { name: "freqhole" }) })).toBeVisible();
+  },
+};
+
+// irma and sluggo read it, rollo and butch have it, oona and phil are offline: two relay apps hold it for them.
+const mixedDeliveryThread = byDay([
+  theirs("g1", people.irma, at(9, 19, 0), "who has the van on saturday?"),
+  own("g2", at(9, 19, 4), "i can drive", { readers: [people.butch, people.rollo].map(reader) }),
+  theirs("g3", people.sluggo, at(9, 19, 6), "i'll bring the crates"),
+  own("g4", at(9, 19, 12), "meet at the shop at nine", {
+    status: "sent",
+    readers: [people.irma, people.sluggo].map(reader),
+    deliveredTo: [people.irma, people.sluggo, people.rollo, people.butch].map(reader),
+    heldBy: [freqholeRelay, skeinRelay],
+  }),
+]);
+
+export const GroupDeliveryStates: Story = {
+  name: "group delivery states",
+  args: { conversationId: "record-club-delivery", groups: mixedDeliveryThread },
+  parameters: {
+    ...about("one line under the last message: the arrow and app icons for the relays holding it for offline members, muted circles for members who have it, filled circles for members who read it."),
+    haruspex: { needs: ["peer.sendMessage", "peer.readMarkers", "peer.relayDelivery"] },
+  },
+  play: async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const held = await within(canvasElement).findByRole("img", { name: t("chat-held-by", { name: "freqhole, skein" }) });
+    const line = held.closest(".hx-chat-messages__readers")!;
+    await expect(line.getAttribute("data-receipt")).toBe("read");
+    await expect(line.querySelectorAll(".hx-avatar-stack__member").length).toBe(4);
   },
 };
 

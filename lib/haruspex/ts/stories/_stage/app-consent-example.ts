@@ -1,5 +1,5 @@
 import { createSignal } from "solid-js";
-import type { ConnectedAppView, ConsentRequestView } from "@freqhole/haruspex/solid/ui";
+import type { AppConsentChoice, ConnectedAppView, ConsentRequestView } from "@freqhole/haruspex/solid/ui";
 import { skeinIcon } from "../_data/apps/sample-apps";
 
 export const appConsentRequest: ConsentRequestView = {
@@ -10,30 +10,35 @@ export const appConsentRequest: ConsentRequestView = {
 
 // icon and description are story-only until app registrations carry them (a follow-up).
 export const connectedApps: readonly ConnectedAppView[] = [
-  { id: "freqhole", app: "freqhole", icon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=", description: "your music library: songs, albums and shared playlists.", read: ["profile", "friends"], write: ["music shares"], expires: "never" },
-  { id: "skein", app: "skein", icon: skeinIcon, description: "group chat threads for your friends and groups.", read: ["profile", "groups"], write: ["messages"], expires: "never" },
+  { id: "freqhole", app: "freqhole", icon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=", description: "your music library: songs, albums and shared playlists.", read: ["profile", "friends"], write: ["music shares"], expires: "never", relayUse: true },
+  { id: "skein", app: "skein", icon: skeinIcon, description: "group chat threads for your friends and groups.", read: ["profile", "groups"], write: ["messages"], expires: "never", relayUse: false },
   { id: "record-shelf", app: "record shelf", read: ["saved records"], write: [], expires: "2027-01-15" },
 ];
 
 export function createAppConsentExample(
   request: () => ConsentRequestView,
   initial: readonly ConnectedAppView[],
-  onDecision: (decision: "granted" | "read-only" | "declined") => void,
+  onDecision: (decision: "granted" | "read-only" | "declined", choice?: AppConsentChoice) => void,
   onRevoke: (id: string) => void,
+  onRelayUse?: (id: string, use: boolean) => void,
 ) {
   const [status, setStatus] = createSignal<ConsentRequestView["status"]>();
   const [apps, setApps] = createSignal(initial);
   return {
     request: () => ({ ...request(), status: status() ?? request().status }),
     apps,
-    decide(decision: "granted" | "read-only" | "declined") {
-      onDecision(decision);
+    decide(decision: "granted" | "read-only" | "declined", choice?: AppConsentChoice) {
+      onDecision(decision, choice);
       setStatus(decision);
       const current = request();
       if (decision !== "declined") setApps(list => [
         ...list.filter(app => app.id !== current.id),
-        { ...current, write: decision === "read-only" ? [] : current.write },
+        { ...current, write: decision === "read-only" ? [] : current.write, ...current.relay ? { relayUse: choice?.useRelay ?? true } : {} },
       ]);
+    },
+    relayUse(id: string, use: boolean) {
+      onRelayUse?.(id, use);
+      setApps(list => list.map(app => app.id === id ? { ...app, relayUse: use } : app));
     },
     revoke(id: string) {
       onRevoke(id);

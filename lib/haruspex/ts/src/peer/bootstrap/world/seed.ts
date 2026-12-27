@@ -1,4 +1,6 @@
+import { blake3 } from "@noble/hashes/blake3.js";
 import { sha256 } from "@noble/hashes/sha256.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { z } from "zod";
 import { createMemoryDeviceOpStore } from "../../../devices/memory.js";
 import { createGenesis } from "../../../devices/statement.js";
@@ -19,16 +21,18 @@ import type { Transport } from "../../../transport/ports.js";
 import { assemblePeer, type PeerOptions } from "../../assemble.js";
 import { CoreContext } from "../../core/context.js";
 import { writeChatHistory } from "../../core/chat/records.js";
+import { id as chatId, pairThread } from "../../core/chat/content.js";
 import { peerCoreSnapshot } from "../../core/ids.js";
 import { saveSettings } from "../../core/presence/settings.js";
 import { createTrace } from "../../core/trace.js";
+import { personasSchema } from "../../../testing/peer/persona.js";
 import type { BootstrapMaterial, BootstrapPorts } from "../bootstrap.js";
 import { seedSocial } from "./social.js";
 
 const name = z.string().regex(/^[a-z][a-z0-9-]*$/);
 const pair = { from: name, to: name };
 const worldSchema = z.strictObject({
-  version: z.union([z.literal(5), z.literal(6)]),
+  version: z.literal(7),
   people: z.record(name, z.strictObject({
     name: z.string(), bio: z.string(), accent: z.int(), seed: name,
     status: z.strictObject({ text: z.string(), emoji: z.string().optional() }).optional(),
@@ -55,16 +59,27 @@ const worldSchema = z.strictObject({
   shares: z.array(z.strictObject({
     ...pair, id: name, app: name, title: z.string().min(1),
     payloadRef: z.strictObject({ target: z.enum(["app", "web"]), url: z.string().min(1) }),
-  })).optional(),
+  })),
   settings: z.record(name, z.strictObject({
     reachability: z.enum(REACHABILITY),
     presenceAudience: z.enum(["friends", "everyone", "nobody"] satisfies readonly PresenceAudience[]),
   })),
-}).refine(world => (world.version === 6) === (world.shares !== undefined), "cast shares require version 6");
+  personas: personasSchema,
+}).superRefine((world, context) => {
+  const people = Object.keys(world.people).sort();
+  const personas = Object.keys(world.personas).sort();
+  if (people.length !== personas.length || people.some((person, index) => person !== personas[index])) {
+    context.addIssue({ code: "custom", path: ["personas"], message: "personas must match the people" });
+  }
+});
 
 // group ids are `group-` plus the lowercase name with spaces replaced by hyphens.
 const groupId = (name: string) => `group-${name.toLowerCase().replaceAll(" ", "-")}`;
 const groupInviteId = (id: string, invitee: string) => `invite-${id}-${invitee}`;
+// a pair's history lives in its derived thread; each cast message id is derived from its place.
+const seedThread = (id: string, members: readonly PeerKey[]) => members.length === 2 ? pairThread(members[0]!, members[1]!) : id;
+const seedMessage = (id: string, index: number, author: PeerKey) =>
+  chatId(author, bytesToHex(blake3(new TextEncoder().encode(`${id}-${index + 1}`))).slice(0, 32));
 
 async function seedGroups(
   store: ReturnType<typeof createMemorySocialStore>,
@@ -252,10 +267,11 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
     }
     await seedGroups(social, world.groups, people, world.friends, name);
     for (const chat of world.chats.filter(({ members }) => members.includes(name))) {
+      const members = chat.members.map(member => people.get(member)!.signer.key);
       await writeChatHistory(social, {
-        thread: { threadId: chat.id, members: chat.members.map(member => people.get(member)!.signer.key), createdAt: chat.messages[0].at },
+        thread: { threadId: seedThread(chat.id, members), members, createdAt: chat.messages[0].at },
         messages: chat.messages.map(({ from, text, at }, index) => ({
-          id: `${chat.id}-${index + 1}`, author: people.get(from)!.signer.key, sentAt: at, text,
+          id: seedMessage(chat.id, index, people.get(from)!.signer.key), author: people.get(from)!.signer.key, sentAt: at, text,
           ...(from === name && { status: "delivered" as const }),
         })),
       });
@@ -311,7 +327,11 @@ export function seedBootstrap(input: unknown, name: string, runtime: Pick<Bootst
       for (const chat of world.chats) {
         const read = chat.readUpTo[name] ?? 0;
         if (read > 0 && chat.members.includes(name)) {
-          await staging.syncStore.writeChatRead(chat.id, { at: chat.messages[read - 1].at, id: `${chat.id}-${read}` });
+          const thread = seedThread(chat.id, chat.members.map(member => people.get(member)!.signer.key));
+          const message = chat.messages[read - 1];
+          await staging.syncStore.writeChatRead(thread, {
+            at: message.at, id: seedMessage(chat.id, read - 1, people.get(message.from)!.signer.key),
+          });
         }
       }
       for (const key of peers.keys()) await staging.remember(key);

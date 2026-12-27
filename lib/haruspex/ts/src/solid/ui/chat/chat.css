@@ -138,6 +138,10 @@
 .hx-chat-messages__readers .hx-avatar-stack__member { box-shadow: 0 0 0 var(--hx-border-thin) var(--hx-surface); }
 .hx-chat-messages__message:is(:hover, :focus-within) .hx-chat-messages__readers .hx-avatar-stack__member { box-shadow: 0 0 0 var(--hx-border-thin) var(--hx-surface-raised); }
 .hx-chat-messages__readers .hx-avatar-stack__overflow.hx-avatar { background: var(--hx-border); color: var(--hx-text); }
+.hx-chat-messages__held { display: inline-flex; flex: none; align-items: center; gap: var(--hx-space-1); }
+.hx-chat-messages__held:not(:last-child) { margin-inline-end: var(--hx-space-2); }
+.hx-chat-messages__held-arrow { inline-size: 0.75rem; block-size: 0.75rem; }
+.hx-chat-messages__held .hx-chat-messages__held-avatar { inline-size: 1rem; block-size: 1rem; font-size: 0.45rem; line-height: 1; }
 .hx-chat-composer { display: grid; gap: var(--hx-space-2); padding: var(--hx-space-3); }
 .hx-chat-composer__panel {
   min-width: 0;

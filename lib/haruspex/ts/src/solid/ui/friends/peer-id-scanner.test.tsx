@@ -3,6 +3,7 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FriendsTab } from "../social-panel/friends-tab.jsx";
+import { JoinInvite } from "../requests/join-invite.jsx";
 import { AddFriendSheet, type AddFriendSheetProps } from "./add-friend-sheet.jsx";
 
 const mocks = vi.hoisted(() => ({
@@ -105,6 +106,27 @@ it("reports camera failures and allows retry", async () => {
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("camera permission"));
   button("try again").click();
   expect(mocks.instances).toHaveLength(2);
+});
+
+it("fills the invite form from a scanned code without inspecting or joining", async () => {
+  const inspect = vi.fn(async () => null);
+  dispose = render(() => <JoinInvite source={{ inspect }} onClose={() => {}} />, host);
+  button("scan a qr code").click();
+  await vi.waitFor(() => expect(mocks.start).toHaveBeenCalledOnce());
+  mocks.instances[0].decode({ data: "sample invitation" });
+  expect(host.querySelector("textarea")?.value).toBe("sample invitation");
+  expect(inspect).not.toHaveBeenCalled();
+  expect(host.querySelector("video")).toBeNull();
+});
+
+it("rejects an oversized scanned invite before inspection", async () => {
+  const inspect = vi.fn(async () => null);
+  dispose = render(() => <JoinInvite source={{ inspect }} onClose={() => {}} />, host);
+  button("scan a qr code").click();
+  await vi.waitFor(() => expect(mocks.start).toHaveBeenCalledOnce());
+  mocks.instances[0].decode({ data: "x".repeat(8193) });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("too large");
+  expect(inspect).not.toHaveBeenCalled();
 });
 
 it("does not offer scanning without camera support", () => {

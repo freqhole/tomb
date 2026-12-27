@@ -12,6 +12,7 @@ mod iroh_key_map;
 #[cfg(feature = "iroh")]
 mod iroh_transport;
 mod ports;
+mod scenario_duration;
 
 pub use crate::inbox::read_model::{
     InboxActionResult, InboxActionRole, InboxCommandError, InboxCounts, InboxEntry,
@@ -81,3 +82,4 @@ pub use ports::{
     Cancel, Clock, DialError, DialErrorKind, IdSource, ReachableHandler, StatusHandler, Stream,
     StreamHandler, Transport, TransportStatus,
 };
+pub(crate) use scenario_duration::parse_duration;

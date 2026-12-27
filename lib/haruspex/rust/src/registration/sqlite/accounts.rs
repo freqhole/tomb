@@ -84,7 +84,7 @@ impl RegistrationAccountCompletion for AccountRegistration {
         let role = invite
             .map(|invite| invite.grants_role)
             .unwrap_or_else(Role::least_privileged);
-        if role == Role::Root {
+        if !role.is_assignable() {
             return Err(RegistrationError::InvalidInvite);
         }
         match existing {

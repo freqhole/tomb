@@ -2,7 +2,7 @@
 
 necropolis runs the same in-memory cast through the web, desktop and terminal entry points. choose
 one of `nancy`, `sluggo`, `fritzi` or `rollo` with `NAME`; the cast data is shared from
-`rust/fixtures/world/cast.json`. seeded keys are public demo keys, and no identity or app state is
+`rust/fixtures/world/world.json`. seeded keys are public demo keys, and no identity or app state is
 written to disk.
 
 run `make -C lib/haruspex/examples install` once to install the example frontends.

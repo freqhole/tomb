@@ -43,8 +43,28 @@ fn timestamp_from_value(value: &Value) -> Option<i64> {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[non_exhaustive]
 pub enum Scope {
-    Dataset { name: String },
-    ExtNamespace { namespace: String },
+    Dataset {
+        name: String,
+    },
+    ExtNamespace {
+        namespace: String,
+    },
+    /// a named app action such as `wall:paint`, declared by the host's trusted
+    /// app composition. never granted by family or extension-owner defaults.
+    Action {
+        name: String,
+    },
+}
+
+impl Scope {
+    pub fn action(name: impl Into<String>) -> Self {
+        Scope::Action { name: name.into() }
+    }
+
+    /// a known dataset, a non-empty namespace or a well-formed action name.
+    pub fn is_valid(&self) -> bool {
+        super::rules::valid_scope(self)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

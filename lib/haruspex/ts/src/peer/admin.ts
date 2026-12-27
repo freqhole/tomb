@@ -11,7 +11,7 @@ export interface AdminResource {
   readonly id: string;
 }
 
-export type GrantableAdminRole = Exclude<FreqholeRole, "root">;
+export type GrantableAdminRole = Exclude<FreqholeRole, "root" | "blocked">;
 export type AdminFailureReason =
   | "not_admin" | "not_implemented" | "not_found" | "invalid_role"
   | "invalid_options" | "root_protected" | "last_admin" | "strong_required" | "failed";

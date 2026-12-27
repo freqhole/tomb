@@ -4,6 +4,7 @@ import type {
   ChatMessageStatus,
   ChatReaction,
   ChatReactionOption,
+  ChatHeldBy,
   ChatReader,
 } from "@freqhole/haruspex/solid/ui";
 import { people, type CastName } from "../../_data/cast";
@@ -33,9 +34,9 @@ export const theirs = (id: string, person: Person, sentAt: number, text: string,
 });
 
 // a message from nancy, the viewer in every component story.
-export const own = (id: string, sentAt: number, text: string, extras?: MessageExtras & { status?: ChatMessageStatus }): ChatMessage => ({
+export const own = (id: string, sentAt: number, text: string, extras?: MessageExtras & { status?: ChatMessageStatus; deliveredTo?: readonly ChatReader[]; heldBy?: readonly ChatHeldBy[] }): ChatMessage => ({
   id, direction: "own", authorId: people.nancy.id, accent: people.nancy.tone, sentAt, timeLabel: timeLabel(sentAt), text,
-  status: extras?.status ?? "delivered", reactions: extras?.reactions, readers: extras?.readers,
+  status: extras?.status ?? "delivered", reactions: extras?.reactions, readers: extras?.readers, deliveredTo: extras?.deliveredTo, heldBy: extras?.heldBy,
 });
 
 // splits a flat, time-ordered list into days with a separator label each.

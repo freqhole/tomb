@@ -138,8 +138,9 @@ function validOffer(offer: InboxOffer): boolean {
 function offerWithinRequest(requested: InboxOffer, prepared: InboxOffer): boolean {
   if (requested.kind === "group" && prepared.kind === "group") return requested.group === prepared.group;
   if (requested.kind === "resource" && prepared.kind === "resource") {
-    const rank = { viewer: 0, member: 1, admin: 2, root: 3 };
-    return requested.resource === prepared.resource && rank[prepared.role] <= rank[requested.role];
+    const rank = { blocked: -1, viewer: 0, member: 1, admin: 2, root: 3 };
+    return requested.resource === prepared.resource && rank[prepared.role] >= 0 &&
+      rank[prepared.role] <= rank[requested.role];
   }
   return false;
 }

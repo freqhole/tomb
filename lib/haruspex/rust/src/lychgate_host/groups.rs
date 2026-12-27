@@ -54,6 +54,8 @@ pub(super) async fn create_group(
                 name: req.name,
                 color: None,
                 created_at: now(),
+                resource: None,
+                scopes: Vec::new(),
             },
         )
         .await?;

@@ -42,7 +42,9 @@
 @import "./shared/flow.css";
 @import "./network/network.css";
 @import "./devices/devices.css";
+@import "./relays/storage-usage.css";
 @import "./settings/settings.css";
+@import "./settings/storage/storage-settings.css";
 @import "./settings/hub/settings-hub.css";
 @import "./primitives/primitives.css";
 @import "./patterns/patterns.css";

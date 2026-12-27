@@ -8,12 +8,14 @@ import { SearchField } from "../patterns/search-field/index.jsx";
 import { PersonProfileRef, PersonProfiles } from "../people/person-profile-ref.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { BackButton, Button, TextField } from "../primitives/index.js";
+import { StorageDatasetSizes, StorageUsageBar } from "../relays/storage-usage.jsx";
+import { ToggleRow } from "../settings/toggle-row.jsx";
 import { ConfirmRemoval } from "../shared/confirm-removal.jsx";
 import type { AppDirectory, AppView } from "./app-directory.js";
 import { AppKnockCard } from "./app-knock-card.jsx";
 import { appCard } from "./app-row.jsx";
 
-export type AppDetailActions = Pick<AppDirectory, "onKnock" | "onKnockDecision" | "onUpdate" | "onMemberRole" | "onRemoveMember" | "canClearIcon">;
+export type AppDetailActions = Pick<AppDirectory, "onKnock" | "onKnockDecision" | "onUpdate" | "onMemberRole" | "onRemoveMember" | "onRelayUse" | "onRelayHolding" | "canClearIcon">;
 
 export interface AppDetailProps {
   app: AppView;
@@ -41,6 +43,7 @@ export function AppDetail(props: AppDetailProps) {
   const [iconError, setIconError] = createSignal(false);
   const [query, setQuery] = createSignal("");
   const [removeTarget, setRemoveTarget] = createSignal<string>();
+  const [knockRelay, setKnockRelay] = createSignal(true);
   const admin = () => props.app.access === "admin";
   const knocks = () => props.app.knocks ?? [];
   const members = createMemo(() => {
@@ -89,22 +92,45 @@ export function AppDetail(props: AppDetailProps) {
     <section ref={element => { root = element; }} class="hx-app-detail" data-back-layout aria-labelledby={`${id}-name`}>
       <BackButton class="hx-app-detail__back" label={props.backLabel ?? t("apps-back")} onClick={() => props.onBack()} />
       <div class="hx-app-detail__top">
-        <HxPresentationCard card={appCard(props.app)} heading nameId={`${id}-name`} kindLabel={t("apps-kind")} class="hx-app-detail__header" />
-        <Show when={admin() && props.actions?.onUpdate && !editing()}>
-          <Button variant="secondary" class="hx-app-detail__edit" onClick={startEdit}>{t("apps-edit")}</Button>
-        </Show>
+        <HxPresentationCard card={appCard(props.app)} heading nameId={`${id}-name`} kindLabel={t("apps-kind")} class="hx-app-detail__header">
+          <Show when={admin() && props.actions?.onUpdate && !editing()}>
+            <Button variant="secondary" class="hx-app-detail__edit" onClick={startEdit}>{t("apps-edit")}</Button>
+          </Show>
+        </HxPresentationCard>
       </div>
       <Show when={props.app.error}>{error => <p role="alert" class="hx-app-detail__error">{error()}</p>}</Show>
 
       <Switch>
-        <Match when={props.app.access === "admin"}><p class="hx-app-detail__status" role="status">{t("apps-access-admin")}</p></Match>
-        <Match when={props.app.access === "member"}><p class="hx-app-detail__status" role="status">{t("apps-access-member")}</p></Match>
+        <Match when={props.app.access === "admin" || props.app.access === "member"}>
+          <p class="hx-app-detail__status" role="status">{t(admin() ? "apps-access-admin" : "apps-access-member")}</p>
+          <Show when={props.app.relay}>{relay => <>
+            <ToggleRow label={t("apps-relay-use")} checked={relay().use} disabled={!props.actions?.onRelayUse}
+              onChange={use => props.actions?.onRelayUse?.(props.app.id, use)} />
+            <Show when={relay().retentionDays}>{days => <p class="hx-app-detail__status">{t("apps-relay-retention", { days: days() })}</p>}</Show>
+          </>}</Show>
+        </Match>
         <Match when={props.actions?.onKnock}>{knock => (
           <AccessRequest resource={props.app.name} name={props.username ?? ""} status={knockStatus()}
-            onSubmit={(username, message) => knock()(props.app.id, { username, message })} />
+            onSubmit={(username, message) => knock()(props.app.id, { username, message, ...props.app.relay ? { useRelay: knockRelay() } : {} })}>
+            <Show when={props.app.relay}>
+              <ToggleRow label={t("apps-relay-use")} checked={knockRelay()} onChange={setKnockRelay} />
+            </Show>
+          </AccessRequest>
         )}</Match>
         <Match when={!props.app.description}><p class="hx-app-detail__status">{t("apps-no-details")}</p></Match>
       </Switch>
+
+      <Show when={admin() && props.app.relay}>{relay => (
+        <section class="hx-app-detail__section" aria-labelledby={`${id}-holding`}>
+          <h3 id={`${id}-holding`} class="hx-app-detail__title">{t("apps-relay-holding")}</h3>
+          <ToggleRow label={t("apps-relay-hold")} checked={relay().holdsForMembers ?? false} disabled={!props.actions?.onRelayHolding}
+            onChange={holds => props.actions?.onRelayHolding?.(props.app.id, holds)} />
+          <Show when={relay().storage}>{storage => <>
+            <StorageUsageBar used={storage().used} allowed={storage().allowed} />
+            <StorageDatasetSizes datasets={storage().datasets} />
+          </>}</Show>
+        </section>
+      )}</Show>
 
       <Show when={admin()}>
         <section class="hx-app-detail__section" aria-labelledby={`${id}-requests`}>
@@ -176,20 +202,25 @@ export function AppDetail(props: AppDetailProps) {
         }}>
           <TextField label={t("apps-edit-name")} value={name()} required maxLength={64} data-app-field="name"
             onInput={event => setName(event.currentTarget.value)} />
-          <label class="hx-app-detail__label" for={`${id}-description`}>{t("apps-edit-description")}</label>
-          <textarea id={`${id}-description`} class="hx-app-detail__textarea" rows={3} maxLength={280} value={description()}
-            onInput={event => setDescription(event.currentTarget.value)} />
-          <div class="hx-app-detail__icon">
-            <HxPresentationCard card={appCard({ name: name() || props.app.name, icon: previewIcon() })} avatarOnly />
-            <label class="hx-button hx-button--secondary hx-app-detail__icon-pick">
-              {t("apps-edit-icon")}
-              <input type="file" accept="image/*" data-visually-hidden onChange={event => pickIcon(event.currentTarget.files?.[0])} />
-            </label>
-            <Show when={previewIcon() && props.actions?.canClearIcon !== false}>
-              <Button variant="ghost" onClick={() => { setIcon(null); setIconError(false); }}>{t("apps-edit-icon-remove")}</Button>
-            </Show>
+          <div class="hx-app-detail__field">
+            <label class="hx-app-detail__label" for={`${id}-description`}>{t("apps-edit-description")}</label>
+            <textarea id={`${id}-description`} class="hx-app-detail__textarea" rows={3} maxLength={280} value={description()}
+              onInput={event => setDescription(event.currentTarget.value)} />
           </div>
-          <Show when={iconError()}><p role="alert" class="hx-app-detail__error">{t("apps-edit-icon-too-large")}</p></Show>
+          <div class="hx-app-detail__field" role="group" aria-labelledby={`${id}-icon`}>
+            <span id={`${id}-icon`} class="hx-app-detail__label">{t("apps-edit-icon")}</span>
+            <div class="hx-app-detail__icon">
+              <HxPresentationCard card={appCard({ name: name() || props.app.name, icon: previewIcon() })} avatarOnly class="hx-app-detail__icon-preview" />
+              <label class="hx-button hx-button--secondary hx-app-detail__icon-pick">
+                {t("apps-edit-icon-pick")}
+                <input type="file" accept="image/*" onChange={event => pickIcon(event.currentTarget.files?.[0])} />
+              </label>
+              <Show when={previewIcon() && props.actions?.canClearIcon !== false}>
+                <Button variant="ghost" onClick={() => { setIcon(null); setIconError(false); }}>{t("apps-edit-icon-remove")}</Button>
+              </Show>
+            </div>
+            <Show when={iconError()}><p role="alert" class="hx-app-detail__error">{t("apps-edit-icon-too-large")}</p></Show>
+          </div>
           <div class="hx-actions">
             <Button variant="secondary" onClick={stopEdit}>{t("apps-edit-cancel")}</Button>
             <button type="submit" class="hx-button hx-button--primary" disabled={!name().trim()}>{t("apps-edit-save")}</button>

@@ -1,4 +1,4 @@
-import { AppDetail, type AppView } from "@freqhole/haruspex/solid/ui";
+import { AppDetail, type AppDetailActions, type AppRelayView, type AppView } from "@freqhole/haruspex/solid/ui";
 import { createSignal, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
@@ -7,11 +7,40 @@ import { createSampleAppDirectory } from "../../_data/apps/sample-apps";
 import { storyTranslator } from "../../_support/pseudo";
 import { Pane, Stage } from "../../_stage/stage";
 
-function AppDetailDemo(props: { appId: string; onBack: () => void; bare?: boolean }) {
+interface AppDetailDemoProps {
+  appId: string;
+  onBack: () => void;
+  bare?: boolean;
+  /** relay settings layered over the sample app. */
+  relay?: AppRelayView;
+  onKnock?: NonNullable<AppDetailActions["onKnock"]>;
+  onRelayUse?: NonNullable<AppDetailActions["onRelayUse"]>;
+  onRelayHolding?: NonNullable<AppDetailActions["onRelayHolding"]>;
+}
+
+function AppDetailDemo(props: AppDetailDemoProps) {
   const directory = createSampleAppDirectory(name => people[name], castNames);
   const [open, setOpen] = createSignal(true);
-  const app = (): AppView | undefined => directory.apps.find(entry => entry.id === props.appId);
-  const actions = props.bare ? undefined : directory;
+  const [relay, setRelay] = createSignal(props.relay);
+  const app = (): AppView | undefined => {
+    const entry = directory.apps.find(current => current.id === props.appId);
+    return entry && relay() ? { ...entry, relay: relay() } : entry;
+  };
+  const actions: AppDetailActions | undefined = props.bare ? undefined : {
+    ...directory,
+    onKnock: (appId, request) => {
+      props.onKnock?.(appId, request);
+      directory.onKnock?.(appId, request);
+    },
+    onRelayUse: (appId, use) => {
+      setRelay(current => current && { ...current, use });
+      props.onRelayUse?.(appId, use);
+    },
+    onRelayHolding: (appId, holdsForMembers) => {
+      setRelay(current => current && { ...current, holdsForMembers });
+      props.onRelayHolding?.(appId, holdsForMembers);
+    },
+  };
   return (
     <Stage ariaLabel="app detail">
       <Pane cast="nancy" name={`${people.nancy.name} · app`}>
@@ -26,6 +55,8 @@ function AppDetailDemo(props: { appId: string; onBack: () => void; bare?: boolea
   );
 }
 
+const MIB = 1024 * 1024;
+
 const meta = {
   title: "Components/Apps/App detail",
   component: AppDetailDemo,
@@ -34,7 +65,7 @@ const meta = {
     haruspex: { flow: "F8" },
     docs: { description: { component: "one app: what it is, whether you can get in, a request to get in when you cannot, and for its admins the pending requests, details and members." } },
   },
-  args: { appId: "freqhole", onBack: fn() },
+  args: { appId: "freqhole", onBack: fn(), onKnock: fn(), onRelayUse: fn(), onRelayHolding: fn() },
   render: args => <AppDetailDemo {...args} />,
 } satisfies Meta<typeof AppDetailDemo>;
 
@@ -98,5 +129,53 @@ export const NoDetails: Story = {
   play: async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     await expect(within(canvasElement).getByText(t("apps-no-details"))).toBeVisible();
+  },
+};
+
+/** a member chooses whether this app may hold their messages while friends are offline. */
+export const MemberRelay: Story = {
+  args: { appId: "skein", relay: { use: true, retentionDays: 30 } },
+  play: async ({ args, canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText(t("apps-relay-retention", { days: 30 }))).toBeVisible();
+    const use = canvas.getByRole("switch", { name: t("apps-relay-use") });
+    await expect(use).toBeChecked();
+    await userEvent.click(use);
+    await expect(args.onRelayUse).toHaveBeenCalledWith("skein", false);
+    await expect(use).not.toBeChecked();
+  },
+};
+
+/** asking to get into an app that relays: using it as a relay is on unless the person turns it off. */
+export const RequestAccessRelay: Story = {
+  args: { appId: "playlistz", relay: { use: true } },
+  play: async ({ args, canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole("switch", { name: t("apps-relay-use") })).toBeChecked();
+    await userEvent.click(canvas.getByRole("button", { name: t("access-knock-label") }));
+    await expect(args.onKnock).toHaveBeenCalledWith("playlistz", expect.objectContaining({ useRelay: true }));
+  },
+};
+
+/** the app's side: its admins decide whether it holds items for members, and see what that takes. */
+export const AdminRelayHolding: Story = {
+  args: {
+    appId: "freqhole",
+    relay: {
+      use: true,
+      holdsForMembers: true,
+      retentionDays: 30,
+      storage: { used: 120 * MIB, allowed: 1024 * MIB, datasets: [{ name: "messages", bytes: 80 * MIB }, { name: "friends", bytes: 40 * MIB }] },
+    },
+  },
+  play: async ({ args, canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    const holding = within(canvas.getByRole("region", { name: t("apps-relay-holding") }));
+    await expect(holding.getByText(t("storage-size-mib", { value: 80 }))).toBeVisible();
+    await userEvent.click(holding.getByRole("switch", { name: t("apps-relay-hold") }));
+    await expect(args.onRelayHolding).toHaveBeenCalledWith("freqhole", false);
   },
 };

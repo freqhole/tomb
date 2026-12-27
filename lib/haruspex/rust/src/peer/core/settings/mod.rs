@@ -223,11 +223,19 @@ pub(super) async fn load(store: &dyn SocialStore) -> Result<Stored, PeerError> {
 pub enum BackupExportError {
     #[error("backup export is not configured")]
     NotAvailable,
+    #[error(transparent)]
+    Peer(#[from] PeerError),
+    #[cfg(feature = "backup")]
+    #[error(transparent)]
+    Bundle(#[from] crate::backup::BackupError),
 }
 
 impl super::PeerCore {
-    /// encrypted local export needs a host to supply the identity operations and settings.
-    pub fn export_backup(&self) -> Result<Vec<u8>, BackupExportError> {
+    /// builds an encrypted file using the backup's existing unlock slots, without contacting a hub.
+    pub async fn export_backup(&self) -> Result<Vec<u8>, BackupExportError> {
+        #[cfg(feature = "backup")]
+        return super::backup::export(&self.inner).await;
+        #[cfg(not(feature = "backup"))]
         Err(BackupExportError::NotAvailable)
     }
 }

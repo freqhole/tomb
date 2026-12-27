@@ -21,9 +21,14 @@ use crate::error::StoreError;
 /// lives on this same enum rather than a second parallel type so
 /// `Caller::has_privilege`/`is_admin` can compare against one derived `Ord`
 /// hierarchy (root > admin > member > viewer) without a conversion step.
+///
+/// `Blocked` sits below everything and is never an access level: it is only
+/// stored on a direct identity row, and the evaluator turns it into "no role"
+/// before any union, so it can never be returned as an effective role.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
+    Blocked,
     Viewer,
     Member,
     Admin,
@@ -40,6 +45,7 @@ impl zod_gen::ZodSchema for Role {
 impl Role {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Role::Blocked => "blocked",
             Role::Viewer => "viewer",
             Role::Member => "member",
             Role::Admin => "admin",
@@ -49,6 +55,7 @@ impl Role {
 
     pub fn parse(s: &str) -> Option<Self> {
         match s {
+            "blocked" => Some(Role::Blocked),
             "viewer" => Some(Role::Viewer),
             "member" => Some(Role::Member),
             "admin" => Some(Role::Admin),
@@ -59,16 +66,27 @@ impl Role {
 
     /// every role, from least to most privileged. adding a variant means
     /// adding it here; `every_role_is_listed` fails to compile until you do.
-    pub const ALL: [Role; 4] = [Role::Viewer, Role::Member, Role::Admin, Role::Root];
+    pub const ALL: [Role; 5] = [
+        Role::Blocked,
+        Role::Viewer,
+        Role::Member,
+        Role::Admin,
+        Role::Root,
+    ];
 
-    /// the role with the least access, whichever that is. what an account gets
-    /// when neither a request nor configuration names a role, so a missing or
-    /// mistyped role never grants more than this.
+    /// the roles an invite, knock, share or admin role change may hand out.
+    /// root is structural and blocked is a standing, not an access level.
+    pub const ASSIGNABLE: [Role; 3] = [Role::Viewer, Role::Member, Role::Admin];
+
+    pub fn is_assignable(&self) -> bool {
+        Role::ASSIGNABLE.contains(self)
+    }
+
+    /// the lowest role that grants access. what an account gets when neither
+    /// a request nor configuration names a role, so a missing or mistyped
+    /// role never grants more than this.
     pub fn least_privileged() -> Role {
-        Role::ALL
-            .into_iter()
-            .min()
-            .expect("there is at least one role")
+        Role::Viewer
     }
 
     /// true for root and admin.
@@ -166,10 +184,15 @@ pub struct RoleGrant {
     pub granted_by: String,
     pub granted_at: i64,
     pub expires_at: Option<i64>,
+    /// set when an admin removed this identity from the resource. the row is
+    /// kept (so a block or a removal survives a re-knock) but grants nothing.
+    /// only identity rows carry it.
+    #[serde(default)]
+    pub removed_at: Option<i64>,
 }
 
 /// role-grant crud. one grant per (subject, resource) pair - granting again
-/// updates the existing row (role/granted_by/granted_at/expires_at) rather
+/// updates the existing row (role/granted_by/granted_at/expires_at/removed_at) rather
 /// than creating a second one, matching the upsert convention the other
 /// stores in this crate use.
 #[async_trait]
@@ -203,9 +226,13 @@ mod role_tests {
         assert_eq!("ADMIN".parse::<Role>(), Ok(Role::Admin));
         assert_eq!("Viewer".parse::<Role>(), Ok(Role::Viewer));
         assert!("unknown".parse::<Role>().is_err());
+        assert_eq!("blocked".parse::<Role>(), Ok(Role::Blocked));
+        assert!(Role::least_privileged().is_assignable());
         assert!(Role::ALL
             .iter()
+            .filter(|role| role.is_assignable())
             .all(|role| *role >= Role::least_privileged()));
+        assert!(!Role::Blocked.is_assignable() && !Role::Root.is_assignable());
     }
 
     /// a new variant makes this match non-exhaustive, pointing at `Role::ALL`.
@@ -213,7 +240,7 @@ mod role_tests {
     fn every_role_is_listed() {
         for role in Role::ALL {
             match role {
-                Role::Viewer | Role::Member | Role::Admin | Role::Root => {}
+                Role::Blocked | Role::Viewer | Role::Member | Role::Admin | Role::Root => {}
             }
         }
         let mut sorted = Role::ALL;

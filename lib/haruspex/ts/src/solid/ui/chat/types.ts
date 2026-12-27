@@ -20,6 +20,14 @@ export interface ChatConversation extends PresentationCard {
   muted?: boolean;
 }
 
+/** the relay app keeping a sent message until the recipient comes back online. */
+export interface ChatHeldBy {
+  id: string;
+  name: string;
+  /** the app's icon, a data:image url; initials show without one. */
+  icon?: string;
+}
+
 export type ChatMessageStatus = "pending" | "failed" | "sent" | "delivered";
 
 // one reaction key on a message, already counted by the host. `mine` says whether the reader added it.
@@ -89,7 +97,7 @@ interface ChatMessageContent {
 export type ChatReader = MemberAvatarItem;
 
 export type ChatMessage = ChatMessageContent & (
-  | { direction: "own"; status?: ChatMessageStatus }
+  | { direction: "own"; status?: ChatMessageStatus; heldBy?: readonly ChatHeldBy[] }
   | { direction: "theirs"; sender: string }
 );
 

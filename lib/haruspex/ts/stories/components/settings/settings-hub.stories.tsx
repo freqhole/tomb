@@ -30,10 +30,6 @@ function SettingsDemo(props: {
   const [presence, setPresence] = createSignal<"everyone" | "friends" | "nobody">("friends");
   const [requests, setRequests] = createSignal<"allowed" | "not_allowed">("allowed");
   const [firstRunQuestion, setFirstRunQuestion] = createSignal<"presence" | "requests">("presence");
-  const [relays, setRelays] = createSignal([
-    { id: "relay-one", label: "city relay", mayDeliverRequests: true },
-    { id: "relay-two", label: "family relay", mayDeliverRequests: false },
-  ]);
   const [confirmOpen, setConfirmOpen] = createSignal(false);
   const [typed, setTyped] = createSignal("");
   const [destroying, setDestroying] = createSignal(false);
@@ -43,11 +39,6 @@ function SettingsDemo(props: {
         presence={{ value: presence(), onChange: setPresence }}
         requests={{ value: requests(), onChange: setRequests }}
         onLinkDevice={() => {}}
-        connections={{
-          relays: relays(),
-          onRelayChange: (id, mayDeliverRequests) => setRelays(values =>
-            values.map(relay => relay.id === id ? { ...relay, mayDeliverRequests } : relay)),
-        }}
         security={security}
         danger={{
           confirmOpen: confirmOpen(),
@@ -80,11 +71,6 @@ function SettingsDemo(props: {
         }}
         requests={{ value: requests(), onChange: setRequests }}
         onLinkDevice={() => {}}
-        connections={{
-          relays: relays(),
-          onRelayChange: (id, mayDeliverRequests) => setRelays(values =>
-            values.map(relay => relay.id === id ? { ...relay, mayDeliverRequests } : relay)),
-        }}
         security={security}
         danger={{
           confirmOpen: confirmOpen(),
@@ -105,7 +91,6 @@ function FirstRunDemo(props: {
   presence: NonNullable<SettingsModeProps["presence"]>;
   requests: NonNullable<SettingsModeProps["requests"]>;
   onLinkDevice: NonNullable<SettingsModeProps["onLinkDevice"]>;
-  connections: NonNullable<SettingsModeProps["connections"]>;
   security: NonNullable<SettingsModeProps["security"]>;
   danger: NonNullable<SettingsModeProps["danger"]>;
   question: "presence" | "requests";
@@ -118,7 +103,6 @@ function FirstRunDemo(props: {
       presence={props.presence}
       requests={props.requests}
       onLinkDevice={props.onLinkDevice}
-      connections={props.connections}
       security={props.security}
       danger={props.danger}
       mode="first-run"
@@ -190,11 +174,6 @@ export const FriendRequestsNotAllowed: Story = {
     await userEvent.click(canvas.getByRole("radio", { name: /not allowed/ }));
     await expect(canvas.getByRole("radio", { name: /not allowed/ })).toBeChecked();
   },
-};
-
-export const Connections: Story = {
-  render: () => <SettingsDemo initialScreen="connections" />,
-  parameters: { haruspex: { flow: "settings", needs: ["peer.relayList", "peer.relayPolicy"] } },
 };
 
 export const SecurityAndDevices: Story = {

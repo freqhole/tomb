@@ -1,6 +1,5 @@
-// packaged mirror of the shared rust/fixtures/world/cast.json; seed.test.ts checks for drift.
-export const castWorld = {
-  "version": 5,
+{
+  "version": 7,
   "people": {
     "nancy": { "name": "nancy", "bio": "always has a plan and a spare snack to share.", "accent": 0, "seed": "nancy", "status": { "text": "planning a picnic", "emoji": "\ud83e\uddfa" } },
     "sluggo": { "name": "sluggo", "bio": "likes a slow morning and a fast game of tag.", "accent": 1, "seed": "sluggo", "status": { "text": "napping, back after lunch" } },
@@ -58,19 +57,57 @@ export const castWorld = {
       "readUpTo": { "nancy": 0, "rollo": 2 }
     }
   ],
+  "shares": [
+    { "id": "record-swap", "from": "sluggo", "to": "nancy", "app": "radio", "title": "record swap playlist", "payloadRef": { "target": "app", "url": "radio://playlist/record-swap" } },
+    { "id": "flea-market", "from": "rollo", "to": "nancy", "app": "maps", "title": "flea market map", "payloadRef": { "target": "web", "url": "https://example.com/maps/flea-market" } }
+  ],
   "settings": {
     "nancy": { "reachability": "friends", "presenceAudience": "friends" },
     "sluggo": { "reachability": "friends", "presenceAudience": "friends" },
     "fritzi": { "reachability": "open", "presenceAudience": "nobody" },
     "rollo": { "reachability": "open", "presenceAudience": "everyone" }
+  },
+  "personas": {
+    "nancy": {
+      "friendRequest": { "answer": "accept" },
+      "chat": {
+        "behavior": "reply",
+        "replies": ["hey! let's make a plan."],
+        "commands": {
+          "scope": "owner",
+          "enabled": ["/accept-next", "/decline-next", "/ignore-next", "/delay", "/status", "/offline", "/online", "/paint", "/share-wall", "/mode", "/help", "/reset"]
+        },
+        "triggers": [
+          { "phrase": "got a minute?", "reply": "always, what's up?" }
+        ]
+      }
+    },
+    "sluggo": {
+      "friendRequest": { "answer": "delayed", "decision": "decline", "after": "30s" },
+      "chat": {
+        "behavior": "emoji",
+        "reactions": ["heart"],
+        "commands": { "scope": "anyone", "enabled": ["/help", "/mode"] },
+        "triggers": [
+          { "phrase": "nice find", "reaction": "heart" }
+        ]
+      }
+    },
+    "fritzi": {
+      "friendRequest": { "answer": "never" },
+      "chat": {
+        "behavior": "cycle",
+        "replies": ["hi there!", "how's your day going?"],
+        "reactions": ["laughing", "heart"]
+      },
+      "presence": { "behavior": "flap", "onlineFor": "30s", "offlineFor": "10s" }
+    },
+    "rollo": {
+      "friendRequest": { "answer": "decline" },
+      "chat": { "behavior": "noReply" },
+      "appUse": [
+        { "app": "necropolis", "action": "paint", "every": "5m" }
+      ]
+    }
   }
-};
-
-// packaged overlay of the shared cast-shares.json fixture, applied to the version 5 base.
-export const castShares = {
-  "version": 6,
-  "shares": [
-    { "id": "record-swap", "from": "sluggo", "to": "nancy", "app": "radio", "title": "record swap playlist", "payloadRef": { "target": "app", "url": "radio://playlist/record-swap" } },
-    { "id": "flea-market", "from": "rollo", "to": "nancy", "app": "maps", "title": "flea market map", "payloadRef": { "target": "web", "url": "https://example.com/maps/flea-market" } }
-  ]
-};
+}
