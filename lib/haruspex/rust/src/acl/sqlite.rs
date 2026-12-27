@@ -404,6 +404,206 @@ mod tests {
         SqliteGrantStore::new(test_pool().await)
     }
 
+    #[cfg(test)]
+    mod resource_host_tests {
+        use std::sync::Arc;
+
+        use super::*;
+        use crate::{
+            acl::{AclEvaluator, ResourceHost, ResourceKnockPolicy},
+            group::sqlite::SqliteGroupStore,
+            knock::{KnockDirection, KnockScope, KnockStore},
+            sqlite::test_pool,
+        };
+
+        struct Fixture {
+            pool: SqlitePool,
+            host: SqliteResourceHost,
+            knocks: crate::knock::sqlite::SqliteKnockStore,
+            identity_id: Uuid,
+            first_device: PeerKey,
+            second_device: PeerKey,
+            resource: Resource,
+        }
+
+        async fn fixture() -> Fixture {
+            let pool = test_pool().await;
+            let identity_id = Uuid::new_v4();
+            let first_device = PeerKey::parse(&format!("ed25519-v1:{}", "ab".repeat(32))).unwrap();
+            let second_device = PeerKey::parse(&format!("ed25519-v1:{}", "cd".repeat(32))).unwrap();
+            sqlx::query("INSERT INTO identityz (id, created_at) VALUES (?1, 100)")
+                .bind(identity_id.to_string())
+                .execute(&pool)
+                .await
+                .unwrap();
+            for device in [&first_device, &second_device] {
+                sqlx::query(
+                    "INSERT INTO device_nodez (identity_id, node_id, last_seen_at) VALUES (?1, ?2, 100)",
+                )
+                .bind(identity_id.to_string())
+                .bind(device.canonical_text().unwrap())
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+            let host = SqliteResourceHost::new(pool.clone());
+            let resource = Resource::app("wall");
+            host.set_policy(
+                &resource,
+                &ResourcePolicy {
+                    knock: ResourceKnockPolicy::Anyone,
+                    ..ResourcePolicy::default()
+                },
+            )
+            .await
+            .unwrap();
+            Fixture {
+                pool: pool.clone(),
+                host,
+                knocks: crate::knock::sqlite::SqliteKnockStore::new(pool),
+                identity_id,
+                first_device,
+                second_device,
+                resource,
+            }
+        }
+
+        async fn pending(knocks: &impl KnockStore, device: &PeerKey, resource: &Resource) -> Uuid {
+            let id = Uuid::new_v4();
+            knocks
+                .create_knock_with_id(
+                    id,
+                    &device.canonical_text().unwrap(),
+                    KnockDirection::Inbound,
+                    KnockScope::Resource {
+                        resource_id: resource.id.clone(),
+                        requested_role: Some(Role::Viewer),
+                    },
+                    "access request".to_owned(),
+                    100,
+                    0,
+                    None,
+                )
+                .await
+                .unwrap();
+            id
+        }
+
+        #[tokio::test]
+        async fn failed_receipt_write_rolls_back_the_admission_grant() {
+            let fixture = fixture().await;
+            let result = fixture
+                .host
+                .admit(
+                    &fixture.resource,
+                    &fixture.first_device,
+                    Role::Viewer,
+                    None,
+                    AdmissionReceipt {
+                        knock_id: Uuid::new_v4(),
+                        by_node_id: "authority".to_owned(),
+                        at: 101,
+                    },
+                )
+                .await;
+
+            assert!(result.is_err(), "missing receipt must fail the write");
+            assert!(SqliteGrantStore::new(fixture.pool)
+                .grants_on(fixture.resource)
+                .await
+                .unwrap()
+                .is_empty());
+        }
+
+        #[tokio::test]
+        async fn admitted_expiry_has_no_access_at_the_exact_boundary() {
+            let fixture = fixture().await;
+            let knock_id = pending(&fixture.knocks, &fixture.first_device, &fixture.resource).await;
+            fixture
+                .host
+                .admit(
+                    &fixture.resource,
+                    &fixture.first_device,
+                    Role::Viewer,
+                    Some(500),
+                    AdmissionReceipt {
+                        knock_id,
+                        by_node_id: "authority".to_owned(),
+                        at: 100,
+                    },
+                )
+                .await
+                .unwrap();
+            let grants = Arc::new(SqliteGrantStore::new(fixture.pool.clone()));
+            let groups = Arc::new(SqliteGroupStore::new(fixture.pool));
+            let evaluator = AclEvaluator::new(grants, groups);
+
+            assert_eq!(
+                evaluator
+                    .effective_role(fixture.identity_id, &fixture.resource, &[], 499, None)
+                    .await
+                    .unwrap(),
+                Some(Role::Viewer)
+            );
+            assert_eq!(
+                evaluator
+                    .effective_role(fixture.identity_id, &fixture.resource, &[], 500, None)
+                    .await
+                    .unwrap(),
+                None
+            );
+        }
+
+        #[tokio::test]
+        async fn two_registered_devices_preserve_one_identity_role() {
+            let fixture = fixture().await;
+            let first_knock =
+                pending(&fixture.knocks, &fixture.first_device, &fixture.resource).await;
+            let second_knock =
+                pending(&fixture.knocks, &fixture.second_device, &fixture.resource).await;
+
+            let first = fixture
+                .host
+                .admit(
+                    &fixture.resource,
+                    &fixture.first_device,
+                    Role::Member,
+                    None,
+                    AdmissionReceipt {
+                        knock_id: first_knock,
+                        by_node_id: "authority".to_owned(),
+                        at: 101,
+                    },
+                )
+                .await
+                .unwrap();
+            let second = fixture
+                .host
+                .admit(
+                    &fixture.resource,
+                    &fixture.second_device,
+                    Role::Viewer,
+                    None,
+                    AdmissionReceipt {
+                        knock_id: second_knock,
+                        by_node_id: "authority".to_owned(),
+                        at: 102,
+                    },
+                )
+                .await
+                .unwrap();
+
+            assert_eq!(first.role, Role::Member);
+            assert_eq!(second.role, Role::Member);
+            let grants = SqliteGrantStore::new(fixture.pool)
+                .grants_on(fixture.resource)
+                .await
+                .unwrap();
+            assert_eq!(grants.len(), 1);
+            assert_eq!(grants[0].role, Role::Member);
+        }
+    }
+
     fn identity_grant(identity_id: Uuid, resource: Resource, role: Role) -> RoleGrant {
         RoleGrant {
             subject: Subject::Identity { identity_id },

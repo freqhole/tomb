@@ -265,6 +265,28 @@ pub(super) async fn keep_waiting(
     Ok(evicted)
 }
 
+pub(super) async fn take_reactions(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    target: &str,
+    now: UnixMillis,
+) -> Result<(Vec<Waiting>, usize), PeerError> {
+    let (live, _, evicted) = load::<Waiting>(tx, WAITING, CHAT_WAITING_MS, now).await?;
+    let mut matching = Vec::new();
+    for (row, item) in live {
+        if item.scope.conversation == thread
+            && item.target == target
+            && matches!(item.content.kind, Kind::React { .. })
+        {
+            clear(tx, &row, now).await?;
+            matching.push(item);
+        }
+    }
+    matching
+        .sort_by(|a, b| (a.content.at, &a.content.nonce).cmp(&(b.content.at, &b.content.nonce)));
+    Ok((matching, evicted))
+}
+
 pub(super) async fn sweep(ctx: &Context) -> Result<Vec<Kept<Unknown>>, PeerError> {
     let now = ctx.options.clock.now();
     let (unknown, next, evicted) = in_tx!(ctx, |tx| {

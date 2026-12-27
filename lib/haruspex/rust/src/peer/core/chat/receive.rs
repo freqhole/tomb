@@ -15,7 +15,7 @@ use super::{
     backlog::{self, Scope, Unknown, Waiting},
     content::{id, pair_thread, parse, Kind, Parsed},
     friend_check,
-    records::{put_message, remember_quote, resolve_replies},
+    records::{find_message, put_message, remember_quote, resolve_replies},
     send::{carry_all, ensure_pair},
     ChatError, ChatErrorCode, ChatEvent, Ciphertext, OpenedChat, CHAT_CONTENT_TYPE,
 };
@@ -136,28 +136,46 @@ async fn apply_parsed(
     };
     let message_id = id(&scope.sender, &content.nonce)?;
     let own = scope.sender == *ctx.key();
+    let guard = ctx.chat.mutation.lock().await;
     if let Some(target) = content.kind.target(&scope.sender)? {
         let ignored = own && matches!(content.kind, Kind::Read { .. });
-        let evicted: Result<usize, PeerError> = in_tx!(ctx, |tx| {
-            let evicted = if ignored {
-                0
+        let is_reaction = matches!(content.kind, Kind::React { .. });
+        let thread = scope.conversation.clone();
+        let result: Result<(usize, bool, bool), PeerError> = in_tx!(ctx, |tx| {
+            let (evicted, changed, waiting) = if ignored {
+                (0, false, false)
+            } else if is_reaction && find_message(tx, &thread, &target).await?.is_some() {
+                (
+                    0,
+                    super::reaction::apply(tx, &thread, &target, &scope.sender, &content, now)
+                        .await?,
+                    false,
+                )
             } else {
-                // this lane only applies text. later event lanes drain the waiting target.
                 let item = Waiting {
                     scope,
                     id: message_id,
-                    target,
+                    target: target.clone(),
                     content,
                 };
-                backlog::keep_waiting(tx, &item, now).await?
+                (backlog::keep_waiting(tx, &item, now).await?, false, true)
             };
             if let Some(row) = replay {
                 backlog::clear(tx, row, now).await?;
             }
-            Ok(evicted)
+            Ok((evicted, changed, waiting))
         });
-        backlog::report_evictions(evicted?);
-        if !ignored {
+        drop(guard);
+        let (evicted, changed, waiting) = result?;
+        backlog::report_evictions(evicted);
+        if changed {
+            ctx.chat_emit(ChatEvent::Changed {
+                thread,
+                message: target,
+            });
+            ctx.changed();
+        }
+        if waiting {
             ctx.chat
                 .expiry
                 .arm(ctx, now.get() + backlog::CHAT_WAITING_MS);
@@ -167,7 +185,7 @@ async fn apply_parsed(
     let thread = &scope.conversation;
     let message = apply::text(thread, &message_id, scope.sender, &content, now)
         .ok_or(PeerError::Invalid("expected chat text"))?;
-    let guard = ctx.notification_guard().await;
+    let notification_guard = ctx.notification_guard().await;
     let viewing = ctx.notification_context();
     let focused = viewing.focused && viewing.thread.as_ref() == Some(thread);
     let muted = !own
@@ -189,13 +207,27 @@ async fn apply_parsed(
             Err(error) => return Err(error),
         };
         let inserted = available && put_message(tx, &message).await?;
-        let changed = if inserted {
+        let (changed, reaction_changed, evicted) = if inserted {
             if let Kind::Text { reply, .. } = &content.kind {
                 remember_quote(tx, thread, &message_id, reply.as_ref(), now).await?;
             }
-            resolve_replies(tx, thread, &message_id, now).await?
+            let changed = resolve_replies(tx, thread, &message_id, now).await?;
+            let (waiting, evicted) = backlog::take_reactions(tx, thread, &message_id, now).await?;
+            let mut reaction_changed = false;
+            for item in waiting {
+                reaction_changed |= super::reaction::apply(
+                    tx,
+                    thread,
+                    &message_id,
+                    &item.scope.sender,
+                    &item.content,
+                    now,
+                )
+                .await?;
+            }
+            (changed, reaction_changed, evicted)
         } else {
-            Vec::new()
+            (Vec::new(), false, 0)
         };
         let read = if inserted && !own && focused {
             write_chat_read(tx, ctx.options.signer.key(), thread, &message.cursor(), now).await?
@@ -205,10 +237,12 @@ async fn apply_parsed(
         if let Some(row) = replay {
             backlog::clear(tx, row, now).await?;
         }
-        Ok((inserted, read, changed))
+        Ok((inserted, read, changed, reaction_changed, evicted))
     });
     drop(guard);
-    let (inserted, read, changed) = stored?;
+    drop(notification_guard);
+    let (inserted, read, changed, reaction_changed, evicted) = stored?;
+    backlog::report_evictions(evicted);
     if !inserted {
         return Ok(());
     }
@@ -241,6 +275,12 @@ async fn apply_parsed(
         ctx.chat_emit(ChatEvent::Changed {
             thread: scope.conversation.clone(),
             message,
+        });
+    }
+    if reaction_changed {
+        ctx.chat_emit(ChatEvent::Changed {
+            thread: scope.conversation.clone(),
+            message: message.id,
         });
     }
     ctx.changed();

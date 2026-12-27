@@ -301,6 +301,102 @@ async fn authority_checks_live_access_and_generation() {
 }
 
 #[tokio::test]
+async fn wall_name_defaults_to_owner_and_only_admin_can_rename() {
+    let fx = evaluator_fixture().await;
+    for (identity_id, role) in [(fx.admin.id, Role::Admin), (fx.member.id, Role::Member)] {
+        fx.grants
+            .grant(RoleGrant {
+                subject: Subject::Identity { identity_id },
+                resource: resource(),
+                role,
+                granted_by: "fixture".into(),
+                granted_at: 100,
+                expires_at: None,
+                removed_at: None,
+            })
+            .await
+            .unwrap();
+    }
+    let authority =
+        WallAuthority::with_owner(fx.evaluator, Arc::new(Mutex::new(())), "nancy").unwrap();
+    let admin = Caller::new("admin", Role::Admin).with_identity(fx.admin.id);
+    let member = Caller::new("member", Role::Member).with_identity(fx.member.id);
+    assert_eq!(
+        authority.apply(Operation::View, &admin).await.unwrap().name,
+        "nancy's wall"
+    );
+    assert!(matches!(
+        authority
+            .apply(Operation::Rename { name: "no".into() }, &member)
+            .await,
+        Err(Error::Denied)
+    ));
+    assert!(matches!(
+        authority
+            .apply(
+                Operation::Rename {
+                    name: " \n ".into()
+                },
+                &admin
+            )
+            .await,
+        Err(Error::Name)
+    ));
+    let renamed = authority
+        .apply(
+            Operation::Rename {
+                name: "new wall".into(),
+            },
+            &admin,
+        )
+        .await
+        .unwrap();
+    assert_eq!(renamed.name, "new wall");
+    assert_eq!(renamed.revision, 1);
+    let snapshot = renamed.packed_snapshot().unwrap();
+    assert_eq!(snapshot["name"], "new wall");
+    assert_eq!(snapshot["revision"], 1);
+    assert_eq!(snapshot["canPaint"], true);
+    assert_eq!(snapshot["canReset"], true);
+    assert!(snapshot.to_string().len() < 64 * 1024);
+}
+
+#[tokio::test]
+async fn authenticated_admin_initializes_the_default_name_once() {
+    let fx = evaluator_fixture().await;
+    for (identity_id, role) in [(fx.admin.id, Role::Admin), (fx.member.id, Role::Member)] {
+        fx.grants
+            .grant(RoleGrant {
+                subject: Subject::Identity { identity_id },
+                resource: resource(),
+                role,
+                granted_by: "fixture".into(),
+                granted_at: 100,
+                expires_at: None,
+                removed_at: None,
+            })
+            .await
+            .unwrap();
+    }
+    let authority = WallAuthority::new(fx.evaluator, Arc::new(Mutex::new(()))).unwrap();
+    let admin = Caller::new("admin", Role::Admin).with_identity(fx.admin.id);
+    let member = Caller::new("member", Role::Member).with_identity(fx.member.id);
+    let initialize = |username: &str| Operation::InitializeName {
+        username: username.into(),
+    };
+    assert!(matches!(
+        authority.apply(initialize("member"), &member).await,
+        Err(Error::Denied)
+    ));
+    let named = authority.apply(initialize("nancy"), &admin).await.unwrap();
+    assert_eq!(named.name, "nancy's wall");
+    assert_eq!(named.revision, 1);
+    let unchanged = authority.apply(initialize("rollo"), &admin).await.unwrap();
+    assert_eq!(unchanged.name, "nancy's wall");
+    assert_eq!(unchanged.revision, 1);
+}
+
+#[tokio::test]
 async fn paint_batch_is_authorized_and_committed_atomically() {
     let fx = evaluator_fixture().await;
     for (identity_id, role) in [
@@ -365,6 +461,24 @@ async fn paint_batch_is_authorized_and_committed_atomically() {
             .await,
         Err(Error::Board(BoardError::Batch))
     ));
+    assert!(matches!(
+        authority
+            .apply(
+                Operation::PaintBatch {
+                    generation: 0,
+                    cells: (0..513)
+                        .map(|_| Paint {
+                            x: 0,
+                            y: 0,
+                            color: "#123456".into()
+                        })
+                        .collect(),
+                },
+                &member,
+            )
+            .await,
+        Err(Error::Board(BoardError::Batch))
+    ));
     authority
         .apply(
             Operation::Reset {
@@ -379,6 +493,451 @@ async fn paint_batch_is_authorized_and_committed_atomically() {
         authority.apply(batch(1), &member).await,
         Err(Error::Board(BoardError::Generation))
     ));
+}
+
+#[tokio::test]
+async fn live_messages_use_deltas_and_resynchronize_after_reset() {
+    let fx = evaluator_fixture().await;
+    fx.grants
+        .grant(RoleGrant {
+            subject: Subject::Identity {
+                identity_id: fx.admin.id,
+            },
+            resource: resource(),
+            role: Role::Admin,
+            granted_by: "fixture".into(),
+            granted_at: 100,
+            expires_at: None,
+            removed_at: None,
+        })
+        .await
+        .unwrap();
+    let authority =
+        WallAuthority::with_owner(fx.evaluator, Arc::new(Mutex::new(())), "nancy").unwrap();
+    let admin = Caller::new("admin", Role::Admin).with_identity(fx.admin.id);
+    let initial = authority.apply(Operation::View, &admin).await.unwrap();
+    let snapshot = live::message(&initial, None, None).unwrap();
+    assert_eq!(snapshot["kind"], "snapshot");
+    assert_eq!(snapshot["name"], "nancy's wall");
+    let painted = authority
+        .apply(
+            Operation::Paint {
+                generation: 0,
+                x: 1,
+                y: 2,
+                color: "#123456".into(),
+            },
+            &admin,
+        )
+        .await
+        .unwrap();
+    let delta = live::message(&painted, Some(&initial), None).unwrap();
+    assert_eq!(delta["kind"], "delta");
+    assert_eq!(delta["base"], initial.revision);
+    assert_eq!(delta["revision"], painted.revision);
+    assert_eq!(
+        delta["cells"],
+        json!([{ "x": 1, "y": 2, "color": "#123456", "seq": 1 }])
+    );
+    let reset = authority
+        .apply(
+            Operation::Reset {
+                generation: 0,
+                image: Image::Black,
+            },
+            &admin,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        live::message(&reset, Some(&painted), None).unwrap()["kind"],
+        "snapshot"
+    );
+}
+
+#[test]
+fn shared_transport_fixture_matches_requests_and_responses() {
+    let fixture: Value = serde_json::from_str(include_str!("transport.json")).unwrap();
+    let requests = fixture["requests"].as_array().unwrap();
+    assert!(matches!(live::operation(&requests[0]), Ok(Operation::View)));
+    assert!(matches!(
+        live::operation(&requests[1]),
+        Ok(Operation::PaintBatch { generation: 0, .. })
+    ));
+    assert!(matches!(
+        live::operation(&requests[2]),
+        Ok(Operation::Reset {
+            generation: 0,
+            image: Image::Black
+        })
+    ));
+    assert!(matches!(
+        live::operation(&requests[3]),
+        Ok(Operation::Rename { name }) if name == "new wall"
+    ));
+
+    let initial = View {
+        board: Board::new(Image::Black, 0).unwrap(),
+        name: "nancy's wall".into(),
+        revision: 0,
+        can_paint: true,
+        can_reset: true,
+        can_share: true,
+    };
+    let mut snapshot = live::message(&initial, None, None).unwrap();
+    snapshot["results"] = json!([{ "id": "view-1", "error": null }]);
+    let mut expected = fixture["snapshot"].clone();
+    let character = fixture["blackColors"]["character"].as_str().unwrap();
+    let count = fixture["blackColors"]["count"].as_u64().unwrap() as usize;
+    expected["board"]["colors"] = json!(character.repeat(count));
+    assert_eq!(snapshot, expected);
+
+    let mut painted = initial.clone();
+    painted.board.paint(0, 1, 2, "#123456", 1).unwrap();
+    painted.revision = 1;
+    let mut delta = live::message(&painted, Some(&initial), None).unwrap();
+    delta["results"] = json!([{ "id": "paint-1", "error": null }]);
+    assert_eq!(delta, fixture["delta"]);
+}
+
+#[tokio::test]
+async fn live_wall_uses_authenticated_app_data_and_live_access() {
+    use haruspex::{
+        friend::{FriendDirection, FriendEdge, FriendStatus},
+        identity::Ed25519Signer,
+        peer::{PeerOptions, PEER_CORE_APP},
+        record::{Envelope, Enveloped},
+        social::{
+            AppGrantBody, DeltaOperation, MemorySocialStore, SenderProfile, SocialDelta,
+            SocialRecord, SocialStore,
+        },
+        testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+    };
+
+    async fn peer(seed: u8, network: &LoopbackNetwork, friends: &[PeerKey]) -> Arc<PeerCore> {
+        let signer = Arc::new(Ed25519Signer::from_seed(&[seed; 32]));
+        let store = Arc::new(MemorySocialStore::new(signer.key().clone()).unwrap());
+        let mut tx = store.begin().await.unwrap();
+        let grant = Enveloped::new(
+            Envelope::new("peer-core-friends-grant", 1).unwrap(),
+            AppGrantBody::new(
+                PEER_CORE_APP,
+                [Verb::Read, Verb::Write]
+                    .into_iter()
+                    .map(|verb| {
+                        ScopedVerb::new(
+                            Scope::Dataset {
+                                name: "friends".into(),
+                            },
+                            verb,
+                        )
+                    })
+                    .collect(),
+                1,
+                None,
+            ),
+        )
+        .unwrap();
+        tx.apply(SocialDelta {
+            operations: vec![DeltaOperation::Upsert {
+                record: SocialRecord::AppGrant(grant),
+            }],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+        for (index, key) in friends.iter().enumerate() {
+            tx.apply(SocialDelta {
+                operations: vec![DeltaOperation::Upsert {
+                    record: SocialRecord::FriendEdge(FriendEdge::new(
+                        format!("friend-{index}"),
+                        Some(key.clone()),
+                        None,
+                        FriendStatus::Accepted,
+                        FriendDirection::Inbound,
+                        1,
+                    )),
+                }],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        let options = PeerOptions::new(
+            SenderProfile {
+                name: format!("peer-{seed}"),
+                bio: None,
+                avatar: None,
+                accent: None,
+            },
+            store,
+            Arc::new(network.transport_for(signer.key().clone())),
+            signer,
+            Arc::new(ManualClock::default()),
+            Arc::new(SeqIds::new(format!("wall-{seed}"))),
+        );
+        Arc::new(PeerCore::open(options).unwrap())
+    }
+
+    fn listen(peer: &PeerCore) -> (Cancel, mpsc::UnboundedReceiver<AppData>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let cancel = peer
+            .for_app(APP)
+            .subscribe(Arc::new(move |data| {
+                tx.send(data.clone()).unwrap();
+            }))
+            .unwrap();
+        (cancel, rx)
+    }
+
+    async fn send(peer: &PeerCore, to: &PeerKey, body: Value) {
+        assert_eq!(peer.for_app(APP).send(to, body).await, AppSend::Delivered);
+    }
+
+    async fn receive(rx: &mut mpsc::UnboundedReceiver<AppData>) -> Value {
+        tokio::time::timeout(Duration::from_secs(12), rx.recv())
+            .await
+            .expect("wall response timed out")
+            .expect("wall listener closed")
+            .body
+    }
+
+    async fn receive_id(rx: &mut mpsc::UnboundedReceiver<AppData>, id: &str) -> Value {
+        loop {
+            let body = receive(rx).await;
+            if body["results"]
+                .as_array()
+                .is_some_and(|results| results.iter().any(|result| result["id"] == id))
+            {
+                return body;
+            }
+        }
+    }
+
+    let network = LoopbackNetwork::default();
+    let keys: Vec<_> = (1..=5)
+        .map(|seed| Ed25519Signer::from_seed(&[seed; 32]).key().clone())
+        .collect();
+    let authority = peer(1, &network, &keys[1..]).await;
+    let member = peer(2, &network, &keys[..1]).await;
+    let viewer = peer(3, &network, &keys[..1]).await;
+    let admin = peer(4, &network, &keys[..1]).await;
+    let blocked = peer(5, &network, &keys[..1]).await;
+    let pool = haruspex::testing::open_in_memory().await;
+    let identities = haruspex::testing::identity_store(&pool);
+    let grants = Arc::new(haruspex::testing::grant_store(&pool));
+    let groups = Arc::new(haruspex::testing::group_store(&pool));
+    let commit_lock = Arc::new(Mutex::new(()));
+    let host = Arc::new(WallHost {
+        authority: Arc::new(
+            WallAuthority::new(
+                AclEvaluator::new(grants.clone(), groups),
+                commit_lock.clone(),
+            )
+            .unwrap(),
+        ),
+        identities,
+        grants,
+        commit_lock,
+    });
+    for (key, role) in [
+        (&keys[1], Role::Member),
+        (&keys[2], Role::Viewer),
+        (&keys[3], Role::Admin),
+        (&keys[4], Role::Blocked),
+    ] {
+        host.seed(key, None, role).await.unwrap();
+    }
+    let service = host.clone().start_live(authority.clone()).unwrap();
+    let (member_sub, mut member_rx) = listen(&member);
+    let (viewer_sub, mut viewer_rx) = listen(&viewer);
+    let (admin_sub, mut admin_rx) = listen(&admin);
+    let (blocked_sub, mut blocked_rx) = listen(&blocked);
+    send(
+        &member,
+        &keys[0],
+        json!({"op": "view", "id": "member-view"}),
+    )
+    .await;
+    send(
+        &viewer,
+        &keys[0],
+        json!({"op": "view", "id": "viewer-view"}),
+    )
+    .await;
+    send(
+        &admin,
+        &keys[0],
+        json!({"op": "view", "id": "admin-view", "username": "nancy"}),
+    )
+    .await;
+    send(
+        &blocked,
+        &keys[0],
+        json!({"op": "view", "id": "blocked-view"}),
+    )
+    .await;
+    assert_eq!(
+        receive_id(&mut member_rx, "member-view").await["canPaint"],
+        true
+    );
+    let viewer_snapshot = receive_id(&mut viewer_rx, "viewer-view").await;
+    assert_eq!(viewer_snapshot["canPaint"], false);
+    assert_eq!(
+        receive_id(&mut admin_rx, "admin-view").await["name"],
+        "nancy's wall"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), blocked_rx.recv())
+            .await
+            .is_err()
+    );
+
+    let mut actions = crate::cast::AppActions::new();
+    register_cast_actions(&mut actions, keys[0].clone());
+    let paint = actions["necropolis"]["paint"].clone();
+    let cast_paint = tokio::spawn(paint(
+        crate::cast::ActionContext {
+            member: "member".into(),
+            peer: member.clone(),
+        },
+        [
+            ("x".into(), "1".into()),
+            ("y".into(), "2".into()),
+            ("color".into(), "#123456".into()),
+        ]
+        .into(),
+    ));
+    send(
+        &viewer,
+        &keys[0],
+        json!({"op": "paint", "id": "denied", "generation": 0,
+        "cells": [{"x": 4, "y": 5, "color": "#ffffff"}]}),
+    )
+    .await;
+    let viewer_update = receive_id(&mut viewer_rx, "denied").await;
+    assert_eq!(viewer_update["notice"], "operation not allowed");
+    tokio::time::timeout(Duration::from_secs(30), cast_paint)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let viewer_paint = loop {
+        let body = receive(&mut viewer_rx).await;
+        if body["kind"] == "delta"
+            && body["cells"].as_array().is_some_and(|cells| {
+                cells
+                    .iter()
+                    .any(|cell| cell["x"] == 1 && cell["y"] == 2 && cell["color"] == "#123456")
+            })
+        {
+            break body;
+        }
+    };
+    assert_eq!(viewer_paint["generation"], 0);
+
+    send(
+        &admin,
+        &keys[0],
+        json!({"op": "reset", "id": "reset", "generation": 0, "image": "black"}),
+    )
+    .await;
+    assert_eq!(
+        receive_id(&mut admin_rx, "reset").await["board"]["generation"],
+        1
+    );
+    send(
+        &member,
+        &keys[0],
+        json!({"op": "paint", "id": "stale", "generation": 0,
+        "cells": [{"x": 1, "y": 2, "color": "#ffffff"}]}),
+    )
+    .await;
+    assert_eq!(
+        receive_id(&mut member_rx, "stale").await["notice"],
+        "wall changed; paint again"
+    );
+    let reset = loop {
+        let body = receive(&mut viewer_rx).await;
+        if body["kind"] == "snapshot" && body["board"]["generation"] == 1 {
+            break body;
+        }
+    };
+    assert_eq!(reset["kind"], "snapshot");
+    assert_eq!(reset["board"]["generation"], 1);
+    send(&viewer, &keys[0], json!({"op": "view", "id": "resync"})).await;
+    assert_eq!(
+        receive_id(&mut viewer_rx, "resync").await["kind"],
+        "snapshot"
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), blocked_rx.recv())
+            .await
+            .is_err()
+    );
+
+    drop(service);
+    for subscription in [member_sub, viewer_sub, admin_sub, blocked_sub] {
+        subscription.cancel();
+    }
+    for peer in [authority, member, viewer, admin, blocked] {
+        peer.shutdown().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn cast_friendship_uses_the_peer_request_flow() {
+    use haruspex::{
+        peer::bootstrap::{BootstrapOptions, BootstrapState},
+        testing::peer::{open_bootstrap_with_transport, LoopbackNetwork, ManualClock},
+    };
+
+    let network = LoopbackNetwork::default();
+    let clock = Arc::new(ManualClock::default());
+    let mut options = BootstrapOptions::new("unused");
+    options.memory = true;
+    options.seed = Some("fritzi".into());
+    options.clock = Some(clock.clone());
+    options.chat = false;
+    let member_bootstrap = open_bootstrap_with_transport(
+        options,
+        Arc::new(network.transport_for(cast_key(CastName::Fritzi).clone())),
+    )
+    .await
+    .unwrap();
+    let BootstrapState::Ready { peer: member } = member_bootstrap.state() else {
+        panic!("member not ready")
+    };
+    let mut options = BootstrapOptions::new("unused");
+    options.memory = true;
+    options.seed = Some("rollo".into());
+    options.clock = Some(clock);
+    options.chat = false;
+    let wall_bootstrap = open_bootstrap_with_transport(
+        options,
+        Arc::new(network.transport_for(cast_key(CastName::Rollo).clone())),
+    )
+    .await
+    .unwrap();
+    let BootstrapState::Ready { peer: wall } = wall_bootstrap.state() else {
+        panic!("wall not ready")
+    };
+    let allowed = Arc::new(Mutex::new(HashSet::from([
+        cast_key(CastName::Fritzi).clone()
+    ])));
+    let wall_for_accept = wall.clone();
+    let accept = tokio::spawn(async move {
+        accept_seeded_friends(&wall_for_accept, &allowed)
+            .await
+            .unwrap();
+    });
+    connect_cast_member(&member, &wall).await.unwrap();
+    connect_cast_member(&member, &wall).await.unwrap();
+    accept.abort();
+    assert!(accept.await.unwrap_err().is_cancelled());
+    member_bootstrap.shutdown().await.unwrap();
+    wall_bootstrap.shutdown().await.unwrap();
 }
 
 #[tokio::test]

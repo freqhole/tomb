@@ -222,6 +222,20 @@ async fn seeded_bootstraps_exchange_sealed_chat_through_loopback() {
             }
             tokio::task::yield_now().await;
         }
+        for (bridge, friend) in [(&sender, CastName::Sluggo), (&receiver, CastName::Nancy)] {
+            let snapshot = bridge.handle(json!({"method": "snapshot"})).await;
+            assert_eq!(snapshot["value"]["sealStatus"], "ready");
+            assert!(
+                snapshot["value"]["sealed"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|entry| {
+                        entry["peer"] == json!(cast_key(friend)) && entry["state"] == "ready"
+                    }),
+                "{snapshot}"
+            );
+        }
     })
     .await
     .expect("sealed chat did not arrive");

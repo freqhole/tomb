@@ -105,27 +105,61 @@ export const Commands: Story = {
       world = await createSocialScenarioWorld("friends", [], name => {
         const seal = name === "nancy" || name === "sluggo" ? seals.get(name) : undefined;
         return seal ? { chat: { seal } } : {};
-      }, { nancy: "persona" }, () => ({ owner: cast.sluggo.key }));
+      }, { nancy: "persona", fritzi: "persona" }, () => ({ owner: cast.sluggo.key }));
       const current = world;
+      const nancy = current.personas?.get("nancy");
+      if (!nancy) throw new Error("nancy persona engine did not start");
       const opened = await current.peers.sluggo.chat.open(cast.nancy.key);
       if (!opened.ok) throw new Error(`could not open persona chat: ${opened.reason}`);
       const thread = opened.value;
       const command = async (text: string, confirmation: string) => {
+        expect(await nancy.runCommand(cast.sluggo.key, text)).toContain(confirmation);
+      };
+      const sendMessage = async (text: string, confirmation: string) => {
         const sent = await current.peers.sluggo.chat.send(thread, { text });
-        if (!sent.ok) throw new Error(`could not send persona command: ${sent.reason}`);
+        if (!sent.ok) throw new Error(`could not send persona message: ${sent.reason}`);
         await waitFor(async () => {
           const messages = await current.peers.sluggo.chat.messages(thread).before(undefined, 100);
           expect(messages.items.some(item => item.author === cast.nancy.key && item.text.includes(confirmation))).toBe(true);
         }, { timeout: 15_000 });
       };
       await command("/help", "/accept-next");
+      await sendMessage("could you help me?", "/cast");
       await command("/mode noreply", "i switched to noreply");
       await command("/ignore-next", "i'll apply ignore-next");
       await command("/accept-next", "i'll apply accept-next");
-      expect((await current.peers.fritzi.addFriend(cast.nancy.key)).ok).toBe(true);
+      await command("/who", "fritzi (mode cycle, friend requests never)");
+      await command("/who", "rollo (mode noreply, friend requests decline)");
+      await command("/send-request butch", "sent a friend request to butch");
+      await settleScenario(current.env);
+      await waitFor(async () => expect(
+        (await current.peers.nancy.snapshot()).requests.outgoing
+          .find(outgoing => outgoing.person.id === cast.butch.key)?.status,
+      ).toBe("pending"));
+      await command("/state", "state: mode noreply");
+      for (const requester of ["butch", "irma", "rollo"] as const) {
+        expect((await current.peers[requester].addFriend(cast.fritzi.key)).ok).toBe(true);
+      }
       await waitFor(async () => {
-        const requests = (await current.peers.nancy.snapshot()).requests.incoming;
-        expect(requests.some(request => request.person.id === cast.fritzi.key && request.status === "accepted")).toBe(true);
+        const requests = (await current.peers.fritzi.snapshot()).requests.incoming;
+        expect(requests.filter(request => request.status === "pending")).toHaveLength(3);
+      });
+      await command("/cast fritzi requests", "pending friend requests");
+      await command("/cast fritzi approve butch", "fritzi says: hi there! i approved 1 friend request");
+      await command("/cast fritzi decline irma", "fritzi says: hi there! i declined 1 friend request");
+      await command("/cast fritzi approve all", "fritzi says: hi there! i approved 1 friend request");
+      await command("/cast unknown help", "i don't know that cast member");
+      await command("/cast fritzi /mode noreply", "i don't understand that command");
+      await settleScenario(current.env);
+      await waitFor(async () => {
+        const [butch, fritzi, rollo] = await Promise.all([
+          current.peers.butch.snapshot(),
+          current.peers.fritzi.snapshot(),
+          current.peers.rollo.snapshot(),
+        ]);
+        expect(butch.requests.outgoing.find(request => request.person.id === cast.fritzi.key)?.status).toBe("accepted");
+        expect(fritzi.requests.incoming.find(request => request.person.id === cast.irma.key)?.status).toBe("declined");
+        expect(rollo.requests.outgoing.find(request => request.person.id === cast.fritzi.key)?.status).toBe("accepted");
       });
     } finally {
       if (world) await closeSocialScenarioWorld(world);

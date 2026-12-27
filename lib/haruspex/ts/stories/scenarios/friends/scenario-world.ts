@@ -8,7 +8,10 @@ const scenario = { ...parseScenario(JSON.parse(friendRequest)), cast: names };
 
 export type PersonaMode = Partial<Record<keyof typeof cast, "manual" | "persona">>;
 type PersonaHandle = ReturnType<typeof startPersona>;
-export type SocialScenarioWorld = ReturnType<typeof buildScenarioWorld> & { dispose?: () => void; personas?: PersonaHandle[] };
+export type SocialScenarioWorld = ReturnType<typeof buildScenarioWorld> & {
+  dispose?: () => void;
+  personas?: Map<string, PersonaHandle>;
+};
 export type SocialScenarioSeed = "empty" | "friends" | "reachability";
 
 export function startStoryPersonas(
@@ -24,14 +27,25 @@ export function startStoryPersonas(
       if (!peer) throw new Error(`persona peer is not in the world: ${name}`);
       return { name, peer, persona: personaSchema.parse(policies[name]), options: options?.(name) };
     });
-  const started: PersonaHandle[] = [];
+  const roster = (Object.keys(world.peers) as (keyof typeof cast)[]).flatMap(name => {
+    const peer = world.peers[name];
+    return peer ? [{ name, key: peer.key, persona: personaSchema.parse(policies[name]) }] : [];
+  });
+  const handles = new Map<string, PersonaHandle>();
   try {
     for (const { name, peer, persona, options } of selected) {
-      started.push(startPersona(peer, persona, world.clock, createSeqIds(`persona-${name}`), options));
+      const supplied = options ?? {};
+      const handle = startPersona(peer, persona, world.clock, createSeqIds(`persona-${name}`), {
+        ...supplied,
+        cast: roster,
+        director: supplied.director ?? (async (author, target, command) =>
+          handles.get(target)?.runCommand(author, command)),
+      });
+      handles.set(name, handle);
     }
-    return started;
+    return handles;
   } catch (error) {
-    void Promise.all(started.map(persona => persona.close()))
+    void Promise.all([...handles.values()].map(persona => persona.close()))
       .catch(cause => console.error("could not close partially started personas", cause));
     throw error;
   }
@@ -40,7 +54,7 @@ export function startStoryPersonas(
 export async function closeSocialScenarioWorld(world: SocialScenarioWorld) {
   try {
     try {
-      await Promise.all((world.personas ?? []).map(persona => persona.close()));
+      await Promise.all([...(world.personas?.values() ?? [])].map(persona => persona.close()));
     } finally {
       await Promise.all(Object.values(world.peers).map(peer => peer.close()));
     }

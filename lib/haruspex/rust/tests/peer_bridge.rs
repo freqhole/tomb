@@ -10,6 +10,60 @@ use haruspex::{
 };
 use serde_json::{json, Value};
 
+#[cfg(all(feature = "iroh", feature = "seal"))]
+#[tokio::test]
+async fn bridge_reports_waiting_when_the_friend_is_offline() {
+    use haruspex::{
+        peer::bootstrap::{BootstrapOptions, BootstrapState},
+        testing::peer::{open_bootstrap_with_transport, LoopbackNetwork, ManualClock, SeqIds},
+    };
+    use std::{sync::Arc, time::Duration};
+
+    let network = LoopbackNetwork::default();
+    let mut options = BootstrapOptions::new("unused-seed-data");
+    options.memory = true;
+    options.seed = Some("nancy".into());
+    options.clock = Some(Arc::new(ManualClock::default()));
+    options.ids = Some(Arc::new(SeqIds::new("nancy")));
+    let bootstrap = open_bootstrap_with_transport(
+        options,
+        Arc::new(network.transport_for(cast_key(CastName::Nancy).clone())),
+    )
+    .await
+    .unwrap();
+    let BootstrapState::Ready { peer } = bootstrap.state() else {
+        panic!("nancy did not reach ready");
+    };
+    let bridge = PeerBridge::from_bootstrap(bootstrap.clone());
+    let thread = bridge
+        .handle(json!({"method": "chat_open", "params": {"friend": cast_key(CastName::Sluggo)}}))
+        .await;
+    assert_eq!(thread["ok"], true, "{thread}");
+    let sent = bridge
+        .handle(json!({"method": "chat_send", "params": {
+            "thread": thread["value"], "text": "waiting for sluggo"
+        }}))
+        .await;
+    assert_eq!(sent["ok"], true, "{sent}");
+    tokio::time::timeout(Duration::from_secs(10), peer.idle())
+        .await
+        .expect("waiting chat did not settle")
+        .unwrap();
+    let snapshot = bridge.handle(json!({"method": "snapshot"})).await;
+    assert!(
+        snapshot["value"]["sealed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry["peer"] == json!(cast_key(CastName::Sluggo))
+                    && entry["state"] == "waiting_for_device"
+            }),
+        "{snapshot}"
+    );
+    bootstrap.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn access_commands_expose_consent_but_no_app_principal_on_the_bridge() {
     let scenario =

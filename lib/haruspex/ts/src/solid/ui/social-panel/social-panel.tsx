@@ -1,5 +1,6 @@
+import { Dialog } from "@kobalte/core/dialog";
 import { createEffect, createMemo, mergeProps, on, untrack, createResource, createSignal, createUniqueId, onCleanup, onMount, For, Show, useContext, type ComponentProps, type JSX } from "solid-js";
-import { Dynamic } from "solid-js/web";
+import { Dynamic, Portal } from "solid-js/web";
 import type { Peer, PeerFailure, PeerResult, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
@@ -15,7 +16,7 @@ import { PanelDestination, type PanelDestinations } from "./destination.jsx";
 import { ProfileTab } from "./profile-tab.jsx";
 import { navigate, type SocialPanelRoute } from "./route.js";
 import { directoryRows, panelTabs, panelUnreadMessages, threadFriend, type SocialPanelConfig } from "./tabs.jsx";
-import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
+import { WORKSPACE_WIDE_REM, WorkspaceDetail, WorkspaceFrame, WorkspaceLayout } from "./workspace-layout.jsx";
 import { Loading } from "../primitives/loading/index.jsx";
 import { BadgeCount, Button, IconButton } from "../primitives/index.js";
 import { statusLineText } from "../presentation/presentation-card.jsx";
@@ -80,7 +81,7 @@ export function SocialPanelFlyout(props: SocialPanelFlyoutProps) {
         .some(trigger => overlay.contains(document.getElementById(trigger.getAttribute("aria-controls") ?? ""))));
     };
     const outside = (event: PointerEvent) => {
-      if (props.dismissOnClickOutside !== false && props.open && root && event.target instanceof Node &&
+      if (props.dismissOnClickOutside !== false && !layout?.wide() && props.open && root && event.target instanceof Node &&
         !root.contains(event.target) && !toolbar()?.contains(event.target) &&
         !props.anchor?.contains(event.target) && !ownsOverlay(event.target)) props.onClose();
     };
@@ -115,6 +116,8 @@ export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
   onRouteChange?: (route: SocialPanelRoute) => void;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** set to false to hide the full-window Workspace action, which is available by default on wide windows. */
+  expandable?: boolean;
   showUnavailable?: boolean;
   dismissOnClickOutside?: boolean;
   Flyout?: (props: SocialPanelFlyoutRenderProps) => JSX.Element;
@@ -139,8 +142,55 @@ export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
  */
 export function SocialPanel(props: SocialPanelProps) {
   const [selectedGroupId, setSelectedGroupId] = createSignal<string>();
-  return <Show keyed when={props.peer}>{peer => <ConnectedPanel {...props} peer={peer}
+  const layout = useContext(WorkspaceLayout);
+  const panel = () => <Show keyed when={props.peer}>{peer => <ConnectedPanel {...props} peer={peer}
     selectedGroupId={selectedGroupId} onSelectedGroupChange={setSelectedGroupId} />}</Show>;
+  return <Show when={props.expandable !== false && !layout} fallback={panel()}>
+    <ExpandablePanel>{panel()}</ExpandablePanel>
+  </Show>;
+}
+
+function ExpandablePanel(props: { children: JSX.Element }) {
+  const t = useT();
+  let origin!: HTMLDivElement;
+  const [dialog, setDialog] = createSignal<HTMLDivElement>();
+  const [expanded, setExpanded] = createSignal(false);
+  const [canExpand, setCanExpand] = createSignal(false);
+  const [theme, setTheme] = createSignal<string>();
+  const leave = () => {
+    setExpanded(false);
+    queueMicrotask(() => origin.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]')?.focus({ preventScroll: true }));
+  };
+  onMount(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(`(min-width: ${WORKSPACE_WIDE_REM}rem)`);
+    const sync = () => {
+      setCanExpand(media.matches);
+      if (!media.matches && expanded()) leave();
+    };
+    sync();
+    media.addEventListener("change", sync);
+    onCleanup(() => media.removeEventListener("change", sync));
+  });
+  const expand = () => {
+    setTheme(origin.closest("[data-theme]")?.getAttribute("data-theme") ?? undefined);
+    setExpanded(true);
+  };
+  return <>
+    <div class="hx-workspace-origin" ref={element => { origin = element; }} />
+    <Dialog open={expanded()} onOpenChange={open => { if (!open) leave(); }}>
+      <Dialog.Portal>
+        <Dialog.Content ref={setDialog} class="hx-workspace-dialog" data-theme={theme()}
+          aria-label={t("panel-workspace")} aria-modal="true" onInteractOutside={event => event.preventDefault()}
+          onEscapeKeyDown={event => { event.preventDefault(); leave(); }} />
+      </Dialog.Portal>
+      <Portal mount={(expanded() && dialog()) || origin}>
+        <WorkspaceFrame popover={{ expanded, canExpand, expand, leave }}>
+          {() => props.children}
+        </WorkspaceFrame>
+      </Portal>
+    </Dialog>
+  </>;
 }
 
 function ConnectedPanel(props: SocialPanelProps & {
@@ -259,14 +309,15 @@ function ConnectedPanel(props: SocialPanelProps & {
         choose("friends");
       },
     };
+    const routeControlsConversation = () => Boolean(props.onRouteChange || (layout && props.route === undefined));
     const activeConversation = createMemo(() => {
       const target = route().screens?.at(-1);
-      if (route().tab !== "conversations" || target?.screen !== "conversation") return layout ? undefined : conversation();
+      if (route().tab !== "conversations" || target?.screen !== "conversation") return routeControlsConversation() ? undefined : conversation();
       const friend = friends().get(target.id);
       return { id: target.id, ...(friend ? { friend } : {}) };
     }, undefined, { equals: (a, b) => a?.id === b?.id });
     const openConversation = (next?: { id: string; friend?: FriendView }) => {
-      if (layout || props.onRouteChange) select(next ? navigate({ kind: "conversation", id: next.id }) : { tab: layout?.wide() ? "friends" : "conversations" });
+      if (routeControlsConversation()) select(next ? navigate({ kind: "conversation", id: next.id }) : { tab: layout?.wide() ? "friends" : "conversations" });
       else setConversation(next);
     };
     const directThread = (id: string) => view.snapshot.chat.threads
@@ -317,14 +368,15 @@ function ConnectedPanel(props: SocialPanelProps & {
       ? <PersonProfiles.Provider value={profiles}>{untrack(hosted)}</PersonProfiles.Provider>
       : undefined;
     const tabs = createMemo(() => {
-      const builtIn = panelTabs.filter(entry => entry.enabled(props, Boolean(layout))).map(entry => ({
+      const builtIn = panelTabs.filter(entry => entry.enabled(props, Boolean(layout)) &&
+        !(layout?.leave && !entry.enabled(props, false) && props.extraTabs?.some(extra => extra.id === entry.id))
+      ).map(entry => ({
         id: entry.id as string,
+        builtIn: true,
         icon: "icon" in entry ? entry.icon : undefined,
         get label() { return t(entry.label); },
-        get disabled() {
-          return Boolean(layout && !layout.wide() && route().tab !== entry.id &&
-            (entry.id === "apps" || entry.id === "groups" && props.groups !== "tab"));
-        },
+        get disabled() { return !layout?.wide() && route().tab !== entry.id && !entry.enabled(props, false); },
+        get hidden() { return Boolean(layout?.leave && this.disabled); },
         get count() { return entry.id === "inbox" && props.inbox ? props.inbox.actionable : entry.badge(badges(), props); },
         render: () => entry.id === "inbox" && props.inbox ? <InboxList {...props.inbox} onOpen={item => {
           if (item.target) select(navigate({ kind: item.target.kind ?? item.kind, id: item.target.id }));
@@ -370,7 +422,7 @@ function ConnectedPanel(props: SocialPanelProps & {
                 ? (id: string) => {
                   const friend = friends().get(id);
                   if (friend && !props.conversations) openConversation({ id, friend });
-                  if (!layout || !friend || props.conversations) choose("conversations");
+                  if (!routeControlsConversation() || !friend || props.conversations) choose("conversations");
                   props.onStartConversation?.(id);
                 } : undefined;
             },
@@ -425,7 +477,7 @@ function ConnectedPanel(props: SocialPanelProps & {
           throw new Error(`invalid or duplicate social panel tab id: ${extra.id}`);
         }
         ids.add(extra.id);
-        builtIn.push({ id: extra.id, icon: undefined, get label() { return extra.label; }, disabled: false, count: 0, render: () => extra.content });
+        builtIn.push({ id: extra.id, builtIn: false, icon: undefined, get label() { return extra.label; }, disabled: false, hidden: false, count: 0, render: () => extra.content });
       }
       return builtIn;
     });
@@ -440,6 +492,7 @@ function ConnectedPanel(props: SocialPanelProps & {
     const sidebarSection = (id: string) => {
       if (id === "inbox") return selected() === id;
       if (sidebar() === "settings") return id === "settings";
+      if (layout?.leave && tabs().find(entry => entry.id === id)?.builtIn === false) return true;
       if (id === "settings" || id === "groups" || id === "apps") return false;
       if (id === "conversations") return Boolean(props.conversations) || unlistedThreads().length > 0;
       return true;
@@ -469,6 +522,8 @@ function ConnectedPanel(props: SocialPanelProps & {
       setProfileRequest({ status });
     };
     const [head, setHead] = createSignal<HTMLElement>();
+    const showExpand = () => !layout?.wide() && layout?.canExpand?.();
+    const workspaceControls = () => layout && (!layout.leave || layout.wide());
     const self = () => view.snapshot.self;
     const selfLine = () => statusLineText(self()) || self().bio || self().description;
     // when the tab labels do not fit, the notifications and settings tabs show their icons instead.
@@ -491,8 +546,8 @@ function ConnectedPanel(props: SocialPanelProps & {
       observer.observe(element);
       onCleanup(() => observer.disconnect());
     };
-    // labels and counts change the width the full labels need, so measure again with them shown.
-    createEffect(on(() => tabs().map(entry => `${entry.label}:${entry.count}`).join(), () => {
+    // measure with full labels when the visible tabs, counts or space for the strip change.
+    createEffect(on([showExpand, () => tabs().filter(entry => !entry.hidden).map(entry => `${entry.label}:${entry.count}`).join()], () => {
       if (!compact()) queueMicrotask(measure);
       else { setCompact(false); queueMicrotask(measure); }
     }, { defer: true }));
@@ -513,7 +568,8 @@ function ConnectedPanel(props: SocialPanelProps & {
     }));
     return (
       <div ref={element => { panelRoot = element; }} class="hx-social-panel-root">
-        <div class={layout ? "hx-workspace__controls" : undefined} style={layout ? undefined : "display: contents;"}>
+        <div class={workspaceControls() ? "hx-workspace__controls" : undefined}
+          style={workspaceControls() ? undefined : "display: contents;"}>
         <PanelToolbar me={view.snapshot.self} presence={view.snapshot.connection} requestCount={0}
           badgeMax={view.snapshot.limits?.effective.notificationDisplay}
           notificationCount={layout?.wide() ? undefined : tabs().reduce((sum, entry) => sum + entry.count, 0)}
@@ -537,6 +593,9 @@ function ConnectedPanel(props: SocialPanelProps & {
                 data-workspace-utility={entry.id} onClick={() => toggleUtility(entry.id)} />
             </BadgeCount>
           }</For>
+          <Show when={layout?.leave}>{leave =>
+            <IconButton icon="contract" label={t("panel-workspace-leave")} title={t("panel-workspace-leave")} onClick={leave()} />
+          }</Show>
         </Show>
         </div>
         <Dynamic component={props.Flyout ?? SocialPanelFlyout} open={open()} onClose={close}
@@ -550,6 +609,9 @@ function ConnectedPanel(props: SocialPanelProps & {
             <NotificationThread.Provider value={viewing}><PersonProfiles.Provider value={profiles}>
               <TabBar label={t("panel-tabs")} tabs={tabs()} selected={selected()} onSelect={choose}
                 badgeMax={view.snapshot.limits?.effective.notificationDisplay} grouped={layout?.wide()}
+                end={showExpand() ?
+                  <IconButton icon="expand" label={t("panel-workspace-expand")} title={t("panel-workspace-expand")}
+                    aria-haspopup="dialog" onClick={layout?.expand} /> : undefined}
                 showSection={sidebarSection}>{id => {
                 const target = () => id === selected() && destination();
                 const list = () => tabs().find(entry => entry.id === id)?.render();

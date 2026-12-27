@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, RwLock},
     time::Duration,
 };
 
@@ -17,10 +17,13 @@ use haruspex::{
         Clock, PeerCore, PeerSnapshot, RandomIds, SystemClock, TransportStatus,
     },
     social::{Reachability, UnixMillis},
-    testing::peer::{
-        load_persona, parse_duration, start_persona, ActionFuture, AppAction, CastPersona,
-        CastPersonaCommandScope, CastPersonaCommands, HostAction, HostControls, PersonaEngine,
-        PersonaOptions,
+    testing::{
+        peer::{
+            load_persona, parse_duration, start_persona, ActionFuture, AppAction, HostAction,
+            HostControls, PersonaCastMember, PersonaCommandHandle, PersonaDirector, PersonaEngine,
+            PersonaOptions, PersonaRoster,
+        },
+        world::persona::{CastPersona, CastPersonaCommandScope},
     },
 };
 use serde_json::Value;
@@ -124,25 +127,41 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.data/cast");
     let owners = Owners::load(&root, owner)?;
+    let cast = PersonaRoster::default();
+    let routes = Arc::new(RwLock::new(BTreeMap::new()));
     if owners.any {
         eprintln!(
             "owner=any: anyone who can friend these bots can command them: local testing only"
         );
     }
-    let apps = CastApps::open(&root).await?;
-    let wall =
-        crate::wall::WallHost::open(&apps.wall_peer, &root.join("apps/wall/authority")).await?;
+    let mut apps = CastApps::open(&root).await?;
+    let wall_key = apps.wall_peer.snapshot().await?.social.local_peer;
+    crate::wall::register_cast_actions(&mut apps.app_actions, wall_key);
+    let wall = Arc::new(
+        crate::wall::WallHost::open(&apps.wall_peer, &root.join("apps/wall/authority")).await?,
+    );
     if owners.keys.is_empty() {
         tracing::warn!("wall has no administrator; start the cast with --owner");
     }
     for owner in &owners.keys {
         wall.seed(owner, None, Role::Admin).await?;
     }
+    let wall_live = wall.clone().start_live(apps.wall_peer.clone())?;
+    let wall_allowed = Arc::new(tokio::sync::Mutex::new(owners.keys.clone()));
+    let wall_peer = apps.wall_peer.clone();
+    let allowed = wall_allowed.clone();
+    let accept_wall_friends = tokio::spawn(async move {
+        if let Err(error) = crate::wall::accept_seeded_friends(&wall_peer, &allowed).await {
+            tracing::error!(%error, "wall friend request handler stopped");
+        }
+    });
     let (stop, stopping) = watch::channel(());
     let mut members = JoinSet::new();
+    let mut wall_friendships = JoinSet::new();
     let result = async {
         let wall_link = describe_link("wall", &wait_online(&apps.wall_peer).await?)?;
         let mut lines = Vec::new();
+        let mut cast_links = Vec::new();
         for name in selected {
             let (mut member, link) = Member::new(
                 name,
@@ -150,6 +169,8 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
                 &root,
                 owners.clone(),
                 &apps.app_actions,
+                cast.clone(),
+                routes.clone(),
             )
             .await?;
             let snapshot = member
@@ -173,7 +194,17 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
                 role,
             )
             .await?;
-            lines.push(link);
+            wall_allowed.lock().await.insert(snapshot.social.local_peer.clone());
+            let member_peer = member.peer.as_ref().ok_or("cast member has no peer")?.clone();
+            let wall_peer = apps.wall_peer.clone();
+            let member_name = name.to_owned();
+            wall_friendships.spawn(async move {
+                if let Err(error) = crate::wall::connect_cast_member(&member_peer, &wall_peer).await {
+                    tracing::warn!(member = %member_name, %error, "could not connect cast member to wall");
+                }
+            });
+            lines.push(link.line);
+            cast_links.push(link.json);
             let stopping = stopping.clone();
             members.spawn(async move {
                 member
@@ -182,13 +213,17 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
                     .map_err(|error| format!("{}: {error}", member.name))
             });
         }
+        // the necropolis apps read this file in local development to find the wall.
+        let links_json =
+            serde_json::json!({ "v": 1, "cast": cast_links, "apps": { "wall": wall_link.json } });
+        fs::write(root.join("links.json"), format!("{links_json:#}\n"))?;
         if links {
-            println!("{}\napps\n{wall_link}", lines.join("\n"));
+            println!("{}\napps\n{}", lines.join("\n"), wall_link.line);
         } else {
             for line in lines {
                 tracing::info!("{line}");
             }
-            tracing::info!(app = "wall", "{wall_link}");
+            tracing::info!(app = "wall", "{}", wall_link.line);
         }
         tokio::select! {
             result = tokio::signal::ctrl_c() => result?,
@@ -198,6 +233,20 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
     }
     .await;
     stop.send_replace(());
+    accept_wall_friends.abort();
+    if let Err(error) = accept_wall_friends.await {
+        if !error.is_cancelled() {
+            tracing::error!(%error, "wall friend request task failed");
+        }
+    }
+    wall_friendships.abort_all();
+    while let Some(joined) = wall_friendships.join_next().await {
+        if let Err(error) = joined {
+            if !error.is_cancelled() {
+                tracing::error!(%error, "cast wall connection task failed");
+            }
+        }
+    }
     let mut result = result;
     while let Some(exited) = members.join_next().await {
         let closed = exited
@@ -208,6 +257,7 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
             result = result.and(Err(error));
         }
     }
+    drop(wall_live);
     let closed = apps.wall_peer.shutdown().await;
     result.and(closed.map_err(Error::from))
 }
@@ -248,16 +298,13 @@ impl Owners {
     }
 
     fn prepare_commands(&self, persona: &mut CastPersona) {
-        if let Some(chat) = &mut persona.chat {
-            let commands = chat.commands.get_or_insert_with(|| CastPersonaCommands {
-                scope: CastPersonaCommandScope::Anyone,
-                enabled: Vec::new(),
-            });
-            if self.any {
+        if self.any {
+            if let Some(commands) = persona
+                .chat
+                .as_mut()
+                .and_then(|chat| chat.commands.as_mut())
+            {
                 commands.scope = CastPersonaCommandScope::Anyone;
-            }
-            if !commands.enabled.iter().any(|name| name == "/help") {
-                commands.enabled.push("/help".into());
             }
         }
     }
@@ -275,6 +322,8 @@ struct Member {
     data_dir: PathBuf,
     owners: Owners,
     app_actions: AppActions,
+    cast: PersonaRoster,
+    routes: Arc<RwLock<BTreeMap<String, PersonaCommandHandle>>>,
     clock: Arc<SystemClock>,
     ids: Arc<RandomIds>,
     commands: mpsc::UnboundedReceiver<Control>,
@@ -291,7 +340,9 @@ impl Member {
         root: &Path,
         owners: Owners,
         app_actions: &AppActions,
-    ) -> Result<(Self, String), Error> {
+        cast: PersonaRoster,
+        routes: Arc<RwLock<BTreeMap<String, PersonaCommandHandle>>>,
+    ) -> Result<(Self, Link), Error> {
         let mut profile = CreateIdentityInput::new(person["name"].as_str().ok_or("missing name")?);
         profile.bio = Some(person["bio"].as_str().ok_or("missing bio")?.to_owned());
         profile.accent = person["accent"].as_i64();
@@ -302,6 +353,8 @@ impl Member {
             data_dir: root.join(name),
             owners,
             app_actions: app_actions.clone(),
+            cast,
+            routes,
             clock: Arc::new(SystemClock::new()),
             ids: Arc::new(RandomIds),
             commands,
@@ -329,6 +382,17 @@ impl Member {
         options.ids = Some(self.ids.clone());
         let peer = open_peer(options, self.profile.clone()).await?;
         let snapshot = wait_online(&peer).await?;
+        self.cast
+            .write()
+            .map_err(|error| error.to_string())?
+            .insert(
+                self.name.clone(),
+                PersonaCastMember {
+                    name: self.name.clone(),
+                    key: snapshot.social.local_peer.clone(),
+                    persona: persona.clone(),
+                },
+            );
         if let Some(actions) = &mut persona.app_use {
             actions.retain(|action| {
                 let registered = self
@@ -349,6 +413,21 @@ impl Member {
                 Box::pin(async move { result.map_err(|_| "cast host stopped".into()) })
             })
         };
+        let routes = self.routes.clone();
+        let director: PersonaDirector = Arc::new(move |author, target, command| {
+            let routes = routes.clone();
+            Box::pin(async move {
+                let handle = routes
+                    .read()
+                    .map_err(|error| error.to_string())?
+                    .get(&target)
+                    .cloned();
+                match handle {
+                    Some(handle) => handle.run_command(author, command).await.map(Some),
+                    None => Ok(None),
+                }
+            })
+        });
         let engine = start_persona(
             peer.clone(),
             persona,
@@ -367,9 +446,15 @@ impl Member {
                     pause: control(Control::Pause),
                     resume: control(Control::Resume),
                 }),
+                cast: self.cast.clone(),
+                director: Some(director),
             },
         )
         .await?;
+        self.routes
+            .write()
+            .map_err(|error| error.to_string())?
+            .insert(self.name.clone(), engine.command_handle());
         self.peer = Some(peer);
         self.engine = Some(engine);
         Ok(snapshot)
@@ -378,6 +463,10 @@ impl Member {
     async fn control(&mut self, control: Control) -> Result<(), Error> {
         match control {
             Control::Pause => {
+                self.routes
+                    .write()
+                    .map_err(|error| error.to_string())?
+                    .remove(&self.name);
                 if let Some(peer) = self.peer.take() {
                     // the old engine owns the /offline resume timer until the endpoint reopens.
                     peer.shutdown().await?;
@@ -433,6 +522,10 @@ impl Member {
             }
         }
         .await;
+        self.routes
+            .write()
+            .map_err(|error| error.to_string())?
+            .remove(&self.name);
         let engine = match self.engine.take() {
             Some(engine) => engine.close().await.map_err(Error::from),
             None => Ok(()),
@@ -462,13 +555,21 @@ async fn open_peer(
     Ok(peer)
 }
 
-fn describe_link(name: &str, snapshot: &PeerSnapshot) -> Result<String, Error> {
+struct Link {
+    line: String,
+    json: Value,
+}
+
+fn describe_link(name: &str, snapshot: &PeerSnapshot) -> Result<Link, Error> {
     let link = snapshot.social.local_peer.canonical_text()?;
     let device = snapshot.device_key.canonical_text()?;
     let node = device
         .strip_prefix("ed25519-v1:")
         .ok_or("expected an Ed25519 iroh device key")?;
-    Ok(format!("{name}\tnode id: {node}\tfriend link: {link}"))
+    Ok(Link {
+        line: format!("{name}\tnode id: {node}\tfriend link: {link}"),
+        json: serde_json::json!({ "name": name, "node": node, "link": link }),
+    })
 }
 
 async fn wait_online(peer: &PeerCore) -> Result<PeerSnapshot, Error> {

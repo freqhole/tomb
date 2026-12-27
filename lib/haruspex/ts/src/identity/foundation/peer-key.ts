@@ -1,12 +1,13 @@
 import { sha256 } from "@noble/hashes/sha256.js";
 
 import { hexEncode } from "./hex.js";
-export { legacyFriendRecordId, peerKeyFromLegacyIrohNodeId } from "./legacy-iroh.js";
 
 import type {
   EndpointKind,
+  IrohNodeId,
   KeyScheme,
   KnownSuiteId,
+  LegacyIrohMigrationFact,
   PeerKey,
   PeerKeyErrorCode,
   PeerKeyParseResult,
@@ -15,16 +16,45 @@ import type {
   UnknownSuiteId,
 } from "./types.js";
 
+export function peerKeyFromLegacyIrohNodeId(
+  nodeId: IrohNodeId,
+  migrationFact: LegacyIrohMigrationFact,
+): { ok: true; peer_key: PeerKey } | { ok: false; error: "invalid_node_id" | "migration_fact_not_applicable" } {
+  if (migrationFact !== "legacy_ed25519_v1_verified") {
+    return { ok: false, error: "migration_fact_not_applicable" };
+  }
+  if (!nodeId || nodeId.transport !== "iroh" || typeof nodeId.node_id !== "string" ||
+      nodeId.node_id.trim().length !== 64 || nodeId.node_id.includes(":")) {
+    return { ok: false, error: "invalid_node_id" };
+  }
+  const parsed = parsePeerKey(nodeId.node_id);
+  return parsed.ok ? { ok: true, peer_key: parsed.peer_key } : { ok: false, error: "invalid_node_id" };
+}
+
+export function legacyFriendRecordId(nodeId: IrohNodeId):
+  | { ok: true; record_id: string }
+  | { ok: false; error: "invalid_node_id" } {
+  if (!nodeId || nodeId.transport !== "iroh" || typeof nodeId.node_id !== "string") {
+    return { ok: false, error: "invalid_node_id" };
+  }
+  const bytes = new TextEncoder().encode(nodeId.node_id);
+  return { ok: true, record_id: `legacy:${hexEncode(bytes)}` };
+}
+
 export function parsePeerKey(text: string): PeerKeyParseResult {
   if (typeof text !== "string") {
     return { ok: false, error: "invalid_encoding" };
+  }
+  text = text.trim();
+  if (!text.includes(":") && text.length === 64) {
+    text = `ed25519-v1:${text}`;
   }
   if (text.split(":").length !== 2) {
     return { ok: false, error: "invalid_encoding" };
   }
   const colon = text.indexOf(":");
   const token = text.slice(0, colon);
-  const hexText = text.slice(colon + 1);
+  const hexText = text.slice(colon + 1).toLowerCase();
   if (
     hexText.length === 0 ||
     hexText.length % 2 !== 0 ||
@@ -37,6 +67,7 @@ export function parsePeerKey(text: string): PeerKeyParseResult {
   for (let index = 0; index < hexText.length; index += 2) {
     publicKey[index / 2] = Number.parseInt(hexText.slice(index, index + 2), 16);
   }
+  const canonical = `${token}:${hexText}` as PeerKey;
 
   if (token === "ed25519-v1") {
     if (publicKey.length !== 32) {
@@ -44,7 +75,7 @@ export function parsePeerKey(text: string): PeerKeyParseResult {
     }
     return {
       ok: true,
-      peer_key: text as PeerKey,
+      peer_key: canonical,
       parsed: { scheme: { id: "ed25519-v1", version: 1 }, public_key: publicKey },
     };
   }
@@ -57,7 +88,7 @@ export function parsePeerKey(text: string): PeerKeyParseResult {
     }
     return {
       ok: true,
-      peer_key: text as PeerKey,
+      peer_key: canonical,
       parsed: { scheme: { id: "p256-v1", version: 1 }, public_key: publicKey },
     };
   }
@@ -76,7 +107,7 @@ export function parsePeerKey(text: string): PeerKeyParseResult {
   };
   return {
     ok: true,
-    peer_key: text as PeerKey,
+    peer_key: canonical,
     parsed: { scheme, public_key: publicKey },
   };
 }
@@ -125,7 +156,7 @@ export function canonicalText(peerKey: PeerKey):
   if (!parsed.ok) {
     return { ok: false, error: parsed.error };
   }
-  return { ok: true, text: peerKey };
+  return { ok: true, text: parsed.peer_key };
 }
 
 export function peerKeyFriendRecordId(peerKey: PeerKey):

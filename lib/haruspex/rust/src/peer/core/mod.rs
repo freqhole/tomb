@@ -90,7 +90,7 @@ pub use chat::ManagedSeal;
 pub(crate) use chat::{pair_thread, write_chat_history, ThreadRecord};
 pub use chat::{
     CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatError, ChatErrorCode, ChatEvent,
-    ChatListener, ChatMessageStatus, ChatPage, ChatReceiver, ChatReply, ChatReplyState, ChatSendInput, Ciphertext, CiphertextCarrier,
+    ChatListener, ChatMessageStatus, ChatPage, ChatReaction, ChatReceiver, ChatReply, ChatReplyState, ChatSendInput, Ciphertext, CiphertextCarrier,
     OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealPort, SealStatus,
     SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
     CHAT_UNREAD_SCAN,

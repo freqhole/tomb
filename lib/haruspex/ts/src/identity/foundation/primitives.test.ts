@@ -33,6 +33,22 @@ describe("peer key primitives", () => {
     }
   });
 
+  it("canonicalizes bare, padded and uppercase key text", () => {
+    const canonical = `ed25519-v1:${"ab".repeat(32)}`;
+    for (const text of [canonical, "AB".repeat(32), ` \ned25519-v1:${"AB".repeat(32)} `, ` \t${"ab".repeat(32)} \n`]) {
+      const parsed = parsePeerKey(text);
+      expect(parsed.ok).toBe(true);
+      if (parsed.ok) {
+        expect(parsed.peer_key).toBe(canonical);
+        expect(parsePeerKey(parsed.peer_key)).toEqual(parsed);
+        expect(canonicalText(text as PeerKey)).toEqual({ ok: true, text: canonical });
+      }
+    }
+    for (const text of ["a".repeat(63), "g".repeat(64), `unknown:${"ab".repeat(32)}`]) {
+      expect(parsePeerKey(text).ok).toBe(false);
+    }
+  });
+
   it("round trips p256 keys and validates shape", () => {
     const valid = `p256-v1:${"04"}${"00".repeat(64)}`;
     const parsed = parsePeerKey(valid);
@@ -87,7 +103,7 @@ describe("peer key primitives", () => {
   it("returns typed errors for forced-cast invalid peer keys", () => {
     expect(canonicalText("ed25519-v1:AA" as PeerKey)).toEqual({
       ok: false,
-      error: "invalid_encoding",
+      error: "invalid_length",
     });
     expect(peerKeyFriendRecordId({} as PeerKey)).toEqual({
       ok: false,
@@ -97,7 +113,7 @@ describe("peer key primitives", () => {
 });
 
 describe("legacy iroh primitives", () => {
-  it("requires the exact migration fact and a 64-character lowercase node id", () => {
+  it("requires the exact migration fact and a 64-character node id", () => {
     const valid: IrohNodeId = { transport: "iroh", node_id: "ab".repeat(32) };
     expect(peerKeyFromLegacyIrohNodeId(valid, "legacy_ed25519_v1_verified")).toEqual({
       ok: true,
@@ -106,11 +122,15 @@ describe("legacy iroh primitives", () => {
     expect(peerKeyFromLegacyIrohNodeId(
       { transport: "iroh", node_id: "AB".repeat(32) },
       "legacy_ed25519_v1_verified",
-    )).toEqual({ ok: false, error: "invalid_node_id" });
+    )).toEqual({ ok: true, peer_key: `ed25519-v1:${"ab".repeat(32)}` });
     expect(peerKeyFromLegacyIrohNodeId(
       valid,
       "other_fact" as "legacy_ed25519_v1_verified",
     )).toEqual({ ok: false, error: "migration_fact_not_applicable" });
+    expect(peerKeyFromLegacyIrohNodeId(
+      { transport: "iroh", node_id: `future-v1:${"ab".repeat(27)}` },
+      "legacy_ed25519_v1_verified",
+    )).toEqual({ ok: false, error: "invalid_node_id" });
   });
 
   it("hex-encodes exact legacy node id utf-8 bytes without migration constraints", () => {

@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { nancyAvatar } from "../../_data/cast";
+import { withPreviewWidth } from "../../_support/preview-width";
 import { storyTranslator } from "../../_support/pseudo";
 import { createWelcomeDemoWorld, WelcomePanel } from "./welcome-panel";
 
@@ -35,6 +36,9 @@ export const LocalProfile: Story = {
     await expect(badgeBounds.right).toBeLessThanOrEqual(trigger.getBoundingClientRect().right);
     await context.userEvent.click(trigger);
     const panel = within(canvas.getByRole("region", { name: /nancy.*social panel/i }));
+    await withPreviewWidth(1000, async () => {
+      await expect(await panel.findByRole("button", { name: t("panel-workspace-expand") })).toBeVisible();
+    });
     await expect(trigger).toHaveAccessibleName(/notifications/);
     const social = within(panel.getByRole("tabpanel", { name: /^friends/ }));
     const offline = await social.findByRole("button", { // the section header, not the filter pill of the same name.

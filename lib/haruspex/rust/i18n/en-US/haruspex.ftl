@@ -453,6 +453,9 @@ panel-toolbar-requests-count = requests and invitations (waiting: { $count })
 panel-toolbar-profile = your profile: { $name }
 panel-region = { $name }'s social panel
 panel-tabs = social panel tabs
+panel-workspace = social workspace
+panel-workspace-expand = expand social panel
+panel-workspace-leave = leave full-window workspace
 panel-inbox = notifications
 panel-alert-count =
     { $count ->

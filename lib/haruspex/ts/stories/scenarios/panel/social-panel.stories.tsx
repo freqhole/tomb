@@ -305,7 +305,7 @@ export const ConsistentWidthCustomFlyout: Story = {
     root.style.setProperty("--hx-social-panel-width", "12rem");
     const tabs = popover.querySelector<HTMLElement>("[data-scroll-viewport]");
     if (!tabs) throw new Error("missing panel tabs");
-    const buttons = Array.from(tabs.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    const buttons = Array.from(tabs.querySelectorAll<HTMLButtonElement>('[role="tab"]:not([hidden])'));
     await waitFor(() => expect(tabs.parentElement).toHaveAttribute("data-fade-end"));
     for (const button of buttons) await expect(button.getBoundingClientRect().top).toBe(buttons[0].getBoundingClientRect().top);
     buttons.at(-1)?.focus();

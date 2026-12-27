@@ -7,6 +7,7 @@ use serde::{de, Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
+    acl::ResourcePolicy,
     peer::SettingLocks,
     social::{SocialLimitName, SocialLimits, UnixMillis},
     version::{parse_policy, AgentInfo, Semver, VersionPolicy},
@@ -206,6 +207,12 @@ pub struct PeerSetup {
     pub features: Option<BTreeMap<String, i64>>,
     #[serde(default)]
     pub apps: BTreeMap<String, String>,
+    #[serde(default)]
+    pub resource_policies: BTreeMap<String, ResourcePolicy>,
+    #[serde(default)]
+    pub blocked_resources: BTreeMap<String, Vec<CastName>>,
+    #[serde(default)]
+    pub removed_resources: BTreeMap<String, Vec<CastName>>,
     #[serde(default, deserialize_with = "present")]
     pub previous: Option<bool>,
     #[serde(default, deserialize_with = "present")]

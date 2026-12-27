@@ -194,11 +194,19 @@ pub(super) async fn send(
         .ok_or(PeerError::Invalid("expected chat text"))?;
     message.status = Some(ChatMessageStatus::Pending);
     ctx.outbox_start().await?;
-    let inserted: Result<(OutboxItem, Vec<String>), PeerError> = in_tx!(ctx, |tx| {
+    let guard = ctx.chat.mutation.lock().await;
+    let inserted: Result<(OutboxItem, Vec<String>, bool, usize), PeerError> = in_tx!(ctx, |tx| {
         if !put_message(tx, &message).await? {
             return Err(PeerError::Invalid("chat message id already exists"));
         }
         let changed = resolve_replies(tx, thread, &id, now).await?;
+        let (waiting, evicted) = super::backlog::take_reactions(tx, thread, &id, now).await?;
+        let mut reaction_changed = false;
+        for event in waiting {
+            reaction_changed |=
+                super::reaction::apply(tx, thread, &id, &event.scope.sender, &event.content, now)
+                    .await?;
+        }
         let body = OutBody::Plain {
             conversation: thread.to_owned(),
             content,
@@ -216,12 +224,14 @@ pub(super) async fn send(
                 },
             )
             .await?;
-        Ok((item, changed))
+        Ok((item, changed, reaction_changed, evicted))
     });
-    let (item, changed) = inserted.map_err(|error| match error {
+    drop(guard);
+    let (item, changed, reaction_changed, evicted) = inserted.map_err(|error| match error {
         PeerError::LimitReached(limited) => ChatError::limited(limited),
         error => error.into(),
     })?;
+    super::backlog::report_evictions(evicted);
     ctx.chat_emit(ChatEvent::Message {
         thread: thread.to_owned(),
         message: id.clone(),
@@ -230,6 +240,12 @@ pub(super) async fn send(
         ctx.chat_emit(ChatEvent::Changed {
             thread: thread.to_owned(),
             message,
+        });
+    }
+    if reaction_changed {
+        ctx.chat_emit(ChatEvent::Changed {
+            thread: thread.to_owned(),
+            message: id.clone(),
         });
     }
     ctx.changed();
@@ -256,6 +272,12 @@ fn emit_status(ctx: &Context, thread: String, item: &OutboxItem, status: ChatMes
 
 async fn failed(ctx: &Context, item: &OutboxItem) -> Result<(), PeerError> {
     let now = ctx.options.clock.now();
+    let text = in_tx!(ctx, |tx| load_out(tx, &item.id).await)?
+        .and_then(|(_, body)| body)
+        .is_some_and(|body| body.is_text());
+    if !text {
+        return Ok(());
+    }
     let status = ChatMessageStatus::Failed;
     if in_tx!(ctx, |tx| put_status(tx, &item.id, status, now).await)? {
         emit_status(ctx, pair_thread(ctx.key(), &item.target)?, item, status);
@@ -311,17 +333,21 @@ async fn carry(
     let now = ctx.options.clock.now();
     let id = &item.id;
     let thread = pair_thread(ctx.key(), &item.target)?;
+    let guard = ctx.chat.mutation.lock().await;
     let Some((mut row, body)) = in_tx!(ctx, |tx| load_out(tx, id).await)? else {
         return Ok(OutboxDelivery::Fail(
             "the chat outbox content is missing".into(),
         ));
     };
-    let waiting = match body {
+    let (waiting, text) = match body {
         None => return Ok(OutboxDelivery::Accepted),
-        Some(OutBody::Sealed { items }) => items
-            .into_iter()
-            .map(TryInto::try_into)
-            .collect::<Result<Vec<_>, PeerError>>()?,
+        Some(OutBody::Sealed { items, text }) => (
+            items
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<Vec<_>, PeerError>>()?,
+            text,
+        ),
         Some(OutBody::Plain {
             conversation,
             content,
@@ -331,6 +357,7 @@ async fn carry(
                     "chat outbox conversation does not match its audience",
                 ));
             }
+            let text = matches!(content.kind, Kind::Text { .. });
             let content = content.encode()?;
             let items = match chat
                 .seal
@@ -340,12 +367,13 @@ async fn carry(
                 Ok(items) => items,
                 Err(reason) => return Ok(OutboxDelivery::Retry(reason)),
             };
-            let body = OutBody::sealed(&items);
+            let body = OutBody::sealed(&items, text);
             row = retry_write!(ctx, |tx| put_out(tx, id, Some(&body), Some(&row), now)
                 .await)?;
-            items
+            (items, text)
         }
     };
+    drop(guard);
     let Some(carrier) = carrier(ctx, chat) else {
         return Ok(OutboxDelivery::Retry("chat has no carrier".into()));
     };
@@ -368,7 +396,7 @@ async fn carry(
         }
     }
     if let Some(reason) = refused {
-        let body = OutBody::sealed(queue.make_contiguous());
+        let body = OutBody::sealed(queue.make_contiguous(), text);
         retry_write!(ctx, |tx| put_out(tx, id, Some(&body), Some(&row), now)
             .await)?;
         return Ok(OutboxDelivery::Retry(reason));
@@ -380,7 +408,11 @@ async fn carry(
     };
     let changed: Result<bool, PeerError> = retry_write!(ctx, |tx| {
         put_out(tx, id, None, Some(&row), now).await?;
-        put_status(tx, id, status, now).await
+        if text {
+            put_status(tx, id, status, now).await
+        } else {
+            Ok(false)
+        }
     });
     if changed? {
         emit_status(ctx, thread, item, status);

@@ -1,6 +1,6 @@
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, RwLock,
 };
 
 use async_trait::async_trait;
@@ -295,6 +295,317 @@ async fn sent(peer: &PeerCore, thread: &str, local: &PeerKey) -> Vec<String> {
     messages.into_iter().map(|message| message.text).collect()
 }
 
+async fn status_from(peer: &PeerCore, from: &PeerKey) -> FriendRequestStatus {
+    peer.snapshot()
+        .await
+        .unwrap()
+        .social
+        .pending_requests
+        .iter()
+        .rfind(|row| row.from.key == *from)
+        .unwrap()
+        .status
+        .clone()
+}
+
+#[tokio::test]
+async fn shared_commands_manage_requests_and_route_director_calls() {
+    let clock = Arc::new(ManualClock::default());
+    let network = LoopbackNetwork::default();
+    let (nancy_bootstrap, nancy) = seeded("nancy", CastName::Nancy, &network, clock.clone()).await;
+    let (fritzi_bootstrap, fritzi) =
+        seeded("fritzi", CastName::Fritzi, &network, clock.clone()).await;
+    let (first_bootstrap, first) =
+        seeded("sluggo", CastName::Sluggo, &network, clock.clone()).await;
+    let (second_bootstrap, second) =
+        seeded("rollo", CastName::Rollo, &network, clock.clone()).await;
+    let owner = cast_key(CastName::Oona).clone();
+    let nancy_persona = load_persona("nancy").unwrap();
+    let fritzi_persona = load_persona("fritzi").unwrap();
+    let sluggo_persona = load_persona("sluggo").unwrap();
+    let rollo_persona = load_persona("rollo").unwrap();
+    let nancy_key = nancy.snapshot().await.unwrap().social.local_peer;
+    let fritzi_key = fritzi.snapshot().await.unwrap().social.local_peer;
+    let sluggo_key = first.snapshot().await.unwrap().social.local_peer;
+    let rollo_key = second.snapshot().await.unwrap().social.local_peer;
+    let cast = Arc::new(RwLock::new(BTreeMap::from([
+        (
+            "fritzi".into(),
+            PersonaCastMember {
+                name: "fritzi".into(),
+                key: fritzi_key.clone(),
+                persona: fritzi_persona.clone(),
+            },
+        ),
+        (
+            "nancy".into(),
+            PersonaCastMember {
+                name: "nancy".into(),
+                key: nancy_key.clone(),
+                persona: nancy_persona.clone(),
+            },
+        ),
+        (
+            "sluggo".into(),
+            PersonaCastMember {
+                name: "sluggo".into(),
+                key: sluggo_key.clone(),
+                persona: sluggo_persona,
+            },
+        ),
+        (
+            "rollo".into(),
+            PersonaCastMember {
+                name: "rollo".into(),
+                key: rollo_key.clone(),
+                persona: rollo_persona,
+            },
+        ),
+    ])));
+    let target = start_persona(
+        fritzi.clone(),
+        fritzi_persona,
+        clock.clone(),
+        Arc::new(SeqIds::new("directed-fritzi")),
+        PersonaOptions {
+            owners: [owner.clone()].into(),
+            cast: cast.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let target_commands = target.command_handle();
+    let target_commands_for_director = target_commands.clone();
+    let director: PersonaDirector = Arc::new(move |author, name, command| {
+        let target_commands = target_commands_for_director.clone();
+        Box::pin(async move {
+            if name == "fritzi" {
+                target_commands.run_command(author, command).await.map(Some)
+            } else {
+                Ok(None)
+            }
+        })
+    });
+    let source = start_persona(
+        nancy.clone(),
+        nancy_persona,
+        clock.clone(),
+        Arc::new(SeqIds::new("director-nancy")),
+        PersonaOptions {
+            owners: [owner.clone()].into(),
+            cast,
+            director: Some(director),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let source_commands = source.command_handle();
+
+    nancy.remove_friend(&fritzi_key).await.unwrap();
+    fritzi.remove_friend(&nancy_key).await.unwrap();
+    network.settle().await.unwrap();
+    first.add_friend(fritzi_key.clone(), None).await.unwrap();
+    second.add_friend(fritzi_key.clone(), None).await.unwrap();
+    nancy.add_friend(fritzi_key, None).await.unwrap();
+    network.settle().await.unwrap();
+    for requester in [&sluggo_key, &rollo_key, &nancy_key] {
+        assert_eq!(
+            status_from(&fritzi, requester).await,
+            FriendRequestStatus::Pending,
+            "{}",
+            requester.canonical_text().unwrap()
+        );
+    }
+
+    let who = source_commands
+        .run_command(owner.clone(), "/who")
+        .await
+        .unwrap();
+    assert!(who.contains("fritzi (mode cycle, friend requests never)"));
+    assert!(who.contains("nancy (mode reply, friend requests accept)"));
+    assert!(who.contains("rollo (mode noreply, friend requests decline)"));
+    let requests = target_commands
+        .run_command(owner.clone(), "/requests")
+        .await
+        .unwrap();
+    assert!(requests.contains("sluggo"));
+    assert!(requests.contains("rollo"));
+    assert!(requests.contains("nancy"));
+    assert!(target_commands
+        .run_command(owner.clone(), "/approve sluggo")
+        .await
+        .unwrap()
+        .contains("approved 1 friend request"));
+    assert_eq!(
+        status_from(&fritzi, &sluggo_key).await,
+        FriendRequestStatus::Accepted
+    );
+    assert!(target_commands
+        .run_command(owner.clone(), "/decline nancy")
+        .await
+        .unwrap()
+        .contains("declined 1 friend request"));
+    assert_eq!(
+        status_from(&fritzi, &nancy_key).await,
+        FriendRequestStatus::Rejected
+    );
+    let owner_text = owner.canonical_text().unwrap();
+    let sent = source_commands
+        .run_command(owner.clone(), &format!("/send-request {owner_text}"))
+        .await
+        .unwrap();
+    assert!(sent.contains(&format!("sent a friend request to {owner_text}")));
+    let state = source_commands
+        .run_command(owner.clone(), "/state")
+        .await
+        .unwrap();
+    assert!(state.contains("mode reply"));
+    assert!(state.contains("next answer accept"));
+    assert!(state.contains("outgoing 1"));
+    assert!(source_commands
+        .run_command(owner.clone(), "/requests")
+        .await
+        .unwrap()
+        .contains("no pending friend requests"));
+    let directed = source_commands
+        .run_command(owner.clone(), "/cast fritzi approve all")
+        .await
+        .unwrap();
+    assert!(directed.contains("fritzi says: hi there! i approved 1 friend request."));
+    assert_eq!(
+        status_from(&fritzi, &rollo_key).await,
+        FriendRequestStatus::Accepted
+    );
+    let unknown = source_commands
+        .run_command(owner.clone(), "/cast nowhere /help")
+        .await
+        .unwrap();
+    assert!(unknown.contains("i don't know that cast member"));
+    let not_enabled = source_commands
+        .run_command(owner.clone(), "/cast fritzi /mode noreply")
+        .await
+        .unwrap();
+    assert!(not_enabled.contains("i don't understand that command"));
+
+    source.close().await.unwrap();
+    target.close().await.unwrap();
+    first_bootstrap.shutdown().await.unwrap();
+    second_bootstrap.shutdown().await.unwrap();
+    nancy_bootstrap.shutdown().await.unwrap();
+    fritzi_bootstrap.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn word_triggers_help_and_exact_owner_refusal_are_consistent() {
+    let clock = Arc::new(ManualClock::default());
+    let (peer, friend, thread) = chat_peer(clock.clone()).await;
+    let local = peer.snapshot().await.unwrap().social.local_peer;
+    let mut persona = load_persona("nancy").unwrap();
+    persona.friend_request = None;
+    let chat = persona.chat.as_mut().unwrap();
+    chat.behavior = CastPersonaChatBehavior::NoReply;
+    chat.triggers = Some(vec![CastPersonaTrigger {
+        phrase: "hello".into(),
+        match_kind: CastPersonaTriggerMatch::Word,
+        reply: Some("whole word".into()),
+        reaction: None,
+    }]);
+    let engine = start_persona(
+        peer.clone(),
+        persona.clone(),
+        clock.clone(),
+        Arc::new(SeqIds::new("word-trigger")),
+        PersonaOptions {
+            owners: [friend.clone()].into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    receive(&peer, 50, "please HELLO, friend").await;
+    flush(&engine).await;
+    assert_eq!(sent(&peer, &thread, &local).await, ["whole word"]);
+    clock.advance(1).unwrap();
+    receive(&peer, 51, "helpful people").await;
+    flush(&engine).await;
+    assert_eq!(sent(&peer, &thread, &local).await, ["whole word"]);
+    clock.advance(1).unwrap();
+    receive(&peer, 52, "could you help me?").await;
+    flush(&engine).await;
+    let response = sent(&peer, &thread, &local).await.pop().unwrap();
+    assert!(response.contains("i understand:"));
+    assert!(response.contains("/who"));
+    engine.close().await.unwrap();
+    peer.shutdown().await.unwrap();
+}
+
+async fn reacted(peer: &PeerCore, thread: &str, sender: &PeerKey, nonce: u128) -> Vec<String> {
+    let id = crate::peer::chat_id(sender, &format!("{nonce:032x}")).unwrap();
+    peer.chat()
+        .messages(
+            thread,
+            OrderedPage::Before {
+                cursor: None,
+                limit: 100,
+            },
+        )
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|message| message.id == id)
+        .unwrap()
+        .reactions
+        .into_iter()
+        .map(|reaction| reaction.key)
+        .collect()
+}
+
+#[tokio::test]
+async fn reaction_sender_cap_and_key_validation() {
+    let clock = Arc::new(ManualClock::default());
+    let (peer, friend, thread) = chat_peer(clock).await;
+    receive(&peer, 1, "parent").await;
+    let target = crate::peer::chat_id(&friend, &format!("{:032x}", 1)).unwrap();
+    for index in 0..16 {
+        peer.chat()
+            .react(&thread, &target, &format!("key-{index}"), true)
+            .await
+            .unwrap();
+        peer.idle().await.unwrap();
+    }
+    let error = peer
+        .chat()
+        .react(&thread, &target, "extra", true)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, crate::peer::ChatErrorCode::LimitReached);
+    for key in ["", " ", "line\nbreak", &"x".repeat(65)] {
+        let error = peer
+            .chat()
+            .react(&thread, &target, key, true)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, crate::peer::ChatErrorCode::InvalidReaction);
+    }
+    peer.chat()
+        .react(&thread, &target, "key-0", false)
+        .await
+        .unwrap();
+    peer.idle().await.unwrap();
+    peer.chat()
+        .react(&thread, &target, "extra", true)
+        .await
+        .unwrap();
+    let reactions = reacted(&peer, &thread, &friend, 1).await;
+    assert_eq!(reactions.len(), 16);
+    assert!(!reactions.contains(&"key-0".to_owned()));
+    assert!(reactions.contains(&"extra".to_owned()));
+    peer.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn shared_chat_cycle_triggers_and_owner_commands() {
     let clock = Arc::new(ManualClock::default());
@@ -324,7 +635,15 @@ async fn shared_chat_cycle_triggers_and_owner_commands() {
         clock.advance(1).unwrap();
         receive(&peer, n as u128 + 1, "hello").await;
         flush(&engine).await;
-        assert_eq!(sent(&peer, &thread, &local).await.last().unwrap(), expected);
+        if n == 2 || n == 3 {
+            assert_eq!(
+                reacted(&peer, &thread, &friend, n as u128 + 1).await,
+                [expected]
+            );
+            assert_eq!(sent(&peer, &thread, &local).await.len(), 2);
+        } else {
+            assert_eq!(sent(&peer, &thread, &local).await.last().unwrap(), expected);
+        }
     }
     engine.close().await.unwrap();
 
@@ -449,7 +768,7 @@ async fn fixture_app_use_runs_only_on_clock_and_close_cancels() {
 #[tokio::test]
 async fn fixture_emoji_no_reply_and_reaction_trigger() {
     let clock = Arc::new(ManualClock::default());
-    let (peer, _, thread) = chat_peer(clock.clone()).await;
+    let (peer, friend, thread) = chat_peer(clock.clone()).await;
     let local = peer.snapshot().await.unwrap().social.local_peer;
     let mut persona = load_persona("sluggo").unwrap();
     persona.friend_request = None;
@@ -464,11 +783,13 @@ async fn fixture_emoji_no_reply_and_reaction_trigger() {
     .unwrap();
     receive(&peer, 30, "hello").await;
     flush(&engine).await;
-    assert_eq!(sent(&peer, &thread, &local).await, ["heart"]);
+    assert_eq!(reacted(&peer, &thread, &friend, 30).await, ["heart"]);
+    assert!(sent(&peer, &thread, &local).await.is_empty());
     clock.advance(1).unwrap();
     receive(&peer, 31, "nice find").await;
     flush(&engine).await;
-    assert_eq!(sent(&peer, &thread, &local).await, ["heart", "heart"]);
+    assert_eq!(reacted(&peer, &thread, &friend, 31).await, ["heart"]);
+    assert!(sent(&peer, &thread, &local).await.is_empty());
     engine.close().await.unwrap();
 
     let mut persona = load_persona("rollo").unwrap();
@@ -485,7 +806,8 @@ async fn fixture_emoji_no_reply_and_reaction_trigger() {
     .unwrap();
     receive(&peer, 32, "hello").await;
     flush(&engine).await;
-    assert_eq!(sent(&peer, &thread, &local).await, ["heart", "heart"]);
+    assert!(reacted(&peer, &thread, &friend, 32).await.is_empty());
+    assert!(sent(&peer, &thread, &local).await.is_empty());
     engine.close().await.unwrap();
     peer.shutdown().await.unwrap();
 }
@@ -511,12 +833,40 @@ async fn owner_scope_and_injected_host_actions() {
     .unwrap();
     receive(&peer, 40, "/help").await;
     flush(&engine).await;
+    let response = sent(&peer, &thread, &local).await.pop().unwrap();
+    assert!(response.contains("i can't verify who the admin is, so i won't run that command."));
+    assert!(response.contains(&friend.canonical_text().unwrap()));
+    assert!(response.contains("start the cast with OWNER=<your key>"));
+    engine.close().await.unwrap();
+
+    let unavailable = start_persona(
+        peer.clone(),
+        persona.clone(),
+        clock.clone(),
+        Arc::new(SeqIds::new("missing-app-actions")),
+        PersonaOptions {
+            owners: [friend.clone()].into(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    receive(&peer, 41, "/share-wall").await;
+    flush(&unavailable).await;
     assert!(sent(&peer, &thread, &local)
         .await
         .last()
         .unwrap()
-        .contains("can't verify"));
-    engine.close().await.unwrap();
+        .contains("sharing is not available yet"));
+    clock.advance(1).unwrap();
+    receive(&peer, 42, "/paint blue").await;
+    flush(&unavailable).await;
+    assert!(sent(&peer, &thread, &local)
+        .await
+        .last()
+        .unwrap()
+        .contains("painting is not available yet"));
+    unavailable.close().await.unwrap();
 
     let calls = Arc::new(Mutex::new(Vec::new()));
     let paint_calls = calls.clone();
@@ -565,6 +915,7 @@ async fn owner_scope_and_injected_host_actions() {
             "wall-app".into(),
             BTreeMap::from([("paint".into(), paint), ("share".into(), share)]),
         )]),
+        ..Default::default()
     };
     let engine = start_persona(
         peer.clone(),
@@ -576,9 +927,9 @@ async fn owner_scope_and_injected_host_actions() {
     .await
     .unwrap();
     for (n, text) in [
-        (41, "/paint forest green"),
-        (42, "/share-wall"),
-        (43, "/offline 1s"),
+        (43, "/paint forest green"),
+        (44, "/share-wall"),
+        (45, "/offline 1s"),
     ] {
         clock.advance(1).unwrap();
         receive(&peer, n, text).await;
@@ -593,9 +944,9 @@ async fn owner_scope_and_injected_host_actions() {
     flush(&engine).await;
     assert_eq!(resumes.load(Ordering::SeqCst), 1);
 
-    receive(&peer, 44, "/offline 1s").await;
+    receive(&peer, 46, "/offline 1s").await;
     flush(&engine).await;
-    receive(&peer, 45, "/online").await;
+    receive(&peer, 47, "/online").await;
     flush(&engine).await;
     assert_eq!(resumes.load(Ordering::SeqCst), 2);
     clock.advance(1_000).unwrap();

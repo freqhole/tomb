@@ -38,7 +38,7 @@ export async function createWelcomeDemoWorld() {
           pause: () => current.network.setOnline(cast[name].key, false),
           resume: () => current.network.setOnline(cast[name].key, true),
         },
-      })));
+      })).values());
     return {
       ...current,
       async close() {

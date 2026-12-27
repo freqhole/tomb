@@ -247,6 +247,12 @@ const baseSnapshot = z.object({
   }).optional(),
   /** chat threads; absent from bridges without chat. */
   chat: z.array(wireChatThread).optional(),
+  sealStatus: z.enum(["ready", "loading", "unavailable"]).optional(),
+  sealed: z.array(z.object({
+    peer: z.string().transform(peerKey),
+    state: z.enum(["ready", "waiting_for_device", "catching_up"]),
+    devices: z.array(z.string()), suite: z.string(), classicalOnly: z.boolean(),
+  })).optional(),
   /** group pictures by hash; absent from bridges that do not serve them yet. */
   groupAvatars: z.record(z.string(), z.union([
     z.object({ avatar: z.string() }).strict(), z.object({ avatarPending: z.literal(true) }).strict(),
@@ -535,6 +541,8 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         groups: (wire.groups ?? { owned: [], memberOf: [], invites: [] }) as CoreSnapshot["groups"],
         groupAvatars: new Map(Object.entries(wire.groupAvatars ?? {})),
         chat: wire.chat,
+        sealStatus: wire.sealStatus,
+        sealed: wire.sealed,
         registeredApps: wire.registeredApps,
         avatars: new Map(Object.entries(wire.avatars ?? {}).map(([key, avatar]) => [peerKey(key), avatar])),
         profiles: {

@@ -133,12 +133,14 @@ pub(super) async fn page_messages(
     let mut messages = Vec::new();
     for entry in tx.page_ordered(MESSAGE_KIND, thread, page).await? {
         let mut message = read_message(entry, thread)?;
-        // a message is written once; how far an own one got lives beside it.
-        if message.status.is_some() {
-            if let Some((marks, _)) = load_marks(tx, &message.id).await? {
+        if let Some((marks, _)) = load_marks(tx, &message.id).await? {
+            if message.status.is_some() {
                 if let Some(status) = marks.status {
                     message.status = Some(status);
                 }
+            }
+            if let Some(registers) = marks.reactions.get(thread) {
+                message.reactions = super::reaction::project(registers)?;
             }
         }
         if let Some(reply) = &mut message.reply {
@@ -290,8 +292,8 @@ pub(super) async fn put_thread(
 pub(super) struct Marks {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) status: Option<ChatMessageStatus>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) reactions: Vec<ReactionRegister>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) reactions: BTreeMap<String, Vec<ReactionRegister>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) quotes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -386,11 +388,12 @@ pub(super) enum OutBody {
     },
     Sealed {
         items: Vec<SealedItem>,
+        text: bool,
     },
 }
 
 impl OutBody {
-    pub(super) fn sealed(items: &[ChatCarrierEnvelope]) -> Self {
+    pub(super) fn sealed(items: &[ChatCarrierEnvelope], text: bool) -> Self {
         Self::Sealed {
             items: items
                 .iter()
@@ -401,6 +404,16 @@ impl OutBody {
                     sealed: hex::encode(item.sealed.as_bytes()),
                 })
                 .collect(),
+            text,
+        }
+    }
+
+    pub(super) fn is_text(&self) -> bool {
+        match self {
+            Self::Plain { content, .. } => {
+                matches!(content.kind, super::content::Kind::Text { .. })
+            }
+            Self::Sealed { text, .. } => *text,
         }
     }
 }

@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 
 import { decodeWithRegistry, encodeWithRegistry } from "../protocol/codec.js";
 import { DEVICE_OPS_KINDS } from "./messages.js";
+import { peerKeyText } from "./wire.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../../../rust/fixtures/protocol/devices/wire.json", import.meta.url), "utf8"));
 const { identity, signature, op, extra, friendTypes, authorityMax, deviceOpsMax } = fixture;
@@ -12,6 +13,12 @@ function roundTrip(value: unknown) {
   if (decoded.kind !== "message") throw new Error("expected a supported message");
   return encodeWithRegistry(decoded.message, DEVICE_OPS_KINDS);
 }
+
+it("requires canonical peer keys on the wire", () => {
+  expect(peerKeyText.safeParse(identity).success).toBe(true);
+  expect(peerKeyText.safeParse(identity.slice("ed25519-v1:".length)).success).toBe(false);
+  expect(peerKeyText.safeParse(identity.toUpperCase()).success).toBe(false);
+});
 
 it.each<string>(friendTypes)("%s carries bounded device authority and ignores unknown signature wrappers", (type) => {
   const card = type === "friend-reject" ? {} : { fromUsername: "nancy" };

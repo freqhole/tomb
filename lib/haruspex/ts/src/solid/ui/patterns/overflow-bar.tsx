@@ -1,6 +1,6 @@
-import { createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 
-export function OverflowBar(props: { children: JSX.Element; hidden?: boolean }) {
+export function OverflowBar(props: { children: JSX.Element; hidden?: boolean; end?: JSX.Element }) {
   let viewport!: HTMLDivElement;
   const [atStart, setAtStart] = createSignal(true);
   const [atEnd, setAtEnd] = createSignal(true);
@@ -23,5 +23,6 @@ export function OverflowBar(props: { children: JSX.Element; hidden?: boolean }) 
         if (event.target instanceof HTMLElement)
           event.target.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       }}>{props.children}</div>
+    <Show when={props.end}><div data-overflow-end>{props.end}</div></Show>
   </div>;
 }

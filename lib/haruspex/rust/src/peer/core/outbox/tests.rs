@@ -12,7 +12,7 @@ use crate::{
     friend::{FriendDirection, FriendEdge, FriendStatus},
     identity::Ed25519Signer,
     inbox::read_model::InboxListOptions,
-    peer::{GroupCreateOptions, PeerOptions, PEER_CORE_APP},
+    peer::{Clock, GroupCreateOptions, PeerOptions, PEER_CORE_APP},
     record::{Envelope, Enveloped},
     social::{
         AppGrantBody, DeltaOperation, Reachability, Scope, ScopedVerb, SenderProfile, SocialDelta,
@@ -320,6 +320,154 @@ impl super::super::chat::SealPort for TestSeal {
     }
 }
 
+struct OfflineSeal;
+
+#[async_trait]
+impl super::super::chat::SealPort for OfflineSeal {
+    async fn seal(
+        &self,
+        _: &PeerKey,
+        _: &str,
+        _: &[u8],
+        _: UnixMillis,
+    ) -> Result<Vec<super::super::chat::ChatCarrierEnvelope>, String> {
+        Err("offline".into())
+    }
+
+    async fn acked(
+        &self,
+        _: u64,
+        _: Result<super::super::chat::CarrierReceipt, String>,
+        _: UnixMillis,
+    ) -> Vec<super::super::chat::ChatCarrierEnvelope> {
+        Vec::new()
+    }
+
+    async fn open(
+        &self,
+        _: &super::super::chat::Ciphertext,
+        _: UnixMillis,
+    ) -> super::super::chat::OpenedItem {
+        Default::default()
+    }
+}
+
+#[tokio::test]
+async fn chat_reaction_coalesces_unsealed_and_enforces_sender_cap() {
+    use super::super::chat::{
+        pair_thread, write_chat_history, ChatErrorCode, PeerChatOptions, StoredChatMessage,
+        ThreadRecord,
+    };
+    use crate::{
+        record::RecordLimits,
+        social::{MemorySocialStore, OrderedPage, RecordId},
+    };
+
+    let network = LoopbackNetwork::default();
+    let clock = ManualClock::default();
+    let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let friend = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+    let store = Arc::new(MemorySocialStore::new(signer.key().clone()).unwrap());
+    seed(store.as_ref(), Some((&friend, FriendDirection::Outbound))).await;
+    let thread = pair_thread(signer.key(), &friend).unwrap();
+    let target = "00000000000000000000000000000001";
+    write_chat_history(
+        store.as_ref(),
+        &ThreadRecord {
+            thread_id: thread.clone(),
+            members: vec![signer.key().clone(), friend.clone()],
+            created_at: 1,
+        },
+        &[StoredChatMessage::new(target, &thread, friend, 1, "parent")],
+    )
+    .await
+    .unwrap();
+    let core = open(
+        store.clone(),
+        &network,
+        signer,
+        &clock,
+        Some(PeerChatOptions::new(Arc::new(OfflineSeal), None)),
+    );
+    core.chat()
+        .react(&thread, target, "like", true)
+        .await
+        .unwrap();
+    core.idle().await.unwrap();
+    let active = core.inner.outbox_active("chat-message").await.unwrap();
+    assert_eq!(active.len(), 1);
+    core.chat()
+        .react(&thread, target, "like", false)
+        .await
+        .unwrap();
+    core.idle().await.unwrap();
+    let replaced = core.inner.outbox_active("chat-message").await.unwrap();
+    assert_eq!(replaced.len(), 1);
+    assert_eq!(replaced[0].id, active[0].id);
+    let mut tx = store.begin().await.unwrap();
+    let row = tx
+        .load_opaque(
+            "chat_out",
+            &RecordId::new(&active[0].id).unwrap(),
+            RecordLimits::DEFAULT,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.value["content"]["on"], false);
+    assert_eq!(row.value["content"]["at"], clock.now().get() + 1);
+    tx.rollback().await;
+    for index in 0..16 {
+        core.chat()
+            .react(&thread, target, &format!("key-{index}"), true)
+            .await
+            .unwrap();
+        core.idle().await.unwrap();
+    }
+    let error = core
+        .chat()
+        .react(&thread, target, "extra", true)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ChatErrorCode::LimitReached);
+    for key in ["", " ", "line\nbreak", &"x".repeat(65)] {
+        assert_eq!(
+            core.chat()
+                .react(&thread, target, key, true)
+                .await
+                .unwrap_err()
+                .code,
+            ChatErrorCode::InvalidReaction
+        );
+    }
+    core.chat()
+        .react(&thread, target, "key-0", false)
+        .await
+        .unwrap();
+    core.idle().await.unwrap();
+    core.chat()
+        .react(&thread, target, "extra", true)
+        .await
+        .unwrap();
+    let page = core
+        .chat()
+        .messages(
+            &thread,
+            OrderedPage::Before {
+                cursor: None,
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].reactions.len(), 16);
+    assert!(page.items[0]
+        .reactions
+        .iter()
+        .any(|reaction| reaction.key == "extra"));
+    core.shutdown().await.unwrap();
+}
+
 struct TestCarrier(LoopbackNetwork);
 
 #[async_trait]
@@ -430,6 +578,37 @@ async fn chat_send_returns_before_the_delivery_attempt_finishes() {
     assert_eq!(page["items"][0]["reply"]["state"], "held");
     assert!(page["items"][0]["reply"].get("quote").is_none());
     carrier.release.notify_one();
+    let snapshot = bridge
+        .call("snapshot", serde_json::Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(snapshot["reactions"], true);
+    assert_eq!(
+        bridge
+            .call(
+                "chat_react",
+                serde_json::json!({
+                    "thread": thread, "message": id, "key": "like", "on": true
+                })
+            )
+            .await
+            .unwrap(),
+        serde_json::Value::Null
+    );
+    let page = bridge
+        .call(
+            "chat_messages",
+            serde_json::json!({ "thread": thread, "limit": 5 }),
+        )
+        .await
+        .unwrap();
+    let parent = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id)
+        .unwrap();
+    assert_eq!(parent["reactions"][0]["key"], "like");
     bridge.shutdown().await.unwrap();
 }
 

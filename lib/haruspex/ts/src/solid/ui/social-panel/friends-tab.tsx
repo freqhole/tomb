@@ -119,6 +119,8 @@ export function FriendsTab(props: {
   let listHost: HTMLDivElement | undefined;
   // in the wide layout the search, primary action and filters sit in the sidebar head.
   const toolsHost = () => layout?.wide() ? layout.head?.() : undefined;
+  const sharedQuery = () => layout?.wide() || Boolean(layout?.canExpand);
+  const onQueryChange = createMemo(() => sharedQuery() ? layout?.setQuery : undefined);
   const closeForm = () => {
     setForm(undefined);
     queueMicrotask(() => (toolsHost() ?? listHost)?.querySelector<HTMLElement>("[data-search-action] button")?.focus());
@@ -251,8 +253,9 @@ export function FriendsTab(props: {
   const renderList = (groups?: Parameters<GroupPanelProps["children"]>[0]) => <>
     <div hidden={Boolean(!layout?.wide() && (form() || openFriend() || inviteTarget() || openPending()))} ref={element => { listHost = element; }}>
       <LimitNotice limit="friends" limits={props.limits} />
-      <FriendsMixed model={props.model} query={layout?.wide() ? layout.query?.() ?? "" : undefined}
-        onQueryChange={layout?.wide() ? value => layout.setQuery?.(value) : undefined}
+      <FriendsMixed model={props.model} query={sharedQuery() ? layout?.query?.() : undefined}
+        onQueryChange={onQueryChange()}
+        showSearchWhenEmpty={Boolean(layout?.wide())}
         searchLabel={layout?.wide() ? t("directory-search") : undefined} toolsHost={toolsHost()}
         unreadOf={layout?.wide() && !props.rows && props.unreadOf ? friend => {
           const count = props.unreadOf?.(friend.person.id) ?? 0;

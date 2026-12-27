@@ -34,6 +34,22 @@ const snapshot = {
   findings: [],
 };
 
+it.each([undefined, false])("honors expandable=%s on a wide window", async expandable => {
+  vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: true }));
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} open expandable={expandable} />, host);
+  try {
+    await vi.waitFor(() => {
+      expect(host.querySelector('[role="tablist"]')).not.toBeNull();
+      expect(Boolean(host.querySelector('button[title="expand social panel"]'))).toBe(expandable !== false);
+    });
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
 it("reads remote group history in the same thread view without offering group sending", async () => {
   const layout = stubListLayout({ viewportHeight: 300, rowHeight: () => 48 });
   const members = ["ba987654", "aabbccdd"].map(hex => `ed25519-v1:${hex.repeat(8)}`);
@@ -250,6 +266,7 @@ it("tells someone an admin added them to an app and opens the app from the notic
     Array.from(notice.querySelectorAll("button"))
       .find(button => button.textContent === defaultUiTranslator("apps-open", { app: "record club" }))!.click();
     expect(route()).toEqual(navigate({ kind: "app", id: "club" }));
+    expect(host.querySelector(".hx-app-detail")?.textContent).toContain("record club");
   } finally {
     dispose();
     host.remove();
@@ -544,7 +561,7 @@ it("combines the tab badges, caps the trigger, and reacts to a config change", a
     });
     const count = (root: Element | null) => root?.querySelector("[data-count] [aria-hidden]")?.textContent?.replace(/[\u2066-\u2069]/gu, "");
     const tab = (id: string) => host.querySelector<HTMLButtonElement>(`[data-tour="tab-${id}"]`);
-    const tabs = () => Array.from(host.querySelectorAll<HTMLElement>('[role="tab"]'), node => node.dataset.tour);
+    const tabs = () => Array.from(host.querySelectorAll<HTMLElement>('[role="tab"]:not([hidden])'), node => node.dataset.tour);
     expect(tabs()).toEqual(["tab-friends", "tab-inbox", "tab-settings"]);
     expect(count(tab("inbox"))).toBe("4");
     expect(count(tab("settings"))).toBe("1");

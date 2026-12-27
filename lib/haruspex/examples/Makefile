@@ -22,8 +22,8 @@ help:
 		'  make pwa [PORT=5173]         start hello-pwa (use another port for a second identity)' \
 		'  make tauri [NAME=default] [DATA=dir]  start hello-tauri' \
 		'  make cli [CLI_COMMAND=whoami]         run one hello-cli command' \
-		'  make necropolis NAME=sluggo           start a seeded in-memory web cast member' \
-		'  make necropolis-tauri NAME=nancy      start the seeded desktop cast member' \
+		'  make necropolis [NAME=sluggo]         start the web app as you, or as a seeded cast member' \
+		'  make necropolis-tauri [NAME=nancy]    start the desktop app as you, or as a cast member' \
 		'  make necropolis-cli                    host everyone and print friend links' \
 		'  make necropolis-cast-reset            remove the hosted cast data only' \
 		'  make necropolis-help                  show necropolis run modes' \
@@ -57,15 +57,14 @@ cli: check-data
 	cd hello-cli && cargo run -- --instance "$(INSTANCE_NAME)" --data-dir "$(CLI_DATA)" $(CLI_COMMAND)
 
 check-necropolis-name:
-	@if [ -z "$(NAME)" ]; then echo "NAME is required (choose a cast member)" >&2; exit 2; fi
-	@case "$(NAME)" in [a-z]*) ;; *) echo "NAME must start with a lowercase letter" >&2; exit 2;; esac
+	@case "$(NAME)" in ''|[a-z]*) ;; *) echo "NAME must start with a lowercase letter" >&2; exit 2;; esac
 	@case "$(NAME)" in *[!a-z0-9-]*) echo "NAME may contain only lowercase letters, digits, and hyphens" >&2; exit 2;; esac
 
 necropolis: check-necropolis-name seal-wasm
 	VITE_NECROPOLIS_NAME="$(NAME)" npm --prefix necropolis/web run dev -- --port "$(NECROPOLIS_PORT)" --bypass-lock
 
 necropolis-tauri: check-necropolis-name seal-wasm
-	cd necropolis/shell && cargo tauri dev -- -- --name "$(NAME)"
+	cd necropolis/shell && cargo tauri dev -- -- $(if $(NAME),--name "$(NAME)",--data-dir "$(CURDIR)/necropolis/.data/tauri")
 
 necropolis-cli:
 	cargo run --manifest-path necropolis/cli/Cargo.toml -- cast-links $(if $(CAST),--cast "$(CAST)") $(if $(OWNER),--owner "$(OWNER)")
@@ -77,6 +76,7 @@ necropolis-cast-reset:
 	rm -rf necropolis/.data/cast
 
 necropolis-rust: check-necropolis-name seal-wasm
+	@if [ -z "$(NAME)" ]; then echo "NAME is required for the rust bridge (choose a cast member)" >&2; exit 2; fi
 	cargo build --manifest-path necropolis/cli/Cargo.toml
 	@token=$$(openssl rand -hex 16); \
 	cargo run --manifest-path necropolis/cli/Cargo.toml -- "$(NAME)" --serve-bridge "$(BRIDGE_PORT)" --token "$$token" & cli=$$!; \
@@ -87,14 +87,15 @@ necropolis-rust: check-necropolis-name seal-wasm
 necropolis-help:
 	@printf '%s\n' \
 		'necropolis cast examples:' \
-		'  make necropolis NAME=sluggo [PORT=5173]   start the web app' \
-		'  make necropolis-tauri NAME=nancy          start the desktop app' \
-		'  make necropolis-cli                     host everyone and print friend links' \
+		'  make necropolis [NAME=sluggo] [PORT=5173] start the web app' \
+		'  make necropolis-tauri [NAME=nancy]        start the desktop app' \
+		'  make necropolis-cli                     host everyone, print friend links, write .data/cast/links.json' \
 		'    optional: CAST=nancy,sluggo limits the cast; OWNER=key1,key2 enables owner commands' \
 		'    OWNER=any opens bot commands for this run only (local testing)' \
 		'  make necropolis-cast-reset                remove hosted cast data after stopping the CLI' \
 		'  make necropolis-rust NAME=nancy           start the web app on the rust peer [BRIDGE_PORT=7357]' \
-		'  NAME selects a seeded member for the web, desktop and bridge modes; those modes run in memory'
+		'  without NAME the web and desktop apps run as your own persisted identity (first-run setup)' \
+		'  NAME selects a seeded cast member that runs in memory; the rust bridge mode requires it'
 
 tauri-bin:
 	cd hello-tauri && cargo tauri build --no-bundle

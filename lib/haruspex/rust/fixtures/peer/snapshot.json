@@ -121,6 +121,9 @@
     "invites": []
   },
   "chat": [],
+  "reactions": false,
+  "sealStatus": "unavailable",
+  "sealed": [],
   "outbox": { "pending": 1, "failed": 0 },
   "limits": {
     "friends": 1000, "groups": 64, "groupMembers": 256, "pendingInvites": 32, "pendingRequests": 100,

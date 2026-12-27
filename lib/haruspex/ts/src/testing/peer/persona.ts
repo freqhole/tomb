@@ -1,4 +1,4 @@
-import type { PeerKey } from "../../identity/index.js";
+import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import type { LocalPeer } from "../../peer/api.js";
 import type { ChatEvent, StoredChatMessage } from "../../peer/chat.js";
@@ -10,14 +10,26 @@ import type { Persona } from "../../peer/bootstrap/world/persona.js";
 type RequestDecision = "accept" | "decline" | "ignore";
 type RequestPolicy = NonNullable<Persona["friendRequest"]> | { readonly answer: "ignore" };
 type PersonaBehavior = NonNullable<Persona["chat"]>["behavior"];
+type PersonaTrigger = NonNullable<NonNullable<Persona["chat"]>["triggers"]>[number];
 export type PersonaAppAction = (args: Readonly<Record<string, string>>) => void | Promise<void>;
+export interface PersonaCastMember {
+  readonly name: string;
+  readonly key: PeerKey;
+  readonly persona: Persona;
+}
 export interface PersonaStartOptions {
   readonly appActions?: Readonly<Record<string, Readonly<Record<string, PersonaAppAction>>>>;
   readonly hostControls?: { pause(): void | Promise<void>; resume(): void | Promise<void> };
-  readonly owner?: PeerKey;
+  readonly owner?: string;
+  readonly cast?: readonly PersonaCastMember[];
+  readonly director?: (author: PeerKey, target: string, command: string) => Promise<string | undefined>;
 }
-type PersonaPeer = Pick<LocalPeer, "key" | "subscribe" | "respondToRequest"> & {
-  snapshot(): Promise<{ readonly requests: { readonly incoming: readonly { readonly id: string; readonly status: string }[] } }>;
+type PersonaPeer = Pick<LocalPeer, "key" | "subscribe" | "respondToRequest" | "addFriend"> & {
+  snapshot(): Promise<{ readonly requests: {
+    readonly incoming: readonly { readonly id: string; readonly status: string; readonly person: { readonly id: string; readonly name: string } }[];
+    readonly outgoing: readonly { readonly status: string }[];
+    readonly pendingCount: number;
+  } }>;
   readonly chat: Pick<LocalPeer["chat"], "subscribe" | "messages" | "send">;
   readonly profile: Pick<LocalPeer["profile"], "update">;
 };
@@ -26,6 +38,8 @@ export function start(
   peer: PersonaPeer, personaInput: Persona, clock: Clock, ids: IdSource, options: PersonaStartOptions = {},
 ) {
   const persona = personaInput;
+  const owner = options.owner === undefined ? undefined : parsePeerKey(options.owner);
+  if (owner && !owner.ok) throw new Error("invalid persona owner peer key");
   for (const use of persona.appUse ?? []) {
     if (options.appActions && !options.appActions[use.app]?.[use.action]) {
       throw new Error(`unknown persona app action: ${use.app}.${use.action}`);
@@ -166,17 +180,39 @@ export function start(
     return `${persona.chat?.replies?.[0] ?? "okay"} ${text}`;
   }
 
-  async function command(thread: string, author: PeerKey, text: string): Promise<void> {
+  function modeName(behavior: PersonaBehavior | undefined): string {
+    return behavior === "noReply" ? "noreply" : behavior ?? "none";
+  }
+
+  function policyName(policy: RequestPolicy | undefined): string {
+    if (!policy) return "none";
+    if (policy.answer === "ignore") return "ignore";
+    if (policy.answer === "delayed") return `delayed ${policy.decision} after ${policy.after}`;
+    return policy.answer;
+  }
+
+  function matchesWords(text: string, phrase: string): boolean {
+    const words = (value: string) => value.match(/[\p{L}\p{N}_]+/gu)?.map((word) => word.toLowerCase()) ?? [];
+    const wanted = words(phrase);
+    const actual = words(text);
+    return wanted.length > 0 && actual.some((_, index) =>
+      wanted.every((word, offset) => actual[index + offset] === word),
+    );
+  }
+
+  function matchesTrigger(text: string, trigger: PersonaTrigger): boolean {
+    return trigger.match === "exact" ? trigger.phrase === text : matchesWords(text, trigger.phrase);
+  }
+
+  async function commandReplyFor(author: PeerKey, text: string): Promise<string> {
     const [name, ...parts] = text.trim().split(/\s+/u);
     const commandName = personaCommandNames.find((candidate) => candidate === name);
     const enabled: readonly string[] = chat?.commands?.enabled ?? [];
     if (!commandName || !enabled.includes(commandName)) {
-      await send(thread, commandReply("i don't understand that command."));
-      return;
+      return commandReply("i don't understand that command.");
     }
-    if (chat?.commands?.scope === "owner" && (!options.owner || author !== options.owner)) {
-      await send(thread, commandReply("i can't verify who owns me, so i won't run that command."));
-      return;
+    if (chat?.commands?.scope === "owner" && (!owner?.ok || author !== owner.peer_key)) {
+      return commandReply(`i can't verify who the admin is, so i won't run that command. your peer key is ${author}; start the cast with OWNER=<your key> to allow it.`);
     }
 
     let confirmation: string;
@@ -185,8 +221,7 @@ export function start(
       case "/decline-next":
       case "/ignore-next":
         if (parts.length !== 0) {
-          await send(thread, commandReply(`i couldn't use ${name}.`));
-          return;
+          return commandReply(`i couldn't use ${name}.`);
         }
         nextRequest = {
           answer: commandName === "/accept-next" ? "accept" : commandName === "/decline-next" ? "decline" : "ignore",
@@ -199,15 +234,13 @@ export function start(
           if (parts.length !== 1 || duration === undefined) throw new Error("expected one duration");
           parseDuration(duration);
         } catch {
-          await send(thread, commandReply("i couldn't use that delay."));
-          return;
+          return commandReply("i couldn't use that delay.");
         }
         const current = nextRequest ?? persona.friendRequest;
         const decision = current?.answer === "delayed" ? current.decision
           : current?.answer === "accept" || current?.answer === "decline" ? current.answer : undefined;
         if (!decision) {
-          await send(thread, commandReply("i need an accept or decline answer before i can delay it."));
-          return;
+          return commandReply("i need an accept or decline answer before i can delay it.");
         }
         nextRequest = { answer: "delayed", decision, after: duration };
         confirmation = `i'll wait ${duration} before answering the next friend request.`;
@@ -216,8 +249,7 @@ export function start(
       case "/status": {
         const status = text.slice(name.length).trim();
         if (parts.length === 0 || !status) {
-          await send(thread, commandReply("i couldn't use that status."));
-          return;
+          return commandReply("i couldn't use that status.");
         }
         const result = await peer.profile.update({ status: { text: status } });
         if (!result.ok) throw new Error(`persona status update failed: ${result.reason}`);
@@ -226,20 +258,17 @@ export function start(
       }
       case "/mode": {
         if (parts.length !== 1) {
-          await send(thread, commandReply("i couldn't use that chat mode."));
-          return;
+          return commandReply("i couldn't use that chat mode.");
         }
         const behavior: PersonaBehavior | undefined = parts[0] === "noreply" ? "noReply"
           : parts[0] === "reply" || parts[0] === "emoji" || parts[0] === "cycle" ? parts[0] : undefined;
         if (!behavior) {
-          await send(thread, commandReply("i couldn't use that chat mode."));
-          return;
+          return commandReply("i couldn't use that chat mode.");
         }
         if (behavior === "reply" && !chat?.replies ||
             behavior === "emoji" && !chat?.reactions ||
             behavior === "cycle" && !chat?.replies && !chat?.reactions) {
-          await send(thread, commandReply("i don't have responses for that chat mode."));
-          return;
+          return commandReply("i don't have responses for that chat mode.");
         }
         chat = chat ? { ...chat, behavior } : undefined;
         confirmation = `i switched to ${parts[0]}.`;
@@ -247,15 +276,13 @@ export function start(
       }
       case "/help":
         if (parts.length !== 0) {
-          await send(thread, commandReply("i couldn't use /help."));
-          return;
+          return commandReply("i couldn't use /help.");
         }
         confirmation = `i understand: ${enabled.join(", ")}.`;
         break;
       case "/reset":
         if (parts.length !== 0) {
-          await send(thread, commandReply("i couldn't use /reset."));
-          return;
+          return commandReply("i couldn't use /reset.");
         }
         chat = persona.chat;
         nextRequest = undefined;
@@ -266,33 +293,29 @@ export function start(
         runTask(scanRequests);
         confirmation = "i'm back to my persona.";
         break;
-      case "/offline":
+      case "/offline": {
         if (parts.length !== 1 || !parts[0]) {
-          await send(thread, commandReply("i couldn't use that offline duration."));
-          return;
+          return commandReply("i couldn't use that offline duration.");
         }
         if (!options.hostControls) {
-          await send(thread, commandReply("my host can't pause me."));
-          return;
+          return commandReply("my host can't pause me.");
         }
         try {
           parseDuration(parts[0]);
         } catch {
-          await send(thread, commandReply("i couldn't use that offline duration."));
-          return;
+          return commandReply("i couldn't use that offline duration.");
         }
-        await send(thread, commandReply(`i'll be offline for ${parts[0]}.`));
+        const offlineReply = commandReply(`i'll be offline for ${parts[0]}.`);
         await options.hostControls.pause();
         scheduleHostResume(parts[0]);
-        return;
+        return offlineReply;
+      }
       case "/online":
         if (parts.length !== 0) {
-          await send(thread, commandReply("i couldn't use /online."));
-          return;
+          return commandReply("i couldn't use /online.");
         }
         if (!options.hostControls) {
-          await send(thread, commandReply("my host can't bring me online."));
-          return;
+          return commandReply("my host can't bring me online.");
         }
         for (const cancel of hostResumeWork.values()) cancel();
         hostResumeWork.clear();
@@ -302,29 +325,97 @@ export function start(
       case "/paint": {
         const name = text.slice("/paint".length).trim();
         const action = commandAction("paint");
-        if (!name || !action) {
-          await send(thread, commandReply("i can't use that paint action."));
-          return;
-        }
+        if (!name) return commandReply("i couldn't use that paint action.");
+        if (!action) return commandReply("painting is not available yet.");
         await action({ name });
         confirmation = "i painted the wall.";
         break;
       }
       case "/share-wall": {
         const action = commandAction("share");
-        if (parts.length !== 0 || !action) {
-          await send(thread, commandReply("i can't share the wall that way."));
-          return;
-        }
+        if (parts.length !== 0) return commandReply("i couldn't use /share-wall.");
+        if (!action) return commandReply("sharing is not available yet.");
         await action({});
         confirmation = "i shared the wall.";
         break;
       }
+      case "/who": {
+        if (parts.length !== 0) return commandReply("i couldn't use /who.");
+        const members = [...(options.cast ?? [])].sort((a, b) => a.name.localeCompare(b.name));
+        if (members.length === 0) return commandReply("cast information is not available.");
+        confirmation = `cast: ${members.map(({ name: member, persona: memberPersona }) =>
+          `${member} (mode ${modeName(memberPersona.chat?.behavior)}, friend requests ${policyName(memberPersona.friendRequest)})`,
+        ).join("; ")}.`;
+        break;
+      }
+      case "/requests": {
+        if (parts.length !== 0) return commandReply("i couldn't use /requests.");
+        const snapshot = await peer.snapshot();
+        const pending = snapshot.requests.incoming.filter(({ status }) => status === "pending");
+        confirmation = pending.length
+          ? `pending friend requests: ${pending.map(({ person }) => person.name || person.id).join(", ")}.`
+          : "there are no pending friend requests.";
+        break;
+      }
+      case "/approve":
+      case "/decline": {
+        if (parts.length !== 1) return commandReply(`i couldn't use ${name}.`);
+        const snapshot = await peer.snapshot();
+        const pending = snapshot.requests.incoming.filter(({ status }) => status === "pending");
+        const matches = parts[0] === "all" ? pending : pending.filter(({ person }) =>
+          person.name.toLowerCase() === parts[0].toLowerCase(),
+        );
+        if (matches.length === 0) return commandReply("i don't have a matching pending friend request.");
+        for (const request of matches) await respondToRequest(request.id, commandName === "/approve" ? "accept" : "decline");
+        confirmation = `i ${commandName === "/approve" ? "approved" : "declined"} ${matches.length} friend request${matches.length === 1 ? "" : "s"}.`;
+        break;
+      }
+      case "/send-request": {
+        if (parts.length !== 1) return commandReply("i couldn't use /send-request.");
+        const member = options.cast?.find(({ name: memberName }) =>
+          memberName.toLowerCase() === parts[0].toLowerCase(),
+        );
+        const parsed = member ? undefined : parsePeerKey(parts[0]);
+        const target = member?.key ?? (parsed?.ok ? parsed.peer_key : undefined);
+        if (!target) return commandReply("i couldn't find that cast member or peer key.");
+        const result = await peer.addFriend(target);
+        if (!result.ok) return commandReply(`i couldn't send that friend request: ${"detail" in result ? result.detail : result.reason}.`);
+        confirmation = `i sent a friend request to ${member?.name ?? target}.`;
+        break;
+      }
+      case "/state": {
+        if (parts.length !== 0) return commandReply("i couldn't use /state.");
+        const snapshot = await peer.snapshot();
+        const incoming = snapshot.requests.incoming.filter(({ status }) => status === "pending").length;
+        const outgoing = snapshot.requests.outgoing.filter(({ status }) =>
+          status === "pending" || status === "queued offline",
+        ).length;
+        confirmation = `state: mode ${modeName(chat?.behavior)}, next answer ${policyName(nextRequest ?? persona.friendRequest)}, pending incoming ${incoming}, outgoing ${outgoing}.`;
+        break;
+      }
+      case "/cast": {
+        if (parts.length < 2) return commandReply("i couldn't use /cast.");
+        const target = parts.shift()!;
+        const member = options.cast?.find(({ name: memberName }) =>
+          memberName.toLowerCase() === target.toLowerCase(),
+        );
+        if (!member) return commandReply("i don't know that cast member.");
+        const nestedCommand = parts.join(" ");
+        const normalizedCommand = nestedCommand.startsWith("/") ? nestedCommand : `/${nestedCommand}`;
+        if (!options.director) return commandReply("my host can't route cast commands.");
+        const result = await options.director(author, member.name, normalizedCommand);
+        if (result === undefined) return commandReply(`i can't reach ${member.name} right now.`);
+        confirmation = `${member.name} says: ${result}`;
+        break;
+      }
       default:
-        await send(thread, commandReply("i don't understand that command."));
-        return;
+        return commandReply("i don't understand that command.");
     }
-    await send(thread, commandReply(confirmation));
+    return commandReply(confirmation);
+  }
+
+  async function command(thread: string, author: PeerKey, text: string): Promise<void> {
+    await send(thread, await commandReplyFor(author, text));
   }
 
   function onMessage(event: ChatEvent): void {
@@ -338,10 +429,14 @@ export function start(
         await command(event.thread, message.author, message.text);
         return;
       }
-      const trigger = persona.chat?.triggers?.find(({ phrase }) => phrase === message.text);
+      const trigger = persona.chat?.triggers?.find((configured) => matchesTrigger(message.text, configured));
       if (trigger) {
         if ("reply" in trigger) await send(event.thread, trigger.reply);
         else await reactOrSend(event.thread, trigger.reaction);
+        return;
+      }
+      if (matchesWords(message.text, "help")) {
+        await send(event.thread, await commandReplyFor(message.author, "/help"));
         return;
       }
       const current = chat;
@@ -376,6 +471,7 @@ export function start(
   runTask(scanRequests);
 
   return {
+    runCommand: commandReplyFor,
     async close(): Promise<void> {
       if (closed) return;
       closed = true;

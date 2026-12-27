@@ -269,7 +269,7 @@ export interface Peer {
   subscribeEvents?(listener: (event: PeerEvent) => void): Cancel;
   registerOutboxKind?(kind: string, handler: OutboxKind): void;
 
-  addFriend(to: PeerKey, introduction?: string): Promise<PeerResult>;
+  addFriend(to: string, introduction?: string): Promise<PeerResult>;
   /** ignore resolves the request without replying and suppresses later requests from its identity. */
   respondToRequest(requestId: string, action: FriendRequestAction): Promise<PeerResult>;
   /**

@@ -4,6 +4,7 @@ import { PersonRow } from "../people/person-row.jsx";
 import { ProfileCard } from "../people/profile-card.jsx";
 import { StatusBadge } from "../people/status-badge.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
+import { Button } from "../primitives/index.js";
 import { PeerIdScanner } from "./peer-id-scanner.jsx";
 
 export interface AddFriendSheetClasses {
@@ -89,7 +90,8 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
       }>
         <Show when={!props.idOnly}><nav class={`hx-tabs ${props.classes?.tabs ?? ""}`} aria-label={props.navigationAriaLabel ?? t("friends-add-methods")}>
           <For each={["link", "nearby", "id"] as const}>{tab => (
-            <button type="button" aria-pressed={props.model.tab === tab} onClick={() => props.onTabChange?.(tab)} disabled={pending() || !props.onTabChange}>{t(`friends-add-${tab}`)}</button>
+            <Button variant="ghost" aria-pressed={props.model.tab === tab} onClick={() => props.onTabChange?.(tab)}
+              disabled={pending() || !props.onTabChange}>{t(`friends-add-${tab}`)}</Button>
           )}</For>
         </nav></Show>
         <form class={`hx-sheet__content ${props.classes?.content ?? ""}`} onSubmit={event => {
@@ -98,7 +100,9 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
         }}>
           <Show when={props.model.tab === "link"}>
             <p class="hx-hint">{t("friends-add-link-hint")}</p>
-            <button type="button" class="hx-button hx-button--secondary" disabled>{t("friends-add-scan")}</button>
+            <Show when={!props.hideScanner}>
+              <button type="button" class="hx-button hx-button--secondary" disabled>{t("friends-add-scan")}</button>
+            </Show>
           </Show>
           <Show when={props.model.tab === "nearby"}>
             <p class="hx-hint">{t("friends-add-nearby-hint")}</p>

@@ -14,11 +14,13 @@ describe("isValidNodeId", () => {
   it("accepts a 64-hex id (either case, surrounding whitespace ok)", () => {
     expect(isValidNodeId(NODE_ID)).toBe(true);
     expect(isValidNodeId(` ${NODE_ID.toUpperCase()} `)).toBe(true);
+    expect(isValidNodeId(` ed25519-v1:${NODE_ID.toUpperCase()} `)).toBe(true);
   });
 
   it("rejects wrong lengths and non-hex", () => {
     expect(isValidNodeId(NODE_ID.slice(1))).toBe(false);
     expect(isValidNodeId("z".repeat(64))).toBe(false);
+    expect(isValidNodeId(`ed25519-v1-v1:${NODE_ID}`)).toBe(false);
     expect(isValidNodeId("")).toBe(false);
   });
 });
@@ -26,6 +28,7 @@ describe("isValidNodeId", () => {
 describe("extractNodeId", () => {
   it("passes a bare id through", () => {
     expect(extractNodeId(NODE_ID)).toBe(NODE_ID);
+    expect(extractNodeId(` ed25519-v1:${NODE_ID.toUpperCase()} `)).toBe(NODE_ID);
   });
 
   it("reads node_id or id out of a json endpoint blob", () => {
@@ -54,6 +57,7 @@ describe("buildNodeShareUrl", () => {
 describe("parsePeerAddress", () => {
   it("classifies a bare node id as p2p", () => {
     expect(parsePeerAddress(` ${NODE_ID} `)).toEqual({ type: "p2p", peerAddr: NODE_ID });
+    expect(parsePeerAddress(`ed25519-v1:${NODE_ID.toUpperCase()}`)).toEqual({ type: "p2p", peerAddr: NODE_ID });
   });
 
   it("classifies a json endpoint blob as p2p, keeping the blob intact", () => {

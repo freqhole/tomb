@@ -25,6 +25,14 @@ pub struct ChatReply {
     pub state: Option<ChatReplyState>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ChatReaction {
+    pub key: String,
+    pub by: Vec<crate::identity::PeerKey>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]

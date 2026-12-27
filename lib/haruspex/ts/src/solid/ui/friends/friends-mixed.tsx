@@ -76,6 +76,7 @@ export interface FriendsMixedProps extends FriendListProps {
   unreadOf?: (friend: FriendView) => JSX.Element;
   // the tab's primary action, shown beside the search field.
   searchAction?: JSX.Element;
+  showSearchWhenEmpty?: boolean;
   // shown in the empty state instead of the search row when there are no friends or groups yet.
   emptyAction?: JSX.Element;
 }
@@ -164,7 +165,8 @@ export function FriendsMixed(props: FriendsMixedProps) {
   </div>;
 
   return <section class={joinClasses("hx-friend-list", props.class)} aria-label={label()}>
-    <Show when={Boolean(props.onQueryChange) || !empty() && props.query === undefined}>
+    <Show when={(props.showSearchWhenEmpty ?? Boolean(props.onQueryChange)) ||
+      (!empty() && (props.onQueryChange || props.query === undefined))}>
       <Show when={props.toolsHost} fallback={tools()}>{host => <Portal mount={host()}>{tools()}</Portal>}</Show>
     </Show>
     <div onKeyDown={activateRow}>

@@ -21,6 +21,24 @@ const KEYS = {
   irma: "ed25519-v1:a17149aef5f28788e25a00d4ef892d4e44c5172fb3a9647abb78a08aa0c018d6",
 };
 
+it("projects seal state from bridge snapshots and rejects unknown states", async () => {
+  const base = fixture("snapshot.json") as Record<string, unknown>;
+  const sealed = [
+    { peer: KEYS.sluggo, state: "ready", devices: ["phone"], suite: "suite", classicalOnly: false },
+    { peer: KEYS.fritzi, state: "waiting_for_device", devices: [], suite: "suite", classicalOnly: false },
+    { peer: KEYS.butch, state: "catching_up", devices: ["laptop"], suite: "older", classicalOnly: true },
+  ];
+  let wire = { ...base, sealStatus: "ready", sealed };
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: wire })));
+  expect((await peer.snapshot()).chat).toMatchObject({ sealStatus: "ready", sealed });
+  wire = { ...wire, sealStatus: "unavailable", sealed: [] };
+  expect((await peer.snapshot()).chat).toMatchObject({ sealStatus: "unavailable", sealed: [] });
+  wire = { ...wire, sealStatus: "loading" };
+  expect((await peer.snapshot()).chat.sealStatus).toBe("loading");
+  wire = { ...wire, sealed: [{ ...sealed[0], state: "unknown" }] };
+  await expect(peer.snapshot()).rejects.toThrow("invalid peer snapshot at sealed.0.state");
+});
+
 it("reports relay settings and backup export unavailable on an older bridge", async () => {
   const call = vi.fn((): BridgeReply => ({
     ok: false, error: { code: "unknown_method", message: "unknown method" },

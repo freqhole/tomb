@@ -31,6 +31,7 @@ use super::{display, limit_refusal, match_refusal, name_of, CoreScenarioPeer};
 const COMMANDS: &[&str] = &[
     "seedChat",
     "sendMessage",
+    "reactMessage",
     "sendSealed",
     "upgradeChat",
     "openChat",
@@ -344,6 +345,25 @@ impl CoreScenarioPeer {
                 }
                 check(chat.send(&thread, input).await, args)
             }
+            "reactMessage" => {
+                let thread = match cast(args.get("with")) {
+                    Some(friend) => chat.open(&friend).await.map_err(display)?,
+                    None => thread.to_owned(),
+                };
+                let message = args
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .ok_or("reactMessage needs a message")?;
+                let key = args
+                    .get("key")
+                    .and_then(Value::as_str)
+                    .ok_or("reactMessage needs a key")?;
+                let on = args
+                    .get("on")
+                    .and_then(Value::as_bool)
+                    .ok_or("reactMessage needs on")?;
+                check(chat.react(&thread, message, key, on).await, args)
+            }
             "sendSealed" => {
                 let to = cast(args.get("to")).ok_or("sendSealed needs a known peer")?;
                 let content = args.get("body").cloned().unwrap_or_else(|| json!({
@@ -506,6 +526,7 @@ impl CoreScenarioPeer {
                         "at": message.sent_at,
                         "status": message.status,
                         "reply": message.reply,
+                        "reactions": message.reactions,
                     }))
                 })
                 .collect::<Result<Vec<_>, String>>()?;

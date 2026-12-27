@@ -3,7 +3,7 @@ use std::process::Command;
 use haruspex::{
     friend::FriendStatus,
     peer::{IdSource, SealedState},
-    social::OrderedPage,
+    social::{FriendRequestStatus, OrderedPage},
     testing::peer::{cast_key, CastName},
 };
 
@@ -32,6 +32,15 @@ fn owner_list_persists_as_a_set() -> Result<(), Error> {
     assert!(!loaded.any);
     assert!(Owners::load(&root.0, Some(&format!("{first},any"))).is_err());
     assert_eq!(Owners::load(&root.0, None)?.keys, keys);
+    let bare = first.strip_prefix("ed25519-v1:").unwrap().to_uppercase();
+    assert_eq!(
+        Owners::load(&root.0, Some(&format!(" {bare} ")))?.keys,
+        [nancy.clone()].into()
+    );
+    assert_eq!(
+        fs::read_to_string(root.0.join("owner"))?,
+        format!("{first}\n")
+    );
     Ok(())
 }
 
@@ -101,8 +110,16 @@ async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<()
         let mut nodes = HashSet::new();
         let apps = CastApps::open(&cast).await?;
         for (name, person) in people {
-            let (mut member, line) =
-                Member::new(name, person, &cast, Owners::default(), &apps.app_actions).await?;
+            let (mut member, Link { line, .. }) = Member::new(
+                name,
+                person,
+                &cast,
+                Owners::default(),
+                &apps.app_actions,
+                PersonaRoster::default(),
+                Arc::new(RwLock::new(BTreeMap::new())),
+            )
+            .await?;
             let fields: Vec<_> = line.split('\t').collect();
             assert_eq!(fields[0], name);
             let node = fields[1].strip_prefix("node id: ").unwrap();
@@ -152,7 +169,7 @@ async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<()
             lines.push(line);
         }
         let wall = wait_online(&apps.wall_peer).await?;
-        let wall_line = describe_link("wall", &wall)?;
+        let wall_line = describe_link("wall", &wall)?.line;
         let (_, rest) = wall_line.split_once("\tnode id: ").unwrap();
         let (node, link) = rest.split_once("\tfriend link: ").unwrap();
         assert!(nodes.insert(node.to_owned()), "wall shares a cast node id");
@@ -186,6 +203,156 @@ async fn real_unlisted_peer_steers_nancy_in_any_mode() -> Result<(), Error> {
     steer_nancy_over_iroh(true).await
 }
 
+#[tokio::test]
+async fn real_iroh_owner_routes_approve_all_to_fritzi() -> Result<(), Error> {
+    let root = Scratch::new();
+    let mut options = BootstrapOptions::new(root.0.join("owner"));
+    options.memory = true;
+    let owner = open_bootstrap(options).await?;
+    owner
+        .create_identity(CreateIdentityInput::new("owner"))
+        .await?;
+    let BootstrapState::Ready { peer } = owner.state() else {
+        panic!("owner is not ready");
+    };
+    let owner_key = wait_online(&peer).await?.social.local_peer;
+    let owners = Owners::load(&root.0, Some(&owner_key.canonical_text()?))?;
+    let world: Value = serde_json::from_str(WORLD)?;
+    let cast = PersonaRoster::default();
+    let routes = Arc::new(RwLock::new(BTreeMap::new()));
+    let (mut nancy, nancy_link) = Member::new(
+        "nancy",
+        &world["people"]["nancy"],
+        &root.0,
+        owners.clone(),
+        &AppActions::new(),
+        cast.clone(),
+        routes.clone(),
+    )
+    .await?;
+    let (mut fritzi, fritzi_link) = Member::new(
+        "fritzi",
+        &world["people"]["fritzi"],
+        &root.0,
+        owners,
+        &AppActions::new(),
+        cast,
+        routes,
+    )
+    .await?;
+    let nancy_key = PeerKey::parse(
+        nancy_link
+            .line
+            .split_once("friend link: ")
+            .ok_or("nancy link is missing")?
+            .1,
+    )?;
+    let fritzi_key = PeerKey::parse(
+        fritzi_link
+            .line
+            .split_once("friend link: ")
+            .ok_or("fritzi link is missing")?
+            .1,
+    )?;
+    let nancy_peer = nancy.peer.as_ref().unwrap().clone();
+    let fritzi_peer = fritzi.peer.as_ref().unwrap().clone();
+    let (stop, stopping) = watch::channel(());
+    let nancy_host = tokio::spawn(async move { nancy.run(stopping).await });
+    let fritzi_stopping = stop.subscribe();
+    let fritzi_host = tokio::spawn(async move { fritzi.run(fritzi_stopping).await });
+
+    let result =
+        async {
+            peer.add_friend(nancy_key.clone(), Some("hello nancy".into()))
+                .await?;
+            timeout(Duration::from_secs(90), async {
+                loop {
+                    if peer.snapshot().await?.social.edges.iter().any(|edge| {
+                        edge.peer_key.as_ref() == Some(&nancy_key)
+                            && edge.status == FriendStatus::Accepted
+                    }) {
+                        return Ok::<_, Error>(());
+                    }
+                    sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .map_err(|_| "nancy did not accept the owner")??;
+            peer.add_friend(fritzi_key.clone(), Some("pending for director".into()))
+                .await?;
+            timeout(Duration::from_secs(90), async {
+                loop {
+                    if fritzi_peer
+                        .snapshot()
+                        .await?
+                        .social
+                        .pending_requests
+                        .iter()
+                        .any(|request| {
+                            request.body.from.key == owner_key
+                                && request.body.status == FriendRequestStatus::Pending
+                        })
+                    {
+                        return Ok::<_, Error>(());
+                    }
+                    sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .map_err(|_| "fritzi did not receive the owner's pending request")??;
+
+            for (side, friend) in [(&peer, &nancy_key), (&nancy_peer, &owner_key)] {
+                timeout(Duration::from_secs(30), async {
+                    loop {
+                        if side.snapshot().await?.chat.sealed.iter().any(|thread| {
+                            &thread.peer == friend && thread.state == SealedState::Ready
+                        }) {
+                            return Ok::<_, Error>(());
+                        }
+                        sleep(Duration::from_millis(100)).await;
+                    }
+                })
+                .await
+                .map_err(|_| "owner and nancy sealed chat did not become ready")??;
+            }
+            let thread = peer.chat().open(&nancy_key).await?;
+            peer.chat()
+                .send(&thread, "/cast fritzi approve all")
+                .await?;
+            wait_for_reply(
+                &peer,
+                &thread,
+                &nancy_key,
+                "fritzi says: hi there! i approved 1 friend request",
+            )
+            .await?;
+            timeout(Duration::from_secs(30), async {
+                loop {
+                    if peer.snapshot().await?.social.edges.iter().any(|edge| {
+                        edge.peer_key.as_ref() == Some(&fritzi_key)
+                            && edge.status == FriendStatus::Accepted
+                    }) {
+                        return Ok::<_, Error>(());
+                    }
+                    sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .map_err(|_| "fritzi did not approve the request routed by nancy")??;
+            Ok::<_, Error>(())
+        }
+        .await;
+
+    stop.send_replace(());
+    let nancy_result = nancy_host.await?;
+    let fritzi_result = fritzi_host.await?;
+    owner.shutdown().await?;
+    result?;
+    nancy_result?;
+    fritzi_result?;
+    Ok(())
+}
+
 async fn steer_nancy_over_iroh(any: bool) -> Result<(), Error> {
     let root = Scratch::new();
     let mut options = BootstrapOptions::new(root.0.join("visitor"));
@@ -214,9 +381,11 @@ async fn steer_nancy_over_iroh(any: bool) -> Result<(), Error> {
         &root.0,
         owners,
         &AppActions::new(),
+        PersonaRoster::default(),
+        Arc::new(RwLock::new(BTreeMap::new())),
     )
     .await?;
-    let target = PeerKey::parse(link.split_once("friend link: ").unwrap().1)?;
+    let target = PeerKey::parse(link.line.split_once("friend link: ").unwrap().1)?;
     let original = nancy.peer.as_ref().unwrap().clone();
     let (stop, stopping) = watch::channel(());
     let host = tokio::spawn(async move { nancy.run(stopping).await });

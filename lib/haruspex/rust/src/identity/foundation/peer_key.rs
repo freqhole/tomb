@@ -132,17 +132,16 @@ impl PeerKey {
     }
 
     pub fn parse(text: &str) -> Result<Self, PeerKeyError> {
-        if text.matches(':').count() != 1 {
-            return Err(PeerKeyError::InvalidEncoding);
-        }
-        let (token, hex_text) = text.split_once(':').ok_or(PeerKeyError::InvalidEncoding)?;
+        let text = text.trim();
+        let (token, hex_text) = match text.split_once(':') {
+            Some(parts) => parts,
+            None if text.len() == 64 => ("ed25519-v1", text),
+            None => return Err(PeerKeyError::InvalidEncoding),
+        };
         if hex_text.is_empty() || !hex_text.len().is_multiple_of(2) {
             return Err(PeerKeyError::InvalidEncoding);
         }
-        if !hex_text
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
+        if !hex_text.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(PeerKeyError::InvalidEncoding);
         }
         let public_key = hex::decode(hex_text).map_err(|_| PeerKeyError::InvalidEncoding)?;

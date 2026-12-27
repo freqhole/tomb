@@ -32,8 +32,10 @@ export {
 export { storyPeople, addFriendStage, addFriendStateFixtures } from "./fixtures/view-model-fixtures.js";
 export { friendListStage, friendRequestsStage } from "./fixtures/friends-requests-fixtures.js";
 export { createManualClock } from "./peer/clock.js";
-export { start as startPersona, type PersonaAppAction, type PersonaStartOptions } from "./peer/persona.js";
-export { personaSchema } from "../peer/bootstrap/world/persona.js";
+export {
+  start as startPersona, type PersonaAppAction, type PersonaCastMember, type PersonaStartOptions,
+} from "./peer/persona.js";
+export { personaSchema, type Persona } from "../peer/bootstrap/world/persona.js";
 export { world as castWorld } from "../peer/bootstrap/world/world.generated.js";
 export { createLoopbackNetwork } from "./peer/loopback.js";
 export { createHttpChannel } from "./peer/bridge-channel.js";

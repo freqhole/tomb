@@ -79,6 +79,10 @@
   --hx-fade-direction: to right;
   --hx-fade-size: var(--hx-section-lg);
 }
+[data-hx-pattern="overflow-bar"]:has(> [data-overflow-end]) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
 /* pill rows fade wider so a half-hidden pill at either edge clearly reads as more to scroll. */
 [data-hx-pattern="overflow-bar"]:has(> [data-scroll-viewport] > :is([data-hx-pattern="pill-bar"], .hx-filter-chips)) {
   --hx-fade-size: calc(var(--hx-section-lg) * 2.5);
@@ -125,6 +129,7 @@
   border-end-start-radius: var(--hx-radius-none);
   border-end-end-radius: var(--hx-radius-none);
 }
+[data-hx-pattern="tab-bar"] [role="tab"][hidden] { display: none; }
 [data-hx-pattern="tab-bar"] [role="tab"][aria-selected="true"] {
   border-block-end-color: var(--hx-focus);
   color: var(--hx-focus);

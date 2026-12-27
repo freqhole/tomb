@@ -2,8 +2,8 @@ use serde_json;
 
 use super::{
     legacy_friend_record_id, peer_key_friend_record_id, peer_key_from_legacy_iroh_node_id,
-    Endpoint, EndpointKind, IrohNodeId, IrohTransport, KeyScheme, LegacyIrohMigrationError,
-    LegacyIrohMigrationFact, PeerKey, PeerKeyError, PeerKeyStatus, SuiteError, SuiteId, SuiteRef,
+    Endpoint, EndpointKind, IrohNodeId, IrohTransport, KeyScheme, LegacyIrohMigrationFact, PeerKey,
+    PeerKeyError, PeerKeyStatus, SuiteError, SuiteId, SuiteRef,
 };
 
 fn ed_key(byte: u8) -> PeerKey {
@@ -19,6 +19,28 @@ fn known_ed25519_round_trips() {
     let text = key.canonical_text().unwrap();
     assert_eq!(text, format!("ed25519-v1:{}", "2a".repeat(32)));
     assert_eq!(PeerKey::parse(&text).unwrap(), key);
+}
+
+#[test]
+fn peer_key_accepts_bare_padded_and_uppercase_hex() {
+    let canonical = format!("ed25519-v1:{}", "ab".repeat(32));
+    for text in [
+        canonical.clone(),
+        "AB".repeat(32),
+        format!(" \ned25519-v1:{} ", "AB".repeat(32)),
+        format!(" \t{} \n", "ab".repeat(32)),
+    ] {
+        let key = PeerKey::parse(&text).unwrap();
+        assert_eq!(key.canonical_text().unwrap(), canonical);
+        assert_eq!(PeerKey::parse(&key.canonical_text().unwrap()).unwrap(), key);
+        assert_eq!(
+            serde_json::to_string(&key).unwrap(),
+            format!("\"{canonical}\"")
+        );
+    }
+    assert!(PeerKey::parse(&"a".repeat(63)).is_err());
+    assert!(PeerKey::parse(&"g".repeat(64)).is_err());
+    assert!(PeerKey::parse(&format!("unknown:{}", "ab".repeat(32))).is_err());
 }
 
 #[test]
@@ -269,13 +291,23 @@ fn legacy_conversion_requires_exact_fact_and_node_id() {
         transport: IrohTransport::Iroh,
         node_id: "AB".repeat(32),
     };
-    assert!(matches!(
+    assert_eq!(
         peer_key_from_legacy_iroh_node_id(
             &uppercase,
             &LegacyIrohMigrationFact::LegacyEd25519V1Verified
-        ),
-        Err(LegacyIrohMigrationError::InvalidNodeId)
-    ));
+        )
+        .unwrap(),
+        ed_key(0xab)
+    );
+    let other = IrohNodeId {
+        transport: IrohTransport::Iroh,
+        node_id: format!("future-v1:{}", "ab".repeat(27)),
+    };
+    assert!(peer_key_from_legacy_iroh_node_id(
+        &other,
+        &LegacyIrohMigrationFact::LegacyEd25519V1Verified
+    )
+    .is_err());
 }
 
 #[test]

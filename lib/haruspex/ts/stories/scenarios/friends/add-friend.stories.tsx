@@ -37,22 +37,39 @@ function LiveFriendStage(props: { world: SocialScenarioWorld }) {
   );
 }
 
-function sheetProps(args: AddFriendScenarioArgs, pane: PaneName): AddFriendSheetProps {
-  return {
-    model: args[pane],
-    onTabChange: args[`${pane}.onTabChange`],
-    onIntroductionChange: args[`${pane}.onIntroductionChange`],
-    onPeerIdChange: args[`${pane}.onPeerIdChange`],
-    onSend: args[`${pane}.onSend`],
-    onNextAction: args[`${pane}.onNextAction`],
+function PreviewSheet(props: { args: AddFriendScenarioArgs; pane: PaneName }) {
+  const pane = props.pane;
+  const [draft, setDraft] = createSignal<Partial<AddFriendSheetProps["model"]>>({});
+  const change = (patch: Partial<AddFriendSheetProps["model"]>) => setDraft(before => ({ ...before, ...patch }));
+  const model = () => {
+    const next = { ...props.args[pane], ...draft() };
+    return next.state === "composing" && next.tab === "nearby"
+      ? { ...next, person: undefined, peerId: "", status: "", detail: "demo only; nearby discovery isn't running." }
+      : next;
   };
+  return <AddFriendSheet model={model()} hideScanner
+    ariaLabel={`add a friend for ${pane}`} navigationAriaLabel={`ways to add a friend for ${pane}`}
+    onTabChange={tab => {
+      props.args[`${pane}.onTabChange`]?.(tab);
+      change({ tab });
+    }}
+    onIntroductionChange={introduction => {
+      props.args[`${pane}.onIntroductionChange`]?.(introduction);
+      change({ introduction });
+    }}
+    onPeerIdChange={peerId => {
+      props.args[`${pane}.onPeerIdChange`]?.(peerId);
+      change({ peerId });
+    }}
+    onSend={model().tab === "nearby" ? undefined : props.args[`${pane}.onSend`]}
+    onNextAction={props.args[`${pane}.onNextAction`]} />;
 }
 
 const meta = {
   title: "Scenarios/Friends/Add a friend",
   parameters: {
     haruspex: { flow: "F2" },
-    docs: { description: { story: "three fixture-driven panes; no peers or requests are running." } },
+    docs: { description: { story: "three fixture-driven panes. try the add methods in nancy's pane; nearby is a mock empty state with no network discovery." } },
   },
   args: {
     ...addFriendStage,
@@ -76,15 +93,9 @@ const meta = {
   },
   render: args => (
     <Stage ariaLabel="friend request examples">
-      <Pane cast="nancy">
-        <AddFriendSheet {...sheetProps(args, "nancy")} ariaLabel="add a friend for nancy" navigationAriaLabel="ways to add a friend for nancy" />
-      </Pane>
-      <Pane cast="sluggo">
-        <AddFriendSheet {...sheetProps(args, "sluggo")} ariaLabel="add a friend for sluggo" navigationAriaLabel="ways to add a friend for sluggo" />
-      </Pane>
-      <Pane cast="fritzi">
-        <AddFriendSheet {...sheetProps(args, "fritzi")} ariaLabel="add a friend for fritzi" navigationAriaLabel="ways to add a friend for fritzi" />
-      </Pane>
+      <Pane cast="nancy"><PreviewSheet args={args} pane="nancy" /></Pane>
+      <Pane cast="sluggo"><PreviewSheet args={args} pane="sluggo" /></Pane>
+      <Pane cast="fritzi"><PreviewSheet args={args} pane="fritzi" /></Pane>
     </Stage>
   ),
 } satisfies Meta<AddFriendScenarioArgs>;
@@ -96,6 +107,18 @@ export const Static: Story = {
   play: async ({ canvasElement, args, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
+    const composing = within(canvas.getByRole("region", { name: "add a friend for nancy" }));
+    const nearby = composing.getByRole("button", { name: t("friends-add-nearby") });
+    const link = composing.getByRole("button", { name: t("friends-add-link") });
+    await userEvent.click(nearby);
+    await expect(await composing.findByText("demo only; nearby discovery isn't running.")).toBeVisible();
+    await expect(nearby).toHaveAttribute("aria-pressed", "true");
+    await expect(getComputedStyle(nearby).borderBlockEndColor).not.toBe(getComputedStyle(link).borderBlockEndColor);
+    await expect(composing.getByRole("button", { name: t("friends-add-send") })).toBeDisabled();
+    await userEvent.click(composing.getByRole("button", { name: t("friends-add-id") }));
+    await expect(await composing.findByRole("textbox", { name: t("friends-add-their-id") })).toBeEnabled();
+    await userEvent.click(link);
+    await expect(await composing.findByText(t("friends-add-link-hint"))).toBeVisible();
     const pending = within(canvas.getByRole("region", { name: "add a friend for sluggo" }));
     await expect(pending.getByRole("textbox", { name: t("friends-add-their-id") })).toHaveAttribute("readonly");
     await expect(pending.getByRole("textbox", { name: `${t("friends-add-introduction")} ${t("friends-add-optional")}` })).toHaveAttribute("readonly");

@@ -1,16 +1,16 @@
 import { createEffect, createSignal, onMount, Show } from "solid-js";
-import { AccentPicker } from "../../../ts/src/solid/ui/profile/accent-picker.jsx";
-import { BLACK, BOARD_SIZE, type Board, type InitialImage } from "./board.ts";
+import { BLACK, BOARD_SIZE, type Board } from "./board.ts";
 import { messages } from "./messages.ts";
 import { paintColor } from "./paint-input.ts";
 import "./wall.css";
 
+/** without `onPaint` the board is read-only: it can be inspected but not painted. */
 export function Wall(props: {
   board: Board;
-  onPaint: (x: number, y: number, color: string) => void;
-  onReset?: (image: InitialImage) => void;
+  color: string;
+  onPaint?: (x: number, y: number, color: string) => void;
 }) {
-  const [color, setColor] = createSignal(props.board.cells[0].color);
+  const color = () => props.color;
   const [hover, setHover] = createSignal<{ x: number; y: number }>();
   const [cursor, setCursor] = createSignal({ x: 0, y: 0 });
   let canvas!: HTMLCanvasElement;
@@ -32,7 +32,7 @@ export function Wall(props: {
     const sy = y < cell.y ? 1 : -1;
     let error = dx + dy;
     while (true) {
-      if (!last || x !== last.x || y !== last.y) props.onPaint(x, y, pointerColor);
+      if (!last || x !== last.x || y !== last.y) props.onPaint?.(x, y, pointerColor);
       if (x === cell.x && y === cell.y) break;
       const step = 2 * error;
       if (step >= dy) { error += dy; x += sx; }
@@ -51,19 +51,14 @@ export function Wall(props: {
     });
   });
 
-  return <section class="necro-wall">
-    <div class="necro-wall__controls">
-      <AccentPicker value={color()} onChange={value => setColor(value || BLACK)} />
-      <Show when={props.onReset}>{reset => <>
-        <button type="button" class="hx-button hx-button--secondary" onClick={() => reset()("black")}>{messages.clear}</button>
-        <button type="button" class="hx-button hx-button--secondary" onClick={() => reset()("logo")}>{messages.restore}</button>
-      </>}</Show>
-    </div>
-    <div class="necro-wall__grid">
+  return <div class="necro-wall">
+    <div class="necro-wall__frame"><div class="necro-wall__grid">
       <canvas ref={element => { canvas = element; }} class="necro-wall__canvas" width={BOARD_SIZE} height={BOARD_SIZE} tabIndex={0}
-      role="application" aria-label={messages.board}
+      role="application" aria-label={props.onPaint ? messages.board : messages.boardReadOnly}
+      data-readonly={props.onPaint ? undefined : ""}
       onPointerDown={event => {
         const selected = paintColor(color(), event);
+        if (!props.onPaint) return;
         if (pointer !== undefined || selected === undefined) return;
         const cell = cellAt(event);
         if (!cell) return;
@@ -95,7 +90,7 @@ export function Wall(props: {
         };
         if (event.key === " " || event.key === "Enter") {
           event.preventDefault();
-          props.onPaint(x, y, color());
+          props.onPaint?.(x, y, color());
         } else if (moves[event.key]) {
           event.preventDefault();
           const [dx, dy] = moves[event.key];
@@ -110,9 +105,9 @@ export function Wall(props: {
         width: `${100 / BOARD_SIZE}%`,
         height: `${100 / BOARD_SIZE}%`,
       }} />}</Show>
-    </div>
+    </div></div>
     <output aria-live="polite">{hover()
       ? messages.position(hover()!.x, hover()!.y, props.board.cells[hover()!.y * BOARD_SIZE + hover()!.x].color)
       : ""}</output>
-  </section>;
+  </div>;
 }

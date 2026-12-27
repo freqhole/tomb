@@ -8,9 +8,16 @@
   font: var(--hx-type-body)/1.5 var(--hx-font);
 }
 
-/* workspace-wide (720px at the default root size). */
-@container hx-workspace (min-width: 45rem) {
-  .hx-workspace__frame { --hx-workspace-layout: wide; }
+.hx-workspace-pass-through, .hx-workspace-origin, .hx-workspace-origin > div, .hx-workspace-dialog > div {
+  display: contents;
+}
+
+.hx-workspace-dialog {
+  position: fixed;
+  inset: 0;
+  z-index: var(--hx-layer-overlay-content);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 
 /* some patterns set their own display, which would otherwise win over the hidden attribute. */
@@ -111,9 +118,7 @@
   font-size: var(--hx-type-heading);
 }
 
-.hx-workspace__frame[data-layout="narrow"] > .hx-social-panel-root:has(> [hidden]) .hx-panel-toolbar [data-count],
-.hx-workspace__frame[data-layout="narrow"] [data-tour="tab-apps"]:not([aria-selected="true"]),
-.hx-workspace__frame[data-layout="narrow"][data-mixed-groups] [data-tour="tab-groups"]:not([aria-selected="true"]) {
+.hx-workspace__frame[data-layout="narrow"] > .hx-social-panel-root:has(> [hidden]) .hx-panel-toolbar [data-count] {
   display: none;
 }
 

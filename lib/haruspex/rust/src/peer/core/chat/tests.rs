@@ -107,27 +107,14 @@ fn chat_apply_reaction_permutations() {
                     };
                     apply::reaction(&mut registers, &sender, &content);
                 }
-                let mut actual = serde_json::to_value(registers).unwrap();
+                let mut actual = serde_json::to_value(&registers).unwrap();
                 actual.as_array_mut().unwrap().sort_by(|a, b| {
                     (a["sender"].as_str(), a["key"].as_str())
                         .cmp(&(b["sender"].as_str(), b["key"].as_str()))
                 });
                 assert_eq!(actual, case["expect"]["registers"], "{}", case["name"]);
-                let mut reactions = std::collections::BTreeMap::<String, Vec<String>>::new();
-                for register in actual.as_array().unwrap() {
-                    if register["on"].as_bool().unwrap() {
-                        reactions
-                            .entry(register["key"].as_str().unwrap().to_owned())
-                            .or_default()
-                            .push(register["sender"].as_str().unwrap().to_owned());
-                    }
-                }
-                let projection: Vec<_> = reactions
-                    .into_iter()
-                    .map(|(key, by)| json!({ "key": key, "by": by }))
-                    .collect();
                 assert_eq!(
-                    json!(projection),
+                    json!(reaction::project(&registers).unwrap()),
                     case["expect"]["reactions"],
                     "{}",
                     case["name"]

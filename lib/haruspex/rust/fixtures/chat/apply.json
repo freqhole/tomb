@@ -42,6 +42,24 @@
     ] }
   },
   {
+    "name": "react-two-senders",
+    "target": "7c190a4ce05ec275d0cb30efdeeff993",
+    "start": [],
+    "events": [
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "nonce": "00000000000000000000000000000004", "at": 1, "key": "like", "on": true },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000002", "at": 1, "key": "like", "on": true }
+    ],
+    "expect": { "reactions": [
+      { "key": "like", "by": [
+        "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+        "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d"
+      ] }
+    ], "registers": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000002", "at": 1, "key": "like", "on": true },
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "nonce": "00000000000000000000000000000004", "at": 1, "key": "like", "on": true }
+    ] }
+  },
+  {
     "name": "reply-parent-arrives",
     "start": [],
     "events": [

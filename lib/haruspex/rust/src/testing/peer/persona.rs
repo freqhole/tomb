@@ -6,11 +6,14 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, RwLock,
     },
 };
 
-use tokio::{sync::mpsc, task::JoinHandle};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+};
 
 use crate::{
     identity::PeerKey,
@@ -19,11 +22,11 @@ use crate::{
         Cancel, ChatEvent, Clock, IdSource, PeerCore, PeerEvent, ProfilePatch, StoredChatMessage,
     },
     social::{FriendRequestStatus, OrderedPage, RequestId, UnixMillis},
-};
-
-use super::{
-    CastPersona, CastPersonaAnswer, CastPersonaChat, CastPersonaChatBehavior,
-    CastPersonaCommandScope, CastPersonaDecision, CastPersonaFriendRequest,
+    testing::world::persona::{
+        CastPersona, CastPersonaAnswer, CastPersonaChat, CastPersonaChatBehavior,
+        CastPersonaCommandScope, CastPersonaDecision, CastPersonaFriendRequest, CastPersonaTrigger,
+        CastPersonaTriggerMatch,
+    },
 };
 
 #[cfg(test)]
@@ -33,6 +36,17 @@ mod tests;
 pub type ActionFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 pub type AppAction = Arc<dyn Fn(BTreeMap<String, String>) -> ActionFuture + Send + Sync>;
 pub type HostAction = Arc<dyn Fn() -> ActionFuture + Send + Sync>;
+pub type DirectorFuture = Pin<Box<dyn Future<Output = Result<Option<String>, String>> + Send>>;
+pub type PersonaDirector = Arc<dyn Fn(PeerKey, String, String) -> DirectorFuture + Send + Sync>;
+
+#[derive(Clone)]
+pub struct PersonaCastMember {
+    pub name: String,
+    pub key: PeerKey,
+    pub persona: CastPersona,
+}
+
+pub type PersonaRoster = Arc<RwLock<BTreeMap<String, PersonaCastMember>>>;
 
 pub struct HostControls {
     pub pause: HostAction,
@@ -44,6 +58,8 @@ pub struct PersonaOptions {
     pub owners: HashSet<PeerKey>,
     pub app_actions: BTreeMap<String, BTreeMap<String, AppAction>>,
     pub host_controls: Option<HostControls>,
+    pub cast: PersonaRoster,
+    pub director: Option<PersonaDirector>,
 }
 
 /// loads the named persona through the existing validated bootstrap world loader.
@@ -56,6 +72,11 @@ enum Event {
     Message {
         thread: String,
         id: String,
+    },
+    DirectedCommand {
+        author: PeerKey,
+        text: String,
+        result: oneshot::Sender<Result<String, String>>,
     },
     Answer {
         timer: String,
@@ -91,6 +112,31 @@ pub struct PersonaEngine {
     task: Option<JoinHandle<Result<(), String>>>,
 }
 
+#[derive(Clone)]
+pub struct PersonaCommandHandle {
+    tx: mpsc::UnboundedSender<Event>,
+}
+
+impl PersonaCommandHandle {
+    pub async fn run_command(
+        &self,
+        author: PeerKey,
+        text: impl Into<String>,
+    ) -> Result<String, String> {
+        let (result, response) = oneshot::channel();
+        self.tx
+            .send(Event::DirectedCommand {
+                author,
+                text: text.into(),
+                result,
+            })
+            .map_err(|_| "persona engine is closed".to_owned())?;
+        response
+            .await
+            .map_err(|_| "persona engine is closed".to_owned())?
+    }
+}
+
 impl PersonaEngine {
     /// stops subscriptions and scheduled work, waits for in-flight work, and reports failures.
     pub async fn close(mut self) -> Result<(), String> {
@@ -108,6 +154,12 @@ impl PersonaEngine {
             subscription.cancel();
         }
         let _ = self.tx.send(Event::Stop);
+    }
+
+    pub fn command_handle(&self) -> PersonaCommandHandle {
+        PersonaCommandHandle {
+            tx: self.tx.clone(),
+        }
     }
 }
 
@@ -265,6 +317,41 @@ fn duration(value: &str) -> Result<i64, String> {
     crate::peer::parse_duration(value)
 }
 
+fn words(value: &str) -> Vec<&str> {
+    let mut result = Vec::new();
+    let mut start = None;
+    for (index, ch) in value.char_indices() {
+        if ch.is_alphanumeric() || ch == '_' {
+            start.get_or_insert(index);
+        } else if let Some(start) = start.take() {
+            result.push(&value[start..index]);
+        }
+    }
+    if let Some(start) = start {
+        result.push(&value[start..]);
+    }
+    result
+}
+
+fn word_match(text: &str, phrase: &str) -> bool {
+    let text = words(text);
+    let phrase = words(phrase);
+    !phrase.is_empty()
+        && text.windows(phrase.len()).any(|window| {
+            window
+                .iter()
+                .zip(&phrase)
+                .all(|(word, expected)| word.eq_ignore_ascii_case(expected))
+        })
+}
+
+fn trigger_matches(trigger: &CastPersonaTrigger, text: &str) -> bool {
+    match trigger.match_kind {
+        CastPersonaTriggerMatch::Exact => trigger.phrase == text,
+        CastPersonaTriggerMatch::Word => word_match(text, &trigger.phrase),
+    }
+}
+
 impl Runtime {
     fn schedule(
         &mut self,
@@ -305,6 +392,14 @@ impl Runtime {
         match event {
             Event::Requests => self.scan_requests().await,
             Event::Message { thread, id } => self.message(&thread, &id).await,
+            Event::DirectedCommand {
+                author,
+                text,
+                result,
+            } => {
+                let _ = result.send(self.command_text(&author, &text, None).await);
+                Ok(())
+            }
             Event::Answer {
                 timer,
                 from,
@@ -475,9 +570,15 @@ impl Runtime {
         Ok(())
     }
 
-    // needs: peer.chat.react
-    async fn react_or_send(&self, thread: &str, reaction: &str) -> Result<(), String> {
-        self.send(thread, reaction).await
+    async fn react(&self, thread: &str, message: &str, reaction: &str) -> Result<(), String> {
+        if !self.closed.load(Ordering::SeqCst) {
+            self.peer
+                .chat()
+                .react(thread, message, reaction, true)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     async fn message(&mut self, thread: &str, id: &str) -> Result<(), String> {
@@ -501,16 +602,20 @@ impl Runtime {
             .and_then(|triggers| {
                 triggers
                     .iter()
-                    .find(|trigger| trigger.phrase == message.text)
+                    .find(|trigger| trigger_matches(trigger, &message.text))
             })
         {
             return if let Some(reply) = &trigger.reply {
                 self.send(thread, reply).await
             } else if let Some(reaction) = &trigger.reaction {
-                self.react_or_send(thread, reaction).await
+                self.react(thread, id, reaction).await
             } else {
                 Err("persona trigger has no response".into())
             };
+        }
+        if word_match(&message.text, "help") {
+            let reply = self.command_text(&message.author, "/help", None).await?;
+            return self.send(thread, &reply).await;
         }
         let Some(chat) = &self.chat else {
             return Ok(());
@@ -531,7 +636,7 @@ impl Runtime {
                     .as_ref()
                     .and_then(|values| values.first())
                     .ok_or("persona has no reactions")?;
-                self.react_or_send(thread, reaction).await
+                self.react(thread, id, reaction).await
             }
             CastPersonaChatBehavior::Cycle => {
                 let replies = chat.replies.as_deref().unwrap_or_default();
@@ -545,7 +650,7 @@ impl Runtime {
                 if index < replies.len() {
                     self.send(thread, &replies[index]).await
                 } else {
-                    self.react_or_send(thread, &reactions[index - replies.len()])
+                    self.react(thread, id, &reactions[index - replies.len()])
                         .await
                 }
             }
@@ -599,32 +704,83 @@ impl Runtime {
         format!("{prefix} {text}")
     }
 
+    fn mode(&self) -> &'static str {
+        match self.chat.as_ref().map(|chat| chat.behavior) {
+            Some(CastPersonaChatBehavior::Reply) => "reply",
+            Some(CastPersonaChatBehavior::NoReply) => "noreply",
+            Some(CastPersonaChatBehavior::Emoji) => "emoji",
+            Some(CastPersonaChatBehavior::Cycle) => "cycle",
+            None => "none",
+        }
+    }
+
+    fn policy_name(policy: &CastPersonaFriendRequest) -> String {
+        match policy.answer {
+            CastPersonaAnswer::Accept => "accept".into(),
+            CastPersonaAnswer::Decline => "decline".into(),
+            CastPersonaAnswer::Never => "never".into(),
+            CastPersonaAnswer::Delayed => format!(
+                "delayed {} after {}",
+                match policy.decision {
+                    Some(CastPersonaDecision::Accept) => "accept",
+                    Some(CastPersonaDecision::Decline) => "decline",
+                    None => "unknown",
+                },
+                policy.after.as_deref().unwrap_or("unknown")
+            ),
+        }
+    }
+
+    fn next_policy_name(&self) -> String {
+        match self.next_request.as_ref() {
+            Some(Policy::Ignore) => "ignore".into(),
+            Some(Policy::Config(policy)) => Self::policy_name(policy),
+            None => self
+                .persona
+                .friend_request
+                .as_ref()
+                .map(Self::policy_name)
+                .unwrap_or_else(|| "none".into()),
+        }
+    }
+
     async fn command(&mut self, thread: &str, author: &PeerKey, text: &str) -> Result<(), String> {
         if self.closed.load(Ordering::SeqCst) {
             return Ok(());
+        }
+        let reply = self.command_text(author, text, Some(thread)).await?;
+        if !reply.is_empty() {
+            self.send(thread, &reply).await?;
+        }
+        Ok(())
+    }
+
+    async fn command_text(
+        &mut self,
+        author: &PeerKey,
+        text: &str,
+        thread: Option<&str>,
+    ) -> Result<String, String> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Ok(self.reply("i can't run commands while offline."));
         }
         let mut parts = text.split_whitespace();
         let name = parts.next().unwrap_or_default();
         let args: Vec<_> = parts.collect();
         let Some(commands) = self.chat.as_ref().and_then(|chat| chat.commands.as_ref()) else {
-            return self
-                .send(thread, &self.reply("i don't understand that command."))
-                .await;
+            return Ok(self.reply("i don't understand that command."));
         };
-        if !commands.enabled.iter().any(|enabled| enabled == name) {
-            return self
-                .send(thread, &self.reply("i don't understand that command."))
-                .await;
+        let enabled = commands.enabled.clone();
+        if !enabled.iter().any(|enabled| enabled == name) {
+            return Ok(self.reply("i don't understand that command."));
         }
         if matches!(commands.scope, CastPersonaCommandScope::Owner)
             && !self.options.owners.contains(author)
         {
-            return self
-                .send(
-                    thread,
-                    &self.reply("i can't verify who owns me, so i won't run that command."),
-                )
-                .await;
+            let key = author.canonical_text().map_err(|error| error.to_string())?;
+            return Ok(self.reply(&format!(
+                "i can't verify who the admin is, so i won't run that command. your peer key is {key}; start the cast with OWNER=<your key> to allow it."
+            )));
         }
         let confirmation = match name {
             "/accept-next" | "/decline-next" | "/ignore-next" if args.is_empty() => {
@@ -645,9 +801,7 @@ impl Runtime {
             }
             "/delay" if args.len() == 1 => {
                 if duration(args[0]).is_err() {
-                    return self
-                        .send(thread, &self.reply("i couldn't use that delay."))
-                        .await;
+                    return Ok(self.reply("i couldn't use that delay."));
                 }
                 let current = self
                     .next_request
@@ -663,13 +817,9 @@ impl Runtime {
                     _ => None,
                 };
                 let Some(decision) = decision else {
-                    return self
-                        .send(
-                            thread,
-                            &self
-                                .reply("i need an accept or decline answer before i can delay it."),
-                        )
-                        .await;
+                    return Ok(
+                        self.reply("i need an accept or decline answer before i can delay it.")
+                    );
                 };
                 self.next_request = Some(Policy::Config(CastPersonaFriendRequest {
                     answer: CastPersonaAnswer::Delayed,
@@ -699,11 +849,7 @@ impl Runtime {
                     "noreply" => CastPersonaChatBehavior::NoReply,
                     "emoji" => CastPersonaChatBehavior::Emoji,
                     "cycle" => CastPersonaChatBehavior::Cycle,
-                    _ => {
-                        return self
-                            .send(thread, &self.reply("i couldn't use that chat mode."))
-                            .await
-                    }
+                    _ => return Ok(self.reply("i couldn't use that chat mode.")),
                 };
                 let Some(chat) = self.chat.as_mut() else {
                     return Err("persona has no chat".into());
@@ -714,17 +860,12 @@ impl Runtime {
                     || (behavior == CastPersonaChatBehavior::Emoji && !reactions)
                     || (behavior == CastPersonaChatBehavior::Cycle && !replies && !reactions)
                 {
-                    return self
-                        .send(
-                            thread,
-                            &self.reply("i don't have responses for that chat mode."),
-                        )
-                        .await;
+                    return Ok(self.reply("i don't have responses for that chat mode."));
                 }
                 chat.behavior = behavior;
                 format!("i switched to {}.", args[0])
             }
-            "/help" if args.is_empty() => format!("i understand: {}.", commands.enabled.join(", ")),
+            "/help" if args.is_empty() => format!("i understand: {}.", enabled.join(", ")),
             "/reset" if args.is_empty() => {
                 self.chat = self.persona.chat.clone();
                 self.next_request = None;
@@ -740,14 +881,10 @@ impl Runtime {
             }
             "/offline" if args.len() == 1 => {
                 let Ok(after) = duration(args[0]) else {
-                    return self
-                        .send(thread, &self.reply("i couldn't use that offline duration."))
-                        .await;
+                    return Ok(self.reply("i couldn't use that offline duration."));
                 };
                 let Some(controls) = &self.options.host_controls else {
-                    return self
-                        .send(thread, &self.reply("my host can't pause me."))
-                        .await;
+                    return Ok(self.reply("my host can't pause me."));
                 };
                 let pause = controls.pause.clone();
                 let at = self
@@ -757,13 +894,12 @@ impl Runtime {
                     .checked_add(after)
                     .ok_or("persona timer overflow")?;
                 UnixMillis::new(at).map_err(str::to_owned)?;
-                self.send(
-                    thread,
-                    &self.reply(&format!("i'll be offline for {}.", args[0])),
-                )
-                .await?;
+                let reply = self.reply(&format!("i'll be offline for {}.", args[0]));
+                if let Some(thread) = thread {
+                    self.send(thread, &reply).await?;
+                }
                 if self.closed.load(Ordering::SeqCst) {
-                    return Ok(());
+                    return Ok(String::new());
                 }
                 self.cancel_resume();
                 let timer = self.schedule(after, |timer| Event::Resume { timer })?;
@@ -774,13 +910,15 @@ impl Runtime {
                     return Err(error);
                 }
                 self.resume_timer = Some(timer);
-                return Ok(());
+                return Ok(if thread.is_some() {
+                    String::new()
+                } else {
+                    reply
+                });
             }
             "/online" if args.is_empty() => {
                 let Some(controls) = &self.options.host_controls else {
-                    return self
-                        .send(thread, &self.reply("my host can't bring me online."))
-                        .await;
+                    return Ok(self.reply("my host can't bring me online."));
                 };
                 let resume = controls.resume.clone();
                 self.cancel_resume();
@@ -789,9 +927,7 @@ impl Runtime {
             }
             "/paint" if !args.is_empty() => {
                 let Some(action) = self.command_action("paint") else {
-                    return self
-                        .send(thread, &self.reply("i can't use that paint action."))
-                        .await;
+                    return Ok(self.reply("painting is not available yet."));
                 };
                 let name = text["/paint".len()..].trim().to_owned();
                 action(BTreeMap::from([("name".to_owned(), name)])).await?;
@@ -799,19 +935,235 @@ impl Runtime {
             }
             "/share-wall" if args.is_empty() => {
                 let Some(action) = self.command_action("share") else {
-                    return self
-                        .send(thread, &self.reply("i can't share the wall that way."))
-                        .await;
+                    return Ok(self.reply("sharing is not available yet."));
                 };
                 action(BTreeMap::new()).await?;
                 "i shared the wall.".into()
             }
-            _ => {
-                return self
-                    .send(thread, &self.reply("i couldn't use that command."))
-                    .await
+            "/who" if args.is_empty() => {
+                let roster = self
+                    .options
+                    .cast
+                    .read()
+                    .map_err(|error| error.to_string())?;
+                if roster.is_empty() {
+                    return Ok(self.reply("cast information is not available."));
+                }
+                let members = roster
+                    .values()
+                    .map(|member| {
+                        let mode = if member.key == self.local {
+                            self.mode().to_owned()
+                        } else {
+                            match member.persona.chat.as_ref().map(|chat| chat.behavior) {
+                                Some(CastPersonaChatBehavior::Reply) => "reply",
+                                Some(CastPersonaChatBehavior::NoReply) => "noreply",
+                                Some(CastPersonaChatBehavior::Emoji) => "emoji",
+                                Some(CastPersonaChatBehavior::Cycle) => "cycle",
+                                None => "none",
+                            }
+                            .to_owned()
+                        };
+                        let policy = member
+                            .persona
+                            .friend_request
+                            .as_ref()
+                            .map(Self::policy_name)
+                            .unwrap_or_else(|| "none".into());
+                        format!("{} (mode {mode}, friend requests {policy})", member.name)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                format!("cast: {members}.")
             }
+            "/requests" if args.is_empty() => {
+                let snapshot = self
+                    .peer
+                    .snapshot()
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let mut pending = Vec::new();
+                for request in snapshot
+                    .social
+                    .pending_requests
+                    .into_iter()
+                    .filter(|request| {
+                        request.body.status == FriendRequestStatus::Pending
+                            && !request.envelope.is_deleted()
+                            && request
+                                .body
+                                .expires_at
+                                .is_none_or(|at| at > self.clock.now())
+                    })
+                {
+                    let name = match request.body.from.card.and_then(|card| card.display_name) {
+                        Some(name) => name,
+                        None => request
+                            .body
+                            .from
+                            .key
+                            .canonical_text()
+                            .map_err(|error| error.to_string())?,
+                    };
+                    pending.push(name);
+                }
+                if pending.is_empty() {
+                    "there are no pending friend requests.".into()
+                } else {
+                    format!("pending friend requests: {}.", pending.join(", "))
+                }
+            }
+            "/approve" | "/decline" if args.len() == 1 => {
+                let snapshot = self
+                    .peer
+                    .snapshot()
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let pending = snapshot
+                    .social
+                    .pending_requests
+                    .into_iter()
+                    .filter(|request| {
+                        request.body.status == FriendRequestStatus::Pending
+                            && !request.envelope.is_deleted()
+                            && request
+                                .body
+                                .expires_at
+                                .is_none_or(|at| at > self.clock.now())
+                    })
+                    .filter(|request| {
+                        args[0].eq_ignore_ascii_case("all")
+                            || request
+                                .body
+                                .from
+                                .card
+                                .as_ref()
+                                .and_then(|card| card.display_name.as_deref())
+                                .is_some_and(|name| name.eq_ignore_ascii_case(args[0]))
+                    })
+                    .map(|request| (request.body.from.key, request.body.request_id))
+                    .collect::<Vec<_>>();
+                if pending.is_empty() {
+                    return Ok(self.reply("i don't have a matching pending friend request."));
+                }
+                for (from, id) in &pending {
+                    if name == "/approve" {
+                        self.peer
+                            .accept_request(from, id)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    } else {
+                        self.peer
+                            .decline_request(from, id)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                    }
+                }
+                format!(
+                    "i {} {} friend request{}.",
+                    if name == "/approve" {
+                        "approved"
+                    } else {
+                        "declined"
+                    },
+                    pending.len(),
+                    if pending.len() == 1 { "" } else { "s" }
+                )
+            }
+            "/send-request" if args.len() == 1 => {
+                let target = {
+                    let roster = self
+                        .options
+                        .cast
+                        .read()
+                        .map_err(|error| error.to_string())?;
+                    roster
+                        .values()
+                        .find(|member| member.name.eq_ignore_ascii_case(args[0]))
+                        .map(|member| member.key.clone())
+                };
+                let target = match target {
+                    Some(target) => target,
+                    None => match PeerKey::parse(args[0]) {
+                        Ok(target) => target,
+                        Err(_) => {
+                            return Ok(self.reply("i couldn't find that cast member or peer key."))
+                        }
+                    },
+                };
+                self.peer
+                    .add_friend(target.clone(), None)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                format!(
+                    "i sent a friend request to {}.",
+                    target.canonical_text().map_err(|error| error.to_string())?
+                )
+            }
+            "/state" if args.is_empty() => {
+                let snapshot = self
+                    .peer
+                    .snapshot()
+                    .await
+                    .map_err(|error| error.to_string())?;
+                let incoming = snapshot
+                    .social
+                    .pending_requests
+                    .iter()
+                    .filter(|request| {
+                        request.body.status == FriendRequestStatus::Pending
+                            && !request.envelope.is_deleted()
+                            && request
+                                .body
+                                .expires_at
+                                .is_none_or(|at| at > self.clock.now())
+                    })
+                    .count();
+                let outgoing = snapshot
+                    .social
+                    .outbound_requests
+                    .iter()
+                    .filter(|request| request.body.status == FriendRequestStatus::Pending)
+                    .count();
+                format!(
+                    "state: mode {}, next answer {}, pending incoming {incoming}, outgoing {outgoing}.",
+                    self.mode(),
+                    self.next_policy_name()
+                )
+            }
+            "/cast" if args.len() >= 2 => {
+                let target = args[0];
+                let command = args[1..].join(" ");
+                let command = if command.starts_with('/') {
+                    command
+                } else {
+                    format!("/{command}")
+                };
+                let target = {
+                    let roster = self
+                        .options
+                        .cast
+                        .read()
+                        .map_err(|error| error.to_string())?;
+                    let Some(member) = roster
+                        .values()
+                        .find(|member| member.name.eq_ignore_ascii_case(target))
+                    else {
+                        return Ok(self.reply("i don't know that cast member."));
+                    };
+                    member.name.clone()
+                };
+                let Some(director) = &self.options.director else {
+                    return Ok(self.reply("my host can't route cast commands."));
+                };
+                let result = director(author.clone(), target.clone(), command).await?;
+                match result {
+                    Some(result) => format!("{target} says: {result}"),
+                    None => format!("i can't reach {target} right now."),
+                }
+            }
+            _ => return Ok(self.reply(&format!("i couldn't use {name}."))),
         };
-        self.send(thread, &self.reply(&confirmation)).await
+        Ok(self.reply(&confirmation))
     }
 }

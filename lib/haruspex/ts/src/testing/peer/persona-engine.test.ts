@@ -5,14 +5,16 @@ import { createManualClock } from "./clock.js";
 import { CHAT_CONTENT_TYPE, type ChatEvent, type StoredChatMessage } from "../../peer/chat.js";
 import { start } from "./persona.js";
 import { personaSchema } from "../../peer/bootstrap/world/persona.js";
+import { personaCommandNames } from "../../peer/bootstrap/world/world.generated.js";
 
 function makePeer() {
-  let requests: { id: string; status: string }[] = [];
+  let requests: { id: string; status: string; person: { id: typeof cast.sluggo.key; name: string } }[] = [];
   let nextMessage = 0;
   const stateListeners = new Set<() => void>();
   const chatListeners = new Set<(event: ChatEvent) => void>();
   const messages: StoredChatMessage[] = [];
   const decisions: { id: string; decision: string }[] = [];
+  const addFriendCalls: string[] = [];
   const sent: string[] = [];
   const profileUpdates: Parameters<NonNullable<Parameters<typeof start>[0]["profile"]["update"]>>[0][] = [];
   let historyReads = 0;
@@ -25,7 +27,13 @@ function makePeer() {
     },
     async snapshot() {
       snapshotCount++;
-      return { requests: { incoming: requests } };
+      return {
+        requests: {
+          incoming: requests,
+          outgoing: [],
+          pendingCount: requests.filter(({ status }) => status === "pending").length,
+        },
+      };
     },
     chat: {
       subscribe(listener) {
@@ -48,7 +56,14 @@ function makePeer() {
     },
     async respondToRequest(id, decision) {
       decisions.push({ id, decision });
-      requests = requests.map((request) => request.id === id ? { ...request, status: "accepted" } : request);
+      requests = requests.map((request) => request.id === id ? {
+        ...request,
+        status: decision === "accept" ? "accepted" : decision === "decline" ? "declined" : "ignored",
+      } : request);
+      return { ok: true };
+    },
+    async addFriend(key) {
+      addFriendCalls.push(key);
       return { ok: true };
     },
     profile: {
@@ -61,12 +76,13 @@ function makePeer() {
   return {
     peer,
     decisions,
+    addFriendCalls,
     sent,
     profileUpdates,
     get snapshotCount() { return snapshotCount; },
     get historyReads() { return historyReads; },
-    addRequest(id: string) {
-      requests = [...requests, { id, status: "pending" }];
+    addRequest(id: string, name = "sluggo") {
+      requests = [...requests, { id, status: "pending", person: { id: cast.sluggo.key, name } }];
       for (const listener of stateListeners) listener();
     },
     message(text: string, author = cast.sluggo.key) {
@@ -183,7 +199,7 @@ it("cycles through configured replies identically across runs", async () => {
 it("matches reply triggers exactly", async () => {
   const fake = makePeer();
   const handle = start(fake.peer, persona({
-    chat: { behavior: "noReply", triggers: [{ phrase: "hello there", reply: "exact match" }] },
+    chat: { behavior: "noReply", triggers: [{ phrase: "hello there", match: "exact", reply: "exact match" }] },
   }), createManualClock(), createSeqIds("persona-trigger"));
   fake.message("hello there!");
   await vi.waitFor(() => expect(fake.historyReads).toBe(1));
@@ -194,13 +210,43 @@ it("matches reply triggers exactly", async () => {
   await handle.close();
 });
 
+it("matches word triggers without matching part of a word", async () => {
+  const fake = makePeer();
+  const handle = start(fake.peer, persona({
+    chat: {
+      behavior: "noReply",
+      triggers: [{ phrase: "hello", match: "word", reply: "whole word" }],
+    },
+  }), createManualClock(), createSeqIds("persona-word-trigger"));
+  fake.message("say HELLO, please");
+  await vi.waitFor(() => expect(fake.sent).toEqual(["whole word"]));
+  fake.message("say helpful please");
+  await vi.waitFor(() => expect(fake.historyReads).toBe(2));
+  expect(fake.sent).toEqual(["whole word"]);
+  await handle.close();
+});
+
+it("treats help as a default whole-word trigger for every persona", async () => {
+  const fake = makePeer();
+  const handle = start(fake.peer, persona({
+    chat: { behavior: "noReply", commands: { scope: "anyone", enabled: ["/help"] } },
+  }), createManualClock(), createSeqIds("persona-default-help"));
+  fake.message("could you help me?");
+  await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+  expect(fake.sent[0]).toContain("i understand: /help");
+  fake.message("helpful people");
+  await vi.waitFor(() => expect(fake.historyReads).toBe(2));
+  expect(fake.sent).toHaveLength(1);
+  await handle.close();
+});
+
 it("sends configured emoji and reaction-trigger values as plain chat text", async () => {
   const fake = makePeer();
   const handle = start(fake.peer, persona({
     chat: {
       behavior: "emoji",
       reactions: ["💛"],
-      triggers: [{ phrase: "exact trigger", reaction: "💚" }],
+      triggers: [{ phrase: "exact trigger", match: "exact", reaction: "💚" }],
     },
   }), createManualClock(), createSeqIds("persona-reaction"));
   fake.message("exact trigger");
@@ -254,7 +300,7 @@ it("refuses a whitelisted app command when its host action is missing", async ()
   }), createManualClock(), createSeqIds("persona-missing-action"));
   fake.message("/paint sunset");
   await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
-  expect(fake.sent[0]).toContain("i can't use that paint action");
+  expect(fake.sent[0]).toContain("painting is not available yet");
   await handle.close();
 });
 
@@ -265,7 +311,9 @@ it("refuses owner-scoped commands unless the injected owner matches", async () =
   }), createManualClock(), createSeqIds("persona-owner"), { owner: cast.fritzi.key });
   fake.message("/help");
   await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
-  expect(fake.sent[0]).toContain("i can't verify who owns me");
+  expect(fake.sent[0]).toContain("i can't verify who the admin is, so i won't run that command.");
+  expect(fake.sent[0]).toContain(cast.sluggo.key);
+  expect(fake.sent[0]).toContain("start the cast with OWNER=<your key>");
   fake.message("/help", cast.fritzi.key);
   await vi.waitFor(() => expect(fake.sent).toHaveLength(2));
   expect(fake.sent[1]).toContain("i understand: /help");
@@ -279,7 +327,9 @@ it("refuses owner-scoped commands when no owner was injected", async () => {
   }), createManualClock(), createSeqIds("persona-no-owner"));
   fake.message("/help");
   await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
-  expect(fake.sent[0]).toContain("i can't verify who owns me");
+  expect(fake.sent[0]).toContain("i can't verify who the admin is, so i won't run that command.");
+  expect(fake.sent[0]).toContain(cast.sluggo.key);
+  expect(fake.sent[0]).toContain("start the cast with OWNER=<your key>");
   await handle.close();
 });
 
@@ -390,4 +440,65 @@ it("ignores the next request when commanded", async () => {
   fake.addRequest("ignored-request");
   await vi.waitFor(() => expect(fake.decisions).toEqual([{ id: "ignored-request", decision: "ignore" }]));
   await handle.close();
+});
+
+it("runs every shared roster, request and director command through the persona engine", async () => {
+  const source = makePeer();
+  const target = makePeer();
+  const owner = cast.sluggo.key;
+  const roster = [
+    { name: "nancy", key: cast.nancy.key, persona: persona({
+      friendRequest: { answer: "never" },
+      chat: { behavior: "noReply", commands: { scope: "owner", enabled: [...personaCommandNames] } },
+    }) },
+    { name: "sluggo", key: cast.sluggo.key, persona: persona({
+      friendRequest: { answer: "delayed", decision: "decline", after: "30s" },
+      chat: { behavior: "emoji", reactions: ["heart"], commands: { scope: "owner", enabled: [...personaCommandNames] } },
+    }) },
+    { name: "fritzi", key: cast.fritzi.key, persona: persona({
+      friendRequest: { answer: "never" },
+      chat: { behavior: "cycle", replies: ["hi"], reactions: ["heart"], commands: { scope: "owner", enabled: ["/help", "/approve"] } },
+    }) },
+  ];
+  const clock = createManualClock();
+  const targetHandle = start(target.peer, roster[2].persona, clock, createSeqIds("directed-fritzi"), { owner, cast: roster });
+  const handle = start(source.peer, roster[0].persona, clock, createSeqIds("shared-commands"), {
+    owner: ` ${owner.slice("ed25519-v1:".length).toUpperCase()} `,
+    cast: roster,
+    director: async (author, name, command) =>
+      name === "fritzi" ? targetHandle.runCommand(author, command) : undefined,
+  });
+  const say = async (text: string, expected: string) => {
+    source.message(text);
+    const replyCount = source.sent.length + 1;
+    await vi.waitFor(() => expect(source.sent).toHaveLength(replyCount));
+    expect(source.sent.at(-1)).toContain(expected);
+  };
+  try {
+    await say("/who", "fritzi (mode cycle, friend requests never)");
+    source.addRequest("nancy-request", "nancy");
+    await say("/requests", "pending friend requests: nancy");
+    await say("/approve nancy", "approved 1 friend request");
+    source.addRequest("first-pending", "nancy");
+    source.addRequest("second-pending", "fritzi");
+    await say("/approve all", "approved 2 friend requests");
+    source.addRequest("decline-nancy", "nancy");
+    await say("/decline nancy", "declined 1 friend request");
+    source.addRequest("decline-one", "nancy");
+    source.addRequest("decline-two", "fritzi");
+    await say("/decline all", "declined 2 friend requests");
+    await say("/send-request fritzi", "sent a friend request to fritzi");
+    await say(`/send-request ${owner}`, `sent a friend request to ${owner}`);
+    await say("/accept-next", "accept-next");
+    await say("/state", "state: mode noreply, next answer accept");
+    await say("/cast nowhere /help", "i don't know that cast member");
+    await say("/cast fritzi /mode noreply", "i don't understand that command");
+    target.addRequest("directed-request", "nancy");
+    await say("/cast fritzi approve all", "fritzi says: hi i approved 1 friend request");
+    expect(target.decisions).toEqual([{ id: "directed-request", decision: "accept" }]);
+    expect(source.addFriendCalls).toEqual([cast.fritzi.key, owner]);
+  } finally {
+    await handle.close();
+    await targetHandle.close();
+  }
 });

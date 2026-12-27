@@ -4,11 +4,12 @@
 // dumps) or `id` (compact share forms); anything else is treated as an
 // http url.
 
-const NODE_ID_RE = /^[0-9a-f]{64}$/i;
+import { parsePeerKey } from "../identity/foundation/peer-key.js";
 
-/** true when `value` is a bare 64-hex node id. */
+/** true when `value` is an iroh node id, with or without its key prefix. */
 export function isValidNodeId(value: string): boolean {
-  return NODE_ID_RE.test(value.trim());
+  const parsed = parsePeerKey(value);
+  return parsed.ok && parsed.peer_key.startsWith("ed25519-v1:");
 }
 
 /**
@@ -18,7 +19,10 @@ export function isValidNodeId(value: string): boolean {
  */
 export function extractNodeId(peerAddr: string): string {
   const trimmed = peerAddr.trim();
-  if (NODE_ID_RE.test(trimmed)) return trimmed;
+  const key = parsePeerKey(trimmed);
+  if (key.ok && key.peer_key.startsWith("ed25519-v1:")) {
+    return key.peer_key.slice("ed25519-v1:".length);
+  }
   try {
     const parsed = JSON.parse(trimmed) as { node_id?: unknown; id?: unknown };
     if (typeof parsed?.node_id === "string") return parsed.node_id;
@@ -37,7 +41,9 @@ export function buildNodeShareUrl(peerAddr: string, webHost: string): string {
 /** strict variant: null when a 64-hex node id could not be derived. */
 export function extractNodeIdStrict(peerAddr: string): string | null {
   const id = extractNodeId(peerAddr);
-  return NODE_ID_RE.test(id) ? id : null;
+  const parsed = parsePeerKey(id);
+  return parsed.ok && parsed.peer_key.startsWith("ed25519-v1:")
+    ? parsed.peer_key.slice("ed25519-v1:".length) : null;
 }
 
 /** a classified peer target: p2p (addressed by node id / endpoint json)
@@ -47,7 +53,7 @@ export type PeerTarget = { type: "p2p"; peerAddr: string } | { type: "http"; url
 /**
  * classify raw user input as a p2p peer address or an http url.
  *
- * - a bare 64-hex string is a node id (p2p)
+ * - an iroh node id, optionally key-prefixed, is p2p
  * - a json blob with a string `id` or `node_id` field is a full endpoint (p2p)
  * - anything else is treated as an http url, scheme-prefixed with
  *   `defaultScheme` when missing and trailing-slash trimmed
@@ -62,8 +68,9 @@ export function parsePeerAddress(
   const trimmed = input.trim();
   if (!trimmed) return null;
 
-  if (NODE_ID_RE.test(trimmed)) {
-    return { type: "p2p", peerAddr: trimmed };
+  const nodeId = extractNodeIdStrict(trimmed);
+  if (nodeId && !trimmed.startsWith("{")) {
+    return { type: "p2p", peerAddr: nodeId };
   }
 
   if (trimmed.startsWith("{")) {

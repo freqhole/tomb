@@ -152,7 +152,10 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
       listeners.add(subscription);
       return () => { listeners.delete(subscription); };
     },
-    addFriend: (peer, introduction) => run(() => ({ kind: "addFriend", peer, introduction })),
+    addFriend: (text, introduction) => run(() => {
+      const peer = parsePeerKey(text);
+      return peer.ok ? { kind: "addFriend", peer: peer.peer_key, introduction } : undefined;
+    }),
     respondToRequest: (requestId, action) => run(() => ({ kind: "respondToRequest", requestId, action })),
     async manageFriend(personId, action, value) {
       return run(() => {

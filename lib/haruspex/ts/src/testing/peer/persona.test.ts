@@ -21,6 +21,7 @@ it("loads fixtures for every persona behavior, command, scope and trigger", () =
   );
   const enabled = new Set(values.flatMap(({ chat }) => chat?.commands?.enabled ?? []));
   expect(personaCommandNames.every((command) => enabled.has(command))).toBe(true);
+  expect(values.every(({ chat }) => chat?.commands?.enabled.includes("/help"))).toBe(true);
   expect(values.map(({ chat }) => chat?.commands?.scope)).toEqual(expect.arrayContaining(["anyone", "owner"]));
   expect(values.some(({ chat }) => chat?.triggers?.some((trigger) => "reply" in trigger))).toBe(true);
   expect(values.some(({ chat }) => chat?.triggers?.some((trigger) => "reaction" in trigger))).toBe(true);
@@ -30,6 +31,7 @@ it("loads fixtures for every persona behavior, command, scope and trigger", () =
 
 it.each([
   { chat: { behavior: "random" } },
+  { chat: { behavior: "noReply", triggers: [{ phrase: "help", match: "substring", reply: "help text" }] } },
   { chat: { behavior: "reply", replies: ["hi"], commands: { scope: "anyone", enabled: ["/unknown"] } } },
   { friendRequest: { answer: "delayed", decision: "accept", after: "0s" } },
   { presence: { behavior: "flap", onlineFor: "1x", offlineFor: "10s" } },

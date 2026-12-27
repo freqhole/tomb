@@ -1,15 +1,228 @@
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+};
+
+use async_trait::async_trait;
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 use crate::{
+    acl::{AdmissionReceipt, Resource, ResourceHost, ResourcePolicy, Role, RoleGrant, Subject},
+    error::StoreError,
     identity::PeerKey,
     inbox::read_model::InboxCounts,
-    knock::KnockStatus,
+    knock::{KnockDecision, KnockStatus, KnockStore},
     peer::{AppExtensions, ConsentAccess, KnockAnswerOptions, PeerCore, PeerError},
     protocol::kinds::knock::WireKnockScope,
     record::ExtRegistry,
 };
 
-use super::{display, match_refusal, CoreScenarioPeer, Fields};
+use super::{cast_key, display, match_refusal, CastName, CoreScenarioPeer, Fields};
+
+#[derive(Default)]
+struct ResourceState {
+    policies: HashMap<Resource, ResourcePolicy>,
+    grants: HashMap<(Resource, String), RoleGrant>,
+}
+
+pub(super) struct FixtureResourceHost {
+    state: tokio::sync::Mutex<ResourceState>,
+    knocks: Arc<crate::knock::MemoryKnockStore>,
+}
+
+impl FixtureResourceHost {
+    pub(super) fn new(
+        policies: &BTreeMap<String, ResourcePolicy>,
+        blocked: &BTreeMap<String, Vec<CastName>>,
+        removed: &BTreeMap<String, Vec<CastName>>,
+        knocks: Arc<crate::knock::MemoryKnockStore>,
+    ) -> Result<Self, String> {
+        let mut grants = HashMap::new();
+        for (apps, role, removed_at) in [
+            (blocked, Role::Blocked, None),
+            (removed, Role::Viewer, Some(0)),
+        ] {
+            for (app, identities) in apps {
+                for identity in identities {
+                    let identity = cast_key(identity.identity())
+                        .canonical_text()
+                        .map_err(|error| error.to_string())?;
+                    grants.insert(
+                        (Resource::app(app.clone()), identity),
+                        RoleGrant {
+                            subject: Subject::Identity {
+                                identity_id: Uuid::new_v4(),
+                            },
+                            resource: Resource::app(app.clone()),
+                            role,
+                            granted_by: "fixture".to_owned(),
+                            granted_at: 0,
+                            expires_at: None,
+                            removed_at,
+                        },
+                    );
+                }
+            }
+        }
+        Ok(Self {
+            state: tokio::sync::Mutex::new(ResourceState {
+                policies: policies
+                    .iter()
+                    .map(|(app, policy)| (Resource::app(app.clone()), policy.clone()))
+                    .collect(),
+                grants,
+            }),
+            knocks,
+        })
+    }
+
+    pub(super) async fn roles(&self) -> Vec<(Resource, String, Role)> {
+        self.state
+            .lock()
+            .await
+            .grants
+            .iter()
+            .map(|((resource, identity), grant)| (resource.clone(), identity.clone(), grant.role))
+            .collect()
+    }
+}
+
+#[async_trait]
+impl ResourceHost for FixtureResourceHost {
+    async fn policy(&self, resource: &Resource) -> Result<ResourcePolicy, StoreError> {
+        self.state
+            .lock()
+            .await
+            .policies
+            .get(resource)
+            .cloned()
+            .ok_or(StoreError::NotFound)
+    }
+
+    async fn standing(
+        &self,
+        resource: &Resource,
+        identity: &PeerKey,
+    ) -> Result<Option<RoleGrant>, StoreError> {
+        let identity = identity
+            .canonical_text()
+            .map_err(|_| StoreError::NotFound)?;
+        Ok(self
+            .state
+            .lock()
+            .await
+            .grants
+            .get(&(resource.clone(), identity))
+            .cloned())
+    }
+
+    async fn admit(
+        &self,
+        resource: &Resource,
+        identity: &PeerKey,
+        role: Role,
+        expires_at: Option<i64>,
+        receipt: AdmissionReceipt,
+    ) -> Result<RoleGrant, StoreError> {
+        if !role.is_assignable()
+            || role.is_admin()
+            || expires_at.is_some_and(|expires| expires <= receipt.at)
+        {
+            return Err(StoreError::Conflict("invalid fixture admission".to_owned()));
+        }
+        let identity_text = identity
+            .canonical_text()
+            .map_err(|_| StoreError::NotFound)?;
+        let mut state = self.state.lock().await;
+        if !state.policies.contains_key(resource) {
+            return Err(StoreError::NotFound);
+        }
+        let key = (resource.clone(), identity_text.clone());
+        let existing = state.grants.get(&key).cloned();
+        if existing
+            .as_ref()
+            .is_some_and(|grant| grant.role == Role::Blocked || grant.removed_at.is_some())
+        {
+            return Err(StoreError::Conflict(
+                "blocked or removed identity cannot be admitted".to_owned(),
+            ));
+        }
+        let grant = existing
+            .filter(|grant| {
+                grant.expires_at.is_none_or(|expires| expires > receipt.at) && grant.role >= role
+            })
+            .unwrap_or_else(|| RoleGrant {
+                subject: Subject::Identity {
+                    identity_id: Uuid::new_v4(),
+                },
+                resource: resource.clone(),
+                role,
+                granted_by: receipt.by_node_id.clone(),
+                granted_at: receipt.at,
+                expires_at,
+                removed_at: None,
+            });
+        let previous = state.grants.insert(key.clone(), grant.clone());
+        let decision = KnockDecision {
+            by_node_id: receipt.by_node_id,
+            outcome: KnockStatus::Accepted,
+            granted_role: None,
+            at: receipt.at,
+        };
+        let claim = match self.knocks.claim_decision(receipt.knock_id, decision).await {
+            Ok(Some(claim)) => claim,
+            Ok(None) => {
+                restore_grant(&mut state.grants, key, previous);
+                return Err(StoreError::NotFound);
+            }
+            Err(error) => {
+                restore_grant(&mut state.grants, key, previous);
+                return Err(error);
+            }
+        };
+        match self
+            .knocks
+            .start_accept_effect(receipt.knock_id, claim)
+            .await
+        {
+            Ok(true) => {}
+            Ok(false) => {
+                restore_grant(&mut state.grants, key, previous);
+                return Err(StoreError::NotFound);
+            }
+            Err(error) => {
+                restore_grant(&mut state.grants, key, previous);
+                return Err(error);
+            }
+        }
+        if let Err(error) = self
+            .knocks
+            .complete_decision(
+                receipt.knock_id,
+                claim,
+                Some(grant.role.as_str().to_owned()),
+            )
+            .await
+        {
+            restore_grant(&mut state.grants, key, previous);
+            return Err(error);
+        }
+        Ok(grant)
+    }
+}
+
+fn restore_grant(
+    grants: &mut HashMap<(Resource, String), RoleGrant>,
+    key: (Resource, String),
+    previous: Option<RoleGrant>,
+) {
+    if let Some(previous) = previous {
+        grants.insert(key, previous);
+    } else {
+        grants.remove(&key);
+    }
+}
 
 pub(super) struct FixtureExtensions {
     registry: ExtRegistry,
@@ -80,17 +293,24 @@ impl CoreScenarioPeer {
             "knock" => {
                 let scope: WireKnockScope =
                     serde_json::from_value(input("scope")).map_err(display)?;
-                core.access()
-                    .knock(
-                        &key("to")?,
-                        scope.to_store(),
-                        args.get("message")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                    )
-                    .await
-                    .map_err(display)?;
+                let to = key("to")?;
+                let scope = scope.to_store();
+                let message = args
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                if let Some(app) = args.get("app").and_then(Value::as_str) {
+                    core.access()
+                        .knock_for_app(app, &to, scope, message)
+                        .await
+                        .map_err(display)?;
+                } else {
+                    core.access()
+                        .knock(&to, scope, message)
+                        .await
+                        .map_err(display)?;
+                }
             }
             "probeKnock" => {
                 let mut args = args.clone();
@@ -105,20 +325,35 @@ impl CoreScenarioPeer {
                 *self.probe.lock().await = Some(result);
             }
             "answerKnock" => {
+                let app = args.get("app").and_then(Value::as_str);
                 let id = core
                     .snapshot()
                     .await
                     .map_err(display)?
                     .knocks_in
                     .iter()
-                    .find(|row| row.status == KnockStatus::Pending)
+                    .find(|row| {
+                        row.status == KnockStatus::Pending
+                            && app.is_none_or(|app| {
+                                row.metadata
+                                    .as_ref()
+                                    .and_then(|metadata| metadata["app"].as_str())
+                                    == Some(app)
+                            })
+                    })
                     .ok_or("no pending knock")?
                     .id;
                 let decision = serde_json::from_value(input("decision")).map_err(display)?;
-                let result = core
-                    .access()
-                    .respond_to_knock(id, decision, KnockAnswerOptions::default())
-                    .await;
+                let options = KnockAnswerOptions {
+                    role: args
+                        .get("role")
+                        .cloned()
+                        .map(serde_json::from_value)
+                        .transpose()
+                        .map_err(display)?,
+                    expires_at: args.get("expiresAt").and_then(Value::as_i64),
+                };
+                let result = core.access().respond_to_knock(id, decision, options).await;
                 if let Some(refused) = args.get("refused") {
                     let actual = match result {
                         Ok(()) => json!({"ok": true}),

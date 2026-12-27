@@ -1,4 +1,4 @@
-use super::{IrohNodeId, IrohTransport, KeyScheme, PeerKey};
+use super::{IrohNodeId, IrohTransport, PeerKey};
 
 pub enum LegacyIrohMigrationFact {
     LegacyEd25519V1Verified,
@@ -21,20 +21,12 @@ pub fn peer_key_from_legacy_iroh_node_id(
         return Err(LegacyIrohMigrationError::MigrationFactNotApplicable);
     }
     if node_id.transport != IrohTransport::Iroh
-        || node_id.node_id.len() != 64
-        || !node_id
-            .node_id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || node_id.node_id.trim().len() != 64
+        || node_id.node_id.contains(':')
     {
         return Err(LegacyIrohMigrationError::InvalidNodeId);
     }
-    let public_key =
-        hex::decode(&node_id.node_id).map_err(|_| LegacyIrohMigrationError::InvalidNodeId)?;
-    Ok(PeerKey {
-        scheme: KeyScheme::Ed25519V1,
-        public_key,
-    })
+    PeerKey::parse(&node_id.node_id).map_err(|_| LegacyIrohMigrationError::InvalidNodeId)
 }
 
 pub fn legacy_friend_record_id(node_id: &IrohNodeId) -> String {

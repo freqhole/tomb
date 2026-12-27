@@ -45,4 +45,14 @@ export class PaintBatcher {
     this.lastSent = now;
     return { generation: first.generation, cells };
   }
+
+  discardExcept(generation: number): void {
+    for (const [key, item] of this.pending) {
+      if (item.generation !== generation) this.pending.delete(key);
+    }
+  }
+
+  clear(): void {
+    this.pending.clear();
+  }
 }

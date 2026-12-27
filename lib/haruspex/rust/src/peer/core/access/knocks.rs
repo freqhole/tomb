@@ -104,11 +104,39 @@ impl PeerAccess<'_> {
         scope: KnockScope,
         message: String,
     ) -> Result<Uuid, KnockError> {
+        self.knock_with_app(None, to, scope, message).await
+    }
+
+    pub async fn knock_for_app(
+        &self,
+        app: &str,
+        to: &PeerKey,
+        scope: KnockScope,
+        message: String,
+    ) -> Result<Uuid, KnockError> {
+        self.knock_with_app(Some(app), to, scope, message).await
+    }
+
+    async fn knock_with_app(
+        &self,
+        app: Option<&str>,
+        to: &PeerKey,
+        scope: KnockScope,
+        message: String,
+    ) -> Result<Uuid, KnockError> {
         let ctx = self.0;
         let _changed = ctx.changed_on_return();
         let store = ctx.knock_store()?;
         ctx.ensure_hydrated().await?;
-        if to == ctx.key() || !valid_scope(&scope) || message.chars().count() > MAX_MESSAGE {
+        if to == ctx.key()
+            || !valid_scope(&scope)
+            || message.chars().count() > MAX_MESSAGE
+            || app.is_some_and(|app| {
+                app.is_empty()
+                    || app.chars().count() > 256
+                    || !matches!(&scope, KnockScope::Resource { resource_id, .. } if resource_id == app)
+            })
+        {
             return Err(KnockError::new(Refused, "invalid knock"));
         }
         let row = {
@@ -144,7 +172,7 @@ impl PeerAccess<'_> {
                     message,
                     ctx.options.clock.now().get() / 1000,
                     0,
-                    None,
+                    app.map(|app| json!({"app": app})),
                 )
                 .await?
         };
@@ -601,6 +629,11 @@ impl Context {
                         || wire_id(row) != Some(&knock_id)
                         || row.scope != scope
                         || row.message != message
+                        || row
+                            .metadata
+                            .as_ref()
+                            .and_then(|value| value["app"].as_str())
+                            != app.as_deref()
                     {
                         return Ok(false);
                     }
@@ -749,11 +782,22 @@ impl Context {
             return Ok(());
         };
         let actor = text(from)?;
-        if store.get_knock(id).await?.is_some_and(|row| {
-            row.direction == KnockDirection::Outbound
-                && row.status == KnockStatus::Pending
-                && row.node_id == actor
-        }) {
+        let Some(row) = store.get_knock(id).await? else {
+            return Ok(());
+        };
+        let app = match reply {
+            CoreMessage::KnockOutcome { app, .. } => app.as_deref(),
+            _ => None,
+        };
+        if row.direction == KnockDirection::Outbound
+            && row.status == KnockStatus::Pending
+            && row.node_id == actor
+            && row
+                .metadata
+                .as_ref()
+                .and_then(|value| value["app"].as_str())
+                == app
+        {
             store
                 .record_decision(
                     id,
@@ -805,7 +849,7 @@ impl Context {
                 let request = CoreMessage::KnockRequest {
                     v: 1, knock_id: request_id.clone(), node_id: text(self.key())?, username: None,
                     message: row.message.clone(), scope: WireKnockScope::from_store(row.scope.clone()),
-                    app: None, ext: None,
+                    app: row.metadata.as_ref().and_then(|value| value["app"].as_str()).map(str::to_owned), ext: None,
                 };
                 stream.send(frame::encode(&FriendzMessage::Core(request))?).await?;
                 let to_text = text(to)?;
@@ -817,8 +861,9 @@ impl Context {
                     match reply.as_ref() {
                         CoreMessage::KnockAck { v: 1, knock_id, acker_node_id, .. }
                             if knock_id == &request_id && acker_node_id == &to_text => return Ok(Some(Exchange::Ack)),
-                        CoreMessage::KnockOutcome { status, .. }
-                            if decode_requester_knock_outcome_v1(&reply).is_some_and(|(id, _)| id == request_id) => {
+                        CoreMessage::KnockOutcome { status, app, .. }
+                            if app.as_deref() == row.metadata.as_ref().and_then(|value| value["app"].as_str())
+                                && decode_requester_knock_outcome_v1(&reply).is_some_and(|(id, _)| id == request_id) => {
                                 let _knocks = self.knock_lock.lock().await;
                                 self.apply_knock_outcome(to, &reply).await?;
                                 return Ok(Some(Exchange::Outcome(*status)));

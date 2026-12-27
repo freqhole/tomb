@@ -17,7 +17,7 @@
 //!   `snapshot.appVisibility: true` confirms that registration and update honor optional
 //!   `visibility` (`public` or `invite_only`). `registeredApps` is local registry metadata,
 //!   not evidence of anyone's access.
-//! - `access_knock {to, scope, message?}` and `access_answer {id, decision, options?}`.
+//! - `access_knock {to, scope, message?, app?}` and `access_answer {id, decision, options?}`.
 //!   `consent_request {app, scopes, reason}`, `consent_grant {id, access, expiresAt?}`,
 //!   `consent_decline {id}`, `consent_revoke {app}` are for the trusted peer shell.
 //!   `snapshot.access` and `snapshot.registeredApps` are always present, including when empty, so
@@ -54,12 +54,13 @@
 //!   `settings_get`, `settings_update {patch}`, `profileUpdate {patch}`, `groupCreate`, `groupRename`, `groupSetAvatar`, `groupInvite`,
 //!   `groupRemoveMember`, `groupDelete`, `groupRespondToInvite`, `groupLeave`
 //! - `chat_threads`, `chat_messages {thread, before?, after?, limit}` (`{ items, next? }`, newest
-//!   first), `chat_mark_read {thread, upTo}`, `chat_open {friend}`, `chat_send {thread, text, replyTo?}`;
+//!   first), `chat_mark_read {thread, upTo}`, `chat_open {friend}`, `chat_send {thread, text, replyTo?}`,
+//!   `chat_react {thread, message, key, on}`; `snapshot.reactions` advertises reaction support.
 //!   the last two answer `unavailable` until a seal port is configured. events `chat.message` and
 //!   `chat.status` and `chat.changed` carry `{ thread, message, status? }` in `item`.
 //! - `snapshot` answers the raw records, not view-models: `{ key, name, edges, pendingRequests,
 //!   outboundRequests, online, connection, audience, reachability, settings, findings, profile, avatars,
-//!   friendProfileExt, versionNotices, groups, chat, devices, deviceOps, deviceLink, outbox, inbox,
+//!   friendProfileExt, versionNotices, groups, chat, sealStatus, sealed, devices, deviceOps, deviceLink, outbox, inbox,
 //!   access, registeredApps, limits }`, records in their wire format; `limits` is the effective
 //!   limit per camelCase name, and the projector counts `current` from the records. the typescript
 //!   projector builds the view-models, so they are written once.
@@ -371,6 +372,9 @@ const METHODS: &[(&str, Method)] = &[
     }),
     ("chat_send", |core, params| {
         Box::pin(chat::send(core, params))
+    }),
+    ("chat_react", |core, params| {
+        Box::pin(chat::react(core, params))
     }),
     ("app_send", |core, params| {
         Box::pin(app_data::send(core, params))
@@ -807,6 +811,9 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         "versionNotices": snapshot.version_notices,
         "groups": snapshot.groups,
         "chat": snapshot.chat.threads,
+        "reactions": snapshot.chat.seal_status != super::SealStatus::Unavailable,
+        "sealStatus": snapshot.chat.seal_status,
+        "sealed": snapshot.chat.sealed,
         "limits": snapshot.limits.effective,
         "outbox": snapshot.outbox,
         "inbox": snapshot.inbox,

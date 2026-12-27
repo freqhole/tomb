@@ -5,6 +5,7 @@ import { batch, createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { Flyout, Pane } from "../../_stage/stage";
+import { withPreviewWidth } from "../../_support/preview-width";
 import { storyTranslator } from "../../_support/pseudo";
 import { linkCode } from "../../components/devices/fixtures";
 import { GroupScenario } from "../groups/group-scenario";
@@ -507,6 +508,7 @@ export const Guided: Story = {
   tags: ["!dev"],
   play: async (context) => {
     const canvas = within(context.canvasElement);
+    const t = storyTranslator(context.globals.locale);
     const guide = within(canvas.getByRole("complementary", { name: "tour guidance" }));
     const expectScreenPadding = async () => {
       const body = context.canvasElement.querySelector<HTMLElement>(".sb-stage-pane [data-screen-body]");
@@ -557,6 +559,9 @@ export const Guided: Story = {
       expect(guide.getByRole("status")).toHaveTextContent("identity setup!"),
     );
     await expect(await canvas.findByRole("tab", { name: /friends/i })).toBeVisible();
+    await withPreviewWidth(1000, async () => {
+      await expect(await canvas.findByRole("button", { name: t("panel-workspace-expand") })).toBeVisible();
+    });
 
     await context.userEvent.click(guide.getByRole("button", { name: "next" }));
     await expect(
@@ -731,6 +736,12 @@ export const Guided: Story = {
     await expect(await guide.findByRole("heading", { name: "your profile" })).toBeVisible();
     await expect(await canvas.findByRole("region", { name: "profile" })).toBeVisible();
     await expect(canvas.getByRole("tab", { name: "settings" })).toHaveAttribute("aria-selected", "true");
+    await withPreviewWidth(1000, async () => {
+      await context.userEvent.click(await canvas.findByRole("button", { name: t("panel-workspace-expand") }));
+      const dialog = await within(context.canvasElement.ownerDocument.body).findByRole("dialog", { name: t("panel-workspace") });
+      await context.userEvent.click(within(dialog).getByRole("button", { name: t("panel-workspace-leave") }));
+      await expect(await canvas.findByRole("region", { name: "profile" })).toBeVisible();
+    });
     await context.userEvent.click(canvas.getByRole("button", { name: "show QR code" }));
     const qr = (await canvas.findByRole("img", { name: "peer id QR code" })) as HTMLImageElement;
     await waitFor(() => expect(qr.naturalWidth).toBeGreaterThan(0));

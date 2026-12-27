@@ -1,15 +1,19 @@
 # necropolis
 
 necropolis uses the same cast from [the shared world](../../rust/fixtures/world/world.json).
-the web, desktop, and single-peer bridge demos use public seeded keys and in-memory state. the
-terminal cast host uses separate identities with persistent keys and stores.
+the web and desktop apps run as your own persisted identity by default: finish the first-run flow
+once and the store is kept (browser storage for web, `.data/tauri` for the desktop shell). `NAME`
+is optional; with it, the app runs as that seeded cast member with public keys and in-memory
+state, as the single-peer bridge does. the terminal cast host uses separate identities with
+persistent keys and stores.
 
 run `make -C lib/haruspex/examples install` once to install the example frontends.
 
 ```sh
+make -C lib/haruspex/examples necropolis-cli     # terminal 1: host the cast and the wall
+make -C lib/haruspex/examples necropolis         # terminal 2: web app as you
+make -C lib/haruspex/examples necropolis-tauri   # or the desktop shell as you
 make -C lib/haruspex/examples necropolis NAME=sluggo
-make -C lib/haruspex/examples necropolis-tauri NAME=nancy
-make -C lib/haruspex/examples necropolis-cli
 make -C lib/haruspex/examples necropolis-help
 ```
 
@@ -17,6 +21,20 @@ make -C lib/haruspex/examples necropolis-help
 composes the Haruspex first-run flow and social
 panel directly; the desktop shell uses the generic `call`/`onEvent` bridge to the Rust
 `PeerBridge`.
+
+## the wall app
+
+the wall is the page. the toolbar holds the wall name and your role (viewer, member or admin),
+the controls your role allows (color and painting for members, clear, restore logo and renaming
+for admins, share where permitted) and the Haruspex avatar, which opens the social panel.
+a viewer sees the board read-only.
+
+the cast host writes the friend links of the cast and of the wall app peer to
+`.data/cast/links.json` (gitignored). the web dev server serves it as `/cast-links.json`, so with
+the cast running the wall shows **connect to the cast's wall**; you can also paste a wall link.
+connecting sends a friend request to the wall peer and knocks for access; the wall opens once
+the authority admits you. open `?wall=viewer`, `?wall=member` or `?wall=admin` for a local-only
+wall without a peer.
 
 ## friend the terminal cast
 
@@ -52,6 +70,19 @@ wall commands depend on the wall integration registering its actions.
 to check owner permissions, try `/help` from both listed hello identities and from an unlisted
 friend. only the listed identities should get nancy's command list. restart with `OWNER=any`
 and retry from the unlisted friend; then restart without `OWNER` and verify it is refused again.
+
+## persona command checklist
+
+- send a message containing the whole word `help` (for example, `could you help me?`) and verify
+  nancy returns her help text; `helpful` alone should not trigger it.
+- check `/who`, `/requests`, and `/state` for cast modes, request policy, pending requests, next
+  answer, and request counts.
+- create a pending request for fritzi, then from an owner send nancy `/cast fritzi approve all`;
+  verify the request is accepted. try an unknown member and a command outside fritzi's whitelist.
+- from a non-owner, verify a refused command includes that sender's peer key and the
+  `OWNER=<your key>` startup hint.
+- try `/share-wall` before an app action is registered and verify nancy says sharing is not
+  available yet rather than remaining silent.
 
 the host stores data at `.data/cast/`, with the wall peer under `.data/cast/apps/wall/`.
 to regenerate identities, stop the host and run

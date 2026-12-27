@@ -17,8 +17,8 @@ const friendRequestSchema = z.discriminatedUnion("answer", [
 ]);
 
 const chatTriggerSchema = z.union([
-  z.strictObject({ phrase: z.string().min(1), reply: z.string().min(1) }),
-  z.strictObject({ phrase: z.string().min(1), reaction: z.string().min(1) }),
+  z.strictObject({ phrase: z.string().min(1), match: z.enum(["exact", "word"]), reply: z.string().min(1) }),
+  z.strictObject({ phrase: z.string().min(1), match: z.enum(["exact", "word"]), reaction: z.string().min(1) }),
 ]);
 
 const chatSchema = z.strictObject({

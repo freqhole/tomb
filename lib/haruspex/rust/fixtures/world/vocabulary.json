@@ -47,6 +47,44 @@
       }
     },
     "/help": { "args": {} },
-    "/reset": { "args": {} }
+    "/reset": { "args": {} },
+    "/who": { "args": {} },
+    "/requests": { "args": {} },
+    "/approve": {
+      "args": {
+        "type": "object",
+        "properties": { "target": { "type": "string" } },
+        "required": ["target"],
+        "additionalProperties": false
+      }
+    },
+    "/decline": {
+      "args": {
+        "type": "object",
+        "properties": { "target": { "type": "string" } },
+        "required": ["target"],
+        "additionalProperties": false
+      }
+    },
+    "/send-request": {
+      "args": {
+        "type": "object",
+        "properties": { "target": { "type": "string" } },
+        "required": ["target"],
+        "additionalProperties": false
+      }
+    },
+    "/state": { "args": {} },
+    "/cast": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "target": { "type": "string" },
+          "command": { "type": "string" }
+        },
+        "required": ["target", "command"],
+        "additionalProperties": false
+      }
+    }
   }
 }

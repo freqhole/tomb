@@ -38,6 +38,14 @@ export const ComposerIndicators: StoryObj<typeof meta> = {
     const page = within(canvasElement.ownerDocument.body);
     const t = storyTranslator(globals.locale);
     const ready = canvas.getByRole("button", { name: t("chat-seal-ready") });
+    const accent = canvasElement.ownerDocument.createElement("span");
+    accent.style.color = "var(--hx-accent)";
+    ready.append(accent);
+    await expect(getComputedStyle(ready).color).toBe(getComputedStyle(accent).color);
+    await expect(getComputedStyle(canvas.getByRole("button", { name: t("chat-seal-classical") })).color)
+      .toBe(getComputedStyle(accent).color);
+    accent.remove();
+    await expect(ready.querySelector("svg")?.getBoundingClientRect().width).toBe(14);
     await userEvent.tab();
     await expect(ready).toHaveFocus();
     await expect(await page.findByRole("tooltip")).toHaveTextContent(t("chat-seal-ready"));

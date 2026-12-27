@@ -6,7 +6,9 @@ LychgateSelectionDoubleOptions
 MemoryGrantPreview
 MemoryStrongAuthorizer
 PendingRemote
+Persona
 PersonaAppAction
+PersonaCastMember
 PersonaStartOptions
 SavedRemote
 SeededWorld

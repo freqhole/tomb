@@ -93,6 +93,7 @@ struct CoreOptions {
     chat_world: Arc<chat::ChatWorld>,
     app_extensions: Arc<access::FixtureExtensions>,
     knock_store: Arc<crate::knock::MemoryKnockStore>,
+    resource_host: Option<Arc<access::FixtureResourceHost>>,
     wipes: Arc<CountWipes>,
 }
 
@@ -138,6 +139,10 @@ impl CoreOptions {
         options.chat = self.chat.clone();
         options.app_extensions = Some(self.app_extensions.clone());
         options.knock_store = Some(self.knock_store.clone());
+        options.resource_host = self
+            .resource_host
+            .clone()
+            .map(|host| -> Arc<dyn crate::acl::ResourceHost> { host });
         options.wipe = Some(self.wipes.clone());
         self.configure(&mut options);
         let core = PeerCore::open(options)?;
@@ -291,6 +296,18 @@ async fn build_world(
         } else {
             None
         };
+        let knock_store = Arc::new(crate::knock::MemoryKnockStore::default());
+        let resource_host = setup
+            .map(|setup| {
+                access::FixtureResourceHost::new(
+                    &setup.resource_policies,
+                    &setup.blocked_resources,
+                    &setup.removed_resources,
+                    knock_store.clone(),
+                )
+                .map(Arc::new)
+            })
+            .transpose()?;
         let options = CoreOptions {
             identity: SenderProfile {
                 name: if sync_totals.is_some() {
@@ -369,7 +386,8 @@ async fn build_world(
             chat,
             chat_world: chat_world.clone(),
             app_extensions: Arc::default(),
-            knock_store: Arc::default(),
+            knock_store,
+            resource_host,
             wipes: Arc::default(),
         };
         if setup.is_some_and(|setup| setup.linked == Some(false)) && options.devices.is_some() {
@@ -888,6 +906,25 @@ impl ScenarioPeer for CoreScenarioPeer {
         view.limits = Some(serde_json::to_value(snapshot.limits).map_err(display)?);
         let now = self.options.clock.now().get();
         view.access = Some(access::view(&snapshot, now));
+        if let Some(host) = &self.options.resource_host {
+            let roles = host.roles().await;
+            let mut resource_roles = serde_json::Map::new();
+            for (resource, identity, role) in roles {
+                let identity = PeerKey::parse(&identity).map_err(display)?;
+                let identity = name_of(&identity)?;
+                let resource_roles_for_app = resource_roles
+                    .entry(resource.id)
+                    .or_insert_with(|| json!({}));
+                resource_roles_for_app
+                    .as_object_mut()
+                    .ok_or("invalid fixture resource role projection")?
+                    .insert(identity, json!(role));
+            }
+            view.access
+                .as_mut()
+                .ok_or("access projection was not available")?["resourceRoles"] =
+                json!(resource_roles);
+        }
         let outbox_items = core
             .outbox()
             .list(OutboxFilter::default())

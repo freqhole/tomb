@@ -30,6 +30,7 @@ use ChatEvent
 use ChatListener
 use ChatMessageStatus
 use ChatPage
+use ChatReaction
 use ChatReceiver
 use ChatReply
 use ChatReplyState

@@ -9,8 +9,11 @@ import type { DeviceOp, DeviceOpStatement } from "./ops.js";
 export const MAX_FRIEND_AUTHORITY = 32;
 export const MAX_DEVICE_OPS = 64;
 export const MAX_DEVICE_OP_DEPS = 512;
-export const peerKeyText = z.custom<PeerKey>((value) =>
-  typeof value === "string" && value.length <= 256 && parsePeerKey(value).ok);
+export const peerKeyText = z.custom<PeerKey>((value) => {
+  if (typeof value !== "string" || value.length > 256) return false;
+  const parsed = parsePeerKey(value);
+  return parsed.ok && parsed.peer_key === value;
+});
 
 const encoder = new TextEncoder();
 export const SignatureWireSchema = z.strictObject({

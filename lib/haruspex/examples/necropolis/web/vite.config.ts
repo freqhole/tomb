@@ -1,14 +1,34 @@
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import solid from "vite-plugin-solid";
 import wasm from "vite-plugin-wasm";
 import { haruspexSource, haruspexWasmAssets } from "../../haruspex-source";
 
 const repoRoot = fileURLToPath(new URL("../../../../../", import.meta.url));
+const castLinks = fileURLToPath(new URL("../.data/cast/links.json", import.meta.url));
+
+// local development only: serves the links the cast host wrote, read fresh so a restarted cast is picked up.
+const castLinksPlugin: Plugin = {
+  name: "necropolis-cast-links",
+  apply: "serve",
+  configureServer(server) {
+    server.middlewares.use("/cast-links.json", (_request, response) => {
+      readFile(castLinks).then(body => {
+        response.setHeader("content-type", "application/json");
+        response.setHeader("cache-control", "no-store");
+        response.end(body);
+      }, () => {
+        response.statusCode = 404;
+        response.end();
+      });
+    });
+  },
+};
 
 export default defineConfig(({ command }) => ({
   base: "./",
-  plugins: [wasm(), solid()],
+  plugins: [wasm(), solid(), castLinksPlugin],
   resolve: { dedupe: ["solid-js"], alias: command === "serve" ? haruspexSource : [] },
   server: {
     host: "127.0.0.1",

@@ -1,11 +1,13 @@
-//! in-process fixtures and fake stores for consumer test suites, behind the
-//! `test-utils` feature.
+//! shared world types and in-process fixtures for consumer test suites.
 //!
 //! [`open_in_memory`] applies the migrations to one pool that store fixtures can share.
 //! the peer module adds deterministic time, transport and scenario execution.
 
+#[cfg(any(test, feature = "test-utils"))]
 mod evaluator_fixture;
+#[cfg(any(test, feature = "test-utils"))]
 mod fake_challenge_store;
+#[cfg(any(test, feature = "test-utils"))]
 mod knock_pair;
 
 #[cfg(feature = "test-utils")]
@@ -20,21 +22,36 @@ pub(crate) mod conformance;
 #[cfg(test)]
 mod memory_friend_store;
 
+pub mod world;
+
+#[cfg(any(test, feature = "test-utils"))]
 pub use evaluator_fixture::{evaluator_fixture, EvaluatorFixture};
+#[cfg(any(test, feature = "test-utils"))]
 pub use fake_challenge_store::{fake_challenge_store, FakeChallengeStore};
+#[cfg(any(test, feature = "test-utils"))]
 pub use knock_pair::{knock_pair, KnockExchangeError, KnockPair, KnockPeer};
 
+#[cfg(any(test, feature = "test-utils"))]
 use sqlx::SqlitePool;
 
+#[cfg(any(test, feature = "test-utils"))]
 use crate::acl::sqlite::SqliteGrantStore;
+#[cfg(any(test, feature = "test-utils"))]
 use crate::credential::sqlite::SqliteCredentialStore;
+#[cfg(any(test, feature = "test-utils"))]
 use crate::friend::sqlite::SqliteFriendStore;
+#[cfg(any(test, feature = "test-utils"))]
 use crate::group::sqlite::SqliteGroupStore;
+#[cfg(any(test, feature = "test-utils"))]
 use crate::identity::sqlite::SqliteIdentityStore;
+#[cfg(any(test, feature = "test-utils"))]
 use crate::invite::sqlite::SqliteInviteStore;
+#[cfg(any(test, feature = "test-utils"))]
 use crate::knock::sqlite::SqliteKnockStore;
+#[cfg(any(test, feature = "test-utils"))]
 use crate::profile::sqlite::SqlitePeerDirectory;
 
+#[cfg(any(test, feature = "test-utils"))]
 /// an in-memory sqlite pool with haruspex's full migration set applied -
 /// the base every constructor in this module builds on. each call opens a
 /// fresh, independent database (`sqlite::memory:` pools are never shared
@@ -50,43 +67,51 @@ pub async fn open_in_memory() -> SqlitePool {
     pool
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 /// a `SqliteIdentityStore` over `pool`.
 pub fn identity_store(pool: &SqlitePool) -> SqliteIdentityStore {
     SqliteIdentityStore::new(pool.clone())
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 /// a `SqlitePeerDirectory` over `pool`.
 pub fn peer_directory(pool: &SqlitePool) -> SqlitePeerDirectory {
     SqlitePeerDirectory::new(pool.clone())
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 /// a `SqliteFriendStore` over `pool`.
 pub fn friend_store(pool: &SqlitePool) -> SqliteFriendStore {
     SqliteFriendStore::new(pool.clone())
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 /// a `SqliteKnockStore` over `pool`. see [`knock_pair`] for a ready-wired
 /// pair of these simulating a two-peer knock exchange.
 pub fn knock_store(pool: &SqlitePool) -> SqliteKnockStore {
     SqliteKnockStore::new(pool.clone())
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 /// a `SqliteGrantStore` over `pool`. see [`evaluator_fixture`] for a
 /// ready-seeded `AclEvaluator` built on top of this + [`group_store`].
 pub fn grant_store(pool: &SqlitePool) -> SqliteGrantStore {
     SqliteGrantStore::new(pool.clone())
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 /// a `SqliteGroupStore` over `pool`.
 pub fn group_store(pool: &SqlitePool) -> SqliteGroupStore {
     SqliteGroupStore::new(pool.clone())
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 /// a `SqliteCredentialStore` over `pool`.
 pub fn credential_store(pool: &SqlitePool) -> SqliteCredentialStore {
     SqliteCredentialStore::new(pool.clone())
 }
 
+#[cfg(any(test, feature = "test-utils"))]
 /// a `SqliteInviteStore` over `pool`.
 pub fn invite_store(pool: &SqlitePool) -> SqliteInviteStore {
     SqliteInviteStore::new(pool.clone())

@@ -138,10 +138,10 @@
         "replies": ["hey! let's make a plan."],
         "commands": {
           "scope": "owner",
-          "enabled": ["/accept-next", "/decline-next", "/ignore-next", "/delay", "/status", "/offline", "/online", "/paint", "/share-wall", "/mode", "/help", "/reset"]
+          "enabled": ["/accept-next", "/decline-next", "/ignore-next", "/delay", "/status", "/offline", "/online", "/paint", "/share-wall", "/mode", "/help", "/reset", "/who", "/requests", "/approve", "/decline", "/send-request", "/state", "/cast"]
         },
         "triggers": [
-          { "phrase": "got a minute?", "reply": "always, what's up?" }
+          { "phrase": "got a minute?", "match": "exact", "reply": "always, what's up?" }
         ]
       }
     },
@@ -150,9 +150,9 @@
       "chat": {
         "behavior": "emoji",
         "reactions": ["heart"],
-        "commands": { "scope": "anyone", "enabled": ["/help", "/mode"] },
+        "commands": { "scope": "anyone", "enabled": ["/help", "/mode", "/who", "/requests", "/approve", "/decline", "/send-request", "/state", "/cast"] },
         "triggers": [
-          { "phrase": "nice find", "reaction": "heart" }
+          { "phrase": "nice find", "match": "exact", "reaction": "heart" }
         ]
       }
     },
@@ -161,13 +161,14 @@
       "chat": {
         "behavior": "cycle",
         "replies": ["hi there!", "how's your day going?"],
-        "reactions": ["laughing", "heart"]
+        "reactions": ["laughing", "heart"],
+        "commands": { "scope": "owner", "enabled": ["/help", "/who", "/requests", "/approve", "/decline", "/send-request", "/state", "/cast"] }
       },
       "presence": { "behavior": "flap", "onlineFor": "30s", "offlineFor": "10s" }
     },
     "rollo": {
       "friendRequest": { "answer": "decline" },
-      "chat": { "behavior": "noReply" },
+      "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/who", "/requests", "/approve", "/decline", "/send-request", "/state", "/cast"] } },
       "appUse": [
         { "app": "necropolis", "action": "paint", "every": "5m" }
       ]

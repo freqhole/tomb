@@ -40,8 +40,8 @@
 .hx-social-panel .hx-friend-list .hx-list__viewport,
 .hx-social-panel .hx-groups-tab .hx-list__viewport,
 .hx-social-panel .hx-request-list .hx-list__viewport { overscroll-behavior-y: auto; }
-.hx-social-panel .hx-panel-popover__body > :is(.hx-profile-tab, .hx-sheet),
-.hx-social-panel .hx-panel-popover__body > [data-back-layout="host"] > :is(.hx-profile-tab, .hx-sheet) { inline-size: 100%; }
+.hx-social-panel :is(.hx-panel-popover__body, .hx-workspace__detail) > :is(.hx-profile-tab, .hx-sheet),
+.hx-social-panel :is(.hx-panel-popover__body, .hx-workspace__detail) > [data-back-layout="host"] > :is(.hx-profile-tab, .hx-sheet) { inline-size: 100%; }
 .hx-peer-key { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--hx-space-2); overflow-wrap: anywhere; margin-block: var(--hx-space-3); font-size: var(--hx-type-small); }
 .hx-peer-key:not(.hx-peer-key--offer) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
 .hx-peer-key code { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

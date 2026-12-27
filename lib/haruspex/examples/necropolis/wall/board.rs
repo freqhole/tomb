@@ -131,7 +131,7 @@ impl Board {
             if cell.seq > MAX_SAFE_INTEGER {
                 return Err(BoardError::Sequence);
             }
-            for pair in color[1..].chunks_exact(2) {
+            for pair in color[1..].as_chunks::<2>().0 {
                 let hex = std::str::from_utf8(pair).map_err(|_| BoardError::Color)?;
                 bytes.push(u8::from_str_radix(hex, 16).map_err(|_| BoardError::Color)?);
             }

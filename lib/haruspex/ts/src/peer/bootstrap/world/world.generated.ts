@@ -467,12 +467,20 @@ export const world = {
             "/share-wall",
             "/mode",
             "/help",
-            "/reset"
+            "/reset",
+            "/who",
+            "/requests",
+            "/approve",
+            "/decline",
+            "/send-request",
+            "/state",
+            "/cast"
           ]
         },
         "triggers": [
           {
             "phrase": "got a minute?",
+            "match": "exact",
             "reply": "always, what's up?"
           }
         ]
@@ -493,12 +501,20 @@ export const world = {
           "scope": "anyone",
           "enabled": [
             "/help",
-            "/mode"
+            "/mode",
+            "/who",
+            "/requests",
+            "/approve",
+            "/decline",
+            "/send-request",
+            "/state",
+            "/cast"
           ]
         },
         "triggers": [
           {
             "phrase": "nice find",
+            "match": "exact",
             "reaction": "heart"
           }
         ]
@@ -517,7 +533,20 @@ export const world = {
         "reactions": [
           "laughing",
           "heart"
-        ]
+        ],
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/who",
+            "/requests",
+            "/approve",
+            "/decline",
+            "/send-request",
+            "/state",
+            "/cast"
+          ]
+        }
       },
       "presence": {
         "behavior": "flap",
@@ -530,7 +559,20 @@ export const world = {
         "answer": "decline"
       },
       "chat": {
-        "behavior": "noReply"
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/who",
+            "/requests",
+            "/approve",
+            "/decline",
+            "/send-request",
+            "/state",
+            "/cast"
+          ]
+        }
       },
       "appUse": [
         {
@@ -554,5 +596,12 @@ export const personaCommandNames = [
   "/share-wall",
   "/mode",
   "/help",
-  "/reset"
+  "/reset",
+  "/who",
+  "/requests",
+  "/approve",
+  "/decline",
+  "/send-request",
+  "/state",
+  "/cast"
 ] as const;

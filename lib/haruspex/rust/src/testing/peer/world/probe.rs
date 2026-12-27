@@ -162,7 +162,22 @@ pub(super) async fn send(
     let message = if kind == Some("relay-put") {
         json!({"type": "haruspex:relay-put", "v": 1, "kind": "app:probe", "target": to_text, "payload": "YQ"})
     } else if kind == Some("knock") {
-        json!({"type":"knock-request","v":1,"nodeId":from_text,"knockId":"fixture-knock","message":"","scope":{"kind":"account"}})
+        let scope = args
+            .get("scope")
+            .cloned()
+            .unwrap_or_else(|| json!({"kind": "account"}));
+        let mut request = json!({
+            "type": "knock-request",
+            "v": 1,
+            "nodeId": from_text,
+            "knockId": args.get("wireId").and_then(Value::as_str).unwrap_or("fixture-knock"),
+            "message": "",
+            "scope": scope,
+        });
+        if let Some(app) = args.get("app").and_then(Value::as_str) {
+            request["app"] = json!(app);
+        }
+        request
     } else {
         let mut features = if kind == Some("device-link") {
             json!({"device-link": 1})

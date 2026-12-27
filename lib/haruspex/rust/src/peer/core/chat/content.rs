@@ -12,10 +12,7 @@ pub(super) const CHAT_CONTENT_MAX: usize = 32 * 1024;
 pub(super) const CHAT_QUOTE_MAX: usize = 140;
 pub(super) const CHAT_EDIT_MAX: u8 = 10;
 pub(super) const CHAT_EXT_MAX: usize = 2 * 1024;
-// the send and receive register limits are used by the reactions card.
-#[allow(dead_code)]
 pub(super) const CHAT_REACTIONS_PER_SENDER: usize = 16;
-#[allow(dead_code)]
 pub(super) const CHAT_REGISTERS_PER_SENDER: usize = 32;
 const CHAT_REACTION_KEY_MAX: usize = 64;
 const CHAT_NEEDS_MAX: usize = 8;
@@ -107,6 +104,21 @@ impl Kind {
 }
 
 impl ChatContent {
+    pub(super) fn react(nonce: String, at: i64, to: &str, key: &str, on: bool) -> Self {
+        Self {
+            v: VERSION,
+            nonce,
+            at,
+            needs: Vec::new(),
+            ext: None,
+            kind: Kind::React {
+                to: to.to_owned(),
+                key: key.to_owned(),
+                on,
+            },
+        }
+    }
+
     pub(super) fn text(nonce: String, at: i64, text: &str) -> Self {
         Self {
             v: VERSION,
@@ -215,12 +227,7 @@ fn parse_value(mut value: Value, text_max: usize) -> Option<Parsed> {
                             .is_none_or(|quote| quote.chars().count() <= CHAT_QUOTE_MAX)
                 })
         }
-        Kind::React { to, key, .. } => {
-            hex_id(to)
-                && key.len() <= CHAT_REACTION_KEY_MAX
-                && !key.trim().is_empty()
-                && !key.chars().any(char::is_control)
-        }
+        Kind::React { to, key, .. } => hex_id(to) && valid_reaction_key(key),
         Kind::Edit { of, text, .. } => hex_id(of) && valid_text(text),
         Kind::Delete { of } => hex_id(of),
         Kind::Read { to } => hex_id(to),
@@ -235,6 +242,12 @@ fn safe_integer(value: &Value) -> Option<i64> {
 
 fn tag(value: &str) -> bool {
     (1..=CHAT_TAG_MAX).contains(&value.chars().count())
+}
+
+pub(super) fn valid_reaction_key(key: &str) -> bool {
+    key.len() <= CHAT_REACTION_KEY_MAX
+        && !key.trim().is_empty()
+        && !key.chars().any(char::is_control)
 }
 
 pub(super) fn hex_id(value: &str) -> bool {

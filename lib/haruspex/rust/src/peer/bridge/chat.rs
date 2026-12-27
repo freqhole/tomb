@@ -95,6 +95,7 @@ pub(super) async fn send(core: &PeerCore, value: Value) -> Result<Value, BridgeE
         text: String,
         reply_to: Option<String>,
     }
+
     let Params {
         thread,
         text,
@@ -109,4 +110,25 @@ pub(super) async fn send(core: &PeerCore, value: Value) -> Result<Value, BridgeE
         .send(&thread, input)
         .await
         .map_err(chat_error)?))
+}
+
+pub(super) async fn react(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        thread: String,
+        message: String,
+        key: String,
+        on: bool,
+    }
+    let Params {
+        thread,
+        message,
+        key,
+        on,
+    } = params(value)?;
+    core.chat()
+        .react(&thread, &message, &key, on)
+        .await
+        .map(|()| Value::Null)
+        .map_err(chat_error)
 }

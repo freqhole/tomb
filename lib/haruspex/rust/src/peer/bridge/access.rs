@@ -42,12 +42,27 @@ pub(super) async fn knock(core: &PeerCore, input: Value) -> Result<Value, Bridge
         scope: WireKnockScope,
         #[serde(default)]
         message: String,
+        #[serde(default)]
+        app: Option<String>,
     }
-    let Input { to, scope, message } = params(input)?;
+    let Input {
+        to,
+        scope,
+        message,
+        app,
+    } = params(input)?;
+    let target = person(&to)?;
+    let scope = scope.to_store();
+    let result = match app {
+        Some(app) => {
+            core.access()
+                .knock_for_app(&app, &target, scope, message)
+                .await
+        }
+        None => core.access().knock(&target, scope, message).await,
+    };
     Ok(knock_result(
-        core.access()
-            .knock(&person(&to)?, scope.to_store(), message)
-            .await,
+        result,
         |value| json!({ "ok": true, "value": value }),
     ))
 }

@@ -38,6 +38,7 @@ mod apply;
 mod backlog;
 mod content;
 mod history;
+mod reaction;
 mod receive;
 mod records;
 #[cfg(feature = "seal")]
@@ -72,7 +73,7 @@ pub(super) use backlog::expire;
 pub(crate) use content::id as chat_id;
 #[cfg(any(test, feature = "test-utils", feature = "iroh"))]
 pub(crate) use content::pair_thread;
-pub use history::{ChatReply, ChatReplyState, ChatSendInput};
+pub use history::{ChatReaction, ChatReply, ChatReplyState, ChatSendInput};
 pub(super) use receive::receive;
 #[cfg(any(test, feature = "test-utils", feature = "iroh"))]
 pub(crate) use records::{write_chat_history, ThreadRecord};
@@ -113,6 +114,8 @@ pub struct StoredChatMessage {
     pub content_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<ChatReply>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<ChatReaction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ext: Option<crate::record::Ext>,
     /// for a message this identity wrote: how far it got. absent on a message received.
@@ -130,6 +133,7 @@ impl StoredChatMessage {
             text: text.to_owned(),
             content_type: CHAT_CONTENT_TYPE.to_owned(),
             reply: None,
+            reactions: Vec::new(),
             ext: None,
             status: None,
         }
@@ -203,6 +207,7 @@ pub enum ChatErrorCode {
     NotAFriend,
     Blocked,
     InvalidText,
+    InvalidReaction,
     Failed,
     LimitReached,
 }
@@ -215,6 +220,7 @@ impl ChatErrorCode {
             Self::NotAFriend => "not_a_friend",
             Self::Blocked => "blocked",
             Self::InvalidText => "invalid_text",
+            Self::InvalidReaction => "invalid_reaction",
             Self::Failed => "failed",
             Self::LimitReached => "limit_reached",
         }
@@ -468,6 +474,7 @@ pub type ChatListener = Arc<dyn Fn(ChatEvent) + Send + Sync>;
 #[derive(Default)]
 pub(super) struct ChatState {
     expiry: backlog::Expiry,
+    mutation: tokio::sync::Mutex<()>,
     listeners: Arc<Mutex<BTreeMap<u64, ChatListener>>>,
     next: AtomicU64,
 }

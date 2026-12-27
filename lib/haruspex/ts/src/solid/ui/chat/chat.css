@@ -176,7 +176,7 @@
 .hx-chat-composer__attachment-remove:hover { color: var(--hx-text); }
 .hx-chat-composer__row { display: flex; align-items: flex-end; gap: var(--hx-space-2); min-width: 0; }
 .hx-chat-composer__seal { margin-block-end: 0.125rem; color: var(--hx-text-muted); }
-.hx-chat-composer__seal[data-tone="success"] { color: var(--hx-success); }
+.hx-chat-composer__seal[data-tone="accent"] { color: var(--hx-accent); }
 .hx-chat-composer__seal[data-tone="warning"] { color: var(--hx-warning); }
 .hx-chat-composer__seal[data-tone="danger"] { color: var(--hx-danger); }
 /* 1rem text keeps mobile browsers from zooming into the field */

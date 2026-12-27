@@ -29,6 +29,22 @@ it("seeds an app-owned social store for the peer core", async () => {
   await peer.close();
 });
 
+it("accepts a bare friend link and stores the canonical peer key", async () => {
+  const { peers, network } = buildWorld(["nancy", "sluggo"]);
+  const { nancy, sluggo } = peers;
+  try {
+    const bare = sluggo.key.slice("ed25519-v1:".length).toUpperCase();
+    expect(await nancy.addFriend(` ${bare} `)).toEqual({ ok: true });
+    await network.settle();
+    expect((await sluggo.snapshot()).requests.pendingCount).toBe(1);
+    expect((await nancy.snapshot()).attempts[sluggo.key]).toMatchObject({ state: "pending" });
+    expect((await nancy.outbox.list({ kind: "friend-request" })).items[0].target).toBe(sluggo.key);
+  } finally {
+    await nancy.close();
+    await sluggo.close();
+  }
+});
+
 it("persists the friend request and its retry together in IndexedDB, and cancels both", async () => {
   const { clock, network, peers } = buildWorld(["sluggo"]);
   const { key, card } = cast.nancy;

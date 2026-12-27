@@ -329,8 +329,13 @@ export const Icons: StoryObj = {
   name: "Icon",
   render: () => {
     const t = useT();
-    const icons: IconName[] = ["chevron-left", "chevron-right", "chevron-up", "chevron-down", "search", "close",
-      "plus", "head", "three-heads", "more", "copy", "bell", "send"];
-    return <Inline><For each={icons}>{name => <Icon name={name} label={t("primitives-demo-token", { name })} />}</For></Inline>;
+    const icons = {
+      "chevron-left": true, "chevron-right": true, "chevron-up": true, "chevron-down": true,
+      search: true, close: true, plus: true, head: true, "three-heads": true, more: true,
+      copy: true, cog: true, bell: true, expand: true, contract: true, send: true,
+      "check-all": true, reply: true, edit: true, trash: true, smile: true,
+    } satisfies Record<IconName, true>;
+    const iconNames = Object.keys(icons) as IconName[];
+    return <Inline><For each={iconNames}>{name => <Icon name={name} label={t("primitives-demo-token", { name })} />}</For></Inline>;
   },
 };

@@ -1,5 +1,9 @@
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, waitFor, within } from "storybook/test";
+import { SocialPanel } from "@freqhole/haruspex/solid/ui";
+import { buildWorld, cast, settleScenario } from "@freqhole/haruspex/testing";
+import { onCleanup } from "solid-js";
+import { withPreviewWidth } from "../../_support/preview-width";
 import { storyTranslator } from "../../_support/pseudo";
 import { WelcomePanel } from "../welcome/welcome-panel";
 
@@ -33,6 +37,117 @@ export const Desktop: Story = {
       frame.style.blockSize = "";
     }
   },
+};
+
+async function loadExpandable() {
+  const { peers, env } = buildWorld(["nancy", "rollo"]);
+  const close = () => Promise.all(Object.values(peers).map(peer => peer.close()));
+  try {
+    const sent = await peers.nancy.addFriend(cast.rollo.key);
+    await settleScenario(env);
+    const request = (await peers.rollo.snapshot()).requests.incoming[0];
+    if (!sent.ok || !request || !(await peers.rollo.respondToRequest(request.id, "accept")).ok)
+      throw new Error("could not prepare expandable panel friend");
+    await settleScenario(env);
+    return { peer: peers.nancy, close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+export const Expanded: Story = {
+  loaders: [loadExpandable],
+  parameters: {
+    a11y: { context: "body" },
+    docs: { description: { story: "open the avatar panel and use the expand button at 720px or wider. use leave or Escape to return to the same conversation in the popover." } },
+  },
+  render: (_args, { loaded }) => {
+    const { peer, close } = loaded as Awaited<ReturnType<typeof loadExpandable>>;
+    onCleanup(() => { void close().catch(error => console.error("could not close expansion story peers", error)); });
+    return <div data-story-host tabIndex={-1} style={{ "min-block-size": "150vh" }}>
+      <SocialPanel peer={peer} chat="tab" />
+    </div>;
+  },
+  play: context => withPreviewWidth(719, async resize => {
+    const t = storyTranslator(context.globals.locale);
+    const canvas = within(context.canvasElement);
+    const body = within(context.canvasElement.ownerDocument.body);
+    const expandName = t("panel-workspace-expand");
+    const expand = () => canvas.findByRole("button", { name: expandName });
+    const dialog = () => body.findByRole("dialog", { name: t("panel-workspace") });
+    const trigger = await waitFor(() => {
+      const button = context.canvasElement.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]');
+      if (!button) throw new Error("avatar trigger is missing");
+      return button;
+    }, { timeout: 4000 });
+    const host = trigger.closest<HTMLElement>("[data-story-host]")!;
+    await context.userEvent.click(trigger);
+    await context.step("show expand only at the desktop breakpoint", async () => {
+      const settings = canvas.getByRole("tab", { name: t("settings-title") });
+      await expect(settings).toBeVisible();
+      await expect(canvas.queryByRole("tab", { name: t("directory-apps") })).not.toBeInTheDocument();
+      await expect(canvas.queryByRole("tab", { name: t("friends-view-groups") })).not.toBeInTheDocument();
+      await expect(canvas.queryByRole("button", { name: expandName })).not.toBeInTheDocument();
+      resize(720);
+      await waitFor(() => expect(window.innerWidth).toBe(720));
+      const action = await expand();
+      await expect(action).toHaveAttribute("title", expandName);
+      await expect(settings.closest('[role="tablist"]')).not.toContainElement(action);
+      await expect(settings.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      await expect(action).toBeVisible();
+    });
+    resize(1000);
+    const search = canvas.getByRole("searchbox", { name: t("friends-list-search") });
+    await context.userEvent.type(search, "rollo");
+    await context.userEvent.click(await expand());
+    const modal = await dialog();
+    await expect(modal).toHaveAttribute("data-theme", context.globals.theme);
+    const panel = within(modal);
+    const leave = panel.getByRole("button", { name: t("panel-workspace-leave") });
+    await expect(leave).toHaveAttribute("title", t("panel-workspace-leave"));
+    const cog = panel.getByRole("button", { name: t("settings-title") });
+    await expect(cog.compareDocumentPosition(leave) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await expect(modal).toHaveAttribute("aria-modal", "true");
+    await expect(getComputedStyle(modal).animationName).toBe("none");
+    await expect(context.canvasElement).not.toContainElement(modal);
+    const { x, y, width, height } = modal.getBoundingClientRect();
+    await expect([x, y, width, height]).toEqual([0, 0, window.innerWidth, window.innerHeight]);
+    await expect(getComputedStyle(document.documentElement).overflow).toBe("hidden");
+    await expect(panel.getByRole("searchbox", { name: t("directory-search") })).toHaveValue("rollo");
+    const row = within(panel.getByRole("list", { name: t("friends-list-title") }))
+      .getAllByRole("button", { name: /^rollo\b/i }).find(button => button.hasAttribute("data-row-trigger"))!;
+    await context.userEvent.click(row);
+    const composer = await panel.findByRole("textbox", { name: t("chat-message") });
+    await context.userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(modal).not.toBeInTheDocument());
+    await waitFor(() => expect(trigger).toHaveFocus());
+    await expect(getComputedStyle(document.documentElement).overflow).not.toBe("hidden");
+    await expect(await canvas.findByRole("textbox", { name: t("chat-message") })).toBe(composer);
+    await context.userEvent.click(await expand());
+    const reopenedPanel = within(await dialog());
+    await expect(await reopenedPanel.findByRole("textbox", { name: t("chat-message") })).toBe(composer);
+    await context.userEvent.click(reopenedPanel.getByRole("button", { name: t("panel-workspace-leave") }));
+    await waitFor(() => expect(trigger).toHaveFocus());
+    await context.userEvent.click(await expand());
+    const reopened = await dialog();
+    // focus cannot leave, even if the host attempts to move it.
+    await waitFor(() => expect(reopened.contains(document.activeElement)).toBe(true));
+    host.focus();
+    await expect(reopened.contains(document.activeElement)).toBe(true);
+    await context.userEvent.tab();
+    await expect(reopened.contains(document.activeElement)).toBe(true);
+    await context.step("return to the popover when the window narrows", async () => {
+      resize(719);
+      await waitFor(() => expect(reopened).not.toBeInTheDocument());
+      await waitFor(() => expect(trigger).toHaveFocus());
+      await expect(canvas.queryByRole("button", { name: expandName })).not.toBeInTheDocument();
+      await expect(await canvas.findByRole("textbox", { name: t("chat-message") })).toBe(composer);
+      resize(720);
+      await context.userEvent.click(await expand());
+      await expect(await dialog()).toBeVisible();
+    });
+  }),
 };
 
 async function desktopFlow(context: Parameters<NonNullable<Story["play"]>>[0], frame: HTMLElement) {
@@ -124,6 +239,7 @@ async function desktopFlow(context: Parameters<NonNullable<Story["play"]>>[0], f
     await expect(pane.findByRole("button", { name: t("profile-status-edit") })).resolves.toBeVisible();
     await expect(list.getByRole("searchbox", { name: t("settings-hub-search") })).toBeVisible();
     const settings = canvas.getByRole("button", { name: t("settings-title") });
+    await expect(canvas.queryByRole("button", { name: t("panel-workspace-leave") })).not.toBeInTheDocument();
     await expect(settings).toHaveAttribute("aria-pressed", "true");
     await expect(getComputedStyle(settings).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
     fits();

@@ -50,7 +50,9 @@ fn main() {
         )
         .init();
 
-    let name = arg_value("--name").unwrap_or_else(|| "nancy".to_owned());
+    // without --name the shell runs as the user's own persisted identity; with it, as that cast member.
+    let name = arg_value("--name").filter(|name| !name.is_empty());
+    let data_dir = arg_value("--data-dir").map(std::path::PathBuf::from);
     tauri::Builder::default()
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -59,9 +61,18 @@ fn main() {
                     tracing::debug!(%error, "could not emit peer change");
                 }
             });
-            let mut options = BootstrapOptions::new(".");
-            options.memory = true;
-            options.seed = Some(name.clone());
+            let mut options = match &name {
+                Some(name) => {
+                    let mut options = BootstrapOptions::new(".");
+                    options.memory = true;
+                    options.seed = Some(name.clone());
+                    options
+                }
+                None => BootstrapOptions::new(match &data_dir {
+                    Some(dir) => dir.clone(),
+                    None => app.path().app_data_dir()?.join("necropolis"),
+                }),
+            };
             options.on_change = Some(on_change);
             let bootstrap = tauri::async_runtime::block_on(open_bootstrap(options))?;
             app.manage(PeerBridge::from_bootstrap(bootstrap));

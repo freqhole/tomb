@@ -13,16 +13,14 @@ const CHAT_CLOCK_SKEW_MS: i64 = 120_000;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[allow(dead_code)]
 pub(super) struct ReactionRegister {
-    sender: PeerKey,
-    key: String,
-    on: bool,
-    at: i64,
-    nonce: String,
+    pub(super) sender: PeerKey,
+    pub(super) key: String,
+    pub(super) on: bool,
+    pub(super) at: i64,
+    pub(super) nonce: String,
 }
 
-#[allow(dead_code)]
 pub(super) fn reaction(
     registers: &mut Vec<ReactionRegister>,
     sender: &PeerKey,
