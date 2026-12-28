@@ -1,11 +1,13 @@
 /* every avatar circle: a chosen accent (inline --hx-avatar-accent) fills it and draws the ring as is; a palette tone
    draws the ring in the tone and fills with a muted shade of it (darker in dark, lighter in light). */
 .hx-avatar { display: grid; place-items: center; flex: none; box-sizing: border-box; inline-size: 3rem; block-size: 3rem; overflow: hidden; border-radius: var(--hx-radius-full); outline: var(--hx-border-focus) solid var(--hx-avatar-accent, var(--hx-avatar-tone, transparent)); outline-offset: calc(-1 * var(--hx-border-focus)); background: var(--hx-avatar-accent, var(--hx-avatar-tone-fill, var(--hx-surface-raised))); color: var(--hx-avatar-accent-text, var(--hx-avatar-tone-ink, var(--hx-avatar-text))); font-weight: 700; }
-.hx-avatar:not([class*="hx-avatar--"]) { color: var(--hx-avatar-accent-text, var(--hx-text)); }
+.hx-avatar:not([class*="hx-avatar--"]) { background: var(--hx-avatar-accent, var(--hx-avatar-empty)); color: var(--hx-avatar-accent-text, var(--hx-text)); }
 .hx-avatar[class*="hx-avatar--"] {
   --hx-avatar-tone-fill: color-mix(in srgb, var(--hx-avatar-tone) var(--hx-avatar-shade), var(--hx-avatar-shade-base));
   --hx-avatar-tone-ink: color-mix(in srgb, var(--hx-avatar-tone) var(--hx-avatar-shade-ink), var(--hx-avatar-text));
 }
+[data-hxp="comet"] .hx-avatar { transition: outline-color var(--hx-motion-slow); }
+[data-hxp="comet"][data-active]:not([data-settling]) .hx-avatar { outline-color: transparent; }
 .hx-avatar img { inline-size: 100%; block-size: 100%; object-fit: cover; }
 .hx-avatar--pink { --hx-avatar-tone: var(--hx-avatar-pink); }
 .hx-avatar--violet { --hx-avatar-tone: var(--hx-avatar-violet); }

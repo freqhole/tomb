@@ -7,6 +7,10 @@
 .hx-panel-toolbar__badge { position: absolute; inset-block-start: calc(var(--hx-space-1) * -1); inset-inline-end: calc(var(--hx-space-1) * -1); min-inline-size: 1.1rem; padding: 0 var(--hx-space-1); border-radius: var(--hx-radius-full); background: var(--hx-accent); color: var(--hx-accent-contrast); font-size: var(--hx-type-small); font-weight: 700; line-height: 1.1rem; text-align: center; }
 .hx-panel-toolbar [data-glyph]::before { content: attr(data-glyph); }
 .hx-panel-toolbar__avatar { inline-size: 2rem; block-size: 2rem; font-size: var(--hx-type-small); }
+/* the picture fades in over the empty neon fill the loading trigger showed. */
+.hx-panel-toolbar__avatar:has(> img) { background: var(--hx-avatar-empty); }
+.hx-panel-toolbar__avatar > img { animation: hx-fade-in calc(var(--hx-motion-slow) * 2) ease-out; }
+@keyframes hx-fade-in { from { opacity: 0; } }
 
 .hx-social-panel-root { position: relative; display: inline-grid; justify-items: start; gap: var(--hx-space-2); }
 .hx-social-panel-root > [id] { position: absolute; inset-block-start: calc(100% + var(--hx-space-2)); inset-inline-start: 0; z-index: var(--hx-layer-panel); inline-size: min(var(--hx-social-panel-width), 100vw); }
@@ -27,6 +31,12 @@
 .hx-panel-toolbar__profile {
   inline-size: auto;
   min-inline-size: var(--hx-control-size);
+}
+/* the trigger's count pops in when it appears, as the first load settles. */
+.hx-panel-toolbar__profile > [data-hxp="badge-count"] > [data-count] { animation: hx-pop var(--hx-motion-slow) cubic-bezier(0.3, 1.6, 0.6, 1); }
+@keyframes hx-pop { from { scale: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .hx-panel-toolbar__profile > [data-hxp="badge-count"] > [data-count] { animation: none; }
 }
 .hx-panel-toolbar__profile > [data-hxp="badge-count"][data-offset="slight"] > [data-count] {
   position: relative;

@@ -92,8 +92,29 @@
   from { opacity: 0.45; }
   to { opacity: 1; }
 }
+/* the tail and the head only rotate, so the comet keeps turning on the compositor while the page is busy loading. */
+@keyframes hx-comet { to { rotate: 1turn; } }
+[data-hxp="comet"] { position: relative; display: inline-grid; flex: none; border-radius: var(--hx-radius-full); }
+[data-hxp="comet"][data-active]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  transition: opacity var(--hx-motion-slow);
+  background: conic-gradient(transparent 35%, var(--hx-comet-color, var(--hx-comet)));
+  mask: radial-gradient(closest-side, transparent calc(100% - var(--hx-border-focus) * 1.5), var(--hx-text) calc(100% - var(--hx-border-focus) * 1.5 + 1px));
+}
+[data-hxp="comet"][data-settling]::after { opacity: 0; }
+[data-hxp="comet"][data-active] [data-comet-head] { z-index: 1; inset: 0; margin: auto; transform: translateY(calc(-1 * var(--hx-comet-r, 0px))); }
+[data-hxp="comet"][data-active]::after, [data-hxp="comet"][data-active] [data-comet-head] { animation: hx-comet var(--hx-motion-loading) linear infinite; }
+/* once settled, a soft glow in the ring color swells and fades. */
+[data-hxp="comet"][data-settled] { animation: hx-comet-glow calc(var(--hx-motion-slow) * 3) ease-out; }
+@keyframes hx-comet-glow {
+  30% { box-shadow: 0 0 var(--hx-space-2) var(--hx-space-half) color-mix(in srgb, var(--hx-comet-color, var(--hx-comet)) 70%, transparent); }
+}
 @media (prefers-reduced-motion: reduce) {
-  [data-hxp="loading"] > span { animation: none; }
+  [data-hxp="loading"] > span, [data-hxp="comet"]::after, [data-comet-head], [data-hxp="comet"][data-settled] { animation: none; }
 }
 [data-hxp="button"]:focus-visible,
 [data-hxp] :is(input, button):focus-visible {

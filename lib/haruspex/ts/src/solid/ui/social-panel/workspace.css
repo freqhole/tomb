@@ -63,6 +63,7 @@
 
 .hx-workspace__frame[data-layout="wide"] .hx-workspace__controls {
   order: 1;
+  margin-block-start: auto;
   display: flex;
   align-items: center;
   gap: var(--hx-gap-sm);

@@ -61,7 +61,7 @@ async function makeExistingIdentityScenario() {
 }
 
 async function expectPanelReady(canvasElement: HTMLElement) {
-  await waitFor(() => expect(canvasElement.querySelector(".hx-panel-toolbar__button")).not.toBeNull());
+  await waitFor(() => expect(canvasElement.querySelector('[data-tour="panel-trigger"]')).not.toBeNull());
 }
 
 async function expectScreenPadding(panel: HTMLElement) {

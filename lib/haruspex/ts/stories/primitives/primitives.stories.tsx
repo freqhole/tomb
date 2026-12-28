@@ -1,5 +1,5 @@
 import {
-  ActionRow, BackButton, Badge, BadgeCount, Button, Checkbox, Divider, Heading, Icon, IconButton, Inline, Loading, Pill,
+  ActionRow, BackButton, Badge, BadgeCount, Button, Checkbox, Divider, Heading, Icon, IconButton, Inline, Pill,
   PrimitiveEmptyState, RadioList as List, SegmentedControl as Segments, Stack, Switch as Toggle, Text,
   TextField, Toast, Tooltip, useT, type IconName,
 } from "@freqhole/haruspex/solid/ui";
@@ -234,15 +234,13 @@ export const Layout: StoryObj = {
 };
 
 export const Feedback: StoryObj = {
-  name: "EmptyState, Loading and Toast",
+  name: "EmptyState and Toast",
   render: () => {
     const t = useT();
     const [open, setOpen] = createSignal(true);
     return <Stack gap="lg">
       <PrimitiveEmptyState level={1} heading={t("primitives-demo-empty")} detail={t("primitives-demo-empty-detail")}
         illustration={<Icon name="three-heads" />} action={<Button variant="primary">{t("primitives-demo-action")}</Button>} />
-      <Inline><Text>{t("ui-loading")}</Text><Loading /></Inline>
-      <Loading variant="skeleton" rows={4} />
       <Toast tone="success" message={open() ? t("primitives-demo-done") : undefined} onDismiss={() => setOpen(false)} />
       <Toast message={t("primitives-demo-long")} />
       <Toast tone="danger" message={t("primitives-demo-error")} />

@@ -17,7 +17,6 @@ import { ProfileTab } from "./profile-tab.jsx";
 import { navigate, type SocialPanelRoute } from "./route.js";
 import { directoryRows, panelTabs, panelUnreadMessages, threadFriend, type SocialPanelConfig } from "./tabs.jsx";
 import { WORKSPACE_WIDE_REM, WorkspaceDetail, WorkspaceFrame, WorkspaceLayout } from "./workspace-layout.jsx";
-import { Loading } from "../primitives/loading/index.jsx";
 import { BadgeCount, Button, IconButton } from "../primitives/index.js";
 import { statusLineText } from "../presentation/presentation-card.jsx";
 import { createNotificationControls, type NotificationControls } from "../../../sounds/sounds.js";
@@ -143,11 +142,16 @@ export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
 export function SocialPanel(props: SocialPanelProps) {
   const [selectedGroupId, setSelectedGroupId] = createSignal<string>();
   const layout = useContext(WorkspaceLayout);
-  const panel = () => <Show keyed when={props.peer}>{peer => <ConnectedPanel {...props} peer={peer}
+  const panel = () => <Show keyed when={props.peer} fallback={<LoadingTrigger />}>{peer => <ConnectedPanel {...props} peer={peer}
     selectedGroupId={selectedGroupId} onSelectedGroupChange={setSelectedGroupId} />}</Show>;
   return <Show when={props.expandable !== false && !layout} fallback={panel()}>
     <ExpandablePanel>{panel()}</ExpandablePanel>
   </Show>;
+}
+
+/** the trigger before any profile data settles: an empty avatar with the comet ring, beside a closed panel so hosts lay it out like the real one. */
+function LoadingTrigger() {
+  return <div class="hx-social-panel-root"><div class="hx-workspace__controls"><PanelToolbar presence="connecting" requestCount={0} /></div><div hidden /></div>;
 }
 
 function ExpandablePanel(props: { children: JSX.Element }) {
@@ -656,7 +660,7 @@ function ConnectedPanel(props: SocialPanelProps & {
 
   return (
     <Show when={!snapshot.error} fallback={<p role="alert">{t("panel-load-failed")}</p>}>
-      <Show when={snapshot.latest} fallback={<Loading variant="skeleton" rows={5} />}>
+      <Show when={snapshot.latest} fallback={<LoadingTrigger />}>
         {view => <PanelView snapshot={view()} />}
       </Show>
     </Show>

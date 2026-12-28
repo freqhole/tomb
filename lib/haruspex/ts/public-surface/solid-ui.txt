@@ -105,6 +105,8 @@ Checkbox
 CheckboxProps
 Combobox
 ComboboxProps
+Comet
+CometProps
 ConnectedAppView
 ConnectedApps
 ConnectedInstances

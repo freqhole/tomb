@@ -1,7 +1,7 @@
 import { createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js";
 import { useT } from "../i18n/context.jsx";
 import { Checkbox } from "../primitives/checkbox/index.jsx";
-import type { SecurityDeviceItem } from "./security-devices.js";
+import type { DeviceListView } from "../../../panel/view-models/devices.js";
 
 export interface DeviceNameStepProps {
   value: string;
@@ -119,7 +119,7 @@ export function DeviceRemovalFlow(props: DeviceRemovalFlowProps) {
 }
 
 export interface LostDeviceFlowProps {
-  devices: readonly Pick<SecurityDeviceItem, "id" | "name">[];
+  devices: readonly Pick<DeviceListView["devices"][number], "id" | "name">[];
   selectedId?: string;
   step: "select" | "summary" | "confirm" | "done";
   hasOtherDevice: boolean;

@@ -7,3 +7,6 @@
 .sb-welcome .sb-scenario-surface { border: 0; padding: var(--hx-space-3); }
 .sb-welcome .hx-inbox-panel nav { display: none; }
 .sb-welcome__status { margin: 0; padding: var(--hx-space-2) var(--hx-space-3); }
+/* the note sits beside the loading trigger, so the trigger stays put when the sample replaces both. */
+.sb-welcome__preparing { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-3); }
+.sb-welcome__preparing > p { margin: 0; }

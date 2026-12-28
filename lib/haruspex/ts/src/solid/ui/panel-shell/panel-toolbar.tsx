@@ -7,6 +7,7 @@ import { avatarColor } from "../people/avatar-accent.js";
 import { avatarPicture } from "../people/avatar-picture.js";
 import { AvatarWithStatus } from "../presentation/index.js";
 import { BadgeCount } from "../primitives/badge-count/index.jsx";
+import { Comet } from "../primitives/comet/index.jsx";
 
 export type PanelConnection = "online" | "connecting" | "offline";
 
@@ -20,7 +21,8 @@ export interface PanelToolbarClasses {
 }
 
 export interface PanelToolbarProps {
-  me: PersonView;
+  /** absent while the profile loads: an empty avatar with the comet ring, before any data settles. */
+  me?: PersonView;
   presence: PanelConnection;
   requestCount: number;
   /** when supplied, replaces the legacy requests-only badge. */
@@ -40,7 +42,9 @@ export interface PanelToolbarProps {
 export function PanelToolbar(props: PanelToolbarProps) {
   const t = useT();
   const [failedPicture, setFailedPicture] = createSignal<string>();
-  const picture = createMemo(() => avatarPicture(props.me));
+  const me = (): Partial<PersonView> & Pick<PersonView, "name" | "initials"> => props.me ?? { name: "", initials: "" };
+  const color = createMemo(() => avatarColor(me()));
+  const picture = createMemo(() => avatarPicture(me()));
   const visiblePicture = () => picture() !== failedPicture() ? picture() : undefined;
   const badgeMax = () => props.badgeMax ?? DEFAULT_SOCIAL_LIMITS.notificationDisplay;
   const badge = () => props.requestCount > badgeMax() ? `${badgeMax()}+` : String(props.requestCount);
@@ -51,6 +55,7 @@ export function PanelToolbar(props: PanelToolbarProps) {
       : t("panel-status-online");
   const notificationLabel = () => t("panel-alert-count", { count: props.notificationCount ?? 0 });
   const triggerLabel = () => {
+    if (!props.me) return t("panel-status-connecting");
     const status = t("panel-toolbar-toggle-status", { name: props.me.name, status: statusName() });
     if (props.notificationCount !== undefined) {
       if (props.notificationCount <= 0) return status;
@@ -63,13 +68,16 @@ export function PanelToolbar(props: PanelToolbarProps) {
       : status;
   };
   const avatar = () => (
-    <AvatarWithStatus presence={props.presence} announce={false} classes={{ dot: joinClasses("hx-panel-toolbar__presence", props.classes?.presence) }}>
-      <span class={joinClasses("hx-avatar", avatarColor(props.me).class, "hx-panel-toolbar__avatar", props.classes?.avatar)}
-        aria-hidden="true" data-glyph={visiblePicture() ? undefined : props.me.initials}
-        style={avatarColor(props.me).style}>
-        <Show keyed when={visiblePicture()}>{src => <img src={src} alt="" onError={() => setFailedPicture(src)} />}</Show>
-      </span>
-    </AvatarWithStatus>
+    // the comet turns while loading or connecting, in the avatar's accent or tone once known.
+    <Comet name="panel-trigger" active={!props.me || props.presence === "connecting"}
+      color={color().style["--hx-avatar-accent"] ?? (color().class && `var(--${color().class!.replace("--", "-")})`)}>
+      <AvatarWithStatus presence={props.presence} announce={false} classes={{ dot: joinClasses("hx-panel-toolbar__presence", props.classes?.presence) }}>
+        <span class={joinClasses("hx-avatar", color().class, "hx-panel-toolbar__avatar", props.classes?.avatar)}
+          aria-hidden="true" data-glyph={visiblePicture() ? undefined : me().initials} style={color().style}>
+          <Show keyed when={visiblePicture()}>{src => <img src={src} alt="" onError={() => setFailedPicture(src)} />}</Show>
+        </span>
+      </AvatarWithStatus>
+    </Comet>
   );
 
   return (
@@ -79,9 +87,10 @@ export function PanelToolbar(props: PanelToolbarProps) {
       </Show>
       <button
         type="button"
-        data-tour="panel-trigger"
+        data-tour={props.me ? "panel-trigger" : undefined}
         class={joinClasses("hx-panel-toolbar__button", "hx-panel-toolbar__profile", props.classes?.button)}
         aria-label={props.label ?? triggerLabel()}
+        aria-busy={props.me ? undefined : true}
         aria-expanded={props.open === undefined ? undefined : props.open}
         aria-controls={props.ariaControls}
         onClick={() => props.onToggle?.()}

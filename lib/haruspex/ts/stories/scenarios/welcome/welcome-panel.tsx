@@ -1,4 +1,4 @@
-import { SocialPanel, Workspace, UiI18nProvider, useT } from "@freqhole/haruspex/solid/ui";
+import { PanelToolbar, SocialPanel, Workspace, UiI18nProvider, useT } from "@freqhole/haruspex/solid/ui";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { shareItems } from "../../components/inbox/fixtures";
 import { buildWorld, cast, castKey, castWorld, startPersona, type SeededWorld } from "@freqhole/haruspex/testing";
@@ -119,7 +119,7 @@ export function WelcomePanel(props: { workspace?: boolean }) {
   return (
     <div class={props.workspace ? "sb-welcome sb-welcome--workspace" : "sb-welcome"}>
       <Show when={!error()} fallback={<p role="alert">{error()}</p>}>
-        <Show when={world()} fallback={<p role="status">preparing nancy's sample</p>}>
+        <Show when={world()} fallback={<div class="sb-welcome__preparing"><PanelToolbar presence="connecting" requestCount={0} /><p role="status">preparing nancy's sample</p></div>}>
           {current => <WelcomeDemo world={current()} workspace={props.workspace} />}
         </Show>
       </Show>

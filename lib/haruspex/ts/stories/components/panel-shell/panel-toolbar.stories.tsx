@@ -40,7 +40,8 @@ const states = {
     args: { get extra() { return <button type="button" class="hx-button hx-button--secondary" onClick={() => onNotes()}>notes</button>; } },
   },
   offline: { caption: "the presence dot on your avatar turns muted while offline.", args: { presence: "offline", requestCount: 1 } },
-  connecting: { caption: "the presence dot uses the warning color while connecting.", args: { presence: "connecting" } },
+  connecting: { caption: "while connecting, the comet ring turns in your accent with the warning-colored presence dot as its head.", args: { presence: "connecting" } },
+  loading: { caption: "before any profile data settles: the empty neon avatar, and the comet ring in magenta.", args: { me: undefined, presence: "connecting" } },
 } satisfies Record<string, { caption: string; args: Partial<PanelToolbarProps> }>;
 
 export const States: Story = statesStory(states, (args: PanelToolbarProps) => (

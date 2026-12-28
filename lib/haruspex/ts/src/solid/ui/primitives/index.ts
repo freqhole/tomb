@@ -4,6 +4,7 @@ export { Badge, type BadgeProps } from "./badge/index.jsx";
 export { BadgeCount, type BadgeCountProps } from "./badge-count/index.jsx";
 export { Button, type ButtonProps } from "./button/index.jsx";
 export { Checkbox, type CheckboxProps } from "./checkbox/index.jsx";
+export { Comet, type CometProps } from "./comet/index.jsx";
 export { Divider, type DividerProps } from "./divider/index.jsx";
 export { EmptyState as PrimitiveEmptyState, type EmptyStateProps as PrimitiveEmptyStateProps } from "./empty-state/index.jsx";
 export { Heading, type HeadingProps } from "./heading/index.jsx";

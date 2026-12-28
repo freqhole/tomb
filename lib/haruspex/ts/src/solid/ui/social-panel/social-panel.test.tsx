@@ -282,7 +282,7 @@ it("switches between host-provided tabs and the regular panel", async () => {
   ]} />, host);
   try {
     const trigger = await vi.waitFor(() => {
-      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      const button = host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]');
       expect(button).not.toBeNull();
       return button!;
     });
@@ -327,7 +327,7 @@ it("hides unavailable profile text by default and shows it with the story flag",
   };
   try {
     const trigger = await vi.waitFor(() => {
-      const button = hidden.host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      const button = hidden.host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]');
       expect(button).not.toBeNull();
       return button!;
     });
@@ -351,7 +351,7 @@ it("hides unavailable profile text by default and shows it with the story flag",
   const visible = mount(true);
   try {
     const trigger = await vi.waitFor(() => {
-      const button = visible.host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      const button = visible.host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]');
       expect(button).not.toBeNull();
       return button!;
     });
@@ -380,7 +380,7 @@ it.each(["online", "connecting", "offline"] as const)("announces the %s connecti
 
   try {
     const trigger = await vi.waitFor(() => {
-      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      const button = host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]');
       expect(button).not.toBeNull();
       return button!;
     });
@@ -425,7 +425,7 @@ it("stays open when picking from a flyout whose listbox a field inside the panel
   const dispose = render(() => <SocialPanel peer={peer} />, host);
   try {
     const trigger = await vi.waitFor(() => {
-      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      const button = host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]');
       expect(button).not.toBeNull();
       return button!;
     });
@@ -448,7 +448,7 @@ it("can keep the default flyout open on outside clicks while retaining Escape", 
   const dispose = render(() => <SocialPanel peer={peer} dismissOnClickOutside={false} />, host);
   try {
     const trigger = await vi.waitFor(() => {
-      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      const button = host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]');
       expect(button).not.toBeNull();
       return button!;
     });
@@ -472,7 +472,7 @@ it("reports an invalid friend id instead of silently ignoring it", async () => {
   ), host);
   try {
     const trigger = await vi.waitFor(() => {
-      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      const button = host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]');
       expect(button).not.toBeNull();
       return button!;
     });
@@ -510,7 +510,7 @@ it("explains a refused or unsaved friend request instead of the generic failure"
   };
   try {
     const trigger = await vi.waitFor(() => {
-      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      const button = host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]');
       expect(button).not.toBeNull();
       return button!;
     });
@@ -555,7 +555,7 @@ it("combines the tab badges, caps the trigger, and reacts to a config change", a
       onLinkDevice: noop, onEdit: noop, onReplaceKey: noop, onRemove: noop, onLostOrStolen: noop, onAddSecurityKey: noop }} />, host);
   try {
     const trigger = await vi.waitFor(() => {
-      const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");
+      const button = host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]');
       expect(button).not.toBeNull();
       return button!;
     });

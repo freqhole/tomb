@@ -22,7 +22,7 @@ export function AvatarWithStatus(props: AvatarWithStatusProps) {
     <Show when={props.presence} fallback={props.children}>{presence => (
       <span class={joinClasses("hx-avatar-status", props.classes?.root, props.class)}>
         {props.children}
-        <span class={joinClasses("hx-avatar-status__dot", props.classes?.dot)} data-presence={presence()} aria-hidden="true" />
+        <span class={joinClasses("hx-avatar-status__dot", props.classes?.dot)} data-presence={presence()} data-comet-head aria-hidden="true" />
         <Show when={props.announce !== false}>
           <span class="hx-avatar-status__text">
             {presence() === "connecting" ? t("panel-status-connecting") : t(`people-presence-${presence() as FriendPresence}`)}
