@@ -1,11 +1,13 @@
 import { sha256 } from "@noble/hashes/sha256.js";
+import type { z } from "zod";
 import type { PeerKey } from "../identity/index.js";
 import { canonicalText } from "../identity/index.js";
 import type { Enveloped, Ext, Extra } from "../record/index.js";
 import { canonicalJson } from "../record/index.js";
 import type { FreqholeRole } from "../permissions/role-table.js";
 import type { RecordId, UnixMillis } from "../social/core/primitives.js";
-import { isDiscoverableApp, validateAppDisplay, type AppDisplay, type AppDisplayError, type AppVisibility } from "./app-display.js";
+import { isDiscoverableApp, validateAppDisplay, type AppDisplayError } from "./app-display.js";
+import type { appSchema } from "./schema.js";
 
 export type InboxState = "new" | "seen" | "accepted" | "declined" | "dismissed";
 export type InboxAction = "accept" | "decline" | "dismiss" | "open";
@@ -26,17 +28,7 @@ export type InboxOffer =
 
 export type OpenLink = { target: "app" | "web"; url: string };
 
-export interface AppEntry extends AppDisplay {
-  app: string;
-  name: string;
-  /** omitted registrations are public. */
-  visibility?: AppVisibility;
-  scheme?: string;
-  webUrlTemplate?: string;
-  kinds: string[];
-  version: number;
-  relay?: { key: PeerKey; provides: boolean; checkedAt?: number };
-}
+export type AppEntry = z.infer<typeof appSchema>;
 
 export type AppPatch = Partial<Pick<AppEntry, "name" | "description" | "visibility">> & { icon?: string | null };
 

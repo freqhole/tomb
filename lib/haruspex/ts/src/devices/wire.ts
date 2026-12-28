@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { parsePeerKey } from "../identity/foundation/peer-key.js";
+import { peerKeyCanonical } from "../identity/foundation/schema.js";
 import type { PeerKey } from "../identity/foundation/types.js";
 import { MAX_SIGNATURE_SUITE_BYTES, MAX_SIGNATURE_VALUE_BYTES } from "../identity/verify-signature.js";
 import { UnixMillisSchema } from "../social/core/primitives.js";
@@ -9,11 +9,8 @@ import type { DeviceOp, DeviceOpStatement } from "./ops.js";
 export const MAX_FRIEND_AUTHORITY = 32;
 export const MAX_DEVICE_OPS = 64;
 export const MAX_DEVICE_OP_DEPS = 512;
-export const peerKeyText = z.custom<PeerKey>((value) => {
-  if (typeof value !== "string" || value.length > 256) return false;
-  const parsed = parsePeerKey(value);
-  return parsed.ok && parsed.peer_key === value;
-});
+export const peerKeyText = z.custom<PeerKey>((value) =>
+  typeof value === "string" && value.length <= 256 && peerKeyCanonical.safeParse(value).success);
 
 const encoder = new TextEncoder();
 export const SignatureWireSchema = z.strictObject({

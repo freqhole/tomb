@@ -2,7 +2,7 @@
 
 use zod_gen::{zod_array, zod_enum, zod_number, zod_object, zod_string, ZodGenerator, ZodSchema};
 
-use super::{InboxItem, InboxItemBody, InboxItemDelivery};
+use super::{AppRelay, InboxItem, InboxItemBody, InboxItemDelivery};
 use crate::acl::Role;
 use crate::identity::PeerKey;
 use crate::record::{Ext, Extra};
@@ -84,6 +84,7 @@ impl ZodSchema for InboxItemDelivery {
 }
 
 pub fn register_types(generator: &mut ZodGenerator) {
+    generator.add_schema::<AppRelay>("AppRelay");
     generator.add_schema::<InboxItemBody>("InboxItemBody");
     generator.add_schema::<InboxItem>("InboxItem");
     generator.add_schema::<InboxItemDelivery>("InboxItemDelivery");

@@ -6,7 +6,7 @@ import { z } from "zod";
 import { isAvatarData, isAvatarHash } from "../avatar/value.js";
 import { DeviceOpWireSchema } from "../devices/wire.js";
 import type { ExistingDeviceState } from "../devices/link/machine.js";
-import { parsePeerKey, type PeerKey } from "../identity/index.js";
+import { peerKeyInput } from "../identity/foundation/schema.js";
 import { ProfileExtSchema } from "../protocol/shared.js";
 import { friendEdgeSchema } from "../record/friend-edge.js";
 import { outboundRequestFromWire, pendingRequestFromWire } from "../social/core/model/codec.js";
@@ -36,6 +36,7 @@ import { createRemoteAccess, wireAccess } from "./access-remote.js";
 import { createRemoteAppData } from "./app-data-remote.js";
 import { createRemoteAdmin } from "./admin-remote.js";
 import { createRemoteBackup } from "./backup-remote.js";
+import { bridgeAppRelaySchema, bridgePeerKey as peerKey } from "./schema.js";
 import type { SettingsPatch } from "./core/settings/rules.js";
 
 export type { BridgeEvent, BridgeReply, BridgeRequest, Channel } from "./ports.js";
@@ -55,8 +56,8 @@ export type RemotePeer = Pick<Peer,
 const wireOutboxItem = z.object({
   id: z.string(), kind: z.string(), payloadRef: z.string(),
   target: z.string().transform((text, ctx) => {
-    const parsed = parsePeerKey(text);
-    if (parsed.ok) return parsed.peer_key;
+    const parsed = peerKeyInput.safeParse(text);
+    if (parsed.success) return parsed.data;
     ctx.addIssue({ code: "custom", message: "invalid outbox target" });
     return z.NEVER;
   }),
@@ -83,7 +84,7 @@ const wireAppList = z.union([
   z.object({ ok: z.literal(true), value: z.array(z.object({
     id: z.string(), name: z.string(), description: z.string().optional(), icon: z.string().optional(),
     visibility: wireAppVisibility,
-    relay: z.object({ key: z.string().transform(peerKey), provides: z.boolean(), checkedAt: z.int().nonnegative().optional() }).optional(),
+    relay: bridgeAppRelaySchema.optional(),
   })) }),
   wireAppFailure,
 ]);
@@ -305,12 +306,6 @@ function snapshotIssue(issue: z.core.$ZodIssue, parent: readonly PropertyKey[] =
     return snapshotIssue(issue.errors[0][0], path);
   }
   return `${path.map(String).join(".") || "snapshot"}: ${issue.message}`;
-}
-
-function peerKey(text: string): PeerKey {
-  const parsed = parsePeerKey(text);
-  if (!parsed.ok) throw new Error(`the bridge sent an invalid peer key: ${text}`);
-  return parsed.peer_key;
 }
 
 const wireLimitReached = z.object({

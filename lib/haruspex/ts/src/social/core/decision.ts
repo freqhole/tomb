@@ -3,17 +3,11 @@ import { sha256 } from "@noble/hashes/sha256.js";
 
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { hexEncode } from "../../identity/foundation/hex.js";
+import { peerKeyCanonical as peerKeySchema } from "../../identity/foundation/schema.js";
 import { canonicalJson } from "../../record/canonical.js";
 import { FriendOutcomeSchema, type FriendOutcome } from "./model.js";
 import { RecordIdSchema, RequestIdSchema, UnixMillisSchema } from "./primitives.js";
 
-const peerKeySchema = z.custom<PeerKey>(
-  (value) => {
-    if (typeof value !== "string") return false;
-    const parsed = parsePeerKey(value);
-    return parsed.ok && parsed.peer_key === value;
-  },
-);
 const optionalMillis = UnixMillisSchema.nullish().transform((value) => value ?? null);
 const optionalPeer = peerKeySchema.nullish().transform((value) => value ?? null);
 const optionalString = z.string().nullish().transform((value) => value ?? null);

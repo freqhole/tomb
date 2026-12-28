@@ -17,7 +17,7 @@
 
 import { z } from "zod";
 import { assertUnreachable } from "../exhaustive.js";
-import { parsePeerKey } from "../identity/foundation/peer-key.js";
+import { peerKeyInput } from "../identity/foundation/schema.js";
 
 /** a bare node reference: "come dial this peer", nothing else. */
 export interface NodeSharePayload {
@@ -76,12 +76,7 @@ export type ShareTokenPayload = NodeSharePayload | DocSharePayload | EntityShare
 
 const CURRENT_WIRE_VERSION = 2;
 
-const nodeKey = z.string().transform((text, ctx) => {
-  const parsed = parsePeerKey(text);
-  if (parsed.ok) return parsed.peer_key;
-  ctx.addIssue({ code: "custom", message: "invalid peer key" });
-  return z.NEVER;
-});
+const nodeKey = peerKeyInput;
 
 // wire schema (short keys - these end up in url bars).
 const NodeWireSchema = z.object({

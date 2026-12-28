@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parsePeerKey } from "../identity/foundation/peer-key.js";
+import { peerKeyInput } from "../identity/foundation/schema.js";
 
 export interface LinkPayload {
   peer_addr: string;
@@ -11,8 +11,8 @@ export interface LinkPayload {
 const MAX_LINK_TEXT = 16_384;
 const LinkPayloadSchema = z.strictObject({
   peer_addr: z.string().min(1).max(8192).transform((text, ctx) => {
-    const key = parsePeerKey(text);
-    if (key.ok) return key.peer_key;
+    const key = peerKeyInput.safeParse(text);
+    if (key.success) return key.data;
     if (!text.trim().startsWith("{")) return text;
     let address: unknown;
     try {
@@ -25,16 +25,16 @@ const LinkPayloadSchema = z.strictObject({
     const endpoint = object.data;
     const field = "node_id" in endpoint ? "node_id" : "id" in endpoint ? "id" : undefined;
     if (!field) return text;
-    const parsed = typeof endpoint[field] === "string" ? parsePeerKey(endpoint[field]) : undefined;
-    if (parsed?.ok) return JSON.stringify({ ...endpoint, [field]: parsed.peer_key });
+    const parsed = peerKeyInput.safeParse(endpoint[field]);
+    if (parsed.success) return JSON.stringify({ ...endpoint, [field]: parsed.data });
     ctx.addIssue({ code: "custom", message: "invalid endpoint peer key" });
     return z.NEVER;
   }),
   name: z.string().max(8192),
   description: z.string().max(8192).nullable(),
   link_node_id: z.string().max(8192).transform((text, ctx) => {
-    const key = parsePeerKey(text);
-    if (key.ok) return key.peer_key;
+    const key = peerKeyInput.safeParse(text);
+    if (key.success) return key.data;
     ctx.addIssue({ code: "custom", message: "invalid link node id" });
     return z.NEVER;
   }).optional(),

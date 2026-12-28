@@ -218,4 +218,17 @@ mod tests {
         }
         assert!(schema.ends_with(".passthrough()"));
     }
+
+    #[test]
+    fn app_relay_schema_covers_serialized_field_names() {
+        let key =
+            haruspex::identity::PeerKey::parse(&format!("ed25519-v1:{}", "ab".repeat(32))).unwrap();
+        let mut relay = haruspex::inbox::AppRelay::new(key);
+        relay.checked_at = Some(haruspex::social::UnixMillis::new(1).unwrap());
+        let value = serde_json::to_value(relay).unwrap();
+        let schema = haruspex::inbox::AppRelay::zod_schema();
+        for field in value.as_object().unwrap().keys() {
+            assert!(schema.contains(&format!("  {field}: ")), "missing {field}");
+        }
+    }
 }

@@ -4,7 +4,7 @@
 import { z } from "zod";
 
 import { base64url, fromBase64url } from "../../identity/foundation/base64url.js";
-import { parsePeerKey } from "../../identity/index.js";
+import { peerKeyInput } from "../../identity/foundation/schema.js";
 import { canonicalJson } from "../../record/canonical.js";
 import { UnixMillisSchema, type UnixMillis } from "../../social/core/primitives.js";
 
@@ -16,12 +16,7 @@ export const nonceText = z.string().length(22).refine((text) => fromBase64url(te
 
 const OfferSchema = z.strictObject({
   v: z.literal(1),
-  key: z.string().transform((text, ctx) => {
-    const key = parsePeerKey(text);
-    if (key.ok) return key.peer_key;
-    ctx.addIssue({ code: "custom", message: "invalid peer key" });
-    return z.NEVER;
-  }),
+  key: peerKeyInput,
   nonce: nonceText,
   expiresAt: UnixMillisSchema,
   dial: z.array(z.string().min(1).max(256)).max(8),

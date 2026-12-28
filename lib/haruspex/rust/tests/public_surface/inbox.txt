@@ -11,6 +11,7 @@ use AppDisplay
 use AppDisplayError
 use AppEntry
 use AppPatch
+use AppRelay
 use AppVisibility
 use AppWrite
 use DeliveryReport

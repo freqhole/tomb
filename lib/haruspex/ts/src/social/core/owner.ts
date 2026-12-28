@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { parsePeerKey } from "../../identity/index.js";
+import { peerKeyInput } from "../../identity/foundation/schema.js";
 
 const accountIdSchema = z.string()
   .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
@@ -25,8 +25,8 @@ const socialOwnerSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("peer"),
     peer: z.string().transform((value, ctx) => {
-      const parsed = parsePeerKey(value);
-      if (parsed.ok) return parsed.peer_key;
+      const parsed = peerKeyInput.safeParse(value);
+      if (parsed.success) return parsed.data;
       ctx.addIssue({ code: "custom", message: "invalid owner peer key" });
       return z.NEVER;
     }),

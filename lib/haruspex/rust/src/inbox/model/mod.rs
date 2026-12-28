@@ -3,6 +3,7 @@
 //! delivery receipt in `ports`.
 
 use serde::{Deserialize, Serialize};
+use zod_gen_derive::ZodSchema;
 
 use crate::identity::PeerKey;
 use crate::record::Extra;
@@ -113,14 +114,14 @@ pub struct AppEntry {
     pub relay: Option<AppRelay>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AppRelay {
     pub key: PeerKey,
     #[serde(default)]
     pub provides: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "checkedAt", default, skip_serializing_if = "Option::is_none")]
     pub checked_at: Option<UnixMillis>,
 }
 

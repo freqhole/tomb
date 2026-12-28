@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parsePeerKey } from "../identity/index.js";
+import { peerKeyInput } from "../identity/foundation/schema.js";
 import type {
   BackupReasonCode, BackupResult, PeerBackup,
 } from "./backup.js";
@@ -10,8 +11,8 @@ const reasonCode = z.enum([
   "hub_unreachable", "recovery_code_invalid", "bundle_too_large", "no_hub", "failed",
 ]);
 const peerKey = z.string().transform((text, ctx) => {
-  const parsed = parsePeerKey(text);
-  if (parsed.ok) return parsed.peer_key;
+  const parsed = peerKeyInput.safeParse(text);
+  if (parsed.success) return parsed.data;
   ctx.addIssue({ code: "custom", message: "invalid backup hub peer key" });
   return z.NEVER;
 });

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { parsePeerKey, type PeerKey } from "../../identity/index.js";
+import type { PeerKey } from "../../identity/index.js";
+import { peerKeyCanonical as peerKeySchema } from "../../identity/foundation/schema.js";
 import { friendEdgeSchema, type FriendEdgeRecord } from "../../record/friend-edge.js";
 import {
   EXTRA_MAX_BYTES,
@@ -53,13 +54,6 @@ import {
   type RecordId,
 } from "./primitives.js";
 
-const peerKeySchema = z.custom<PeerKey>(
-  (value) => {
-    if (typeof value !== "string") return false;
-    const parsed = parsePeerKey(value);
-    return parsed.ok && parsed.peer_key === value;
-  },
-);
 const groupIdSchema = z.string().min(1).brand<"GroupId">();
 export type GroupId = z.output<typeof groupIdSchema>;
 

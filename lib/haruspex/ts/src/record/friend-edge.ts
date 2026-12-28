@@ -3,7 +3,7 @@ import type {
   IrohNodeId,
   PeerKey,
 } from "../identity/index.js";
-import { parsePeerKey } from "../identity/index.js";
+import { peerKeyCanonical as peerKeySchema } from "../identity/foundation/schema.js";
 import { ContactProfileSchema, type ContactProfile } from "../social/profile/contact-profile.js";
 import { MAX_TAG_CLOCKS, validTagList } from "../social/friend/labels.js";
 import { assertSupportedRecord } from "../social/core/store-error.js";
@@ -39,12 +39,6 @@ export interface FriendEdgeRecord extends Envelope {
 
 const safeInteger = z.number().safe().refine(Number.isInteger);
 const clockText = z.string().max(290);
-const peerKeySchema = z.custom<PeerKey>((value) => {
-  if (typeof value !== "string") return false;
-  const parsed = parsePeerKey(value);
-  return parsed.ok && parsed.peer_key === value;
-});
-
 const irohNodeIdSchema = z.object({
   transport: z.literal("iroh"),
   node_id: z.string().min(1),

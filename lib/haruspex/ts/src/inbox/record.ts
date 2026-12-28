@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parsePeerKey, type PeerKey } from "../identity/index.js";
+import { peerKeyCanonical as peer } from "../identity/foundation/schema.js";
 import {
   DEFAULT_RECORD_LIMITS,
   measureJson,
@@ -13,11 +13,6 @@ import type { RecordId, UnixMillis } from "../social/core/primitives.js";
 import { InboxItemBodySchema } from "./codegen/schema.js";
 import type { InboxItem, InboxItemBody } from "./model.js";
 
-const peer = z.custom<PeerKey>(value => {
-  if (typeof value !== "string") return false;
-  const parsed = parsePeerKey(value);
-  return parsed.ok && parsed.peer_key === value;
-});
 const bodySchema = InboxItemBodySchema.extend({
   from: peer,
   to: z.array(peer),

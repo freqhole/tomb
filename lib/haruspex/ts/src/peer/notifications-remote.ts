@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MESSAGE_KEYS, type MessageKey } from "../i18n/generated.js";
-import { parsePeerKey } from "../identity/index.js";
+import { peerKeyInput } from "../identity/foundation/schema.js";
 import {
   INBOX_STATES, type InboxEntry, type InboxKind, type InboxListOptions, type InboxListSource, type InboxMessage,
   type InboxResult, type PeerEvent, type PeerInbox, type PeerNotifications,
@@ -31,8 +31,8 @@ const message = z.union([
 ]);
 const person = z.object({
   id: z.string().transform((id, ctx) => {
-    const parsed = parsePeerKey(id);
-    if (parsed.ok) return parsed.peer_key;
+    const parsed = peerKeyInput.safeParse(id);
+    if (parsed.success) return parsed.data;
     ctx.addIssue({ code: "custom", message: "invalid peer key" });
     return z.NEVER;
   }),

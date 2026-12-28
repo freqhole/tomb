@@ -1,5 +1,3 @@
-import { z } from "zod";
-import { parsePeerKey } from "../identity/index.js";
 import type { RecordLimits } from "../record/extra.js";
 import {
   SocialStoreError,
@@ -20,6 +18,7 @@ import {
   type Result,
 } from "./model.js";
 import { inboxItemFromWire, inboxItemToWire, type InboxRecordOptions } from "./record.js";
+import { appSchema, appWireSchema } from "./schema.js";
 import { validateAppDisplay } from "./app-display.js";
 import { compareInboxIds, patchAppEntry, transitionInboxState } from "./state.js";
 
@@ -28,38 +27,6 @@ const APP = "inbox_app";
 const MUTE = "inbox_mute";
 const MAX_ATTEMPTS = 16;
 const envelopeKeys = ["id", "rev", "updated_at", "deleted_at", "v"] as const;
-const relaySchema = z.object({
-  key: z.string().transform((value, ctx) => {
-    const parsed = parsePeerKey(value);
-    if (parsed.ok) return parsed.peer_key;
-    ctx.addIssue({ code: "custom", message: "invalid relay key" });
-    return z.NEVER;
-  }),
-  provides: z.boolean(),
-  checkedAt: z.number().int().nonnegative().safe().optional(),
-}).strict();
-const appFields = {
-  app: z.string().min(1),
-  name: z.string().min(1),
-  description: z.string().optional(),
-  visibility: z.enum(["public", "invite_only"]).optional(),
-  kinds: z.array(z.string()),
-  version: z.number().int().positive().safe(),
-  relay: relaySchema.optional(),
-};
-const appSchema = z.object({
-  ...appFields,
-  icon: z.string().optional(),
-  scheme: z.string().optional(),
-  webUrlTemplate: z.string().optional(),
-}).strict();
-const appWireSchema = z.object({
-  ...appFields,
-  icon: z.string().nullable(),
-  scheme: z.string().nullable(),
-  web_url_template: z.string().nullable(),
-});
-
 export interface SocialInboxStoreOptions {
   record: InboxRecordOptions;
   opaqueLimits: RecordLimits;
@@ -367,7 +334,7 @@ export function createSocialInboxStore(
       });
     },
     async updateApp(app, patch) {
-      if (!appFields.app.safeParse(app).success) return { ok: false, error: { kind: "invalid-entry" } };
+      if (!appSchema.shape.app.safeParse(app).success) return { ok: false, error: { kind: "invalid-entry" } };
       return registryOperation(async tx => {
         const id = appKey(app);
         const existing = await tx.loadOpaque(APP, id, opaqueLimits);
@@ -377,7 +344,7 @@ export function createSocialInboxStore(
       });
     },
     async removeApp(app) {
-      if (!appFields.app.safeParse(app).success) return { ok: false, error: { kind: "invalid-entry" } };
+      if (!appSchema.shape.app.safeParse(app).success) return { ok: false, error: { kind: "invalid-entry" } };
       return registryOperation(async tx => {
         const id = appKey(app);
         const existing = await tx.loadOpaque(APP, id, opaqueLimits);
