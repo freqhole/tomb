@@ -192,11 +192,11 @@ export function FriendDetail(props: FriendDetailProps) {
         </div>
 
         <Show when={!props.pending}>
-        <div class={rowClass()}>
-          <dt class={labelClass()}>{t("friends-detail-tags")}</dt>
+        <div class={joinClasses(rowClass(), props.tags.length || tagDraft() !== undefined ? undefined : "hx-friend-detail__row--inline")}>
+          <Show when={props.tags.length || tagDraft() !== undefined}><dt class={labelClass()}>{t("friends-detail-tags")}</dt></Show>
           <dd class="hx-friend-detail__value hx-friend-detail__chips" tabIndex={props.initialFocus === "tags" ? -1 : undefined}
             ref={tags => focusEntry("tags", tags)}>
-            <For each={props.tags} fallback={<span class="hx-friend-detail__muted">{t("friends-detail-no-tags")}</span>}>{tag => (
+            <For each={props.tags}>{tag => (
               <span class={chipClass()}>
                 {tag}
                 <button type="button" class="hx-friend-detail__chip-remove" aria-label={t("friends-remove-tag-label", { tag })} onClick={() => props.onRemoveTag(tag)}>

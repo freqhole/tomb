@@ -1,12 +1,13 @@
 import { FriendDetail } from "@freqhole/haruspex/solid/ui";
 import { storyTranslator } from "../../_support/pseudo";
-import { For, type ComponentProps } from "solid-js";
+import type { ComponentProps } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { freqholeIcon } from "../../_data/apps/sample-apps";
 import { panelFriends, people } from "../../_data/cast";
 import { autoplay } from "../../_support/autoplay";
+import { inState, statesStory } from "../../_support/states";
 import { tagArgs } from "./fixtures";
 
 type DetailArgs = ComponentProps<typeof FriendDetail>;
@@ -250,50 +251,14 @@ export const Default: Story = {
 };
 
 export const States: Story = {
-  args: {
-    state: "friend",
-  },
-
-  tags: ["!autodocs"],
-  argTypes: { state: { control: "select", options: Object.keys(states) } },
-
-  parameters: {
-    castFrame: false,
-    controls: { include: ["state"] },
-    haruspex: {
-      states: Object.fromEntries(Object.entries(states).map(([name, s]) => [name, s.caption])),
-    },
-    docs: {
-      description: {
-        story:
-          "one state of the page at a time; pick it here or with the `state` control. with autoplay on (always in test-storybook) every state is stacked so each one is checked.",
-      },
-    },
-  },
-
-  render: (args, { globals }) => {
-    const shown = () => (globals.autoplay === "on" ? "all" : (args.state ?? "friend"));
-    return (
-      <div style={{ display: "grid", gap: "2rem", "max-inline-size": "28rem" }}>
-        <For
-          each={(Object.keys(states) as StateName[]).filter(
-            (name) => shown() === "all" || shown() === name,
-          )}
-        >
-          {(name) => (
-            <div data-state={name}>
-              <FriendDetail {...args} {...states[name].args} />
-            </div>
-          )}
-        </For>
-      </div>
-    );
-  },
-
+  ...statesStory(states, (args: DetailArgs) => (
+    <div style={{ "max-inline-size": "28rem" }}>
+      <FriendDetail {...args} />
+    </div>
+  )),
   play: autoplay(async ({ args, canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
-    const state = (name: StateName) =>
-      within(canvasElement.querySelector<HTMLElement>(`[data-state="${name}"]`)!);
+    const state = (name: StateName) => inState(canvasElement, name);
 
     const about = state("status and bio");
     await expect(about.getByText(/out riding/)).toBeVisible();
@@ -309,6 +274,11 @@ export const States: Story = {
     await expect(rows[0]?.querySelector("img")).not.toBeNull();
     await expect(rows[0]).toHaveTextContent(t("friends-detail-app-shared"));
     await expect(rows[rows.length - 1]).toHaveTextContent("record shelf");
+
+    await userEvent.click(
+      state("tagged").getByRole("button", { name: t("friends-remove-tag-label", { tag: "neighbors" }) }),
+    );
+    await expect(args.onRemoveTag).toHaveBeenCalledWith("neighbors");
 
     await userEvent.click(
       state("confirming remove").getByRole("button", { name: t("friends-detail-cancel") }),

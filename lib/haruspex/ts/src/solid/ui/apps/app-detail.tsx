@@ -104,8 +104,9 @@ export function AppDetail(props: AppDetailProps) {
         <Match when={props.app.access === "admin" || props.app.access === "member"}>
           <p class="hx-app-detail__status" role="status">{t(admin() ? "apps-access-admin" : "apps-access-member")}</p>
           <Show when={props.app.relay}>{relay => <>
-            <ToggleRow label={t("apps-relay-use")} checked={relay().use} disabled={!props.actions?.onRelayUse}
-              onChange={use => props.actions?.onRelayUse?.(props.app.id, use)} />
+            <ToggleRow label={t("apps-relay-use")} checked={props.app.relayUse !== "off"} disabled={!relay().provides || !props.actions?.onRelayUse}
+              description={relay().provides ? undefined : t("apps-relay-not-providing")}
+              onChange={use => props.actions?.onRelayUse?.(props.app.id, use ? "use" : "off")} />
             <Show when={relay().retentionDays}>{days => <p class="hx-app-detail__status">{t("apps-relay-retention", { days: days() })}</p>}</Show>
           </>}</Show>
         </Match>

@@ -2,6 +2,7 @@ import { AvatarWithStatus, type AvatarPresence } from "@freqhole/haruspex/solid/
 import { For } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect } from "storybook/test";
+import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
 
 const presences: AvatarPresence[] = ["online", "nearby", "offline", "unknown", "connecting"];
@@ -34,11 +35,11 @@ export default meta;
 export const EveryPresence: StoryObj<typeof meta> = {
   name: "every presence",
   parameters: { docs: { description: { story: "online and nearby glow, offline is hollow, unknown hides the dot, connecting pulses." } } },
-  play: async ({ canvasElement, globals }) => {
+  play: autoplay(async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     const texts = Array.from(canvasElement.querySelectorAll(".hx-avatar-status__text"), text => text.textContent);
     await expect(texts).toContain(t("people-presence-online"));
     await expect(texts).toContain(t("panel-status-connecting"));
     await expect(canvasElement.querySelectorAll(".hx-avatar-status__dot").length).toBe(presences.length);
-  },
+  }),
 };

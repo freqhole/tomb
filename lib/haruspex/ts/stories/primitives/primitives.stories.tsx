@@ -6,6 +6,7 @@ import {
 import { createSignal, For } from "solid-js";
 import type { StoryObj } from "storybook-solidjs-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
+import { autoplay } from "../_support/autoplay";
 
 export default { title: "Components/primitives" };
 
@@ -42,8 +43,8 @@ export const Tokens: StoryObj = {
   },
 };
 
-export const TypographyText: StoryObj = {
-  name: "Text",
+export const Typography: StoryObj = {
+  name: "Text and Heading",
   render: () => {
     const t = useT();
     return <Stack>
@@ -51,23 +52,14 @@ export const TypographyText: StoryObj = {
       <Text size="label" tone="muted">{t("primitives-demo-disabled")}</Text>
       <Text tone="danger">{t("primitives-demo-error")}</Text>
       <Text as="p" size="title">{t("primitives-demo-long")}</Text>
-    </Stack>;
-  },
-};
-
-export const TypographyHeading: StoryObj = {
-  name: "Heading",
-  render: () => {
-    const t = useT();
-    return <Stack>
       <Heading level={1} size="display">{t("primitives-demo-long")}</Heading>
       <Heading level={2}>{t("primitives-demo-action")}</Heading>
       <Heading level={3} size="title">{t("primitives-demo-disabled")}</Heading>
     </Stack>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     await expect(within(canvasElement).getAllByRole("heading").map(element => element.tagName)).toEqual(["H1", "H2", "H3"]);
-  },
+  }),
 };
 
 async function activate(canvasElement: HTMLElement, role: "button" | "checkbox" | "switch" = "button") {
@@ -79,53 +71,40 @@ async function activate(canvasElement: HTMLElement, role: "button" | "checkbox" 
 }
 
 export const Buttons: StoryObj = {
-  name: "Button",
+  name: "Button, IconButton and BackButton",
   render: () => {
     const t = useT();
     const [pressed, setPressed] = createSignal(false);
-    return <Inline>
-      <Button variant="primary" aria-pressed={pressed()} onClick={() => setPressed(!pressed())}>{t("primitives-demo-action")}</Button>
-      <Button>{t("primitives-demo-action")}</Button>
-      <Button variant="danger">{t("primitives-demo-remove")}</Button>
-      <Button variant="ghost">{t("primitives-demo-long")}</Button>
-      <Button disabled>{t("primitives-demo-disabled")}</Button>
-      <Button loading>{t("ui-loading")}</Button>
-    </Inline>;
+    const [iconPressed, setIconPressed] = createSignal(false);
+    return <Stack>
+      <Inline>
+        <Button variant="primary" aria-pressed={pressed()} onClick={() => setPressed(!pressed())}>{t("primitives-demo-action")}</Button>
+        <Button>{t("primitives-demo-action")}</Button>
+        <Button variant="danger">{t("primitives-demo-remove")}</Button>
+        <Button variant="ghost">{t("primitives-demo-long")}</Button>
+        <Button disabled>{t("primitives-demo-disabled")}</Button>
+        <Button loading>{t("ui-loading")}</Button>
+      </Inline>
+      <Inline>
+        <IconButton icon="bell" label={t("primitives-demo-notifications")} aria-pressed={iconPressed()} onClick={() => setIconPressed(!iconPressed())} />
+        <IconButton icon="close" label={t("primitives-demo-disabled")} disabled />
+        <IconButton icon="plus" label={t("ui-loading")} loading />
+      </Inline>
+      <BackButton />
+      <BackButton disabled />
+    </Stack>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     const button = await activate(canvasElement);
     await expect(button).toHaveAttribute("aria-pressed", "true");
     await userEvent.hover(button);
     await userEvent.keyboard("[Space]");
     await expect(button).toHaveAttribute("aria-pressed", "false");
-  },
-};
-
-export const IconButtons: StoryObj = {
-  name: "IconButton",
-  render: () => {
-    const t = useT();
-    const [pressed, setPressed] = createSignal(false);
-    return <Inline>
-      <IconButton icon="bell" label={t("primitives-demo-notifications")} aria-pressed={pressed()} onClick={() => setPressed(!pressed())} />
-      <IconButton icon="close" label={t("primitives-demo-disabled")} disabled />
-      <IconButton icon="plus" label={t("ui-loading")} loading />
-    </Inline>;
-  },
-  play: async ({ canvasElement }) => {
-    await expect(await activate(canvasElement)).toHaveAttribute("aria-pressed", "true");
-  },
-};
-
-export const LoadingPattern: StoryObj = {
-  name: "Loading",
-  render: () => {
-    const t = useT();
-    return <Stack gap="lg">
-      <Inline><Text>{t("ui-loading")}</Text><Loading /></Inline>
-      <Loading variant="skeleton" rows={4} />
-    </Stack>;
-  },
+    const iconButton = canvasElement.querySelectorAll<HTMLElement>("[aria-pressed]")[1];
+    iconButton.focus();
+    await userEvent.keyboard("{Enter}");
+    await expect(iconButton).toHaveAttribute("aria-pressed", "true");
+  }),
 };
 
 export const ActionRows: StoryObj = {
@@ -135,7 +114,7 @@ export const ActionRows: StoryObj = {
     return <ActionRow label={t("primitives-demo-long")} detail={t("primitives-demo-empty-detail")}
       leading={<Icon name="head" />} actions={<><Button>{t("primitives-demo-action")}</Button><Button disabled>{t("primitives-demo-disabled")}</Button></>} />;
   },
-  play: async ({ canvasElement }) => { await activate(canvasElement); },
+  play: autoplay(async ({ canvasElement }) => { await activate(canvasElement); }),
 };
 
 export const TextFields: StoryObj = {
@@ -154,7 +133,7 @@ export const TextFields: StoryObj = {
       <TextField label={t("primitives-demo-long")} error={t("primitives-demo-error")} />
     </Stack>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const search = canvas.getByRole("searchbox");
     await userEvent.tab();
@@ -166,7 +145,7 @@ export const TextFields: StoryObj = {
     await userEvent.keyboard("{Enter}");
     await expect(search).toHaveValue("");
     await expect(search).toHaveFocus();
-  },
+  }),
 };
 
 function Choices(props: { segmented?: boolean }) {
@@ -182,17 +161,21 @@ function Choices(props: { segmented?: boolean }) {
     ]} />;
 }
 
-const radioKeyboard: StoryObj["play"] = async ({ canvasElement }) => {
-  const radios = within(canvasElement).getAllByRole("radio");
-  await userEvent.tab();
-  await expect(radios[0]).toHaveFocus();
-  await userEvent.keyboard("{ArrowRight}");
-  await expect(radios[2]).toHaveFocus();
-  await expect(radios[2]).toBeChecked();
+export const ChoiceControls: StoryObj = {
+  name: "SegmentedControl and RadioList",
+  render: () => <Stack gap="lg"><Choices segmented /><Choices /></Stack>,
+  play: autoplay(async ({ canvasElement }) => {
+    // each group: tab lands on the checked radio, and the arrow skips the disabled one.
+    for (const group of within(canvasElement).getAllByRole("group")) {
+      const radios = within(group).getAllByRole("radio");
+      await userEvent.tab();
+      await expect(radios[0]).toHaveFocus();
+      await userEvent.keyboard("{ArrowRight}");
+      await expect(radios[2]).toHaveFocus();
+      await expect(radios[2]).toBeChecked();
+    }
+  }),
 };
-
-export const SegmentedControl: StoryObj = { render: () => <Choices segmented />, play: radioKeyboard };
-export const RadioList: StoryObj = { render: () => <Choices />, play: radioKeyboard };
 
 function CheckExamples(props: { toggle?: boolean }) {
   const t = useT();
@@ -205,105 +188,72 @@ function CheckExamples(props: { toggle?: boolean }) {
   </Stack>;
 }
 
-export const Checkboxes: StoryObj = {
-  name: "Checkbox",
-  render: () => <CheckExamples />,
-  play: async ({ canvasElement }) => { await expect(await activate(canvasElement, "checkbox")).toBeChecked(); },
-};
-
-export const Switch: StoryObj = {
-  render: () => <CheckExamples toggle />,
-  play: async ({ canvasElement }) => { await expect(await activate(canvasElement, "switch")).toBeChecked(); },
+export const Checks: StoryObj = {
+  name: "Checkbox and Switch",
+  render: () => <Stack gap="lg"><CheckExamples /><CheckExamples toggle /></Stack>,
+  play: autoplay(async ({ canvasElement }) => {
+    await expect(await activate(canvasElement, "checkbox")).toBeChecked();
+    const toggle = within(canvasElement).getAllByRole("switch")[0];
+    toggle.focus();
+    await userEvent.keyboard("[Space]");
+    await expect(toggle).toBeChecked();
+  }),
 };
 
 export const Badges: StoryObj = {
-  name: "Badge",
+  name: "Badge, Pill and BadgeCount",
   render: () => {
     const t = useT();
-    return <Inline><For each={["neutral", "accent", "success", "warning", "danger"] as const}>{tone =>
-      <Badge tone={tone}>{t(tone === "danger" ? "primitives-demo-error" : "primitives-demo-done")}</Badge>
-    }</For><Badge>{t("primitives-demo-long")}</Badge></Inline>;
+    return <Stack>
+      <Inline><For each={["neutral", "accent", "success", "warning", "danger"] as const}>{tone =>
+        <Badge tone={tone}>{t(tone === "danger" ? "primitives-demo-error" : "primitives-demo-done")}</Badge>
+      }</For><Badge>{t("primitives-demo-long")}</Badge></Inline>
+      <Inline><Pill>{t("primitives-demo-done")}</Pill><Pill>{t("primitives-demo-long")}</Pill></Inline>
+      <Inline gap="lg">
+        <BadgeCount count={0}><IconButton icon="bell" label={t("primitives-demo-notifications")} /></BadgeCount>
+        <BadgeCount count={4} offset="none"><IconButton icon="bell" label={t("primitives-demo-notifications")} /></BadgeCount>
+        <BadgeCount count={102}><IconButton icon="bell" label={t("primitives-demo-notifications")} /></BadgeCount>
+        <BadgeCount count={102} max={9} offset="inset"><IconButton icon="bell" label={t("primitives-demo-notifications")} /></BadgeCount>
+      </Inline>
+    </Stack>;
   },
+  play: autoplay(async ({ canvasElement }) => { await activate(canvasElement); }),
 };
 
-export const Pills: StoryObj = {
-  name: "Pill",
+export const Layout: StoryObj = {
+  name: "Stack, Inline and Divider",
   render: () => {
     const t = useT();
-    return <Inline><Pill>{t("primitives-demo-done")}</Pill><Pill>{t("primitives-demo-long")}</Pill></Inline>;
-  },
-};
-
-export const BadgeCounts: StoryObj = {
-  name: "BadgeCount",
-  render: () => {
-    const t = useT();
-    return <Inline gap="lg">
-      <BadgeCount count={0}><IconButton icon="bell" label={t("primitives-demo-notifications")} /></BadgeCount>
-      <BadgeCount count={4} offset="none"><IconButton icon="bell" label={t("primitives-demo-notifications")} /></BadgeCount>
-      <BadgeCount count={102}><IconButton icon="bell" label={t("primitives-demo-notifications")} /></BadgeCount>
-      <BadgeCount count={102} max={9} offset="inset"><IconButton icon="bell" label={t("primitives-demo-notifications")} /></BadgeCount>
-    </Inline>;
-  },
-  play: async ({ canvasElement }) => { await activate(canvasElement); },
-};
-
-export const BackButtons: StoryObj = {
-  name: "BackButton",
-  render: () => <Stack><BackButton /><BackButton disabled /></Stack>,
-  play: async ({ canvasElement }) => { await activate(canvasElement); },
-};
-
-export const Dividers: StoryObj = {
-  name: "Divider",
-  render: () => {
-    const t = useT();
-    return <Stack><Text>{t("primitives-demo-first")}</Text><Divider />
+    return <Stack>
+      <Stack gap="lg"><Text>{t("primitives-demo-first")}</Text><Text>{t("primitives-demo-long")}</Text></Stack>
+      <Divider />
+      <Inline gap="lg" align="baseline"><Text size="title">{t("primitives-demo-first")}</Text><Text>{t("primitives-demo-long")}</Text></Inline>
       <Inline><Text>{t("primitives-demo-first")}</Text><Divider orientation="vertical" /><Text>{t("primitives-demo-second")}</Text></Inline>
     </Stack>;
   },
 };
 
-export const Stacks: StoryObj = {
-  name: "Stack",
-  render: () => {
-    const t = useT();
-    return <Stack gap="lg"><Text>{t("primitives-demo-first")}</Text><Text>{t("primitives-demo-long")}</Text></Stack>;
-  },
-};
-
-export const Inlines: StoryObj = {
-  name: "Inline",
-  render: () => {
-    const t = useT();
-    return <Inline gap="lg" align="baseline"><Text size="title">{t("primitives-demo-first")}</Text><Text>{t("primitives-demo-long")}</Text></Inline>;
-  },
-};
-
-export const EmptyState: StoryObj = {
-  render: () => {
-    const t = useT();
-    return <PrimitiveEmptyState level={1} heading={t("primitives-demo-empty")} detail={t("primitives-demo-empty-detail")}
-      illustration={<Icon name="three-heads" />} action={<Button variant="primary">{t("primitives-demo-action")}</Button>} />;
-  },
-  play: async ({ canvasElement }) => { await activate(canvasElement); },
-};
-
-export const Toasts: StoryObj = {
-  name: "Toast",
+export const Feedback: StoryObj = {
+  name: "EmptyState, Loading and Toast",
   render: () => {
     const t = useT();
     const [open, setOpen] = createSignal(true);
-    return <Stack>
+    return <Stack gap="lg">
+      <PrimitiveEmptyState level={1} heading={t("primitives-demo-empty")} detail={t("primitives-demo-empty-detail")}
+        illustration={<Icon name="three-heads" />} action={<Button variant="primary">{t("primitives-demo-action")}</Button>} />
+      <Inline><Text>{t("ui-loading")}</Text><Loading /></Inline>
+      <Loading variant="skeleton" rows={4} />
       <Toast tone="success" message={open() ? t("primitives-demo-done") : undefined} onDismiss={() => setOpen(false)} />
       <Toast message={t("primitives-demo-long")} />
       <Toast tone="danger" message={t("primitives-demo-error")} />
     </Stack>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     await activate(canvasElement);
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
     await expect(within(canvasElement).getAllByRole("status")[0]).toBeEmptyDOMElement();
-  },
+  }),
 };
 
 export const Tooltips: StoryObj = {
@@ -312,7 +262,7 @@ export const Tooltips: StoryObj = {
     const t = useT();
     return <Tooltip description={t("primitives-demo-tooltip")}>{t("primitives-demo-action")}</Tooltip>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     await userEvent.tab();
     const tooltip = await canvas.findByRole("tooltip");
@@ -322,7 +272,7 @@ export const Tooltips: StoryObj = {
     await userEvent.tab({ shift: true });
     await userEvent.tab();
     await canvas.findByRole("tooltip");
-  },
+  }),
 };
 
 export const Icons: StoryObj = {
@@ -334,8 +284,14 @@ export const Icons: StoryObj = {
       search: true, close: true, plus: true, head: true, "three-heads": true, more: true,
       copy: true, cog: true, bell: true, expand: true, contract: true, send: true,
       "check-all": true, reply: true, edit: true, trash: true, smile: true,
+      laptop: true, desktop: true, phone: true, tablet: true, key: true,
     } satisfies Record<IconName, true>;
     const iconNames = Object.keys(icons) as IconName[];
-    return <Inline><For each={iconNames}>{name => <Icon name={name} label={t("primitives-demo-token", { name })} />}</For></Inline>;
+    return <div style={{ display: "grid", "grid-template-columns": "repeat(auto-fill, minmax(7rem, 1fr))", gap: "var(--hx-space-4)" }}>
+      <For each={iconNames}>{name => <Stack gap="xs" style={{ "align-items": "center" }}>
+        <Icon name={name} />
+        <Text size="caption">{t("primitives-demo-token", { name })}</Text>
+      </Stack>}</For>
+    </div>;
   },
 };

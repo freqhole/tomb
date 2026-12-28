@@ -162,7 +162,7 @@ describe("settings hub", () => {
     }
   });
 
-  it("reuses the security section without repeating its heading", () => {
+  it("puts the security heading beside the back button, which closes an open device first", () => {
     const props = settingsProps({
       screen: "security",
       security: {
@@ -171,7 +171,7 @@ describe("settings hub", () => {
           { id: "laptop", name: "laptop", kind: "laptop", active: true },
         ],
         onLinkDevice: vi.fn(),
-        onRename: vi.fn(),
+        onEdit: vi.fn(),
         onReplaceKey: vi.fn(),
         onRemove: vi.fn(),
         onLostOrStolen: vi.fn(),
@@ -180,9 +180,13 @@ describe("settings hub", () => {
     });
     const { host, dispose } = mount(() => <SettingsHub {...props} />);
     try {
-      expect(host.querySelectorAll("h2, h3")).toHaveLength(1);
+      expect(Array.from(host.querySelectorAll("h2, h3"), node => node.textContent)).toEqual(["security and devices"]);
+      Array.from(host.querySelectorAll("button")).find(button => /open .*laptop/u.test(button.getAttribute("aria-label") ?? ""))!.click();
+      const backButton = host.querySelector<HTMLButtonElement>(".hx-settings-hub__back")!;
+      expect(backButton.getAttribute("aria-label") ?? backButton.textContent).toContain("back to devices");
+      backButton.click();
       expect(host.textContent).toContain("this device");
-      expect(host.textContent).toContain("laptop");
+      expect(props.onScreenChange).not.toHaveBeenCalled();
     } finally {
       dispose();
     }

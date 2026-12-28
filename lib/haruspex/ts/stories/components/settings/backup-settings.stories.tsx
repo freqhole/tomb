@@ -3,6 +3,7 @@ import type { PeerBackup } from "@freqhole/haruspex/peer";
 import { castKey } from "@freqhole/haruspex/testing";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, userEvent, within } from "storybook/test";
+import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
 
 const status = { state: "on", hub: castKey("rollo"), lastOkAt: null, seq: 1, generation: 1, pending: false, reason: null } as const;
@@ -18,7 +19,7 @@ const meta = {
 export default meta;
 
 export const UsageAndDatasets: StoryObj<typeof meta> = {
-  play: async ({ canvasElement, globals }) => {
+  play: autoplay(async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
     const progress = await canvas.findByRole("progressbar");
@@ -26,9 +27,10 @@ export const UsageAndDatasets: StoryObj<typeof meta> = {
     await expect(progress).toHaveAttribute("max", "4000");
     await userEvent.click(canvas.getByRole("button", { name: t("backup-datasets-open") }));
     await expect(canvas.getByRole("heading", { name: t("backup-datasets-title") })).toBeVisible();
-    await expect(canvas.getByText(/friends:.*400/)).toBeVisible();
-    await expect(canvas.getByText(/messages:.*800/)).toBeVisible();
+    const [friends, messages] = canvas.getAllByRole("listitem");
+    await expect(friends).toHaveTextContent(/friends.*400/);
+    await expect(messages).toHaveTextContent(/messages.*800/);
     await userEvent.click(canvas.getByRole("button", { name: t("backup-datasets-back") }));
     await expect(canvas.getByRole("progressbar")).toBeVisible();
-  },
+  }),
 };

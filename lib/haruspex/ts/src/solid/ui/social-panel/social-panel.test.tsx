@@ -552,7 +552,7 @@ it("combines the tab badges, caps the trigger, and reacts to a config change", a
   const dispose = render(() => <SocialPanel peer={peer} open chat={chat()} unreadMessages={100}
     shares={{ shares: [{ id: "sample", title: "sample", kind: "share", unread: true, safe: true }] }}
     security={{ devices: [], protection: { hasSecondDevice: true, hasSecurityKey: false },
-      onLinkDevice: noop, onRename: noop, onReplaceKey: noop, onRemove: noop, onLostOrStolen: noop, onAddSecurityKey: noop }} />, host);
+      onLinkDevice: noop, onEdit: noop, onReplaceKey: noop, onRemove: noop, onLostOrStolen: noop, onAddSecurityKey: noop }} />, host);
   try {
     const trigger = await vi.waitFor(() => {
       const button = host.querySelector<HTMLButtonElement>(".hx-panel-toolbar__button");

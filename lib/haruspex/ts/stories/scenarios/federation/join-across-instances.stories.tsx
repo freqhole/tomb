@@ -9,18 +9,18 @@ import { club, credential, directory, rule } from "../../components/federation/f
 const meta = {
   title: "Scenarios/Federation/Join across instances",
   parameters: {
-    docs: { description: { story: "nancy knocks on rollo's instance, rollo chooses a grant lifetime and approves, and butch accepts the credential using an existing trust rule. explore what changes on expiry and revocation." } },
+    docs: { description: { story: "nancy knocks on rollo's instance, rollo chooses a grant lifetime and approves, and butch accepts the credential using an existing trust rule. expire or revoke it from rollo's pane to see what changes." } },
     haruspex: { flow: "F20", needs: ["peer.groupDirectory", "peer.accessRequests", "peer.grantLifetime", "peer.groupMembershipCredentials", "peer.instanceTrust"] },
   },
-  args: { start: "join", onSubmit: fn(), onRoleChange: fn(), onLifetimeChange: fn(), onDecision: fn(), onRenew: fn(), onRevoke: fn(), onExpire: fn(), onLeave: fn() },
+  args: { onSubmit: fn(), onRoleChange: fn(), onLifetimeChange: fn(), onDecision: fn(), onRenew: fn(), onRevoke: fn(), onExpire: fn(), onLeave: fn() },
   render: args => {
     const t = useT();
-    const [knock, setKnock] = createSignal<Parameters<typeof AccessRequest>[0]["status"]>(args.start === "join" ? "draft" : "approved");
+    const [knock, setKnock] = createSignal<Parameters<typeof AccessRequest>[0]["status"]>("draft");
     const [requester, setRequester] = createSignal(people.nancy);
     const [message, setMessage] = createSignal("");
     const [role, setRole] = createSignal<AccessApprovalView["role"]>("member");
     const [lifetime, setLifetime] = createSignal<GrantLifetime>({ kind: "inactive", days: 90 });
-    const [status, setStatus] = createSignal<MembershipCredentialView["status"]>(args.start === "join" ? "valid" : args.start);
+    const [status, setStatus] = createSignal<MembershipCredentialView["status"]>("valid");
     const [confirming, setConfirming] = createSignal(false);
     const [renewal, setRenewal] = createSignal(false);
     const access = () => knock() !== "approved" ? t("instances-scenario-waiting") :
@@ -53,7 +53,7 @@ const meta = {
           }>
             <p>{t("instances-scenario-inbox-empty")}</p>
           </Show>
-          <Show when={knock() === "approved" && (status() === "valid" || status() === "expiring")}>
+          <Show when={knock() === "approved" && status() === "valid"}>
             <div class="hx-flow__actions">
               <Show when={confirming()} fallback={
                 <button type="button" class="hx-button hx-button--danger" onClick={() => setConfirming(true)}>{t("instances-scenario-revoke")}</button>
@@ -77,11 +77,8 @@ const meta = {
   },
 } satisfies Meta<Pick<Parameters<typeof AccessRequest>[0], "onSubmit"> & Omit<Parameters<typeof AccessApproval>[0], "request"> &
   Pick<Parameters<typeof MembershipCredential>[0], "onRenew"> & Pick<Parameters<typeof GroupDirectory>[0], "onLeave"> &
-  { start: "join" | "expiring" | "expired" | "revoked"; onRevoke: () => void; onExpire: () => void }>;
+  { onRevoke: () => void; onExpire: () => void }>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const KnockApproveAndUse: Story = {};
-export const ExpiringSoon: Story = { args: { start: "expiring" } };
-export const Expired: Story = { args: { start: "expired" } };
-export const Revoked: Story = { args: { start: "revoked" } };

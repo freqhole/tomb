@@ -32,7 +32,6 @@
 .hx-friend-detail__chip-remove:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-thin); }
 .hx-friend-detail__tag-picker { flex: 1 1 100%; min-inline-size: 0; }
 .hx-friend-detail__chip--add, .hx-friend-detail__chip--new { border-style: dashed; background: transparent; color: var(--hx-text-muted); }
-.hx-friend-detail__remove { padding-block-start: var(--hx-inset-md); border-block-start: var(--hx-border-thin) solid var(--hx-border); }
 .hx-friend-detail__confirm { display: grid; gap: var(--hx-gap-sm); padding: var(--hx-inset-md); border: var(--hx-border-thin) solid var(--hx-danger); border-radius: var(--hx-radius-md); background: color-mix(in srgb, var(--hx-danger) 10%, transparent); }
 .hx-friend-detail__confirm p { margin: 0; }
 .hx-friend-detail__chip[data-shared] { border-color: var(--hx-accent); color: var(--hx-text); }

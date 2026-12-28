@@ -7,6 +7,7 @@ import offlineRequest from "../../../../rust/fixtures/scenarios/offline-request-
 import cannotForge from "../../../../rust/fixtures/scenarios/relay-cannot-forge.json?raw";
 import stranger from "../../../../rust/fixtures/scenarios/relay-refuses-stranger.json?raw";
 import secondRelay from "../../../../rust/fixtures/scenarios/second-relay-delivers-when-first-is-gone.json?raw";
+import { autoplay } from "../../_support/autoplay";
 import { ReplayStage } from "./replay-stage";
 
 const meta = {
@@ -31,7 +32,7 @@ function replay(raw: string, check: (root: HTMLElement) => void, isolateSender =
   } : parsed;
   return {
     args: { scenario },
-    play: async ({ canvasElement, userEvent }) => {
+    play: autoplay(async ({ canvasElement, userEvent }) => {
       const progress = canvasElement.querySelector("[data-step]")!;
       const step = canvasElement.querySelector<HTMLButtonElement>('[name="step"]')!;
       for (let index = 1; index <= scenario.steps.length; index++) {
@@ -43,7 +44,7 @@ function replay(raw: string, check: (root: HTMLElement) => void, isolateSender =
       check(canvasElement);
       await userEvent.click(canvasElement.querySelector<HTMLButtonElement>('[name="reset"]')!);
       await waitFor(() => expect(progress).toHaveAttribute("data-step", "0"));
-    },
+    }),
   };
 }
 

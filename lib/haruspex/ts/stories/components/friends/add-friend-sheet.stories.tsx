@@ -1,8 +1,13 @@
-import { AddFriendSheet } from "@freqhole/haruspex/solid/ui";
-import { addFriendStateFixtures as fixtures } from "@freqhole/haruspex/testing";
+import { AddFriendSheet, type AddFriendSheetProps } from "@freqhole/haruspex/solid/ui";
+import { addFriendStage, addFriendStateFixtures as fixtures } from "@freqhole/haruspex/testing";
+import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { useArgs } from "storybook/preview-api";
-import { fn } from "storybook/test";
+import { expect, fn, userEvent, within } from "storybook/test";
+import { autoplay } from "../../_support/autoplay";
+import { storyTranslator } from "../../_support/pseudo";
+import { inState, statesStory } from "../../_support/states";
+
+type Model = AddFriendSheetProps["model"];
 
 const meta = {
   title: "Components/Friends/Add friend sheet",
@@ -18,22 +23,24 @@ const meta = {
     onNextAction: fn(),
   },
   render: args => {
-    const [, updateArgs] = useArgs();
+    const [draft, setDraft] = createSignal<Partial<Model>>({});
+    const change = (patch: Partial<Model>) => setDraft(before => ({ ...before, ...patch }));
     return (
       <main>
         <AddFriendSheet
           {...args}
+          model={{ ...args.model, ...draft() }}
           onTabChange={tab => {
             args.onTabChange?.(tab);
-            updateArgs({ model: { ...args.model, tab } });
+            change({ tab });
           }}
           onIntroductionChange={introduction => {
             args.onIntroductionChange?.(introduction);
-            updateArgs({ model: { ...args.model, introduction } });
+            change({ introduction });
           }}
           onPeerIdChange={peerId => {
             args.onPeerIdChange?.(peerId);
-            updateArgs({ model: { ...args.model, peerId } });
+            change({ peerId });
           }}
         />
       </main>
@@ -44,37 +51,44 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Composing: Story = {
-  name: "composing",
-  parameters: { docs: { description: { story: "review the disclosed profile and add an optional introduction." } }, haruspex: { flow: "F2" } },
+export const Default: Story = {
+  parameters: { docs: { description: { story: "review the disclosed profile and add an optional introduction; the tabs switch between a link, a peer id and nearby." } } },
+  play: autoplay(async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    const nearby = canvas.getByRole("button", { name: t("friends-add-nearby") });
+    const link = canvas.getByRole("button", { name: t("friends-add-link") });
+    await userEvent.click(nearby);
+    await expect(nearby).toHaveAttribute("aria-pressed", "true");
+    await expect(getComputedStyle(nearby).borderBlockEndColor).not.toBe(getComputedStyle(link).borderBlockEndColor);
+    await userEvent.click(canvas.getByRole("button", { name: t("friends-add-id") }));
+    await expect(await canvas.findByRole("textbox", { name: t("friends-add-their-id") })).toBeEnabled();
+    await userEvent.click(link);
+    await expect(await canvas.findByText(t("friends-add-link-hint"))).toBeVisible();
+  }),
 };
-export const Sending: Story = {
-  name: "sending",
-  args: { model: fixtures.sending },
-  parameters: { docs: { description: { story: "the request is being sent." } }, haruspex: { flow: "F2" } },
+
+const states = {
+  composing: { caption: "review the disclosed profile and add an optional introduction.", args: {} },
+  sending: { caption: "the request is being sent.", args: { model: fixtures.sending } },
+  pending: { caption: "the sent request stays read-only while awaiting a response.", args: { model: addFriendStage.sluggo } },
+  accepted: { caption: "the other person accepted the request.", args: { model: fixtures.accepted } },
+  declined: { caption: "the other person declined the request.", args: { model: fixtures.declined } },
+  expired: { caption: "the request expired.", args: { model: fixtures.expired } },
+  "queued offline": { caption: "the request is queued until connectivity returns; retry and cancel report back to the host.", args: { model: fixtures["queued offline"] } },
 };
-export const Pending: Story = {
-  name: "pending",
-  args: { model: fixtures.pending },
-  parameters: { docs: { description: { story: "the sent request stays read-only while awaiting a response." } }, haruspex: { flow: "F2" } },
-};
-export const Accepted: Story = {
-  name: "accepted",
-  args: { model: fixtures.accepted },
-  parameters: { docs: { description: { story: "the other person accepted the request." } }, haruspex: { flow: "F2" } },
-};
-export const Declined: Story = {
-  name: "declined",
-  args: { model: fixtures.declined },
-  parameters: { docs: { description: { story: "the other person declined the request." } }, haruspex: { flow: "F2" } },
-};
-export const Expired: Story = {
-  name: "expired",
-  args: { model: fixtures.expired },
-  parameters: { docs: { description: { story: "the request expired." } }, haruspex: { flow: "F2" } },
-};
-export const QueuedOffline: Story = {
-  name: "queued offline",
-  args: { model: fixtures["queued offline"] },
-  parameters: { docs: { description: { story: "the request is queued until connectivity returns." } }, haruspex: { flow: "F2" } },
+
+export const States: Story = {
+  ...statesStory(states, (args: AddFriendSheetProps) => <AddFriendSheet {...args} />),
+  play: autoplay(async ({ args, canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const pending = inState(canvasElement, "pending");
+    await expect(pending.getByRole("textbox", { name: t("friends-add-their-id") })).toHaveAttribute("readonly");
+    await expect(pending.getByRole("textbox", { name: `${t("friends-add-introduction")} ${t("friends-add-optional")}` })).toHaveAttribute("readonly");
+    await expect(pending.getByRole("button", { name: t("friends-add-send") })).toBeDisabled();
+    const offline = inState(canvasElement, "queued offline");
+    await expect(offline.getByRole("status")).toHaveTextContent("queued offline");
+    await userEvent.click(offline.getByRole("button", { name: "retry" }));
+    await expect(args.onNextAction).toHaveBeenCalledWith("retry");
+  }),
 };

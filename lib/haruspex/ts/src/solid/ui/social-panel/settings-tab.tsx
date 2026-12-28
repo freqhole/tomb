@@ -9,7 +9,7 @@ import { DeviceList } from "../devices/device-list.jsx";
 import { useNow, useT } from "../i18n/context.jsx";
 import { BackButton } from "../primitives/index.js";
 import { Loading } from "../primitives/loading/index.jsx";
-import { HostBackProvider, useHostBack, type HostBackStep } from "../shared/host-back.jsx";
+import { createHostBack, HostBackProvider, useHostBack } from "../shared/host-back.jsx";
 import { SettingsHub, type SettingsHubProps, type SettingsHubScreen } from "../settings/hub/settings-hub.jsx";
 import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
 
@@ -117,14 +117,7 @@ export function SettingsTab(props: {
   let hub: HTMLDivElement | undefined;
   let backButton: HTMLButtonElement | undefined;
   // nested screens (an app or a device) hand their own back step to this one button.
-  const [steps, setSteps] = createSignal<readonly HostBackStep[]>([]);
-  const step = () => steps().at(-1);
-  const registry = {
-    push: (next: HostBackStep) => {
-      setSteps(list => [...list, next]);
-      return () => setSteps(list => list.filter(item => item !== next));
-    },
-  };
+  const { step, registry } = createHostBack();
   const sections = [
     { id: "profile", label: "profile-view-title", content: () => props.profile({ statusRequest }), enabled: () => true },
     { id: "devices", label: "devices-my-devices", content: () => props.panel.devices ?? <PeerDevices view={props.view.devices} peer={peer} run={props.run} />,

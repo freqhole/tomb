@@ -1,5 +1,6 @@
-import { PresenceDot } from "@freqhole/haruspex/solid/ui";
+import { PresenceDot, type PresenceDotProps } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
+import { statesStory } from "../../_support/states";
 
 const meta = {
   title: "Components/People/Presence dot",
@@ -15,17 +16,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Online: Story = {
-  name: "online",
+export const Default: Story = {
   parameters: { docs: { description: { story: "a friend is available online." } } },
 };
-export const Offline: Story = {
-  name: "offline",
-  args: { presence: "offline" },
-  parameters: { docs: { description: { story: "a friend is offline." } } },
-};
-export const Nearby: Story = {
-  name: "nearby",
-  args: { presence: "nearby" },
-  parameters: { docs: { description: { story: "a friend was discovered nearby." } } },
-};
+
+const states = {
+  offline: { caption: "a friend is offline.", args: { presence: "offline" } },
+  nearby: { caption: "a friend was discovered nearby.", args: { presence: "nearby" } },
+} satisfies Record<string, { caption: string; args: Partial<PresenceDotProps> }>;
+
+export const States: Story = statesStory(states, (args: PresenceDotProps) => <PresenceDot {...args} />);

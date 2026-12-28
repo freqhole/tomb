@@ -4,6 +4,7 @@ import { SearchField } from "../../patterns/search-field/index.jsx";
 import { BackButton, PrimitiveEmptyState } from "../../primitives/index.js";
 import type { SecurityDevicesSectionProps } from "../../devices/security-devices.jsx";
 import { SecurityDevicesSection } from "../../devices/security-devices.jsx";
+import { createHostBack, HostBackProvider } from "../../shared/host-back.jsx";
 import type { DangerZoneProps } from "../danger-zone.jsx";
 import { DangerZone } from "../danger-zone.jsx";
 import { BackupSettings } from "../backup-settings.jsx";
@@ -197,7 +198,10 @@ export function SettingsHub(props: SettingsHubProps) {
     }] : []),
   ];
 
+  const nested = createHostBack();
   const back = () => {
+    const step = nested.step();
+    if (step) return step.run();
     if (props.mode === "first-run") {
       props.onBack();
       return;
@@ -261,11 +265,10 @@ export function SettingsHub(props: SettingsHubProps) {
       <Show when={screen()}><WorkspaceDetail>
         <section class="hx-settings-hub__screen">
           <div class="hx-settings-hub__screen-heading">
-            <BackButton class="hx-settings-hub__back" label={t("settings-hub-back")} onClick={back} />
-            <Show when={screen() !== "security" || !props.security}>
-              <h2>{screenTitle()}</h2>
-            </Show>
+            <BackButton class="hx-settings-hub__back" label={nested.step()?.label ?? t("settings-hub-back")} onClick={back} />
+            <h2>{screenTitle()}</h2>
           </div>
+          <HostBackProvider value={nested.registry}>
           <Show when={screen() === "reachability"}>
             <ChoiceList
               title={t("settings-hub-reachability")}
@@ -318,6 +321,7 @@ export function SettingsHub(props: SettingsHubProps) {
           <Show when={screen() === "notifications"}>
             <Show when={props.notifications}>{controls => <NotificationSettings controls={controls()} />}</Show>
           </Show>
+          </HostBackProvider>
         </section>
       </WorkspaceDetail></Show>
       <Show when={!screen() || layout?.wide()}>

@@ -2,6 +2,9 @@ import { LifetimeChoice } from "@freqhole/haruspex/solid/ui";
 import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
+import { statesStory } from "../../_support/states";
+
+type LifetimeChoiceProps = Parameters<typeof LifetimeChoice>[0];
 
 const meta = {
   title: "Components/Access/Lifetime choice",
@@ -15,8 +18,14 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
-export const NoExpiry: Story = {};
-export const UntilDate: Story = { args: { value: { kind: "until", at: "2030-06-15" } } };
-export const AfterInactivity: Story = { args: { value: { kind: "inactive", days: 90 } } };
-export const PastDate: Story = { args: { value: { kind: "until", at: "2000-01-01" } } };
-export const DaysOutOfRange: Story = { args: { value: { kind: "inactive", days: 3651 } } };
+export const Default: Story = {};
+
+const states = {
+  "no expiry": { caption: "access never lapses.", args: {} },
+  "until a date": { caption: "access ends on a chosen date.", args: { value: { kind: "until", at: "2030-06-15" } } },
+  "after inactivity": { caption: "access ends after a number of days without use.", args: { value: { kind: "inactive", days: 90 } } },
+  "past date": { caption: "a date in the past is flagged.", args: { value: { kind: "until", at: "2000-01-01" } } },
+  "days out of range": { caption: "too many days of inactivity is flagged.", args: { value: { kind: "inactive", days: 3651 } } },
+} satisfies Record<string, { caption: string; args: Partial<LifetimeChoiceProps> }>;
+
+export const States: Story = statesStory(states, (args: LifetimeChoiceProps) => <div class="hx-flow"><LifetimeChoice {...args} /></div>);

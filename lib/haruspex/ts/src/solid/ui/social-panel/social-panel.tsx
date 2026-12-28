@@ -288,6 +288,7 @@ function ConnectedPanel(props: SocialPanelProps & {
       ...view.snapshot.groups.invites.map(invitation => `invite:${invitation.id}`),
       ...(props.appDirectory?.apps ?? []).flatMap(app => app.access === "admin"
         ? (app.knocks ?? []).map(knock => `knock:${app.id}:${knock.id}`) : []),
+      ...(view.snapshot.access?.consent ?? []).map(request => `consent:${request.id}`),
     ]);
     const [seen, setSeen] = createSignal<ReadonlySet<string>>(new Set());
     const markAllSeen = () => setSeen(new Set(waiting()));
@@ -297,9 +298,19 @@ function ConnectedPanel(props: SocialPanelProps & {
       groups: view.snapshot.groups,
       unreadMessages: panelUnreadMessages(props, view.snapshot.chat.unreadTotal),
       unreadShares: props.shares?.shares.filter(share => share.unread).length ?? 0,
-      appKnocks: (props.appDirectory?.apps ?? []).reduce((sum, app) => sum + (app.access === "admin" ? app.knocks?.length ?? 0 : 0), 0),
+      appKnocks: (props.appDirectory?.apps ?? []).reduce((sum, app) => sum + (app.access === "admin" ? app.knocks?.length ?? 0 : 0), 0)
+        + (view.snapshot.access?.consent.length ?? 0),
       protection: props.security?.protection,
     }));
+    const apps = props.peer.apps && "revoke" in props.peer.apps ? props.peer.apps : undefined;
+    const consent = apps && {
+      request: (id: string) => view.snapshot.access?.consent.find(request => request.id === id),
+      answer: (id: string, decision: "granted" | "read-only" | "declined") => void run(async () => {
+        const result = await (decision === "declined" ? apps.decline(id) : apps.grant(id, { access: decision === "read-only" ? "read-only" : "full" }));
+        if (result.ok) back();
+        return result.ok ? result : { ok: false, reason: "failed", detail: result.detail };
+      }),
+    };
     const profiles: ComponentProps<typeof PersonProfiles.Provider>["value"] = {
       friend: id => friends().get(id),
       groups: id => sharedGroups().get(id),
@@ -390,6 +401,7 @@ function ConnectedPanel(props: SocialPanelProps & {
           get selectedApp() { return route().screens?.at(-1)?.id; },
           get unseen() { return waiting().some(id => !seen().has(id)); },
           markAllSeen,
+          consent,
           friend: profiles.friend,
           get snapshot() { return view.snapshot; },
           friends: {
@@ -630,7 +642,7 @@ function ConnectedPanel(props: SocialPanelProps & {
                   </Show>
                   <Show when={target()} keyed>
                     {target => <WorkspaceDetail><PanelDestination panel={props} target={target} groups={groupApi}
-                      invites={view.snapshot.groups.invites} self={view.snapshot.self} onBack={back} /></WorkspaceDetail>}
+                      invites={view.snapshot.groups.invites} self={view.snapshot.self} onBack={back} consent={consent} /></WorkspaceDetail>}
                   </Show>
                 </div>
                 return scoped ? <WorkspaceLayout.Provider value={scoped}>{content()}</WorkspaceLayout.Provider> : content();

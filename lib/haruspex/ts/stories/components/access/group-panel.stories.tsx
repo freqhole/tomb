@@ -3,6 +3,7 @@ import { HxGroupPanel, type HxGroupPanelProps } from "@freqhole/haruspex/solid/u
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { action } from "storybook/actions";
 import { fn } from "storybook/test";
+import { statesStory } from "../../_support/states";
 
 type GroupState = HxGroupPanelProps["state"];
 type GroupSummary = ReturnType<GroupState["groups"]>[number];
@@ -67,32 +68,21 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Empty: Story = {
-  name: "empty",
-  args: { state: lychgateAccount([], null, false, null) },
-  parameters: { docs: { description: { story: "no groups yet; only the create form shows." } }, haruspex: { flow: "F10", needs: [] } },
-};
-export const Member: Story = {
-  name: "member",
-  parameters: { docs: { description: { story: "groups you belong to without admin rights; each shows a member label." } }, haruspex: { flow: "F10", needs: [] } },
-};
-export const Admin: Story = {
-  name: "admin",
-  args: { state: lychgateAccount(adminGroups, null, false, null) },
-  parameters: { docs: { description: { story: "a group you administer offers a manage button beside groups you only belong to." } }, haruspex: { flow: "F10", needs: [] } },
-};
-export const MemberList: Story = {
-  name: "member list",
-  args: { state: lychgateAccount(adminGroups, members, false, null) },
-  parameters: { docs: { description: { story: "an admin managing a group: add a member, promote, demote or remove. a member without a username falls back to their id." } }, haruspex: { flow: "F10", needs: [] } },
-};
-export const Loading: Story = {
-  name: "loading",
-  args: { state: lychgateAccount(adminGroups, members, true, null) },
-  parameters: { docs: { description: { story: "a hub call is in flight; every action is disabled until it settles." } }, haruspex: { flow: "F10", needs: [] } },
-};
-export const Failed: Story = {
-  name: "error",
-  args: { state: lychgateAccount(memberGroups, null, false, defaultUiTranslator("lychgate-connection-failed")) },
-  parameters: { docs: { description: { story: "the group panel announces the hub error and keeps the available groups visible." } }, haruspex: { flow: "F10", needs: [] } },
-};
+export const Default: Story = {};
+
+const states = {
+  member: { caption: "groups you belong to without admin rights; each shows a member label.", args: { state: lychgateAccount(memberGroups, null, false, null) } },
+  empty: { caption: "no groups yet; only the create form shows.", args: { state: lychgateAccount([], null, false, null) } },
+  admin: { caption: "a group you administer offers a manage button beside groups you only belong to.", args: { state: lychgateAccount(adminGroups, null, false, null) } },
+  "member list": {
+    caption: "an admin managing a group: add a member, promote, demote or remove. a member without a username falls back to their id.",
+    args: { state: lychgateAccount(adminGroups, members, false, null) },
+  },
+  loading: { caption: "a hub call is in flight; every action is disabled until it settles.", args: { state: lychgateAccount(adminGroups, members, true, null) } },
+  error: {
+    caption: "the group panel announces the hub error and keeps the available groups visible.",
+    args: { state: lychgateAccount(memberGroups, null, false, defaultUiTranslator("lychgate-connection-failed")) },
+  },
+} satisfies Record<string, { caption: string; args: Partial<HxGroupPanelProps> }>;
+
+export const States: Story = statesStory(states, (args: HxGroupPanelProps) => <HxGroupPanel {...args} />);

@@ -10,21 +10,29 @@ let dispose: () => void;
 beforeEach(() => { host = document.body.appendChild(document.createElement("div")); });
 afterEach(() => { dispose(); host.remove(); });
 
-it("offers the device management actions and clamps renamed labels", () => {
-  const onRename = vi.fn();
+it("opens a device row and saves its clamped label once typing pauses or on blur; a blank label clears it", () => {
+  const onEdit = vi.fn();
   dispose = render(() => <SecurityDevicesSection
     devices={[{ id: "phone", name: "phone", kind: "phone", active: true }]}
-    onLinkDevice={vi.fn()} onRename={onRename} onReplaceKey={vi.fn()} onRemove={vi.fn()}
+    onLinkDevice={vi.fn()} onEdit={onEdit} onReplaceKey={vi.fn()} onRemove={vi.fn()}
     onLostOrStolen={vi.fn()} onAddSecurityKey={vi.fn()}
   />, host);
-  host.querySelector("summary")!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-  Array.from(host.querySelectorAll("button")).find(button => button.textContent === "rename")!.click();
+  Array.from(host.querySelectorAll("button")).find(button => button.getAttribute("aria-label")?.startsWith("open "))!.click();
   const input = host.querySelector("input")!;
   expect(input.maxLength).toBe(64);
-  input.value = `  ${"p".repeat(70)}  `;
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  expect(onRename).toHaveBeenCalledExactlyOnceWith("phone", "p".repeat(64));
+  const type = (value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  vi.useFakeTimers();
+  type("p");
+  type(`  ${"p".repeat(70)}  `);
+  vi.advanceTimersByTime(400);
+  type("   ");
+  input.dispatchEvent(new Event("blur"));
+  vi.useRealTimers();
+  expect(onEdit.mock.calls).toEqual([["phone", { name: "p".repeat(64) }], ["phone", { name: "" }]]);
+  expect(Array.from(host.querySelectorAll("button"), button => button.textContent)).toEqual(expect.arrayContaining(["remove", "lost or stolen", "replace key"]));
 });
 
 it("hides account protection when both safeguards exist", () => {
@@ -43,7 +51,7 @@ it("caps overlap choices and shows the no-recovery path without another device o
       hasOtherDevice={false} hasSecurityKey={false} onSelect={vi.fn()} onContinue={vi.fn()}
       onConfirm={vi.fn()} onReplaceKeys={vi.fn()} onAddDevice={onAddDevice} onAddSecurityKey={onAddSecurityKey} />
   </>, host);
-  expect(Array.from(host.querySelectorAll('input[name="rotation-overlap"]')).filter(input => (input as HTMLInputElement).disabled)).toHaveLength(3);
+  expect(Array.from(host.querySelectorAll('input[type="radio"]')).filter(input => (input as HTMLInputElement).disabled)).toHaveLength(3);
   expect(host.textContent).toContain("you cannot recover from this");
   Array.from(host.querySelectorAll("button")).find(button => button.textContent === "link a device")!.click();
   Array.from(host.querySelectorAll("button")).find(button => button.textContent === "add a passkey or security key")!.click();

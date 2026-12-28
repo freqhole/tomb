@@ -3,6 +3,7 @@ import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { expect, fn, userEvent, within } from "storybook/test";
+import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
 import { confirmationWord, consequences, settingsToggles } from "./fixtures";
 
@@ -95,23 +96,17 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
-  parameters: { docs: { description: { story: "every group at rest; choices and switches respond in the preview." } } },
-};
-export const ConfirmingDestroy: Story = {
-  args: { danger: { confirmOpen: true, typed: "", confirmationWord, consequences } },
-  parameters: { docs: { description: { story: "the danger zone has opened its typed confirmation sheet." } } },
-};
-export const NetworkSettings: Story = {
   args: {
     reachability: { value: "friends", relayCount: 0, onChange: fn() },
     presenceAudience: { value: "friends", onChange: fn() },
   },
-  play: async ({ canvasElement, args, globals }) => {
+  parameters: { docs: { description: { story: "every group at rest; choices and switches respond in the preview." } } },
+  play: autoplay(async ({ canvasElement, args, globals }) => {
     const canvas = within(canvasElement);
     const t = storyTranslator(globals.locale);
     const reachability = within(canvas.getByRole("radiogroup", { name: t("settings-reachability-heading") }));
     await userEvent.click(reachability.getByRole("radio", { name: t("settings-reachability-nobody") }));
     await expect(args.reachability?.onChange).toHaveBeenCalledWith("nobody");
     await expect(await canvas.findByRole("note")).toHaveTextContent(t("settings-reachability-no-relays"));
-  },
+  }),
 };

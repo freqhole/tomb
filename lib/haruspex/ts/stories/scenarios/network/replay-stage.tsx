@@ -3,7 +3,7 @@ import { buildScenarioWorld, cast, createScenarioStepper, settleScenario, type D
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
 import { people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
-import { caption } from "../../_stage/stage-strip";
+import { caption } from "../../_stage/stage-steps";
 import { closeSocialScenarioWorld, startStoryPersonas, type PersonaMode } from "../friends/scenario-world";
 
 type Controls = Pick<Parameters<typeof NetworkPlayer>[0], "onPlay" | "onPause" | "onStep" | "onReset" | "onAdvance">;

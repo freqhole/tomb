@@ -1,6 +1,7 @@
-import { FriendList, FriendsMixed, type FriendListViewModel, type FriendView, type OutgoingFriendRequestView, type PersonView } from "@freqhole/haruspex/solid/ui";
+import { FriendList, FriendsMixed, type FriendListProps, type FriendListViewModel, type FriendView, type OutgoingFriendRequestView, type PersonView } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
 
 // made-up people, generated so the same count always gives the same list.
@@ -39,26 +40,26 @@ const meta = {
   title: "Components/Friends/Friend list",
   component: FriendList,
   tags: ["autodocs"],
-  args: { model: generated(7), onOpen: fn(), ariaLabel: "friends" },
+  args: { count: 7, onOpen: fn(), ariaLabel: "friends" },
+  argTypes: { count: { control: "select", options: [0, 7, 60, 10_000] } },
   parameters: {
-    docs: { description: { component: "online and nearby friends appear once under their first matching tag, or in the untagged section. offline friends have a separate accordion. holding a filter pill keeps only that pill on. search matches names and aliases; a row opens the friend's detail." } },
+    docs: { description: { component: "online and nearby friends appear once under their first matching tag, or in the untagged section. offline friends have a separate accordion. holding a filter pill keeps only that pill on. search matches names and aliases; a row opens the friend's detail. an empty list explains where accepted requests will appear." } },
     haruspex: { flow: "F4", matrix: [6, 9] },
   },
-  render: args => <div style={{ "max-inline-size": "28rem" }}><FriendsMixed {...args}
-    groupList={args.model.groups.length ? [{ group, owned: true }] : undefined}
+  render: args => <div style={{ "max-inline-size": "28rem" }}><FriendsMixed {...args} model={generated(args.count)}
+    groupList={args.count ? [{ group, owned: true }] : undefined}
     statusOf={friend => friend.person.id === "generated-0" ? "listening to a new record" : undefined} /></div>,
-} satisfies Meta<typeof FriendList>;
+} satisfies Meta<Omit<FriendListProps, "model"> & { count: number }>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Seven: Story = {
-  name: "seven people",
-  parameters: { docs: { description: { story: "a small list with presence on each avatar, an offline accordion that starts collapsed, and a friend with two tags." } } },
-  play: async ({ canvasElement, args, globals }) => {
+export const Default: Story = {
+  parameters: { docs: { description: { story: "pick how many people with the `count` control. presence shows on each avatar, the offline accordion starts collapsed, one friend has two tags, and search matches names and aliases." } } },
+  play: autoplay(async ({ canvasElement, args, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
-    const list = within(await canvas.findByRole("list", { name: "friends" }));
+    let list = within(await canvas.findByRole("list", { name: "friends" }));
     const offline = list.getByRole("button", { name: new RegExp(`^${t("friends-list-offline")}`) });
     await expect(offline).toHaveAttribute("aria-expanded", "false");
     await expect(list.queryByText("bea")).toBeNull();
@@ -67,6 +68,21 @@ export const Seven: Story = {
     await userEvent.click(list.getByRole("button", { name: /^ada online$/ }));
     await expect(args.onOpen).toHaveBeenCalledWith("generated-0");
     await expect(list.getByText("listening to a new record")).toBeVisible();
+
+    // search by name or alias; the clear button empties the field and every friend comes back.
+    const search = canvas.getByRole("searchbox", { name: t("friends-list-search") });
+    const rows = () => canvasElement.querySelectorAll('[role="listitem"]').length;
+    await userEvent.type(search, "upstairs");
+    // the matching friend is offline, so the offline header shows above them, open while searching.
+    await waitFor(() => expect(rows()).toBe(2));
+    await expect(canvas.getByText("cal")).toBeVisible();
+    await userEvent.clear(search);
+    await userEvent.type(search, "zzz");
+    await expect(await canvas.findByText(t("friends-list-no-match"))).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: t("list-search-clear") }));
+    await waitFor(() => expect(rows()).toBeGreaterThan(2));
+    list = within(await canvas.findByRole("list", { name: "friends" }));
+
     const filters = within(canvas.getByRole("group", { name: t("friends-list-filters") }));
     await expect(filters.queryByRole("button", { name: t("friends-list-offline") })).not.toBeInTheDocument();
     await userEvent.click(filters.getByRole("button", { name: "record club" }));
@@ -89,36 +105,14 @@ export const Seven: Story = {
     await expect(pill("record club")).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(pill(t("groups-list")));
     await expect(pill(t("groups-list"))).toHaveAttribute("aria-pressed", "true");
-  },
-};
-
-export const Sixty: Story = {
-  name: "sixty people",
-  args: { model: generated(60) },
-  parameters: { docs: { description: { story: "search by name or alias; the clear button empties the field and every friend comes back." } } },
-  play: async ({ canvasElement, globals }) => {
-    const t = storyTranslator(globals.locale);
-    const canvas = within(canvasElement);
-    const search = canvas.getByRole("searchbox", { name: t("friends-list-search") });
-    const rows = () => canvasElement.querySelectorAll('[role="listitem"]').length;
-    await waitFor(() => expect(rows()).toBeGreaterThan(2));
-    await userEvent.type(search, "upstairs");
-    // the matching friend is offline, so the offline header shows above them, open while searching.
-    await waitFor(() => expect(rows()).toBe(2));
-    await expect(canvas.getByText("cal")).toBeVisible();
-    await userEvent.clear(search);
-    await userEvent.type(search, "zzz");
-    await expect(await canvas.findByText(t("friends-list-no-match"))).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: t("list-search-clear") }));
-    await waitFor(() => expect(rows()).toBeGreaterThan(2));
-  },
+  }),
 };
 
 export const TenThousand: Story = {
   name: "ten thousand people",
-  args: { model: generated(10_000) },
+  args: { count: 10_000 },
   parameters: { docs: { description: { story: "a long list renders only the rows in view; tag pills narrow it, and arrow keys move between rows." } } },
-  play: async ({ canvasElement, globals }) => {
+  play: autoplay(async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
     const chips = within(canvas.getByRole("group", { name: t("friends-list-filters") }));
@@ -133,13 +127,7 @@ export const TenThousand: Story = {
     first.focus();
     await userEvent.keyboard("{ArrowDown}");
     await waitFor(() => expect(canvasElement.ownerDocument.activeElement?.getAttribute("data-index")).toBe("1"));
-  },
-};
-
-export const Empty: Story = {
-  name: "empty",
-  args: { model: { groups: [] } },
-  parameters: { docs: { description: { story: "the list explains where accepted requests will appear." } } },
+  }),
 };
 
 const pendingPerson = (name: string, tone: PersonView["tone"]): PersonView =>
@@ -154,10 +142,10 @@ const pending: OutgoingFriendRequestView[] = [
 const openPending = fn();
 export const PendingRequests: Story = {
   name: "pending requests",
-  args: { model: generated(3) },
+  args: { count: 3 },
   parameters: { docs: { description: { story: "requests you sent show in their own section from the moment they are sent, each with how far it got: not sent yet, request sent, held by a relay or waiting for an answer. a decline is never shown; it stays waiting. once accepted the person moves to the friends above." } } },
-  render: args => <div style={{ "max-inline-size": "28rem" }}><FriendsMixed {...args} pending={pending} onOpenPending={openPending} /></div>,
-  play: async ({ canvasElement, globals }) => {
+  render: args => <div style={{ "max-inline-size": "28rem" }}><FriendsMixed {...args} model={generated(args.count)} pending={pending} onOpenPending={openPending} /></div>,
+  play: autoplay(async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     const list = within(await within(canvasElement).findByRole("list", { name: "friends" }));
     await expect(list.getByRole("button", { name: new RegExp(`^${t("friends-list-pending")}`) })).toBeVisible();
@@ -166,5 +154,5 @@ export const PendingRequests: Story = {
     }
     await userEvent.click(list.getAllByRole("button", { name: /^vic/ })[0]!);
     await expect(openPending).toHaveBeenCalledWith("request-queued");
-  },
+  }),
 };

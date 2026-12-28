@@ -3,8 +3,11 @@ import type { ComponentProps } from "solid-js";
 import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
 import { AppDetail } from "../apps/app-detail.jsx";
 import { findApp } from "../apps/app-directory.js";
+import { AppConsent } from "../consent/app-consent.jsx";
+import type { ConsentRequestView } from "../../../panel/view-models/consent.js";
 import { DeviceLink } from "../devices/device-link.jsx";
 import { SecurityDevicesSection } from "../devices/security-devices.jsx";
+import { createHostBack, HostBackProvider } from "../shared/host-back.jsx";
 import { AccessApproval } from "../groups/access-approval.jsx";
 import { GroupInvitations } from "../groups/group-invitations.jsx";
 import { useT } from "../i18n/context.jsx";
@@ -14,6 +17,12 @@ import type { AppDirectory } from "../apps/app-directory.js";
 import { Screen } from "../patterns/screen/index.jsx";
 import { EmptyState } from "../shared/empty-state.jsx";
 import type { SocialPanelRoute } from "./route.js";
+
+/** finds a pending app connect request and answers it. */
+export interface ConsentAnswers {
+  request(id: string): ConsentRequestView | undefined;
+  answer(id: string, decision: "granted" | "read-only" | "declined"): void;
+}
 
 export interface PanelDestinations {
   inbox?: Omit<InboxListProps, "entry" | "onBack"> & { getEntry(id: string): InboxRowView | undefined };
@@ -30,6 +39,7 @@ export function PanelDestination(props: {
   target: NonNullable<SocialPanelRoute["screens"]>[number];
   invites: PeerGroupsSnapshot["invites"];
   groups?: PeerGroups;
+  consent?: ConsentAnswers;
   self: { id: string; name: string };
   onBack: () => void;
 }) {
@@ -47,6 +57,7 @@ export function PanelDestination(props: {
   });
   const approval = () => props.panel.accessApproval?.(id());
   const link = () => props.panel.deviceLink?.(id());
+  const nested = createHostBack();
   return <Switch fallback={<Screen title={t("panel-inbox")} onBack={props.onBack}>
     <EmptyState title={t("inbox-target-unavailable")} />
   </Screen>}>
@@ -64,8 +75,12 @@ export function PanelDestination(props: {
     <Match when={screen() === "access-request" && approval()}>{request => <Screen title={t("apps-requests")} onBack={props.onBack}>
       <AccessApproval {...request()} />
     </Screen>}</Match>
-    <Match when={screen() === "security" && props.panel.security}>{security => <Screen title={t("settings-title")} onBack={props.onBack}>
-      <SecurityDevicesSection {...security()} />
+    <Match when={screen() === "security" && props.panel.security}>{security => <Screen title={t("settings-hub-security")}
+      backLabel={nested.step()?.label} onBack={() => nested.step()?.run() ?? props.onBack()}>
+      <HostBackProvider value={nested.registry}><SecurityDevicesSection {...security()} /></HostBackProvider>
+    </Screen>}</Match>
+    <Match when={screen() === "app-consent" && props.consent?.request(id())}>{request => <Screen title={t("consent-connected-apps")} onBack={props.onBack}>
+      <AppConsent request={{ ...request(), expires: request().expires || t("consent-never") }} onDecision={decision => props.consent!.answer(id(), decision)} />
     </Screen>}</Match>
     <Match when={screen() === "device-link" && link()}>{device => <Screen title={t("devices-link-device")} onBack={props.onBack}>
       <DeviceLink {...device()} />

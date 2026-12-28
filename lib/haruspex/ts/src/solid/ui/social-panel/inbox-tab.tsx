@@ -4,6 +4,8 @@ import type { PeerGroups } from "../../../peer/groups.js";
 import { addedTime, knockTime, type AppDirectory } from "../apps/app-directory.js";
 import { AppAddedCard } from "../apps/app-added-card.jsx";
 import { AppKnockCard } from "../apps/app-knock-card.jsx";
+import { AppConsent } from "../consent/app-consent.jsx";
+import type { ConsentAnswers } from "./destination.jsx";
 import { GroupInvitations } from "../groups/group-invitations.jsx";
 import { useT } from "../i18n/context.jsx";
 import { createShareDismissal, MarkAllRead, ShareRow, ShareUndoToast, type ShareItem, type ShareListProps } from "../inbox/share-list.jsx";
@@ -18,7 +20,8 @@ const shareTime = (share: ShareItem) => {
 
 /** requests, group invitations, shares and access requests to apps this person administers in one list. */
 export function InboxTab(props: {
-  snapshot: Pick<PeerSnapshot, "requests" | "groups" | "limits">;
+  snapshot: Pick<PeerSnapshot, "requests" | "groups" | "limits" | "access">;
+  consent?: ConsentAnswers;
   groups?: PeerGroups;
   shares?: ShareListProps;
   apps?: AppDirectory;
@@ -76,6 +79,17 @@ export function InboxTab(props: {
           render: () => <AppKnockCard app={app.name} knock={knock}
             onDecision={props.apps?.onKnockDecision && (decision => props.apps?.onKnockDecision?.(app.id, knock.id, decision))} />,
         }))),
+      }] : [],
+      ...props.consent && props.snapshot.access?.consent.length ? [{
+        kind: "connect",
+        label: t("inbox-app-consents"),
+        entries: props.snapshot.access.consent.map(request => ({
+          id: `consent:${request.id}`,
+          text: [request.app, request.reason].join(" "),
+          app: request.app,
+          render: () => <AppConsent request={{ ...request, expires: request.expires || t("consent-never") }}
+            onDecision={decision => props.consent?.answer(request.id, decision)} />,
+        })),
       }] : [],
       ...props.apps?.apps.some(app => app.added) ? [{
         kind: "added",

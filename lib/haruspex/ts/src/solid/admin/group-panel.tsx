@@ -2,6 +2,7 @@ import { createSignal, For, Show } from "solid-js";
 import type { LychgateAccountState } from "../lychgate/lychgate-account.js";
 import { useT } from "../ui/i18n/context.jsx";
 import { HxPresentationCard } from "../ui/presentation/index.js";
+import { shortId } from "../ui/presentation/presentation-card.jsx";
 
 export interface GroupPanelProps {
   state: LychgateAccountState;
@@ -111,7 +112,7 @@ export function GroupPanel(props: GroupPanelProps) {
               <For each={members()}>
                 {(entry) => (
                   <li class={props.classes?.row}>
-                    <HxPresentationCard card={{ name: entry.username ?? entry.identity_id }} class={props.classes?.name}>
+                    <HxPresentationCard card={{ name: entry.username ?? shortId(entry.identity_id) }} class={props.classes?.name}>
                       <Show when={entry.is_admin}><span class={props.classes?.status}>{t("group-admin")}</span></Show>
                     </HxPresentationCard>
                     <button
@@ -125,7 +126,7 @@ export function GroupPanel(props: GroupPanelProps) {
                       }
                     >
                       {t(entry.is_admin ? "group-demote" : "group-promote", {
-                        name: entry.username ?? entry.identity_id,
+                        name: entry.username ?? shortId(entry.identity_id),
                       })}
                     </button>{" "}
                     <button
@@ -133,7 +134,7 @@ export function GroupPanel(props: GroupPanelProps) {
                       disabled={props.state.loading()}
                       onClick={() => props.state.changeMember(entry.identity_id, "remove")}
                     >
-                      {t("group-remove", { name: entry.username ?? entry.identity_id })}
+                      {t("group-remove", { name: entry.username ?? shortId(entry.identity_id) })}
                     </button>
                   </li>
                 )}

@@ -168,6 +168,7 @@
 [data-hxp="checkbox"]:has(input:disabled) { color: var(--hx-text-muted); cursor: not-allowed; }
 [data-hxp="radio-list"] input,
 [data-hxp="checkbox"] input { flex: none; margin: 0; accent-color: var(--hx-accent); cursor: inherit; }
+[data-hxp="checkbox"] input:not([role="switch"]) { inline-size: 1.25em; block-size: 1.25em; }
 [data-hxp="radio-list"][data-layout="segmented"] [data-radio-options] { flex-direction: row; flex-wrap: wrap; }
 [data-hxp="radio-list"][data-layout="segmented"] label {
   position: relative;

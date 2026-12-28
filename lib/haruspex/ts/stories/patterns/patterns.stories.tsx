@@ -5,6 +5,7 @@ import {
 import { createSignal, For } from "solid-js";
 import type { StoryObj } from "storybook-solidjs-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
+import { autoplay } from "../_support/autoplay";
 
 export default { title: "Components/patternz", id: "patterns" };
 
@@ -41,7 +42,7 @@ export const RowList: StoryObj = {
       <output data-action-log>{other()}</output>
     </Stack></div>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const body = within(canvasElement.ownerDocument.body);
     const row = canvas.getByRole("button", { name: "mara" });
@@ -88,7 +89,7 @@ export const RowList: StoryObj = {
     touch(row, "pointerup", rect.x + 10, rect.y + 10);
     row.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
     await expect(count()).toHaveTextContent("2");
-  },
+  }),
 };
 
 export const ScreenLayout: StoryObj = {
@@ -106,7 +107,7 @@ export const ScreenLayout: StoryObj = {
       </Screen>
     </div>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const header = canvas.getByRole("heading", { name: "details" });
     const footer = canvasElement.querySelector("[data-sticky-bottom]")!;
@@ -119,7 +120,7 @@ export const ScreenLayout: StoryObj = {
     await expect(footer.getBoundingClientRect().bottom).toBe(bottom);
     await userEvent.click(canvas.getByRole("button", { name: "back" }));
     await expect(canvas.getByRole("status")).toHaveTextContent("back");
-  },
+  }),
 };
 
 export const SheetForm: StoryObj = {
@@ -138,7 +139,7 @@ export const SheetForm: StoryObj = {
       </Sheet>
     </div>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const submit = canvas.getByRole("button", { name: "save" });
     await expect(submit).toBeDisabled();
@@ -149,7 +150,7 @@ export const SheetForm: StoryObj = {
     await userEvent.click(canvas.getByRole("button", { name: "cancel" }));
     await expect(canvas.getByRole("status")).toHaveTextContent("cancel");
     await expect(canvas.getByRole("textbox")).toHaveValue("");
-  },
+  }),
 };
 
 export const Search: StoryObj = {
@@ -163,7 +164,7 @@ export const Search: StoryObj = {
       <SearchField label={t("primitives-demo-disabled")} value={people[0]} onValueChange={() => {}} disabled />
     </Stack></div>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const search = canvas.getByRole("searchbox", { name: "search" });
     await expect(canvas.getByRole("button", { name: "clear search" })).toBeDisabled();
@@ -174,7 +175,7 @@ export const Search: StoryObj = {
     await expect(search).toHaveValue("");
     await expect(search).toHaveFocus();
     await expect(canvas.getByRole("button", { name: "clear search" })).toBeDisabled();
-  },
+  }),
 };
 
 export const PillsOverflow: StoryObj = {
@@ -187,7 +188,7 @@ export const PillsOverflow: StoryObj = {
       <PillBar label={t("patterns-demo-filter")} options={options} selected={selected()} multiple onSelectionChange={setSelected} />
     </div>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const bar = canvasElement.querySelector("[data-hx-pattern=overflow-bar]");
     await waitFor(() => expect(bar).toHaveAttribute("data-fade-end"));
@@ -201,63 +202,74 @@ export const PillsOverflow: StoryObj = {
     await waitFor(() => expect(bar).not.toHaveAttribute("data-fade-end"));
     await userEvent.keyboard("[Space]");
     await expect(last).toHaveAttribute("aria-pressed", "true");
-  },
+  }),
 };
 
-function tabStory(count: number, manual = false): StoryObj {
-  return {
-    render: () => {
-      const t = useT();
-      const [selected, setSelected] = createSignal("1");
-      const tabs = people.slice(0, count).map((_, index) => ({
-        id: String(index + 1), label: t("patterns-demo-tab", { number: index + 1 }),
-        count: [0, 3, 107][index % 3], disabled: index === 2 && count > 3,
-      }));
-      return <div style={narrow}>
-        <TabBar label={t("patterns-demo-tabs")} tabs={tabs} selected={selected()}
-          onSelect={setSelected} activationMode={manual ? "manual" : "automatic"}>
-          {tab => <Text>{t("patterns-demo-tab", { number: Number(tab) })}</Text>}
-        </TabBar>
-      </div>;
-    },
-    play: async ({ canvasElement }) => {
-      const canvas = within(canvasElement);
-      const tabs = canvas.getAllByRole("tab");
-      await expect(tabs).toHaveLength(count);
-      await expect(tabs.filter(tab => tab.tabIndex === 0 && !tab.hasAttribute("disabled"))).toEqual([tabs[0]]);
-      tabs[0].focus();
-      await userEvent.keyboard("{ArrowRight}");
-      await expect(tabs[1]).toHaveFocus();
-      if (manual) {
-        await expect(tabs[0]).toHaveAttribute("aria-selected", "true");
-        await userEvent.keyboard("{Enter}");
-      }
-      await expect(tabs[1]).toHaveAttribute("aria-selected", "true");
-      const indicator = getComputedStyle(tabs[1]);
-      await expect(indicator.borderEndStartRadius).toBe("0px");
-      await expect(indicator.borderEndEndRadius).toBe("0px");
-      await userEvent.keyboard("{End}");
-      await expect(tabs[count - 1]).toHaveFocus();
-      if (manual) await userEvent.keyboard("[Space]");
-      await expect(canvas.getByRole("tabpanel")).toHaveTextContent(new RegExp(`view \\D*${count}\\D*$`));
-      if (count === 9) {
-        const bar = canvasElement.querySelector("[data-hx-pattern=overflow-bar]");
-        await waitFor(() => expect(bar).toHaveAttribute("data-fade-start"));
-        await waitFor(() => expect(bar).not.toHaveAttribute("data-fade-end"));
-      }
-      await userEvent.keyboard("{Home}");
-      await expect(tabs[0]).toHaveFocus();
-      if (count > 3) {
-        await userEvent.keyboard("{ArrowRight}{ArrowRight}");
-        await expect(tabs[3]).toHaveFocus();
-      }
-    },
-  };
-}
+type TabArgs = { count: number; manual?: boolean };
 
-export const ThreeTabs: StoryObj = { ...tabStory(3) };
-export const FourTabs: StoryObj = { ...tabStory(4, true) };
-export const NineTabs: StoryObj = { ...tabStory(9) };
+const tabsStory: StoryObj<TabArgs> = {
+  args: { count: 9 },
+  argTypes: { count: { control: "select", options: [3, 4, 9] } },
+  render: args => {
+    const t = useT();
+    const [selected, setSelected] = createSignal("1");
+    const tabs = () => people.slice(0, args.count).map((_, index) => ({
+      id: String(index + 1), label: t("patterns-demo-tab", { number: index + 1 }),
+      count: [0, 3, 107][index % 3], disabled: index === 2 && args.count > 3,
+    }));
+    return <div style={narrow}>
+      <TabBar label={t("patterns-demo-tabs")} tabs={tabs()} selected={selected()}
+        onSelect={setSelected} activationMode={args.manual ? "manual" : "automatic"}>
+        {tab => <Text>{t("patterns-demo-tab", { number: Number(tab) })}</Text>}
+      </TabBar>
+    </div>;
+  },
+  play: autoplay(async ({ args: { count, manual }, canvasElement }) => {
+    const canvas = within(canvasElement);
+    const tabs = canvas.getAllByRole("tab");
+    await expect(tabs).toHaveLength(count);
+    await expect(tabs.filter(tab => tab.tabIndex === 0 && !tab.hasAttribute("disabled"))).toEqual([tabs[0]]);
+    tabs[0].focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect(tabs[1]).toHaveFocus();
+    if (manual) {
+      await expect(tabs[0]).toHaveAttribute("aria-selected", "true");
+      await userEvent.keyboard("{Enter}");
+    }
+    await expect(tabs[1]).toHaveAttribute("aria-selected", "true");
+    const indicator = getComputedStyle(tabs[1]);
+    await expect(indicator.borderEndStartRadius).toBe("0px");
+    await expect(indicator.borderEndEndRadius).toBe("0px");
+    await userEvent.keyboard("{End}");
+    await expect(tabs[count - 1]).toHaveFocus();
+    if (manual) await userEvent.keyboard("[Space]");
+    await expect(canvas.getByRole("tabpanel")).toHaveTextContent(new RegExp(`view \\D*${count}\\D*$`));
+    if (count === 9) {
+      const bar = canvasElement.querySelector("[data-hx-pattern=overflow-bar]");
+      await waitFor(() => expect(bar).toHaveAttribute("data-fade-start"));
+      await waitFor(() => expect(bar).not.toHaveAttribute("data-fade-end"));
+    }
+    await userEvent.keyboard("{Home}");
+    await expect(tabs[0]).toHaveFocus();
+    if (count > 3) {
+      // the third tab is disabled, so two steps right land on the fourth.
+      await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+      await expect(tabs[3]).toHaveFocus();
+    }
+  }),
+};
+
+export const Tabs: StoryObj<TabArgs> = {
+  ...tabsStory,
+  name: "TabBar",
+  parameters: { docs: { description: { story: "pick how many tabs with the `count` control; nine overflow and fade at the edges. the third tab is disabled when there are more than three." } } },
+};
+export const ManualTabs: StoryObj<TabArgs> = {
+  ...tabsStory,
+  name: "TabBar with manual activation",
+  args: { count: 4, manual: true },
+  parameters: { docs: { description: { story: "arrow keys only move focus; enter or space selects the focused tab." } } },
+};
 
 export const Accordion: StoryObj = {
   name: "AccordionSection",
@@ -271,7 +283,7 @@ export const Accordion: StoryObj = {
       <AccordionSection title={t("primitives-demo-disabled")} expanded={false} onExpandedChange={() => {}} disabled />
     </Stack></div>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const toggle = canvas.getByRole("button", { name: /details/ });
     const controlled = canvasElement.ownerDocument.getElementById(toggle.getAttribute("aria-controls")!);
@@ -285,7 +297,7 @@ export const Accordion: StoryObj = {
     await expect(controlled).toBeVisible();
     await userEvent.keyboard("{Enter}");
     await expect(controlled).not.toBeVisible();
-  },
+  }),
 };
 
 function menuStory(context: boolean): StoryObj {
@@ -305,7 +317,7 @@ function menuStory(context: boolean): StoryObj {
         <output>{status()}</output>
       </Stack>;
     },
-    play: async ({ canvasElement }) => {
+    play: autoplay(async ({ canvasElement }) => {
       const canvas = within(canvasElement);
       const body = within(canvasElement.ownerDocument.body);
       const trigger = canvas.getByRole("button", { name: "actions" });
@@ -321,7 +333,7 @@ function menuStory(context: boolean): StoryObj {
       await userEvent.keyboard(context ? "{Shift>}{F10}{/Shift}" : "{ArrowDown}");
       await expect(await body.findByRole("menu")).toBeVisible();
       // leave the menu mounted so the Storybook axe check sees the overlay.
-    },
+    }),
   };
 }
 
@@ -336,7 +348,7 @@ export const HoverPreview: StoryObj = {
       <Button>{t("primitives-demo-action")}</Button>
     </HoverCard>;
   },
-  play: async ({ canvasElement }) => {
+  play: autoplay(async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const body = within(canvasElement.ownerDocument.body);
     const trigger = canvas.getByRole("button", { name: "details" });
@@ -351,41 +363,44 @@ export const HoverPreview: StoryObj = {
     await expect(trigger).toHaveFocus();
     await userEvent.hover(trigger);
     await expect(await body.findByRole("region", { name: "details" })).toBeVisible();
-  },
+  }),
 };
 
-function personStory(tap: boolean): StoryObj {
-  return {
-    render: () => {
-      const t = useT();
-      const [opened, setOpened] = createSignal(false);
-      const avatar = () => <AvatarWithStatus presence="online"><Icon name="head" /></AvatarWithStatus>;
-      return <Stack>
-        <PersonRef name={people[0]} avatar={avatar()} onOpenPerson={() => setOpened(true)} card={openPerson =>
-          <PersonRefCard name={people[0]} avatar={avatar()} summary={t("primitives-demo-long")}
-            apps={["freqhole", "skein", "playlistz", "midden"]} groups={["listening club"]} onOpenPerson={openPerson} />} />
-        <output>{opened() ? t("patterns-demo-opened") : ""}</output>
-      </Stack>;
-    },
-    play: async ({ canvasElement }) => {
-      const canvas = within(canvasElement);
-      const body = within(canvasElement.ownerDocument.body);
-      const trigger = canvas.getByRole("button", { name: "mara" });
-      if (tap) {
-        touch(trigger, "pointerenter", 10);
-        touch(trigger, "pointerdown", 10);
-        touch(trigger, "pointerup", 10);
-        trigger.dispatchEvent(new PointerEvent("click", { bubbles: true, detail: 1, pointerType: "touch" }));
-      } else await userEvent.hover(trigger);
-      const card = within(await body.findByRole("region", { name: "mara" }));
-      await expect(card.getByText("listening club")).toBeVisible();
-      await expect(card.getByText("playlistz")).toBeVisible();
-      await expect(card.queryByText("midden")).not.toBeInTheDocument();
-      await userEvent.click(body.getByRole("region", { name: "mara" }).querySelector<HTMLElement>("[data-person-summary]")!);
-      await expect(canvas.getByRole("status")).toHaveTextContent("profile opened");
-    },
-  };
-}
+export const Person: StoryObj = {
+  name: "PersonRef",
+  render: () => {
+    const t = useT();
+    const [opened, setOpened] = createSignal(false);
+    const avatar = () => <AvatarWithStatus presence="online"><Icon name="head" /></AvatarWithStatus>;
+    return <Stack>
+      <PersonRef name={people[0]} avatar={avatar()} onOpenPerson={() => setOpened(true)} card={openPerson =>
+        <PersonRefCard name={people[0]} avatar={avatar()} summary={t("primitives-demo-long")}
+          apps={["freqhole", "skein", "playlistz", "midden"]} groups={["listening club"]} onOpenPerson={openPerson} />} />
+      <output>{opened() ? t("patterns-demo-opened") : ""}</output>
+    </Stack>;
+  },
+  play: autoplay(async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const body = within(canvasElement.ownerDocument.body);
+    const trigger = canvas.getByRole("button", { name: "mara" });
+    const card = async () => within(await body.findByRole("region", { name: "mara" }));
 
-export const PersonHover: StoryObj = { ...personStory(false) };
-export const PersonTap: StoryObj = { ...personStory(true) };
+    // a pointer opens the card on hover.
+    await userEvent.hover(trigger);
+    await expect((await card()).getByText("listening club")).toBeVisible();
+    await userEvent.unhover(trigger);
+    await waitFor(() => expect(body.queryByRole("region", { name: "mara" })).not.toBeInTheDocument());
+
+    // a touch opens it on tap.
+    touch(trigger, "pointerenter", 10);
+    touch(trigger, "pointerdown", 10);
+    touch(trigger, "pointerup", 10);
+    trigger.dispatchEvent(new PointerEvent("click", { bubbles: true, detail: 1, pointerType: "touch" }));
+    const tapped = await card();
+    await expect(tapped.getByText("listening club")).toBeVisible();
+    await expect(tapped.getByText("playlistz")).toBeVisible();
+    await expect(tapped.queryByText("midden")).not.toBeInTheDocument();
+    await userEvent.click(body.getByRole("region", { name: "mara" }).querySelector<HTMLElement>("[data-person-summary]")!);
+    await expect(canvas.getByRole("status")).toHaveTextContent("profile opened");
+  }),
+};

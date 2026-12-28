@@ -80,7 +80,7 @@ const PAGED_PHRASES = [
 ];
 
 // one long conversation with sluggo, oldest first; stories load it a page at a time from the end.
-export const PAGED_TOTAL = 100;
+const PAGED_TOTAL = 100;
 export const pagedThread: readonly ChatMessage[] = Array.from({ length: PAGED_TOTAL }, (_, index) => {
   const sentAt = at(9, 21, 0) + index * 3 * 60 * 1000;
   const text = `${PAGED_PHRASES[index % PAGED_PHRASES.length]} (${index + 1})`;

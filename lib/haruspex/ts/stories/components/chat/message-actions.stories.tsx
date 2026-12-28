@@ -6,11 +6,13 @@ import {
   type ChatMessage,
 } from "@freqhole/haruspex/solid/ui";
 import { EmojiFullPicker } from "@freqhole/haruspex/solid/ui/emoji-picker";
-import { createSignal, For } from "solid-js";
+import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { people } from "../../_data/cast";
+import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
+import { statesStory } from "../../_support/states";
 import { actionsThread, at, byDay, groupAllSeenThread, groupSeenThread, own, quickReactionOptions, reactionKeys, seenThread } from "./fixtures";
 
 // the events spec caps reaction keys per sender.
@@ -18,8 +20,6 @@ const REACTION_KEYS_PER_SENDER = 16;
 
 interface MessageActionsDemoProps {
   seed?: readonly ChatMessage[];
-  // a fixed width, for the widths story.
-  width?: string;
   // the fake facade: each one only logs, the story applies the change to its own copy of the thread.
   onReply?(message: ChatMessage): void;
   onCopy?(message: ChatMessage): void;
@@ -70,8 +70,7 @@ function MessageActionsDemo(props: MessageActionsDemoProps) {
     },
   });
   return (
-    <div style={{ display: "grid", gap: "var(--hx-space-2)", "inline-size": props.width, "max-inline-size": props.width ?? "48rem",
-      "--hx-chat-thread-height": props.width ? "18rem" : "min(26rem, 60dvh)" }}>
+    <div style={{ display: "grid", gap: "var(--hx-space-2)", "max-inline-size": "48rem", "--hx-chat-thread-height": "min(26rem, 60dvh)" }}>
       <ChatThread
         conversationId="record-club-actions"
         groups={byDay(messages())}
@@ -141,16 +140,20 @@ const menuItem = async (canvasElement: HTMLElement, name: string) => body(canvas
 export const Overview: Story = {
   name: "message actions",
   parameters: about("the record club group. try everything: hover or tap a message for the bar, right click or long press for the menu, reply and jump back to the quote, edit your own messages, delete with one line of copy. irma's quote is loaded so it jumps; sluggo quotes a message that is not loaded and nancy quotes a deleted one. under nancy's newest message, the group shows who it was delivered to."),
-};
-
-export const HoverBar: Story = {
-  name: "hover bar and more menu",
-  parameters: about("focusing a row (or hovering, or tapping it) shows react, reply and more. the more menu is a menu with arrow keys; escape closes it and puts focus back on more."),
-  play: async ({ canvasElement, globals }) => {
+  play: autoplay(async ({ canvasElement, globals, args }) => {
     const t = storyTranslator(globals.locale);
-    const target = await row(canvasElement, "a6");
-    target.focus();
-    const bar = within(target).getByRole("toolbar", { name: t("chat-message-actions") });
+    const oona = await row(canvasElement, "a4");
+    const mine = await row(canvasElement, "a2");
+
+    // who reacted: a chip's name is its emoji and count, its title lists who reacted.
+    const chip = oona.querySelector<HTMLElement>(".hx-chat-reactions__chip")!;
+    expect(chip).toHaveAttribute("title", "nancy, irma, fritzi");
+    expect(chip).toHaveAccessibleDescription("nancy, irma, fritzi");
+
+    // focusing a row shows react, reply and more; the more menu closes with escape and gives focus back to more.
+    const newest = await row(canvasElement, "a6");
+    newest.focus();
+    const bar = within(newest).getByRole("toolbar", { name: t("chat-message-actions") });
     await waitFor(() => expect(getComputedStyle(bar).opacity).toBe("1"));
     const more = within(bar).getByRole("button", { name: t("chat-more-actions") });
     await userEvent.click(more);
@@ -160,87 +163,9 @@ export const HoverBar: Story = {
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(body(canvasElement).queryByRole("menu")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(more));
-  },
-};
 
-export const TheirMessageMenu: Story = {
-  name: "menu on someone else's message",
-  parameters: about("a right click on oona's message opens the menu where the pointer is. there is no edit, and delete only removes it here."),
-  play: async ({ canvasElement, globals, args }) => {
-    const t = storyTranslator(globals.locale);
-    const target = await row(canvasElement, "a4");
-    const box = target.getBoundingClientRect();
-    target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: box.left + 40, clientY: box.top + 20 }));
-    const menu = await body(canvasElement).findByRole("menu");
-    expect(within(menu).queryByRole("menuitem", { name: t("chat-edit") })).toBeNull();
-    await userEvent.click(await menuItem(canvasElement, t("chat-delete")));
-    const confirm = await within(target).findByRole("group", { name: t("chat-delete-question") });
-    expect(within(confirm).queryByRole("button", { name: t("chat-delete-everyone") })).toBeNull();
-    await userEvent.click(within(confirm).getByRole("button", { name: t("chat-delete-me") }));
-    expect(args.onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: "a4" }), "me");
-    await waitFor(() => expect(canvasElement.querySelector('[data-message-id="a4"]')).toBeNull());
-  },
-};
-
-export const DeleteConfirm: Story = {
-  name: "delete confirmation",
-  parameters: about("one short line under the message, cancel focused first. for everyone leaves \"message deleted\" in place for the whole chat."),
-  play: async ({ canvasElement, globals }) => {
-    const t = storyTranslator(globals.locale);
-    const target = await row(canvasElement, "a2");
-    target.focus();
-    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
-    await userEvent.click(await menuItem(canvasElement, t("chat-delete")));
-    const confirm = await within(target).findByRole("group", { name: t("chat-delete-question") });
-    expect(confirm.querySelectorAll("p")).toHaveLength(1);
-    await waitFor(() => expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: t("chat-cancel") })));
-  },
-};
-
-export const Reply: Story = {
-  name: "reply and jump to the quote",
-  parameters: about("reply puts the quote above the composer; escape or the close button cancels. the sent reply carries the quote, and clicking a loaded quote scrolls to that message and highlights it."),
-  play: async ({ canvasElement, globals, args }) => {
-    const t = storyTranslator(globals.locale);
-    const target = await row(canvasElement, "a4");
-    target.focus();
-    await userEvent.click(within(target).getByRole("button", { name: t("chat-reply") }));
-    const field = within(canvasElement).getByRole("textbox");
-    await waitFor(() => expect(document.activeElement).toBe(field));
-    expect(canvasElement.querySelector(".hx-chat-composer__context .hx-chat-quote__text")?.textContent).toBe("can someone grab the folding table too");
-    await userEvent.type(field, "i will{Enter}");
-    expect(args.onSend).toHaveBeenCalledWith("i will", "a4");
-    const reply = await row(canvasElement, "n1");
-    await userEvent.click(within(reply).getByRole("button", { name: /can someone grab the folding table/ }));
-    await waitFor(() => expect(canvasElement.querySelector('[data-message-id="a4"]')).toHaveAttribute("data-flash", "true"));
-  },
-};
-
-export const Edit: Story = {
-  name: "edit in the composer",
-  parameters: about("edit loads the message into the composer and the send button says save. enter saves, escape gives back what you were typing before. the message then shows \"edited\"; the count is in its title."),
-  play: async ({ canvasElement, globals, args }) => {
-    const t = storyTranslator(globals.locale);
-    const target = await row(canvasElement, "a2");
-    target.focus();
-    await userEvent.click(within(target).getByRole("button", { name: t("chat-more-actions") }));
-    await userEvent.click(await menuItem(canvasElement, t("chat-edit")));
-    const field = within(canvasElement).getByRole<HTMLTextAreaElement>("textbox");
-    await waitFor(() => expect(field.value).toBe("i do, i'll bring it saturday"));
-    await userEvent.clear(field);
-    await userEvent.type(field, "i do, i'll bring it friday{Enter}");
-    expect(args.onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: "a2" }), "i do, i'll bring it friday");
-    await waitFor(() => expect(target.querySelector(".hx-chat-messages__edited")).not.toBeNull());
-  },
-};
-
-export const ReactFromMenu: Story = {
-  name: "react from the menu",
-  parameters: about("react in the menu (or the bar, or the add chip) opens the same reaction overlay as everywhere else: the quick reactions over the message, then \"more reactions\" for the full emoji picker. escape closes it and focus goes back to the message."),
-  play: async ({ canvasElement, globals, args }) => {
-    const t = storyTranslator(globals.locale);
-    const target = await row(canvasElement, "a4");
-    target.focus();
+    // react from the menu opens the shared overlay; escape gives focus back to the message.
+    oona.focus();
     await userEvent.keyboard("{Shift>}{F10}{/Shift}");
     await userEvent.click(await menuItem(canvasElement, t("chat-add-reaction")));
     const quick = await body(canvasElement).findByRole("toolbar", { name: t("chat-pick-reaction") });
@@ -249,80 +174,99 @@ export const ReactFromMenu: Story = {
     await waitFor(() => expect(document.activeElement).toHaveClass("hx-chat-reaction-overlay__full"));
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(canvasElement.ownerDocument.querySelector(".hx-chat-reaction-overlay")).toBeNull());
-    await waitFor(() => expect(document.activeElement).toBe(target));
-    const bar = within(target).getByRole("toolbar", { name: t("chat-message-actions") });
-    await userEvent.click(within(bar).getByRole("button", { name: t("chat-add-reaction") }));
+    await waitFor(() => expect(document.activeElement).toBe(oona));
+    const oonaBar = within(oona).getByRole("toolbar", { name: t("chat-message-actions") });
+    await userEvent.click(within(oonaBar).getByRole("button", { name: t("chat-add-reaction") }));
     const strip = await body(canvasElement).findByRole("toolbar", { name: t("chat-pick-reaction") });
     await userEvent.click(within(strip).getByRole("button", { name: "fire" }));
     expect(args.onReact).toHaveBeenCalledWith("a4", reactionKeys.fire);
-  },
-};
 
-export const WhoReacted: Story = {
-  name: "who reacted",
-  parameters: about("the reactions component's own flow: a chip's name is its emoji and count, its title lists who reacted (the tooltip on hover, the description for a screen reader)."),
-  play: async ({ canvasElement }) => {
-    const target = await row(canvasElement, "a4");
-    const chip = target.querySelector<HTMLElement>(".hx-chat-reactions__chip")!;
-    expect(chip).toHaveAttribute("title", "nancy, irma, fritzi");
-    expect(chip).toHaveAccessibleDescription("nancy, irma, fritzi");
-  },
-};
+    // reply puts the quote above the composer; the sent reply carries it and a click on the quote jumps back.
+    oona.focus();
+    await userEvent.click(within(oona).getByRole("button", { name: t("chat-reply") }));
+    const field = within(canvasElement).getByRole<HTMLTextAreaElement>("textbox");
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(canvasElement.querySelector(".hx-chat-composer__context .hx-chat-quote__text")?.textContent).toBe("can someone grab the folding table too");
+    await userEvent.type(field, "i will{Enter}");
+    expect(args.onSend).toHaveBeenCalledWith("i will", "a4");
+    const reply = await row(canvasElement, "n1");
+    await userEvent.click(within(reply).getByRole("button", { name: /can someone grab the folding table/ }));
+    await waitFor(() => expect(canvasElement.querySelector('[data-message-id="a4"]')).toHaveAttribute("data-flash", "true"));
 
-const WIDTHS = ["360px", "720px", "1280px"];
+    // edit loads the message into the composer; enter saves and the message shows "edited".
+    mine.focus();
+    await userEvent.click(within(mine).getByRole("button", { name: t("chat-more-actions") }));
+    await userEvent.click(await menuItem(canvasElement, t("chat-edit")));
+    await waitFor(() => expect(field.value).toBe("i do, i'll bring it saturday"));
+    await userEvent.clear(field);
+    await userEvent.type(field, "i do, i'll bring it friday{Enter}");
+    expect(args.onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: "a2" }), "i do, i'll bring it friday");
+    await waitFor(() => expect(mine.querySelector(".hx-chat-messages__edited")).not.toBeNull());
+
+    // delete asks in one short line under the message, cancel focused first.
+    mine.focus();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await userEvent.click(await menuItem(canvasElement, t("chat-delete")));
+    const ask = await within(mine).findByRole("group", { name: t("chat-delete-question") });
+    expect(ask.querySelectorAll("p")).toHaveLength(1);
+    const cancel = within(ask).getByRole("button", { name: t("chat-cancel") });
+    await waitFor(() => expect(document.activeElement).toBe(cancel));
+    await userEvent.click(cancel);
+
+    // a right click on someone else's message opens the menu at the pointer, with no edit; delete only removes it here.
+    const box = oona.getBoundingClientRect();
+    oona.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: box.left + 40, clientY: box.top + 20 }));
+    const theirs = await body(canvasElement).findByRole("menu");
+    expect(within(theirs).queryByRole("menuitem", { name: t("chat-edit") })).toBeNull();
+    await userEvent.click(await menuItem(canvasElement, t("chat-delete")));
+    const confirm = await within(oona).findByRole("group", { name: t("chat-delete-question") });
+    expect(within(confirm).queryByRole("button", { name: t("chat-delete-everyone") })).toBeNull();
+    await userEvent.click(within(confirm).getByRole("button", { name: t("chat-delete-me") }));
+    expect(args.onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: "a4" }), "me");
+    await waitFor(() => expect(canvasElement.querySelector('[data-message-id="a4"]')).toBeNull());
+  }),
+};
 
 const receipt = (target: HTMLElement, kind: "read" | "delivered") =>
   target.querySelector(`[data-receipt="${kind}"] > span:first-child`)?.textContent;
-
-export const DeliveredAndSeen: Story = {
-  name: "delivered and seen in a 1:1",
-  args: { seed: seenThread },
-  parameters: about("a chat with sluggo. \"read by sluggo\" sits under the newest message he has read. only the newest message shows its check (one check: sent, a relay holds it until his device picks it up), and the check fades after 5 seconds; a failed or pending message keeps its mark. needs: peer.readMarkers (read), needs: peer.chatDelivery (delivery per recipient)."),
-  play: async ({ canvasElement, globals }) => {
-    const t = storyTranslator(globals.locale);
-    expect(receipt(await row(canvasElement, "s1"), "read")).toBe(t("chat-read-by", { name: people.sluggo.name }));
-    expect((await row(canvasElement, "s2")).querySelector("[data-status]")).toBeNull();
-    expect((await row(canvasElement, "s3")).querySelector('[data-status="sent"]')).not.toBeNull();
-  },
-};
-
 const stack = (target: HTMLElement) => target.querySelector<HTMLElement>(".hx-chat-messages__readers .hx-avatar-stack")!;
+const stateRoot = (canvasElement: HTMLElement, name: string) => canvasElement.querySelector<HTMLElement>(`[data-state="${name}"]`)!;
 
-export const GroupSeen: Story = {
-  name: "delivered and seen in a group (preview)",
-  args: { seed: groupSeenThread },
-  parameters: about("a preview: the events spec does not send reads in groups yet. under nancy's newest message, one row: fritzi and oona only got it (muted circles, first), irma and sluggo read it (full circles, after). the text names the readers; the tooltip on the row lists both, each circle says \"read by\" or \"delivered to\" its person, and \"+n\" lists the ones it hides the same way."),
-  play: async ({ canvasElement, globals }) => {
+const states = {
+  "delivered and seen in a 1:1": {
+    caption: "a chat with sluggo. \"read by sluggo\" sits under the newest message he has read. only the newest message shows its check (one check: sent, a relay holds it until his device picks it up), and the check fades after 5 seconds; a failed or pending message keeps its mark.",
+    args: { seed: seenThread },
+  },
+  "delivered and seen in a group (preview)": {
+    caption: "a preview: the events spec does not send reads in groups yet. under nancy's newest message, one row: fritzi and oona only got it (muted circles, first), irma and sluggo read it (full circles, after). the text names the readers; the tooltip on the row lists both, each circle says \"read by\" or \"delivered to\" its person, and \"+n\" lists the ones it hides the same way.",
+    args: { seed: groupSeenThread },
+  },
+  "read by everyone in a group (preview)": {
+    caption: "everyone in the group read nancy's newest message, so the row says \"read by everyone\" and no circle is muted.",
+    args: { seed: groupAllSeenThread },
+  },
+} satisfies Record<string, { caption: string; args: Partial<MessageActionsDemoProps> }>;
+
+export const States: Story = {
+  ...statesStory(states, (args: MessageActionsDemoProps) => <MessageActionsDemo {...args} />),
+  play: autoplay(async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
-    const target = await row(canvasElement, "a6");
-    expect(target.querySelectorAll(".hx-chat-messages__readers")).toHaveLength(1);
-    expect(receipt(target, "read")).toBe(t("chat-read-by-two", { first: people.irma.name, second: people.sluggo.name }));
-    expect(stack(target).title).toBe(`${t("chat-read-by", { name: `${people.irma.name}, ${people.sluggo.name}` })} · ${t("chat-delivered-to", { name: `${people.fritzi.name}, ${people.oona.name}` })}`);
-    expect(stack(target).querySelectorAll('[data-muted="true"]')).toHaveLength(2);
-    const circles = Array.from(stack(target).querySelectorAll<HTMLElement>(".hx-avatar-stack__member"), circle => circle.title);
+    const direct = stateRoot(canvasElement, "delivered and seen in a 1:1");
+    expect(receipt(await row(direct, "s1"), "read")).toBe(t("chat-read-by", { name: people.sluggo.name }));
+    expect((await row(direct, "s2")).querySelector("[data-status]")).toBeNull();
+    expect((await row(direct, "s3")).querySelector('[data-status="sent"]')).not.toBeNull();
+
+    const group = await row(stateRoot(canvasElement, "delivered and seen in a group (preview)"), "a6");
+    expect(group.querySelectorAll(".hx-chat-messages__readers")).toHaveLength(1);
+    expect(receipt(group, "read")).toBe(t("chat-read-by-two", { first: people.irma.name, second: people.sluggo.name }));
+    expect(stack(group).title).toBe(`${t("chat-read-by", { name: `${people.irma.name}, ${people.sluggo.name}` })} · ${t("chat-delivered-to", { name: `${people.fritzi.name}, ${people.oona.name}` })}`);
+    expect(stack(group).querySelectorAll('[data-muted="true"]')).toHaveLength(2);
+    const circles = Array.from(stack(group).querySelectorAll<HTMLElement>(".hx-avatar-stack__member"), circle => circle.title);
     expect(circles[0]).toBe(t("chat-delivered-to", { name: people.fritzi.name }));
     expect(circles.at(-1)).toBe(t("chat-read-by", { name: people.sluggo.name }));
-  },
-};
 
-export const GroupAllSeen: Story = {
-  name: "read by everyone in a group (preview)",
-  args: { seed: groupAllSeenThread },
-  parameters: about("everyone in the group read nancy's newest message, so the row says \"read by everyone\" and no circle is muted."),
-  play: async ({ canvasElement, globals }) => {
-    const t = storyTranslator(globals.locale);
-    const target = await row(canvasElement, "a6");
-    expect(receipt(target, "read")).toBe(t("chat-read-by-everyone"));
-    expect(stack(target).querySelector('[data-muted="true"]')).toBeNull();
-  },
-};
-
-export const Widths: Story = {
-  name: "at 360, 720 and 1280 px",
-  parameters: about("the same thread in a narrow panel, a medium pane and a wide workspace. the bar, the menu and the quote use the same components at every width."),
-  render: args => (
-    <div style={{ display: "grid", gap: "var(--hx-space-4)", "--hx-chat-thread-height": "18rem" }}>
-      <For each={WIDTHS}>{width => <MessageActionsDemo {...args} width={width} />}</For>
-    </div>
-  ),
+    const everyone = await row(stateRoot(canvasElement, "read by everyone in a group (preview)"), "a6");
+    expect(receipt(everyone, "read")).toBe(t("chat-read-by-everyone"));
+    expect(stack(everyone).querySelector('[data-muted="true"]')).toBeNull();
+  }),
 };

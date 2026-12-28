@@ -1,5 +1,6 @@
 import { createSignal, createUniqueId, For, Match, Show, Switch } from "solid-js";
 import { useT } from "../i18n/context.jsx";
+import { Checkbox } from "../primitives/checkbox/index.jsx";
 import type { SecurityDeviceItem } from "./security-devices.js";
 
 export interface DeviceNameStepProps {
@@ -81,24 +82,23 @@ export function DeviceRemovalFlow(props: DeviceRemovalFlowProps) {
     <section class="hx-flow hx-security-flow" aria-labelledby={headingId}>
       <h2 id={headingId}>{t("devices-remove-explanation-heading")}</h2>
       <p>{t("devices-remove-question", { name: props.deviceName })}</p>
+      <Show when={props.step === "explain" || props.step === "confirm"}>
+        <ul>
+          <li>{t("devices-remove-explanation-stop")}</li>
+          <li>{t("devices-remove-explanation-friends")}</li>
+          <li>{t("devices-remove-explanation-undo")}</li>
+          <li>{t("devices-remove-explanation-copies")}</li>
+        </ul>
+      </Show>
       <Switch>
         <Match when={props.step === "explain"}>
-          <ul>
-            <li>{t("devices-remove-explanation-stop")}</li>
-            <li>{t("devices-remove-explanation-friends")}</li>
-            <li>{t("devices-remove-explanation-undo")}</li>
-            <li>{t("devices-remove-explanation-copies")}</li>
-          </ul>
           <div class="hx-actions">
             <button type="button" class="hx-button hx-button--secondary" onClick={props.onCancel}>{t("devices-keep")}</button>
             <button type="button" class="hx-button hx-button--primary" onClick={props.onContinue}>{t("devices-remove-continue")}</button>
           </div>
         </Match>
         <Match when={props.step === "confirm"}>
-          <label class="hx-security-flow__confirm">
-            <input type="checkbox" checked={understood()} onChange={event => setUnderstood(event.currentTarget.checked)} />
-            {t("devices-remove-strong-confirm")}
-          </label>
+          <Checkbox label={t("devices-confirm-understood")} checked={understood()} onChange={setUnderstood} />
           <div class="hx-actions">
             <button type="button" class="hx-button hx-button--secondary" onClick={props.onCancel}>{t("devices-keep")}</button>
             <button type="button" class="hx-button hx-button--danger" disabled={!understood()} onClick={() => props.hasSecurityKey ? props.onRequestSecurityKey() : props.onConfirm()}>
@@ -160,10 +160,7 @@ export function LostDeviceFlow(props: LostDeviceFlowProps) {
           </Match>
           <Match when={props.step === "confirm"}>
             <p>{t("devices-lost-summary")}</p>
-            <label class="hx-security-flow__confirm">
-              <input type="checkbox" checked={understood()} onChange={event => setUnderstood(event.currentTarget.checked)} />
-              {t("devices-lost-confirm-label")}
-            </label>
+            <Checkbox label={t("devices-confirm-understood")} checked={understood()} onChange={setUnderstood} />
             <button type="button" class="hx-button hx-button--primary" disabled={!understood()} onClick={props.onConfirm}>{t("devices-lost-confirm")}</button>
           </Match>
           <Match when={props.step === "done"}>
@@ -206,6 +203,7 @@ function rotationLabel(t: ReturnType<typeof useT>, interval: RotationInterval) {
 export function KeyRotationPicker(props: KeyRotationPickerProps) {
   const t = useT();
   const maxIndex = () => props.maxOverlap ? rotationOptions.indexOf(props.maxOverlap) : rotationOptions.length - 1;
+  const radioName = createUniqueId();
   return (
     <section class="hx-flow hx-security-flow" aria-label={t("devices-rotation-heading")}>
       <h2>{t("devices-rotation-heading")}</h2>
@@ -220,7 +218,7 @@ export function KeyRotationPicker(props: KeyRotationPickerProps) {
               <label>
                 <input
                   type="radio"
-                  name="rotation-overlap"
+                  name={radioName}
                   value={interval}
                   checked={props.value === interval}
                   disabled={index() > maxIndex()}

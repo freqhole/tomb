@@ -6,6 +6,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { Flyout, Pane } from "../../_stage/stage";
 import { withPreviewWidth } from "../../_support/preview-width";
+import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
 import { linkCode } from "../../components/devices/fixtures";
 import { GroupScenario } from "../groups/group-scenario";
@@ -506,7 +507,7 @@ type Story = StoryObj<typeof meta>;
 
 export const Guided: Story = {
   tags: ["!dev"],
-  play: async (context) => {
+  play: autoplay(async (context) => {
     const canvas = within(context.canvasElement);
     const t = storyTranslator(context.globals.locale);
     const guide = within(canvas.getByRole("complementary", { name: "tour guidance" }));
@@ -843,5 +844,5 @@ export const Guided: Story = {
       );
       await expect(await canvas.findByRole("article", { name: new RegExp(person) })).toBeVisible();
     }
-  },
+  }),
 };

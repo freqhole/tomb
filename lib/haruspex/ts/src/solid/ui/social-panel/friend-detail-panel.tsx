@@ -4,6 +4,7 @@ import type { FriendDetailView } from "../../../panel/view-models/friend-detail.
 import type { OutgoingFriendRequestView } from "../../../panel/view-models/friend-requests.js";
 import { FriendDetail, type FriendDetailProps, type FriendDetailRemoveStep } from "../friends/friend-detail.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
+import { shortId } from "../presentation/presentation-card.jsx";
 
 export type FriendDetailEntry = NonNullable<FriendDetailProps["initialFocus"]>;
 
@@ -39,7 +40,7 @@ export function FriendDetailPanel(props: {
       aliasEditing={aliasDraft() !== undefined}
       aliasDraft={aliasDraft()}
       initialFocus={props.entry}
-      shortId={id().length > 24 ? `${id().slice(0, 14)}…${id().slice(-6)}` : id()}
+      shortId={shortId(id())}
       fullId={id()}
       copied={copied()}
       tags={tags()}
@@ -97,7 +98,7 @@ export function PendingDetailPanel(props: {
   const outboxId = () => props.request.outboxId;
   return (
     <FriendDetail person={props.request.person} presence="unknown"
-      shortId={id().length > 24 ? `${id().slice(0, 14)}…${id().slice(-6)}` : id()} fullId={id()} copied={copied()}
+      shortId={shortId(id())} fullId={id()} copied={copied()}
       tags={[]} availableTags={[]} addedLabel="" addedAt="" removeStep={removeStep()} onBack={props.onBack}
       pending={{
         delivery: props.request.delivery ?? "sent",

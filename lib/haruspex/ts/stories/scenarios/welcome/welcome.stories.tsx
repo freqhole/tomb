@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { nancyAvatar } from "../../_data/cast";
 import { withPreviewWidth } from "../../_support/preview-width";
+import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
 import { createWelcomeDemoWorld, WelcomePanel } from "./welcome-panel";
 
@@ -19,7 +20,7 @@ type Story = StoryObj<typeof meta>;
 export const LocalProfile: Story = {
   tags: ["!dev"],
   render: () => <WelcomePanel />,
-  play: async context => {
+  play: autoplay(async context => {
     const canvas = within(context.canvasElement);
     const t = storyTranslator(context.globals.locale);
     const trigger = await canvas.findByRole("button", { name: /nancy.*panel/i }, { timeout: 30000 });
@@ -242,26 +243,24 @@ export const LocalProfile: Story = {
     await expect(reopened.queryByText("an invitation from another app", { selector: ".hx-share-row__title" })).not.toBeInTheDocument();
     await context.userEvent.click(reopened.getByRole("button", { name: storyTranslator(context.globals.locale)("inbox-share-undo") }));
     await expect(reopened.getByText("an invitation from another app")).toBeVisible();
-  },
+    await checkFreshSample();
+  }),
 };
 
-export const FreshSample: Story = {
-  tags: ["!dev"],
-  render: () => <></>,
-  play: async () => {
-    const first = await createWelcomeDemoWorld();
+// every welcome world starts from the same sample: an edit in one never leaks into the next.
+async function checkFreshSample() {
+  const first = await createWelcomeDemoWorld();
+  try {
+    expect((await first.peers.nancy.snapshot()).groups.invites.some(item => item.group.owner.name === "rollo")).toBe(true);
+    expect((await first.peers.nancy.profile.update({ name: "changed sample" })).ok).toBe(true);
+    const second = await createWelcomeDemoWorld();
     try {
-      expect((await first.peers.nancy.snapshot()).groups.invites.some(item => item.group.owner.name === "rollo")).toBe(true);
-      expect((await first.peers.nancy.profile.update({ name: "changed sample" })).ok).toBe(true);
-      const second = await createWelcomeDemoWorld();
-      try {
-        expect((await second.peers.nancy.snapshot()).self.name).toBe("nancy");
-        expect((await second.peers.butch.snapshot()).blocked.some(person => person.id === second.peers.nancy.key)).toBe(true);
-      } finally {
-        await second.close();
-      }
+      expect((await second.peers.nancy.snapshot()).self.name).toBe("nancy");
+      expect((await second.peers.butch.snapshot()).blocked.some(person => person.id === second.peers.nancy.key)).toBe(true);
     } finally {
-      await first.close();
+      await second.close();
     }
-  },
-};
+  } finally {
+    await first.close();
+  }
+}

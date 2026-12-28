@@ -10,6 +10,7 @@ import type { AppConsent, AppResult, ConsentOptions, ScopedPeer, ScopedResult } 
 import type { CoreContext } from "./context.js";
 import { sendAppData } from "./send.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
+import { entry } from "./notifications/entry.js";
 
 const MAX_PENDING = 256;
 const failure = (reason: "failed" | "not_found", detail: string) => ({ ok: false, reason, detail } as const);
@@ -20,7 +21,7 @@ export function createConsent(
   options: ConsentOptions,
   enqueue: <T>(work: () => Promise<T>) => Promise<T>,
 ) {
-  const pending = new Map<string, { view: ConsentRequestView; scopes: readonly ScopedVerb[] }>();
+  const pending = new Map<string, { view: ConsentRequestView; scopes: readonly ScopedVerb[]; at: number }>();
   const registry = options.extensions ?? createExtRegistry();
   const run = <T>(work: (ctx: CoreContext) => Promise<AppResult<T>>): Promise<AppResult<T>> => enqueue(async () => {
     try { return await work(await context()); }
@@ -63,7 +64,7 @@ export function createConsent(
       }
       if (pending.size >= MAX_PENDING) return failure("failed", "too many pending consent requests");
       const id = ctx.ids.next("consent");
-      pending.set(id, { scopes, view: {
+      pending.set(id, { scopes, at: ctx.clock.now(), view: {
         id, app, reason, read: read.map(scopeLabel), write: write.map(scopeLabel), expires: "", status: "pending",
       } });
       ctx.options.onChange?.();
@@ -160,5 +161,9 @@ export function createConsent(
     api, scoped,
     pending: () => [...pending.values()].reverse().map(({ view }) => structuredClone(view)),
     clear: () => pending.clear(),
+    // an app asking to connect is an inbox row until it is answered; opening it shows the request.
+    entries: () => [...pending.values()].map(({ view, at }) => entry(view.id, {
+      kind: "app-consent", app: view.app, createdAt: at, summary: { key: "inbox-notification-app-consent" },
+    })),
   };
 }

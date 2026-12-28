@@ -31,6 +31,7 @@ export {
   type AccountProtectionView,
   type ProtectAccountChecklistProps,
   type SecurityDeviceItem,
+  type SecurityDeviceIcon,
   type SecurityDeviceKind,
   type SecurityDevicesSectionProps,
 } from "./devices/security-devices.jsx";

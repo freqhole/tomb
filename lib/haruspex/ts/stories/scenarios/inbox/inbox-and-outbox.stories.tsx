@@ -6,6 +6,7 @@ import { createMemo, createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { people } from "../../_data/cast";
+import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
 
 const now = Date.parse("2026-12-25T00:00:00Z");
@@ -108,14 +109,16 @@ function FakeInbox(props: Args) {
 const meta = {
   title: "Scenarios/Inbox/Inbox and outbox",
   args: { count: 7, onOpen: fn(), act: fn(), retry: fn(), cancel: fn() },
+  argTypes: { count: { control: "select", options: [7, 60, 10_000] } },
   render: args => <FakeInbox {...args} />,
 } satisfies Meta<Args>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const SevenEntries: Story = {
-  play: async ({ canvasElement, args, globals }) => {
+export const Default: Story = {
+  play: autoplay(async ({ canvasElement, args, globals }) => {
+    if (args.count !== 7) return;
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
     const button = (name: string) => canvas.getByRole("button", { name });
@@ -125,6 +128,10 @@ export const SevenEntries: Story = {
     await expect(canvas.getAllByRole("listitem")[0]).toHaveTextContent(sluggo.name);
     await expect(canvas.queryByText(irma.name)).toBeVisible();
     await expect(canvas.getAllByRole("listitem")).toHaveLength(5);
+    await expect(canvas.getAllByRole("listitem")[0]).toHaveAttribute("aria-setsize", "5");
+    canvas.getAllByRole("listitem")[0]!.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect(canvas.getAllByRole("listitem")[1]).toHaveFocus();
     await userEvent.click(button(t("inbox-filter-handled")));
     await expect(canvas.getAllByRole("listitem")).toHaveLength(2);
     await userEvent.click(button(t("inbox-filter-handled")));
@@ -169,24 +176,12 @@ export const SevenEntries: Story = {
     trigger.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: 15 }));
     await userEvent.click(button(t("inbox-action-dismiss")));
     await expect(canvas.queryByText(poster)).toBeNull();
-  },
-};
-
-export const SixtyEntries: Story = {
-  args: { count: 60 },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const rows = canvas.getAllByRole("listitem");
-    await expect(rows[0]).toHaveAttribute("aria-setsize", "60");
-    rows[0]!.focus();
-    await userEvent.keyboard("{ArrowDown}");
-    await expect(rows[1]).toHaveFocus();
-  },
+  }),
 };
 
 export const TenThousandEntries: Story = {
   args: { count: 10_000 },
-  play: async ({ canvasElement, globals }) => {
+  play: autoplay(async ({ canvasElement, globals }) => {
     const canvas = within(canvasElement);
     const t = storyTranslator(globals.locale);
     const list = canvas.getByRole("list");
@@ -202,12 +197,12 @@ export const TenThousandEntries: Story = {
     await expect(canvas.getByText(t("inbox-empty-all"))).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: t("inbox-share-undo") }));
     await expect(canvas.getAllByRole("listitem")[0]).toHaveAttribute("aria-setsize", "10000");
-  },
+  }),
 };
 
 export const FiveThousandAtLimit: Story = {
   args: { count: 5_000, inboxMax: 5_000 },
-  play: async ({ canvasElement, globals }) => {
+  play: autoplay(async ({ canvasElement, globals }) => {
     const canvas = within(canvasElement);
     const t = storyTranslator(globals.locale);
     const notice = t("limits-inbox-items", { max: 5_000 });
@@ -224,12 +219,12 @@ export const FiveThousandAtLimit: Story = {
     await expect(canvas.queryByText(notice)).not.toBeInTheDocument();
     await userEvent.click(canvas.getByRole("button", { name: t("inbox-share-undo") }));
     await expect(canvas.getByText(notice)).toBeVisible();
-  },
+  }),
 };
 
 export const RetryStates: Story = {
   args: { retries: true },
-  play: async ({ canvasElement, args, globals }) => {
+  play: autoplay(async ({ canvasElement, args, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: t("inbox-filter-outgoing") }));
@@ -248,5 +243,5 @@ export const RetryStates: Story = {
     await userEvent.click(menu.getByRole("menuitem", { name: t("inbox-outbox-cancel") }));
     await expect(args.cancel).toHaveBeenCalledWith("waiting");
     await expect(waiting).toHaveTextContent(t("inbox-outbox-cancelled"));
-  },
+  }),
 };

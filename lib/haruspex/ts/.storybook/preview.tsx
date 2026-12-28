@@ -7,7 +7,7 @@ import { UiI18nProvider } from "@freqhole/haruspex/solid/ui";
 import { Show } from "solid-js";
 import { castNames, people, type CastName } from "../stories/_data/cast";
 import { CastFrame } from "../stories/_stage/stage";
-import { StageStrip } from "../stories/_stage/stage-strip";
+import { StageSteps } from "../stories/_stage/stage-steps";
 import { storyTranslator } from "../stories/_support/pseudo";
 
 export default definePreview({
@@ -42,8 +42,8 @@ export default definePreview({
       const edge = context.viewMode !== "docs" && context.parameters.haruspex?.edgeToEdge;
       return <div data-theme={context.globals.theme} style={{ background: compact ? "transparent" : "var(--hx-background)", color: "var(--hx-text)", "min-height": compact ? "0" : "100vh", padding: compact || edge ? "0" : "var(--hx-space-6)" }}>
         <UiI18nProvider translate={storyTranslator(context.globals.locale)}>
-          <Show when={context.parameters.haruspex?.strip && context.loaded?.world?.env}>
-            {env => <StageStrip scenario={context.parameters.haruspex.strip} env={env()} />}
+          <Show when={context.parameters.haruspex?.scenario && context.loaded?.world?.env}>
+            {env => <StageSteps storyId={context.id} scenario={context.parameters.haruspex.scenario} env={env()} />}
           </Show>
           <Show when={cast()} fallback={<Story />}>
             {person => <CastFrame cast={person()}><Story /></CastFrame>}

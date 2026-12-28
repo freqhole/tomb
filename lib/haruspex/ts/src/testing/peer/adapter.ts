@@ -86,7 +86,8 @@ export function createScenarioPeer<Name extends CastAddress>(
           return commandResult(await peer.access.respondToKnock(knock.id, args.decision as "accept" | "deny" | "ignore"), args.refused);
         }
         case "requestConsent":
-          return commandResult(await peer.apps.request(String(args.app), args.scopes as Parameters<AppConsent["request"]>[1], "fixture"));
+          return commandResult(await peer.apps.request(String(args.app), args.scopes as Parameters<AppConsent["request"]>[1],
+            typeof args.reason === "string" ? args.reason : "fixture"));
         case "answerConsent": {
           const request = (await peer.snapshot()).access.consent.find(({ app }) => app === args.app);
           if (!request) return { ok: false, error: "no pending consent request" };

@@ -43,7 +43,7 @@ function historySource() {
 }
 
 const meta = {
-  title: "Components/List/Thread list",
+  title: "Components/Chat/Thread list",
   component: ThreadList,
   tags: ["autodocs"],
   parameters: {

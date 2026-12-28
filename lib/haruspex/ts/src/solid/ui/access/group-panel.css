@@ -17,7 +17,7 @@
 .hx-group-panel__list:empty { display: none; }
 .hx-group-panel__row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--hx-space-2); padding: var(--hx-space-3); }
 .hx-group-panel__row + .hx-group-panel__row { border-top: var(--hx-border-thin) solid var(--hx-border); }
-.hx-group-panel__name { flex: 1; font-weight: 600; }
+.hx-group-panel__name { flex: 1 1 12rem; font-weight: 600; }
 .hx-group-panel__status { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
 .hx-group-panel__action { font-size: var(--hx-type-small); }
 .hx-group-panel__members { display: grid; gap: var(--hx-gap-md); padding-top: var(--hx-inset-lg); border-top: var(--hx-border-thin) solid var(--hx-border); }

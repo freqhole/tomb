@@ -1,7 +1,8 @@
-import { AccentSwatchRow } from "@freqhole/haruspex/solid/ui";
+import { AccentSwatchRow, type AccentSwatchRowProps } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
+import { statesStory } from "../../_support/states";
 import { swatchOptions } from "./fixtures";
 
 const meta = {
@@ -34,14 +35,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Selected: Story = {
+export const Default: Story = {
   parameters: { docs: { description: { story: "pink is selected and carries a ring." } } },
 };
-export const NoneSelected: Story = {
-  args: { selected: undefined },
-  parameters: { docs: { description: { story: "no swatch is selected yet." } } },
-};
-export const WithNone: Story = {
-  args: { allowNone: true, selected: "" },
-  parameters: { docs: { description: { story: "an outlined first swatch lets you clear the accent; here it is selected." } } },
-};
+
+const states = {
+  "none selected": { caption: "no swatch is selected yet.", args: { selected: undefined } },
+  "with none": { caption: "an outlined first swatch lets you clear the accent; here it is selected.", args: { allowNone: true, selected: "" } },
+} satisfies Record<string, { caption: string; args: Partial<AccentSwatchRowProps> }>;
+
+export const States: Story = statesStory(states, (args: AccentSwatchRowProps) => <AccentSwatchRow {...args} />);

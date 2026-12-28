@@ -102,10 +102,10 @@ describe("friend detail", () => {
     }
   });
 
-  it("shows the empty copy and hides the add menu when there is nothing to add", () => {
+  it("shows no tags label and no add menu when there is nothing to add", () => {
     const { host, dispose } = mount(() => <FriendDetail {...detailProps({ tags: [], availableTags: [] })} />);
     try {
-      expect(host.textContent).toContain("no tags");
+      expect(host.textContent).not.toMatch(/tags/);
       expect(host.querySelector("select")).toBeNull();
     } finally {
       dispose();

@@ -6,6 +6,7 @@ export const club: GroupDetailView = {
   members: [
     { person: people.rollo, role: "admin", lifetime: { kind: "never" } },
     { person: people.irma, role: "member", lifetime: { kind: "inactive", days: 90 }, canManage: true },
+    { person: people.sluggo, role: "member", lifetime: { kind: "until", at: "2030-06-15" }, canManage: true },
   ],
 };
 

@@ -12,19 +12,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Requests: Story = {
-  name: "no requests",
-  render: () => {
-    const t = useT();
-    return <EmptyState title={t("requests-list-empty")} detail={t("requests-list-empty-detail")} />;
-  },
-  parameters: {
-    docs: { description: { story: "there are no friend requests or outcomes to show." } },
-    haruspex: { flow: "F3", matrix: [6] },
-  },
-};
-export const Friends: Story = {
-  name: "no friends yet",
+export const Default: Story = {
   render: () => {
     const t = useT();
     return <EmptyState title={t("friends-list-empty")} detail={t("friends-list-empty-detail")} />;

@@ -174,7 +174,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
   const inbox = createInboxService(() => ready.then(() => ctx), () => ({
     groups: core.groups, outbox: core.outbox, access: core.access, chat: core.chat,
     respondToRequest: (requestId, action) => core.run({ kind: "respondToRequest", requestId, action }),
-  }), options);
+  }), options, () => consent.entries());
 
   function limitNotice(id: string) {
     if (!inboxContext) return;

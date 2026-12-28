@@ -1,7 +1,8 @@
-import { ToggleRow } from "@freqhole/haruspex/solid/ui";
+import { ToggleRow, type ToggleRowProps } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
+import { statesStory } from "../../_support/states";
 
 const meta = {
   title: "Components/Settings/Toggle row",
@@ -33,14 +34,15 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const On: Story = {
-  parameters: { docs: { description: { story: "the switch is on and uses the accent track." } } },
-};
-export const Off: Story = {
-  args: { checked: false },
-  parameters: { docs: { description: { story: "the switch is off and uses the raised surface track." } } },
-};
-export const WithDescription: Story = {
-  args: { description: "play a short sound when a message arrives." },
-  parameters: { docs: { description: { story: "a description under the label is linked to the switch for assistive tech." } } },
-};
+export const Default: Story = {};
+
+const states = {
+  on: { caption: "the switch is on and uses the accent track.", args: {} },
+  off: { caption: "the switch is off and uses the raised surface track.", args: { checked: false } },
+  "with description": {
+    caption: "a description under the label is linked to the switch for assistive tech.",
+    args: { description: "play a short sound when a message arrives." },
+  },
+} satisfies Record<string, { caption: string; args: Partial<ToggleRowProps> }>;
+
+export const States: Story = statesStory(states, (args: ToggleRowProps) => <ToggleRow {...args} />);

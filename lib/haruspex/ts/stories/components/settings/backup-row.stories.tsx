@@ -1,6 +1,7 @@
-import { BackupRow } from "@freqhole/haruspex/solid/ui";
+import { BackupRow, type BackupRowProps } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { fn } from "storybook/test";
+import { statesStory } from "../../_support/states";
 
 const meta = {
   title: "Components/Settings/Backup row",
@@ -20,18 +21,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Idle: Story = {
-  parameters: { docs: { description: { story: "ready to export, with the last export date." } } },
-};
-export const Exporting: Story = {
-  args: { status: "exporting" },
-  parameters: { docs: { description: { story: "the button is disabled while the export runs." } } },
-};
-export const Exported: Story = {
-  args: { status: "exported", lastExportLabel: "last exported just now" },
-  parameters: { docs: { description: { story: "the status line confirms the export." } } },
-};
-export const Failed: Story = {
-  args: { status: "failed" },
-  parameters: { docs: { description: { story: "the status line reports a failed export and the button stays available to retry." } } },
-};
+export const Default: Story = {};
+
+const states = {
+  idle: { caption: "ready to export, with the last export date.", args: {} },
+  exporting: { caption: "the button is disabled while the export runs.", args: { status: "exporting" } },
+  exported: { caption: "the status line confirms the export.", args: { status: "exported", lastExportLabel: "last exported just now" } },
+  failed: { caption: "the status line reports a failed export and the button stays available to retry.", args: { status: "failed" } },
+} satisfies Record<string, { caption: string; args: Partial<BackupRowProps> }>;
+
+export const States: Story = statesStory(states, (args: BackupRowProps) => <BackupRow {...args} />);

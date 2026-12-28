@@ -14,7 +14,7 @@ import type { PeerShares } from "./shares.js";
 const kind = z.union([
   z.enum([
     "friend-request", "request-outcome", "request-failed", "group-invite", "share", "knock",
-    "knock-outcome", "admin-event", "security", "device-link", "system", "chat-message",
+    "knock-outcome", "app-consent", "admin-event", "security", "device-link", "system", "chat-message",
   ]),
   z.custom<Extract<InboxKind, `app:${string}/${string}`>>((value) => typeof value === "string" && /^app:[^/]+\/.+$/.test(value)),
 ]);

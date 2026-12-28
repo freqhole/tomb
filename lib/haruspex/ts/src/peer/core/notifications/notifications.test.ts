@@ -205,6 +205,20 @@ it("keeps an expired outbox failure visible without offering a retry", async () 
   } finally { await Promise.all([nancy.close(), sluggo.close()]); }
 });
 
+it("shows an app asking to connect as an inbox row until it is answered", async () => {
+  const notify = vi.fn();
+  const { peers: { nancy } } = buildAddressWorld(["nancy"], undefined, undefined, () => ({ notify }));
+  try {
+    const asked = await nancy.apps.request("club", { read: [{ kind: "dataset", name: "profile" }], write: [] }, "show your name");
+    if (!asked.ok) throw new Error(asked.detail);
+    const [row] = await rows(nancy.inbox.list({ kind: "app-consent" }));
+    expect(row).toMatchObject({ app: "club", state: "unread", target: { kind: "app-consent", id: asked.value.id } });
+    await vi.waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({ entryId: row.id })));
+    expect(await nancy.apps.decline(asked.value.id)).toEqual({ ok: true });
+    expect(await rows(nancy.inbox.list({ kind: "app-consent" }))).toEqual([]);
+  } finally { await nancy.close(); }
+});
+
 it("persists ignore through the owning service instead of reducing it to a display state", async () => {
   const { peers: { nancy, sluggo }, env } = buildWorld(["nancy", "sluggo"]);
   try {

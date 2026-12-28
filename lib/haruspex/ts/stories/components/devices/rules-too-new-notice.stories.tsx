@@ -2,6 +2,7 @@ import { RulesTooNewNotice } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { Pane } from "../../_stage/stage";
+import { autoplay } from "../../_support/autoplay";
 
 const meta = {
   title: "Components/Devices/Newer device rules",
@@ -15,10 +16,10 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const UpdateRequired: Story = {
-  play: async ({ canvasElement, args }) => {
+  play: autoplay(async ({ canvasElement, args }) => {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole("note")).toHaveTextContent("this identity uses newer device rules than this app understands. update this app to share with it again. nothing is lost.");
     await userEvent.click(canvas.getByRole("button", { name: "check for updates" }));
     await expect(args.onCheckUpdate).toHaveBeenCalledOnce();
-  },
+  }),
 };

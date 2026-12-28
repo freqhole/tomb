@@ -43,7 +43,8 @@ export interface NotifyOptions {
   readonly notifyPolicy?: NotificationPolicy;
 }
 
-export function createInboxService(context: () => Promise<CoreContext>, commands: () => InboxCommands, options: NotifyOptions) {
+export function createInboxService(context: () => Promise<CoreContext>, commands: () => InboxCommands, options: NotifyOptions,
+  live: () => readonly InboxEntry[] = () => []) {
   const changes = new Set<() => void>();
   const events = new Set<(event: PeerEvent) => void>();
   const ephemeral = new Map<string, InboxEntry>();
@@ -56,7 +57,7 @@ export function createInboxService(context: () => Promise<CoreContext>, commands
   const emit = (event: PeerEvent) => { for (const listener of [...events]) listener(event); };
   const policy = (ctx: CoreContext) => ctx.notificationPolicy ?? options.notifyPolicy ?? {};
   const read = async (ctx: CoreContext) => {
-    const source = [...await readInboxSources(ctx), ...ephemeral.values()];
+    const source = [...await readInboxSources(ctx), ...live(), ...ephemeral.values()];
     const states = await ctx.syncStore.inboxStates();
     return source.map((row) => {
       const saved = states.get(row.id);

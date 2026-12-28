@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, within } from "storybook/test";
+import { autoplay } from "../../_support/autoplay";
 import { CrossAppInboxScenario, type CrossAppInboxArgs } from "./cross-app-scenario";
 
 const meta = {
@@ -17,10 +18,9 @@ const meta = {
 } satisfies Meta<CrossAppInboxArgs>;
 
 export default meta;
-export const Static: StoryObj<typeof meta> = { name: "mixed inbox and app previews" };
-export const StaticTest: StoryObj<typeof meta> = {
-  tags: ["!dev"],
-  play: async ({ canvasElement, args, userEvent }) => {
+export const Static: StoryObj<typeof meta> = {
+  name: "mixed inbox and app previews",
+  play: autoplay(async ({ canvasElement, args, userEvent }) => {
     const canvas = within(canvasElement);
     const inert = canvas.getByText("this version cannot open it").closest("li");
     if (!inert) throw new Error("sample unknown inbox item is missing");
@@ -48,5 +48,5 @@ export const StaticTest: StoryObj<typeof meta> = {
     await expect(buttons.at(-1)).toHaveAttribute("aria-current", "page");
     buttons[0].focus();
     await expect(tabs.scrollLeft).toBe(0);
-  },
+  }),
 };

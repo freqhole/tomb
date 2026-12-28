@@ -24,6 +24,11 @@ function boundedText(value: string | null | undefined, maxChars: number, maxLine
     : text;
 }
 
+/** shortens a long id for display; the full id stays in labels and copy actions. */
+export function shortId(id: string): string {
+  return id.length > 24 ? `${id.slice(0, 14)}…${id.slice(-6)}` : id;
+}
+
 export function statusLineText(person: Pick<PersonView, "status" | "bio">) {
   const line = statusLine(person);
   return line?.emoji ? [line.emoji, line.text].filter(Boolean).join(" ") : line?.text;

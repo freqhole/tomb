@@ -1,4 +1,4 @@
-import { createContext, createEffect, onCleanup, useContext } from "solid-js";
+import { createContext, createEffect, createSignal, onCleanup, useContext } from "solid-js";
 
 /** one nested back step: the host's back button shows its label and runs it first. */
 export interface HostBackStep {
@@ -13,6 +13,20 @@ interface HostBackRegistry {
 const HostBackContext = createContext<HostBackRegistry>();
 
 export const HostBackProvider = HostBackContext.Provider;
+
+/** the host's side: the nested step on top, which its back button runs first, and the registry to provide. */
+export function createHostBack() {
+  const [steps, setSteps] = createSignal<readonly HostBackStep[]>([]);
+  return {
+    step: () => steps().at(-1),
+    registry: {
+      push: (next: HostBackStep) => {
+        setSteps(list => [...list, next]);
+        return () => setSteps(list => list.filter(item => item !== next));
+      },
+    } satisfies HostBackRegistry,
+  };
+}
 
 /**
  * hands a nested back step to the host's back button while `active` is true, so a screen

@@ -9,7 +9,7 @@ export interface ConsentRequestView {
   expires: string; // needs: peer.appConsent
   status: "pending" | "granted" | "read-only" | "declined" | "expired"; // needs: peer.appConsent
   /** the app is a hub that can hold messages while you are offline; the request then asks whether to use it. */
-  relay?: boolean; // needs: app registrations to say they relay
+  relay?: boolean; // needs: `ConsentRequestView.relay = entry.relay !== undefined` (RELAY-APP-1)
 }
 
 /**
@@ -17,8 +17,13 @@ export interface ConsentRequestView {
  * `APP_ICON_MAX_CHARS` falls back to the app's letter. `description` is one line of at most `APP_DESCRIPTION_MAX_CHARS`.
  */
 export type ConnectedAppView = Pick<ConsentRequestView, "id" | "app" | "read" | "write" | "expires"> & AppDisplay & {
-  /** whether you use the app as a relay; undefined when the app does not relay. */
-  relayUse?: boolean; // needs: the app's relay key in peer.settings
+  /**
+   * the app's relay provider state: absent when the app never offered one. `provides` can flip while a screen is open;
+   * it never resets `relayUse`. needs: `AppView.relay` from `peer.apps.list()` (RELAY-APP-1).
+   */
+  relay?: { key: string; provides: boolean; /** unix ms. */ checkedAt?: number };
+  /** the person's choice; absent reads as "use". needs: `AppRegistration.relayUse`, set with `peer.apps.setRelayUse` (RELAY-APP-2). */
+  relayUse?: "use" | "off";
 };
 
 export { APP_DESCRIPTION_MAX_CHARS };

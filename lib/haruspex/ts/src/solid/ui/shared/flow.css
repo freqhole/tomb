@@ -11,7 +11,7 @@
 .hx-flow h2 { font-size: var(--hx-type-heading); }
 .hx-flow h3 { font-size: var(--hx-type-body); }
 .hx-flow :is(ol, ul):not([class]) { padding-inline-start: var(--hx-space-6); }
-.hx-flow :is(form, label) { display: grid; gap: var(--hx-space-2); }
+.hx-flow :is(form, label:not([data-hxp])) { display: grid; gap: var(--hx-space-2); }
 .hx-flow label { font-weight: 600; }
 .hx-flow :is(input, select) {
   box-sizing: border-box;
@@ -28,10 +28,10 @@
 .hx-flow [role="alert"] { color: var(--hx-danger); }
 .hx-flow__actions, .hx-flow__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-2); }
 .hx-flow__row { justify-content: space-between; padding-block: var(--hx-space-2); }
-/* a decision row: the cancel or most destructive action comes first and sits at the start; the rest sit at
-   the end with the primary action last. a lone action sits at the end. */
+/* a decision row: the cancel or most destructive action comes first, the primary action last. several actions
+   share one row while they fit and stack full width once they wrap; a lone action sits at the end. */
 .hx-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--hx-space-2); }
-.hx-actions > :first-child:not(:only-child) { margin-inline-end: auto; }
+.hx-actions > :not(:only-child) { flex: 1 1 auto; }
 /* text someone else wrote (a request note, a knock message), set apart so it never reads as the app's own words. */
 .hx-quote { margin: 0; padding: var(--hx-space-2) var(--hx-space-3); border-inline-start: var(--hx-border-indicator) solid var(--hx-text-muted); background: var(--hx-surface-raised); color: var(--hx-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .hx-flow ul.hx-flow__list { padding: 0; list-style: none; }
@@ -67,3 +67,8 @@
 }
 [data-back-layout]:not([data-back-layout="host"]) > [data-back]:first-child + *,
 [data-back-layout="host"] > [data-back]:first-child + * { grid-area: 1 / 1; }
+/* a round avatar leaves its top corner empty, so a header that starts with one tucks in closer to the back
+   button, while staying clear of the button's hover square. */
+[data-back-layout] > [data-back]:first-child + :has(> .hx-avatar-status:first-child) {
+  padding-inline-start: calc(var(--hx-control-size) + var(--hx-space-1) - var(--hx-back-inset, 0rem));
+}

@@ -1,6 +1,7 @@
 import { AccentSwatchRow, AvatarPicker, ChatConversationList, ProfileEditor, ProfileView, SocialPanel,
   type AvatarPickerProps, type ProfileEditorProps } from "@freqhole/haruspex/solid/ui";
 import { cast, settleScenario } from "@freqhole/haruspex/testing";
+import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, waitFor, within } from "storybook/test";
@@ -65,7 +66,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const EditAndView: Story = {
-  play: async ({ canvasElement, args, globals, userEvent }) => {
+  play: autoplay(async ({ canvasElement, args, globals, userEvent }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
     const views = canvas.getAllByRole("region", { name: t("profile-view-title") });
@@ -77,7 +78,7 @@ export const EditAndView: Story = {
     await userEvent.click(canvas.getByRole("button", { name: t("profile-save") }));
     await expect(args["nancy.onSave"]).toHaveBeenCalledTimes(1);
     await expect(canvas.queryByText(t("profile-saved"))).not.toBeInTheDocument();
-  },
+  }),
 };
 
 function StatusPair(props: { world: SocialScenarioWorld }) {
@@ -95,7 +96,7 @@ export const LiveStatus: Story = {
   parameters: { haruspex: { flow: "F5" } },
   loaders: [async () => ({ world: await createSocialScenarioWorld("friends") })],
   render: (_args, { loaded }) => <StatusPair world={loaded.world as SocialScenarioWorld} />,
-  play: async ({ canvasElement, globals, userEvent, loaded }) => {
+  play: autoplay(async ({ canvasElement, globals, userEvent, loaded }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
     const body = within(canvasElement.ownerDocument.body);
@@ -153,5 +154,5 @@ export const LiveStatus: Story = {
     await expect(card).toHaveTextContent("always has a plan and a spare snack to share.");
     await expect(card).not.toHaveTextContent("at the record store");
     await userEvent.unhover(cleared);
-  },
+  }),
 };

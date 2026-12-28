@@ -77,7 +77,7 @@ const appCard = (app: ConnectedAppView) => ({
 export function ConnectedApps(props: {
   apps: readonly ConnectedAppView[];
   onRevoke: (id: string) => void;
-  onRelayUse?: (id: string, use: boolean) => void;
+  onRelayUse?: (id: string, use: "use" | "off") => void;
 }) {
   const t = useT();
   const date = useDateFormatter();
@@ -137,10 +137,11 @@ export function ConnectedApps(props: {
           <Show when={!hosted}><BackButton label={t("consent-back")} onClick={back} /></Show>
           <HxPresentationCard card={{ ...appCard(app()), bio: description(app()) }} heading kindLabel={t("consent-app-detail")} />
           <Scopes read={app().read} write={app().write} expires={app().expires} />
-          <Show when={app().relayUse !== undefined}>
-            <ToggleRow label={t("apps-relay-use")} checked={app().relayUse ?? false} disabled={!props.onRelayUse}
-              onChange={use => props.onRelayUse?.(app().id, use)} />
-          </Show>
+          <Show when={app().relay}>{relay => (
+            <ToggleRow label={t("apps-relay-use")} checked={app().relayUse !== "off"} disabled={!relay().provides || !props.onRelayUse}
+              description={relay().provides ? undefined : t("apps-relay-not-providing")}
+              onChange={use => props.onRelayUse?.(app().id, use ? "use" : "off")} />
+          )}</Show>
           <div class="hx-flow__actions">
             <button type="button" class="hx-button hx-button--danger" aria-label={t("consent-revoke-app", { app: app().app })}
               onClick={() => { props.onRevoke(app().id); setOpenId(undefined); }}>{t("consent-revoke")}</button>

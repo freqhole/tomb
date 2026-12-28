@@ -9,7 +9,9 @@ import { createMemo, createSignal, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { people } from "../../_data/cast";
+import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
+import { inState, statesStory } from "../../_support/states";
 
 type Flow = {
   kind: string;
@@ -111,7 +113,7 @@ function NotificationFlow(props: Args) {
         inbox={inbox} appDirectory={{ apps: [{ id, name: app, access: flow.kind === "knock" ? "admin" : "member" }] }}
       shares={{ shares: [{ id, title: mix, kind: "share", safe: true, action: "open" }], onAction: props.act }}
       security={{ devices: [{ id: "laptop", name: "nancy laptop", current: true, active: true, kind: "this-device" }],
-        onLinkDevice: noop, onRename: noop, onReplaceKey: noop, onRemove: noop, onLostOrStolen: noop, onAddSecurityKey: noop }}
+        onLinkDevice: noop, onEdit: noop, onReplaceKey: noop, onRemove: noop, onLostOrStolen: noop, onAddSecurityKey: noop }}
       accessApproval={key => key === id ? {
         request: { person: sluggo, resource: app, message: "", decision: decision(), role: role(), roles: ["member", "admin"], lifetime: lifetime() },
         onRoleChange: setRole, onLifetimeChange: setLifetime,
@@ -128,21 +130,112 @@ function NotificationFlow(props: Args) {
   </main>;
 }
 
+type Check = (canvas: ReturnType<typeof within>, t: ReturnType<typeof useT>, act: Args["act"]) => Promise<void>;
+type State = { caption: string; args: { flow: Flow }; check?: Check };
+
+const confirmLink: Check = async (canvas, t, act) => {
+  await expect(canvas.getByText(words.join(" "))).toBeVisible();
+  await userEvent.click(canvas.getByRole("button", { name: t("devices-link-words-match") }));
+  await expect(act).toHaveBeenCalledWith("device-link", "confirm", true);
+  await expect(canvas.getByText(t("devices-link-approved"))).toBeVisible();
+};
+
+const states = {
+  "friend request": {
+    caption: "a friend request opens its review; back returns to the inbox row.",
+    args: { flow: { kind: "friend-request", summary: { key: "inbox-summary-friend" }, heading: "inbox-review-request" } },
+    check: async (canvas, t) => {
+      await expect(canvas.getByRole("button", { name: t("requests-action-accept") })).toBeVisible();
+      await userEvent.click(canvas.getByRole("button", { name: t("primitives-back") }));
+      await userEvent.click(canvas.getByRole("button", { name: t("inbox-summary-friend") }));
+      await expect(canvas.getByRole("heading", { name: t("inbox-review-request") })).toBeVisible();
+    },
+  },
+  "group invite": {
+    caption: "a group invite opens the invitations with accept.",
+    args: { flow: { kind: "group-invite", summary: { key: "inbox-summary-group" }, heading: "groups-invitations" } },
+    check: async (canvas, t, act) => {
+      await expect(canvas.getByText(group)).toBeVisible();
+      await userEvent.click(canvas.getByRole("button", { name: t("groups-invitation-accept") }));
+      await expect(act).toHaveBeenCalledWith("group-invite", "accept");
+    },
+  },
+  share: {
+    caption: "a share opens the shares list.",
+    args: { flow: { kind: "share", summary: { key: "inbox-summary-share", values: { title: mix } }, heading: "inbox-shares" } },
+    check: async (canvas, t, act) => {
+      await userEvent.click(canvas.getByRole("button", { name: t("inbox-share-open", { title: mix }) }));
+      await expect(act).toHaveBeenCalledWith("share", "open");
+    },
+  },
+  "access request": {
+    caption: "an access request opens the app's requests to pick a role and approve.",
+    args: { flow: { kind: "knock", summary: { key: "inbox-notification-access-request" }, heading: "apps-requests" } },
+    check: async (canvas, t, act) => {
+      await userEvent.click(canvas.getByRole("radio", { name: t("groups-role-admin") }));
+      await userEvent.click(canvas.getByRole("button", { name: t("groups-approve") }));
+      await expect(act).toHaveBeenCalledWith("knock", "approved", "admin");
+    },
+  },
+  "access outcome": {
+    caption: "an access outcome opens the app with your new access.",
+    args: { flow: { kind: "knock-outcome", id: "record-club", summary: { key: "inbox-notification-access-outcome" } } },
+    check: async (canvas, t) => { await expect(canvas.getByText(t("apps-access-member"))).toBeVisible(); },
+  },
+  "security alert": {
+    caption: "a security alert opens the security settings.",
+    args: { flow: { kind: "security", summary: { key: "inbox-notification-security" }, heading: "settings-hub-security" } },
+    check: async canvas => { await expect(canvas.getByText("nancy laptop")).toBeVisible(); },
+  },
+  "request failed": {
+    caption: "a failed request opens the outgoing list where it can be retried.",
+    args: { flow: { kind: "request-failed", summary: { key: "inbox-notification-request-failed" }, heading: "inbox-filter-outgoing" } },
+    check: async (canvas, t, act) => {
+      await userEvent.click(canvas.getByRole("button", { name: t("inbox-outbox-retry") }));
+      await expect(act).toHaveBeenCalledWith("request-failed", "retry");
+      await expect(canvas.getByText(t("inbox-outbox-attempts", { count: 9 }), { exact: false })).toBeVisible();
+    },
+  },
+  "existing device": {
+    caption: "a link request on an existing device shows the code and offer, then compares words.",
+    args: { flow: { kind: "device-link", summary: { key: "inbox-notification-device-link" }, heading: "devices-link-existing" } },
+    check: async (canvas, t, act) => {
+      await expect(canvas.getByText(code)).toBeVisible();
+      await expect(canvas.getByRole("timer")).toBeVisible();
+      await expect(await canvas.findByRole("img", { name: t("devices-link-offer-qr") })).toHaveAttribute("src", expect.stringMatching(/^data:image\/png/));
+      await userEvent.click(canvas.getByRole("button", { name: t("devices-link-words") }));
+      await confirmLink(canvas, t, act);
+    },
+  },
+  "new device": {
+    caption: "a new device goes straight to comparing words.",
+    args: { flow: { kind: "device-link", summary: { key: "inbox-notification-device-compare" }, heading: "devices-link-existing", newDevice: true } },
+    check: confirmLink,
+  },
+  "request outcome": { caption: "a request outcome opens the inbox row.", args: { flow: { kind: "request-outcome", summary: { key: "inbox-notification-request-outcome" }, heading: "panel-inbox" } } },
+  "admin event": { caption: "an admin event opens the inbox row.", args: { flow: { kind: "admin-event", summary: { key: "inbox-notification-admin-event" }, heading: "panel-inbox" } } },
+  "app notification": { caption: "an app notification opens the inbox row.", args: { flow: { kind: "app:club/update", summary: { key: "inbox-notification-app" }, heading: "panel-inbox" } } },
+  "system notification": { caption: "a system notification opens the inbox row.", args: { flow: { kind: "system", summary: { key: "inbox-notification-system" }, heading: "panel-inbox" } } },
+} satisfies Record<string, State>;
+
 const meta = {
-  title: "Scenarios/Notification flows",
-  args: { act: fn() },
-  parameters: { docs: { description: { component: "A fake app notification sink opens the real panel on a controlled route. No live delivery or device link occurs." } } },
+  title: "Scenarios/Notifications/Flows",
+  args: { act: fn(), flow: states["friend request"].args.flow },
+  parameters: { docs: { description: { component: "a fake app notification sink opens the real panel on a controlled route. no live delivery or device link occurs." } } },
   render: args => <NotificationFlow {...args} />,
 } satisfies Meta<Args>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-function scenario(flow: Flow, check?: (canvas: ReturnType<typeof within>, t: ReturnType<typeof useT>, act: Args["act"]) => Promise<void>): Story {
-  return {
-    args: { flow },
-    play: async ({ canvasElement, globals, args }) => {
-      const canvas = within(canvasElement);
-      const t = storyTranslator(globals.locale);
+export const Default: Story = {};
+
+export const States: Story = {
+  ...statesStory(states, (args: Args) => <NotificationFlow {...args} />),
+  play: autoplay(async ({ canvasElement, globals, args }) => {
+    const t = storyTranslator(globals.locale);
+    for (const [name, state] of Object.entries<State>(states)) {
+      const flow = state.args.flow;
+      const canvas = inState(canvasElement, name);
       await expect(canvas.queryByRole("tab")).toBeNull();
       await userEvent.click(canvas.getByRole("button", { name: t("inbox-notification-open") }));
       await expect(await canvas.findByRole("heading", { name: flow.heading ? t(flow.heading) : app })).toBeVisible();
@@ -150,61 +243,7 @@ function scenario(flow: Flow, check?: (canvas: ReturnType<typeof within>, t: Ret
         await userEvent.click(canvas.getByRole("button", { name: t(flow.summary.key) }));
         await expect(args.act).toHaveBeenCalledWith(idOf(flow), "open");
       }
-      await check?.(canvas, t, args.act);
-    },
-  };
-}
-
-export const FriendRequest = scenario({ kind: "friend-request", summary: { key: "inbox-summary-friend" }, heading: "inbox-review-request" },
-  async (canvas, t) => {
-    await expect(canvas.getByRole("button", { name: t("requests-action-accept") })).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: t("primitives-back") }));
-    await userEvent.click(canvas.getByRole("button", { name: t("inbox-summary-friend") }));
-    await expect(canvas.getByRole("heading", { name: t("inbox-review-request") })).toBeVisible();
-  });
-export const GroupInvite = scenario({ kind: "group-invite", summary: { key: "inbox-summary-group" }, heading: "groups-invitations" },
-  async (canvas, t, act) => {
-    await expect(canvas.getByText(group)).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: t("groups-invitation-accept") }));
-    await expect(act).toHaveBeenCalledWith("group-invite", "accept");
-  });
-export const Share = scenario({ kind: "share", summary: { key: "inbox-summary-share", values: { title: mix } }, heading: "inbox-shares" },
-  async (canvas, t, act) => {
-    await userEvent.click(canvas.getByRole("button", { name: t("inbox-share-open", { title: mix }) }));
-    await expect(act).toHaveBeenCalledWith("share", "open");
-  });
-export const AccessRequest = scenario({ kind: "knock", summary: { key: "inbox-notification-access-request" }, heading: "apps-requests" },
-  async (canvas, t, act) => {
-    await userEvent.click(canvas.getByRole("radio", { name: t("groups-role-admin") }));
-    await userEvent.click(canvas.getByRole("button", { name: t("groups-approve") }));
-    await expect(act).toHaveBeenCalledWith("knock", "approved", "admin");
-  });
-export const AccessOutcome = scenario({ kind: "knock-outcome", id: "record-club", summary: { key: "inbox-notification-access-outcome" } },
-  async (canvas, t) => { await expect(canvas.getByText(t("apps-access-member"))).toBeVisible(); });
-export const SecurityAlert = scenario({ kind: "security", summary: { key: "inbox-notification-security" }, heading: "settings-hub-security" },
-  async canvas => { await expect(canvas.getByText("nancy laptop")).toBeVisible(); });
-export const RequestFailed = scenario({ kind: "request-failed", summary: { key: "inbox-notification-request-failed" }, heading: "inbox-filter-outgoing" },
-  async (canvas, t, act) => {
-    await userEvent.click(canvas.getByRole("button", { name: t("inbox-outbox-retry") }));
-    await expect(act).toHaveBeenCalledWith("request-failed", "retry");
-    await expect(canvas.getByText(t("inbox-outbox-attempts", { count: 9 }), { exact: false })).toBeVisible();
-  });
-const confirmLink: NonNullable<Parameters<typeof scenario>[1]> = async (canvas, t, act) => {
-  await expect(canvas.getByText(words.join(" "))).toBeVisible();
-  await userEvent.click(canvas.getByRole("button", { name: t("devices-link-words-match") }));
-  await expect(act).toHaveBeenCalledWith("device-link", "confirm", true);
-  await expect(canvas.getByText(t("devices-link-approved"))).toBeVisible();
+      await state.check?.(canvas, t, args.act);
+    }
+  }),
 };
-export const ExistingDevice = scenario({ kind: "device-link", summary: { key: "inbox-notification-device-link" }, heading: "devices-link-existing" },
-  async (canvas, t, act) => {
-    await expect(canvas.getByText(code)).toBeVisible();
-    await expect(canvas.getByRole("timer")).toBeVisible();
-    await expect(await canvas.findByRole("img", { name: t("devices-link-offer-qr") })).toHaveAttribute("src", expect.stringMatching(/^data:image\/png/));
-    await userEvent.click(canvas.getByRole("button", { name: t("devices-link-words") }));
-    await confirmLink(canvas, t, act);
-  });
-export const NewDevice = scenario({ kind: "device-link", summary: { key: "inbox-notification-device-compare" }, heading: "devices-link-existing", newDevice: true }, confirmLink);
-export const RequestOutcome = scenario({ kind: "request-outcome", summary: { key: "inbox-notification-request-outcome" }, heading: "panel-inbox" });
-export const AdminEvent = scenario({ kind: "admin-event", summary: { key: "inbox-notification-admin-event" }, heading: "panel-inbox" });
-export const AppNotification = scenario({ kind: "app:club/update", summary: { key: "inbox-notification-app" }, heading: "panel-inbox" });
-export const SystemNotification = scenario({ kind: "system", summary: { key: "inbox-notification-system" }, heading: "panel-inbox" });

@@ -1,3 +1,4 @@
+import type { ConsentAnswers } from "./destination.jsx";
 import { createMemo, createSignal, Show, useContext, type ComponentProps, type JSX } from "solid-js";
 import { chatConversation } from "../../../panel/view-models/chat.js";
 import type { FriendView } from "../../../panel/view-models/friend-list.js";
@@ -70,6 +71,7 @@ interface TabContext {
   /** requests, invitations and knocks still waiting that mark all read has not covered yet. */
   unseen: boolean;
   markAllSeen: () => void;
+  consent?: ConsentAnswers;
   run: (command: () => Promise<PeerResult>) => Promise<boolean>;
 }
 
@@ -225,7 +227,7 @@ export const panelTabs = [
     badge: snapshot => snapshot.unreadShares +
       Math.max(0, snapshot.requests.pendingCount + invitations(snapshot) + snapshot.appKnocks - snapshot.seenWaiting),
     component: props => <InboxTab snapshot={props.snapshot} shares={props.panel.shares} apps={props.panel.appDirectory} onOpenApp={props.onOpenApp}
-      unseen={props.unseen} onMarkAllSeen={props.markAllSeen}
+      unseen={props.unseen} onMarkAllSeen={props.markAllSeen} consent={props.consent}
       groups={"groups" in props.panel.peer ? props.panel.peer.groups : undefined} actions={requests}
       onAction={props.friends.busy ? undefined : (action, id) => { void props.run(() => props.panel.peer.respondToRequest(id, action)); }} />,
     enabled: () => true,

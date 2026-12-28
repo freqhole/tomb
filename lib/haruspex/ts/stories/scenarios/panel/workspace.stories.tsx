@@ -3,6 +3,7 @@ import { expect, waitFor, within } from "storybook/test";
 import { SocialPanel } from "@freqhole/haruspex/solid/ui";
 import { buildWorld, cast, settleScenario } from "@freqhole/haruspex/testing";
 import { onCleanup } from "solid-js";
+import { autoplay } from "../../_support/autoplay";
 import { withPreviewWidth } from "../../_support/preview-width";
 import { storyTranslator } from "../../_support/pseudo";
 import { WelcomePanel } from "../welcome/welcome-panel";
@@ -21,7 +22,7 @@ type Story = StoryObj<typeof meta>;
 
 export const Desktop: Story = {
   render: () => <WelcomePanel workspace />,
-  play: async context => {
+  play: autoplay(async context => {
     // the checks run at a fixed size; afterwards the story fills the canvas again, pass or fail.
     const frame = await waitFor(() => {
       const element = context.canvasElement.querySelector<HTMLElement>(".sb-welcome");
@@ -36,7 +37,7 @@ export const Desktop: Story = {
       frame.style.inlineSize = "";
       frame.style.blockSize = "";
     }
-  },
+  }),
 };
 
 async function loadExpandable() {
@@ -69,7 +70,7 @@ export const Expanded: Story = {
       <SocialPanel peer={peer} chat="tab" />
     </div>;
   },
-  play: context => withPreviewWidth(719, async resize => {
+  play: autoplay(context => withPreviewWidth(719, async resize => {
     const t = storyTranslator(context.globals.locale);
     const canvas = within(context.canvasElement);
     const body = within(context.canvasElement.ownerDocument.body);
@@ -147,7 +148,7 @@ export const Expanded: Story = {
       await context.userEvent.click(await expand());
       await expect(await dialog()).toBeVisible();
     });
-  }),
+  })),
 };
 
 async function desktopFlow(context: Parameters<NonNullable<Story["play"]>>[0], frame: HTMLElement) {

@@ -5,7 +5,7 @@ import { fn } from "storybook/test";
 import { people } from "../../_data/cast";
 
 const meta = {
-  title: "Components/Policy/Audience and blocked people",
+  title: "Components/Settings/Audience and blocked people",
   component: AudiencePolicy,
   tags: ["autodocs"],
   parameters: { haruspex: { flow: "F11", needs: ["peer.settings"] } },

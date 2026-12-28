@@ -6,7 +6,7 @@ import { createSignal, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
-import { setNancyAvatar } from "../../_data/cast";
+import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
 import { PanelSetup } from "./panel-setup";
 import { createExistingMaterial, ExistingDevicePane, makeLinkScenario } from "./link-scenario";
@@ -70,16 +70,6 @@ async function expectScreenPadding(panel: HTMLElement) {
   await expect(Number.parseFloat(getComputedStyle(body!).paddingInlineStart)).toBeGreaterThan(0);
 }
 
-async function makeReadyScenario() {
-  const setup = makeEmpty("nancy");
-  await setup.bootstrap.open();
-  await setup.bootstrap.createIdentity({ name: "nancy" });
-  const state = setup.bootstrap.state();
-  if (state.phase !== "ready") throw new Error("could not create nancy's sample identity");
-  await setNancyAvatar(state.peer);
-  return setup;
-}
-
 function FlowPane(props: { bootstrap: FlowBootstrap }) {
   onCleanup(() => {
     const state = props.bootstrap.state();
@@ -131,12 +121,7 @@ export const Panel: Story = {
       </Stage>
     );
   },
-};
-
-export const PanelTest: Story = {
-  ...Panel,
-  tags: ["!dev"],
-  play: async ({ canvasElement, userEvent }) => {
+  play: autoplay(async ({ canvasElement, userEvent }) => {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: /set up your identity/i }));
     await userEvent.click(await canvas.findByRole("button", { name: "create an identity" }));
@@ -144,42 +129,20 @@ export const PanelTest: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "continue" }));
     await userEvent.click(canvas.getByRole("button", { name: "create identity" }));
     await expect(await canvas.findByRole("button", { name: /nancy.*panel/i })).toBeVisible();
-  },
-};
-
-export const EmptyApp: Story = {
-  loaders: [() => makeEmpty("nancy")],
-  render: (_args, { loaded }) => <FlowPane bootstrap={(loaded as StorySetup).bootstrap} />,
-  play: async ({ canvasElement, loaded, globals }) => {
-    const t = storyTranslator(globals.locale);
-    const setup = loaded as StorySetup;
-    await expect(setup.generateCalls()).toBe(0);
-    await expect(within(canvasElement).getByRole("button", { name: t("first-run-action-create") })).toBeVisible();
-    await expect(setup.generateCalls()).toBe(0);
-    await userEvent.click(within(canvasElement).getByRole("button", { name: t("first-run-action-create") }));
-    await expect(within(canvasElement).getByRole("heading", { name: t("first-run-name-title") })).toBeVisible();
-    await expect(setup.generateCalls()).toBe(0);
-  },
-};
-
-export const Choosing: Story = {
-  loaders: [() => makeEmpty("nancy")],
-  render: (_args, { loaded }) => <FlowPane bootstrap={(loaded as StorySetup).bootstrap} />,
-  play: async ({ canvasElement, globals }) => {
-    const t = storyTranslator(globals.locale);
-    await userEvent.click(within(canvasElement).getByRole("button", { name: t("first-run-action-create") }));
-    await expect(within(canvasElement).getByRole("heading", { name: t("first-run-name-title") })).toBeVisible();
-  },
+  }),
 };
 
 export const CreatingWithValidationError: Story = {
   loaders: [() => makeEmpty("nancy")],
   render: (_args, { loaded }) => <FlowPane bootstrap={(loaded as StorySetup).bootstrap} />,
-  play: async ({ canvasElement, loaded, globals }) => {
+  play: autoplay(async ({ canvasElement, loaded, globals }) => {
     const t = storyTranslator(globals.locale);
     const setup = loaded as StorySetup;
     const canvas = within(canvasElement);
+    // nothing is generated until the identity is confirmed.
+    await expect(setup.generateCalls()).toBe(0);
     await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-create") }));
+    await expect(canvas.getByRole("heading", { name: t("first-run-name-title") })).toBeVisible();
     const confirm = canvas.getByRole("button", { name: t("first-run-action-confirm-name") });
     await expect(confirm).toBeDisabled();
     const name = canvas.getByRole("textbox", { name: t("profile-name") });
@@ -244,7 +207,7 @@ export const CreatingWithValidationError: Story = {
     const state = setup.bootstrap.state();
     if (state.phase !== "ready") throw new Error("expected the created peer");
     await expect(await state.peer.settings.get()).toMatchObject({ presence: "nobody", requests: "not_allowed", reachability: "friends" });
-  },
+  }),
 };
 
 export const ConnectingAnExistingDevice: Story = {
@@ -253,7 +216,7 @@ export const ConnectingAnExistingDevice: Story = {
     const scenario = loaded as Awaited<ReturnType<typeof makeLinkScenario>>;
     return <LinkStage bootstrap={scenario.bootstrap} existingPeer={scenario.existingPeer} />;
   },
-  play: async ({ canvasElement, globals }) => {
+  play: autoplay(async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
     const panes = canvasElement.querySelectorAll<HTMLElement>(".sb-stage-pane");
@@ -275,25 +238,13 @@ export const ConnectingAnExistingDevice: Story = {
     await userEvent.click(existing.getByRole("button", { name: t("devices-link-words-match") }));
     await userEvent.click(device.getByRole("button", { name: t("devices-link-words-match") }));
     await expectPanelReady(canvasElement);
-  },
-};
-
-export const CancelConnecting: Story = {
-  loaders: [() => makeEmpty("nancy.phone")],
-  render: (_args, { loaded }) => <FlowPane bootstrap={(loaded as StorySetup).bootstrap} />,
-  play: async ({ canvasElement, globals }) => {
-    const t = storyTranslator(globals.locale);
-    const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name: t("first-run-link-existing") }));
-    await userEvent.click(await canvas.findByRole("button", { name: t("devices-link-cancel") }));
-    await expect(await canvas.findByRole("button", { name: t("first-run-action-create") })).toBeVisible();
-  },
+  }),
 };
 
 export const IdentityAlreadyExistsHere: Story = {
   loaders: [makeExistingIdentityScenario],
   render: (_args, { loaded }) => <FlowPane bootstrap={(loaded as Awaited<ReturnType<typeof makeExistingIdentityScenario>>).bootstrap} />,
-  play: async ({ canvasElement, loaded, globals }) => {
+  play: autoplay(async ({ canvasElement, loaded, globals }) => {
     const t = storyTranslator(globals.locale);
     const scenario = loaded as Awaited<ReturnType<typeof makeExistingIdentityScenario>>;
     const canvas = within(canvasElement);
@@ -306,93 +257,95 @@ export const IdentityAlreadyExistsHere: Story = {
     await expect(await scenario.store.find()).toEqual(scenario.material);
     await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-open-existing") }));
     await expectPanelReady(canvasElement);
-  },
+  }),
 };
 
-export const ReadyPanel: Story = {
-  loaders: [makeReadyScenario],
-  render: (_args, { loaded }) => <FlowPane bootstrap={(loaded as StorySetup).bootstrap} />,
-  play: async ({ canvasElement }) => {
-    await expectPanelReady(canvasElement);
-  },
-};
-
-// the flow as an app mounts it: filling a window of the given size.
-function WindowFlow(props: { bootstrap: FlowBootstrap; width: number; height: number }) {
+// the flow as an app mounts it: filling the window.
+function WindowFlow(props: { bootstrap: FlowBootstrap }) {
   onCleanup(() => {
     const state = props.bootstrap.state();
     if (state.phase === "ready" && "close" in state.peer && typeof state.peer.close === "function") void state.peer.close();
   });
   return (
-    <div data-first-run-window style={{ "inline-size": `${props.width}px`, "block-size": `${props.height}px`, overflow: "hidden", background: "var(--hx-background)" }}>
+    <div data-first-run-window style={{ "inline-size": "100%", "block-size": "100vh", overflow: "hidden", background: "var(--hx-background)" }}>
       <FirstRunFlow bootstrap={props.bootstrap}>{peer => <Workspace peer={peer} />}</FirstRunFlow>
     </div>
   );
 }
 
-// walks choice, link, profile and privacy; narrow windows keep the plain screen, wide ones a centered card.
-async function playWindow({ canvasElement, globals }: Parameters<NonNullable<Story["play"]>>[0], width: number) {
-  const t = storyTranslator(globals.locale);
-  const canvas = within(canvasElement);
-  const host = canvasElement.querySelector<HTMLElement>("[data-first-run-window]")!;
-  const wide = width >= 720;
-  const expectLayout = async (maxWidth: number) => {
-    // focus may scroll a window wider than the test viewport, so both rects are read together.
-    const outer = host.getBoundingClientRect();
-    const screen = host.querySelector<HTMLElement>(".hx-first-run")!.getBoundingClientRect();
-    await expect(host.scrollWidth).toBe(host.clientWidth);
-    if (!wide) {
-      await expect(screen.width).toBe(outer.width);
-      await expect(screen.top).toBe(outer.top);
-      return;
-    }
-    await expect(screen.width).toBeLessThanOrEqual(maxWidth);
-    await expect(screen.left - outer.left).toBeCloseTo(outer.right - screen.right, 0);
-    if (screen.height < outer.height - 64) await expect(screen.top - outer.top).toBeCloseTo(outer.bottom - screen.bottom, 0);
-  };
-  await expect(host.getBoundingClientRect().width).toBe(width);
-  await expectLayout(544);
-  await userEvent.click(canvas.getByRole("button", { name: t("first-run-link-existing") }));
-  await canvas.findByRole("button", { name: t("devices-link-cancel") });
-  await expect(host.querySelector(".hx-first-run-frame")).toHaveAttribute("data-step", "linking");
-  await expectLayout(544);
-  await userEvent.click(canvas.getByRole("button", { name: t("devices-link-cancel") }));
-  await userEvent.click(await canvas.findByRole("button", { name: t("first-run-action-create") }));
-  const name = canvas.getByRole("textbox", { name: t("profile-name") });
-  // the empty preview is a visible card with a "?" avatar, not a blank box.
-  const emptyPreview = canvas.getByRole("group", { name: t("first-run-profile-preview") });
-  await expect(emptyPreview).toBeVisible();
-  await expect(emptyPreview.querySelector(".hx-person__avatar")).toHaveAttribute("data-glyph", "?");
-  await expect(canvas.queryByText(t("first-run-name-detail"))).not.toBeInTheDocument();
-  await expect(name).toHaveAttribute("title", t("first-run-name-detail"));
-  await expect(name).toBeRequired();
-  await expectLayout(736);
-  const avatar = canvas.getByRole("group", { name: t("profile-avatar-label") }).getBoundingClientRect();
-  const field = name.getBoundingClientRect();
-  // wide: the avatar sits beside the name field; narrow: below the fields.
-  if (wide) await expect(avatar.left).toBeGreaterThan(field.right);
-  else await expect(avatar.top).toBeGreaterThan(field.bottom);
-  const before = name.getBoundingClientRect().top;
-  await userEvent.type(name, "nancy");
-  const preview = canvas.getByRole("group", { name: t("first-run-profile-preview") }).getBoundingClientRect();
-  await expect(preview.bottom).toBeLessThanOrEqual(name.getBoundingClientRect().top);
-  await expect(emptyPreview.querySelector(".hx-person__avatar")).toHaveAttribute("data-glyph", "N");
-  // the "?" card is as tall as the filled one, so the form does not shift when it fills in.
-  await expect(name.getBoundingClientRect().top).toBe(before);
-  await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-confirm-name") }));
-  await canvas.findByRole("radio", { name: t("first-run-audience-friends") });
-  await expectLayout(544);
-}
-
-const windowStory = (width: number, height = 720): Story => ({
-  name: `window / ${width}px`,
+// walks choice, link (and cancel), profile and privacy while the window switches between narrow and wide:
+// narrow windows keep the plain screen, wide ones a centered card.
+export const AppWindow: Story = {
+  name: "in an app window",
   loaders: [() => makeEmpty("nancy.phone")],
-  render: (_args, { loaded }) => <WindowFlow bootstrap={(loaded as StorySetup).bootstrap} width={width} height={height} />,
+  render: (_args, { loaded }) => <WindowFlow bootstrap={(loaded as StorySetup).bootstrap} />,
   parameters: { haruspex: { flow: "F1", edgeToEdge: true } },
-  play: context => playWindow(context, width),
-});
-
-export const Window360 = windowStory(360, 640);
-export const Window720 = windowStory(720);
-export const Window1280 = windowStory(1280, 800);
-export const Window1920 = windowStory(1920, 1080);
+  play: autoplay(async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    const host = canvasElement.querySelector<HTMLElement>("[data-first-run-window]")!;
+    let wide = false;
+    const resize = async (width: number, height: number) => {
+      host.style.inlineSize = `${width}px`;
+      host.style.blockSize = `${height}px`;
+      wide = width >= 720;
+      await expect(host.getBoundingClientRect().width).toBe(width);
+    };
+    const expectLayout = async (maxWidth: number) => {
+      // focus may scroll a window wider than the test viewport, so both rects are read together.
+      const outer = host.getBoundingClientRect();
+      const screen = host.querySelector<HTMLElement>(".hx-first-run")!.getBoundingClientRect();
+      await expect(host.scrollWidth).toBe(host.clientWidth);
+      if (!wide) {
+        await expect(screen.width).toBe(outer.width);
+        await expect(screen.top).toBe(outer.top);
+        return;
+      }
+      await expect(screen.width).toBeLessThanOrEqual(maxWidth);
+      await expect(screen.left - outer.left).toBeCloseTo(outer.right - screen.right, 0);
+      if (screen.height < outer.height - 64) await expect(screen.top - outer.top).toBeCloseTo(outer.bottom - screen.bottom, 0);
+    };
+    await resize(360, 640);
+    await expectLayout(544);
+    await userEvent.click(canvas.getByRole("button", { name: t("first-run-link-existing") }));
+    await canvas.findByRole("button", { name: t("devices-link-cancel") });
+    await expect(host.querySelector(".hx-first-run-frame")).toHaveAttribute("data-step", "linking");
+    await expectLayout(544);
+    await resize(1280, 800);
+    await expectLayout(544);
+    await userEvent.click(canvas.getByRole("button", { name: t("devices-link-cancel") }));
+    await userEvent.click(await canvas.findByRole("button", { name: t("first-run-action-create") }));
+    const name = canvas.getByRole("textbox", { name: t("profile-name") });
+    // the empty preview is a visible card with a "?" avatar, not a blank box.
+    const emptyPreview = canvas.getByRole("group", { name: t("first-run-profile-preview") });
+    await expect(emptyPreview).toBeVisible();
+    await expect(emptyPreview.querySelector(".hx-person__avatar")).toHaveAttribute("data-glyph", "?");
+    await expect(canvas.queryByText(t("first-run-name-detail"))).not.toBeInTheDocument();
+    await expect(name).toHaveAttribute("title", t("first-run-name-detail"));
+    await expect(name).toBeRequired();
+    const avatarBesideField = async () => {
+      const avatar = canvas.getByRole("group", { name: t("profile-avatar-label") }).getBoundingClientRect();
+      const field = name.getBoundingClientRect();
+      // wide: the avatar sits beside the name field; narrow: below the fields.
+      if (wide) await expect(avatar.left).toBeGreaterThan(field.right);
+      else await expect(avatar.top).toBeGreaterThan(field.bottom);
+    };
+    await expectLayout(736);
+    await avatarBesideField();
+    await resize(360, 640);
+    await expectLayout(736);
+    await avatarBesideField();
+    const before = name.getBoundingClientRect().top;
+    await userEvent.type(name, "nancy");
+    const preview = canvas.getByRole("group", { name: t("first-run-profile-preview") }).getBoundingClientRect();
+    await expect(preview.bottom).toBeLessThanOrEqual(name.getBoundingClientRect().top);
+    await expect(emptyPreview.querySelector(".hx-person__avatar")).toHaveAttribute("data-glyph", "N");
+    // the "?" card is as tall as the filled one, so the form does not shift when it fills in.
+    await expect(name.getBoundingClientRect().top).toBe(before);
+    await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-confirm-name") }));
+    await canvas.findByRole("radio", { name: t("first-run-audience-friends") });
+    await expectLayout(544);
+    await resize(1280, 800);
+    await expectLayout(544);
+  }),
+};

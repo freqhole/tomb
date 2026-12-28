@@ -1,7 +1,9 @@
 import { EmptyState, memorySource, VirtualList, type ListSource, type ListStatus } from "@freqhole/haruspex/solid/ui";
-import { createSignal } from "solid-js";
+import { createSignal, Show } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
+import { autoplay } from "../../_support/autoplay";
+import { statesStory } from "../../_support/states";
 
 interface Tape {
   id: string;
@@ -53,10 +55,17 @@ const TapeRow = (props: { tape: Tape }) => (
   </div>
 );
 
-const about = (story: string) => ({ docs: { description: { story } } });
+type SourceOptions = Parameters<typeof delayedSource>[0];
+
+// the source is built once per list; an inline call in the prop would build a new one on every read.
+const Tapes = (props: { create: () => ListSource<Tape> }) => (
+  <VirtualList source={props.create()} key={(tape: Tape) => tape.id} label="tapes" empty={<EmptyState title="no tapes yet" />}>
+    {tape => <TapeRow tape={tape()} />}
+  </VirtualList>
+);
 
 const meta = {
-  title: "Components/List/Virtual list",
+  title: "Components/Shared/Virtual list",
   component: VirtualList,
   tags: ["autodocs"],
   parameters: {
@@ -68,32 +77,14 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-// the source is built once per render; an inline call in the prop would build a new one on every read.
-const render = (create: () => ListSource<Tape>) => () => {
-  const source = create();
-  return (
-    <VirtualList
-      source={source}
-      key={(tape: Tape) => tape.id}
-      label="tapes"
-      empty={<EmptyState title="no tapes yet" />}
-    >
-      {tape => <TapeRow tape={tape()} />}
-    </VirtualList>
-  );
-};
-
-export const Short: Story = {
-  name: "short list",
-  parameters: about("20 rows; everything renders in normal flow."),
-  render: render(() => memorySource(tapes(20))),
-} as Story;
-
-export const Paged: Story = {
-  name: "500 rows in pages",
-  parameters: about("500 rows already in memory, revealed 50 at a time as you scroll down. the play step moves through the list with the keyboard only."),
-  render: render(() => memorySource(tapes(500))),
-  play: async ({ canvasElement }) => {
+export const Default: Story = {
+  args: { count: 500 },
+  argTypes: { count: { control: "select", options: [0, 20, 500, 10_000] } },
+  parameters: { docs: { description: { story: "pick how many rows with the `count` control; they are already in memory and revealed 50 at a time as you scroll down. 0 shows the empty state. the play step moves through 500 rows with the keyboard only." } } },
+  render: (args: { count: number }) => (
+    <Show when={{ count: args.count }} keyed>{({ count }) => <Tapes create={() => memorySource(tapes(count))} />}</Show>
+  ),
+  play: autoplay(async ({ canvasElement }) => {
     const list = await within(canvasElement).findByRole("list", { name: "tapes" });
     const rows = () => Array.from(list.querySelectorAll<HTMLElement>("[data-index]"));
     await waitFor(() => expect(rows().length).toBeGreaterThan(0));
@@ -104,29 +95,18 @@ export const Paged: Story = {
     await waitFor(() => expect(Number(canvasElement.ownerDocument.activeElement?.getAttribute("data-index"))).toBeGreaterThanOrEqual(49));
     await userEvent.keyboard("{Home}");
     await waitFor(() => expect(canvasElement.ownerDocument.activeElement?.getAttribute("data-index")).toBe("0"));
+  }),
+} as Story;
+
+const states = {
+  "infinite loading": {
+    caption: "pages of 30 arrive 600 ms after you near the end, up to 1,000 rows; the edge says when more is on its way.",
+    args: { total: 1000, page: 30, delayMs: 600 },
   },
-} as Story;
+  "load error with retry": {
+    caption: "the second page fails. the edge offers a retry, which loads it.",
+    args: { total: 200, page: 15, delayMs: 400, failFirst: true },
+  },
+} satisfies Record<string, { caption: string; args: SourceOptions }>;
 
-export const Huge: Story = {
-  name: "10,000 rows",
-  parameters: about("10,000 rows shown at once; only the ones on screen are in the page."),
-  render: render(() => memorySource(tapes(10_000), { chunk: 10_000 })),
-} as Story;
-
-export const Infinite: Story = {
-  name: "infinite loading",
-  parameters: about("pages of 30 arrive 600 ms after you near the end, up to 1,000 rows; the edge says when more is on its way."),
-  render: render(() => delayedSource({ total: 1000, page: 30, delayMs: 600 })),
-} as Story;
-
-export const LoadError: Story = {
-  name: "load error with retry",
-  parameters: about("the second page fails. the edge offers a retry, which loads it."),
-  render: render(() => delayedSource({ total: 200, page: 15, delayMs: 400, failFirst: true })),
-} as Story;
-
-export const Empty: Story = {
-  name: "empty",
-  parameters: about("the source has nothing and nothing more to load."),
-  render: render(() => memorySource<Tape>([])),
-} as Story;
+export const States = statesStory(states, (args: SourceOptions) => <Tapes create={() => delayedSource(args)} />) as Story;

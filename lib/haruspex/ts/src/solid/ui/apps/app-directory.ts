@@ -1,4 +1,5 @@
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import type { ConnectedAppView } from "../../../panel/view-models/consent.js";
 import type { StorageUsage } from "../relays/storage-usage.jsx";
 
 /** how the person using the panel relates to an app. */
@@ -20,13 +21,8 @@ export interface AppKnockView {
   receivedAt?: number | string;
 }
 
-/**
- * an app that relays: it holds items while their recipients are offline. present only when the app
- * offers relaying. needs: the app's relay key from its host or knock reply, bound to `peer.settings.setRelayPolicy`.
- */
-export interface AppRelayView {
-  /** this device hands items to the app while friends are offline; on by default. */
-  use: boolean;
+/** an app that relays (see `ConnectedAppView.relay`), plus what its admins see. */
+export interface AppRelayView extends NonNullable<ConnectedAppView["relay"]> {
   /** admins: the app holds items for its members while they are offline. needs: hub holding policy. */
   holdsForMembers?: boolean;
   /** how long the app keeps a held item. needs: hub class limits. */
@@ -54,6 +50,7 @@ export interface AppView {
   /** admins only: pending requests to get in. */
   knocks?: readonly AppKnockView[];
   relay?: AppRelayView;
+  relayUse?: ConnectedAppView["relayUse"];
   added?: AppAddedView;
   /** why the last action on this app failed, shown on its detail until the next one succeeds. */
   error?: string;
@@ -77,7 +74,8 @@ export interface AppDirectory {
   usedBy?: (personId: string) => readonly string[] | undefined;
   /** `useRelay` is sent only for an app that relays. */
   onKnock?: (appId: string, request: { username: string; message: string; useRelay?: boolean }) => void;
-  onRelayUse?: (appId: string, use: boolean) => void;
+  /** bound to `peer.apps.setRelayUse`. */
+  onRelayUse?: (appId: string, use: "use" | "off") => void;
   onRelayHolding?: (appId: string, holdsForMembers: boolean) => void;
   onKnockDecision?: (appId: string, knockId: string, decision: AppKnockDecision) => void;
   onUpdate?: (appId: string, patch: AppDetailsPatch) => void;

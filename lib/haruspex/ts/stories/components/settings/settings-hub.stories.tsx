@@ -1,7 +1,10 @@
-import { SettingsHub, type SettingsHubProps, type SettingsHubScreen } from "@freqhole/haruspex/solid/ui";
+import { createNotificationControls, SettingsHub, type SettingsHubProps, type SettingsHubScreen } from "@freqhole/haruspex/solid/ui";
 import { createSignal } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, userEvent, within } from "storybook/test";
+import { autoplay } from "../../_support/autoplay";
+import { storyTranslator } from "../../_support/pseudo";
+import { inState, statesStory } from "../../_support/states";
 import { confirmationWord, consequences } from "./fixtures";
 
 type SettingsModeProps = Extract<SettingsHubProps, { mode?: "settings" }>;
@@ -12,19 +15,21 @@ const security: NonNullable<SettingsModeProps["security"]> = {
     { id: "phone", name: "nancy's phone", kind: "phone", active: true },
   ],
   onLinkDevice: () => {},
-  onRename: () => {},
+  onEdit: () => {},
   onReplaceKey: () => {},
   onRemove: () => {},
   onLostOrStolen: () => {},
   onAddSecurityKey: () => {},
 };
 
-function SettingsDemo(props: {
+type SettingsDemoProps = {
   initialScreen?: SettingsHubScreen;
   initialReachability?: "everyone" | "friends" | "nobody";
   locked?: boolean;
   firstRun?: boolean;
-}) {
+};
+
+function SettingsDemo(props: SettingsDemoProps) {
   const [screen, setScreen] = createSignal<SettingsHubScreen | null>(props.initialScreen ?? null);
   const [reachability, setReachability] = createSignal<"everyone" | "friends" | "nobody">(props.initialReachability ?? "friends");
   const [presence, setPresence] = createSignal<"everyone" | "friends" | "nobody">("friends");
@@ -33,6 +38,7 @@ function SettingsDemo(props: {
   const [confirmOpen, setConfirmOpen] = createSignal(false);
   const [typed, setTyped] = createSignal("");
   const [destroying, setDestroying] = createSignal(false);
+  const notifications = createNotificationControls();
   return props.firstRun
     ? <FirstRunDemo
         reachability={{ value: reachability(), onChange: setReachability }}
@@ -70,6 +76,7 @@ function SettingsDemo(props: {
           lockedReason: props.locked ? "managed by the app" : undefined,
         }}
         requests={{ value: requests(), onChange: setRequests }}
+        notifications={notifications}
         onLinkDevice={() => {}}
         security={security}
         danger={{
@@ -116,101 +123,18 @@ function FirstRunDemo(props: {
 const meta = {
   title: "Components/Settings/Settings hub",
   parameters: {
-    haruspex: { flow: "settings", needs: ["peer.settings"] },
+    haruspex: { flow: "settings", needs: ["peer.settings", "peer.destroyIdentity"] },
   },
 } satisfies Meta;
 
 export default meta;
 type Story = StoryObj;
 
-export const Home: Story = {
+// the home screen; search, the keyboard path and the notifications screen all respond in the preview.
+export const Default: Story = {
   render: () => <SettingsDemo />,
-};
-
-export const Search: Story = {
-  render: () => <SettingsDemo />,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const search = canvas.getByRole("searchbox", { name: "search settings" });
-    await userEvent.type(search, "online");
-    await expect(canvas.getByRole("button", { name: /who can see me online/ })).toBeVisible();
-    await expect(canvas.queryByRole("button", { name: /security/ })).toBeNull();
-    await userEvent.type(search, "zzz");
-    await expect(canvas.getByText("no settings match")).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "clear search" }));
-    await expect(canvas.getByRole("button", { name: /security/ })).toBeVisible();
-  },
-};
-
-export const NobodyOnThisDevice: Story = {
-  render: () => <SettingsDemo initialReachability="nobody" />,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(canvas.getByRole("note")).toHaveTextContent("this device is not answering anyone");
-    await expect(canvas.getByRole("button", { name: /friend requests/ })).toBeDisabled();
-  },
-};
-
-export const LockedRows: Story = {
-  render: () => <SettingsDemo locked />,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const presence = canvas.getByRole("button", { name: /who can see me online/ });
-    await expect(presence).toHaveTextContent("managed by the app");
-    await userEvent.click(presence);
-    await expect(canvas.getByRole("note")).toHaveTextContent(/locked by this app:.*managed by the app/);
-    await expect(canvas.getByRole("radio", { name: /everyone/ })).toBeDisabled();
-  },
-};
-
-export const Reachability: Story = { render: () => <SettingsDemo initialScreen="reachability" /> };
-export const Presence: Story = { render: () => <SettingsDemo initialScreen="presence" /> };
-export const FriendRequests: Story = { render: () => <SettingsDemo initialScreen="requests" /> };
-
-export const FriendRequestsNotAllowed: Story = {
-  render: () => <SettingsDemo initialScreen="requests" />,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("radio", { name: /not allowed/ }));
-    await expect(canvas.getByRole("radio", { name: /not allowed/ })).toBeChecked();
-  },
-};
-
-export const SecurityAndDevices: Story = {
-  render: () => <SettingsDemo initialScreen="security" />,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(canvas.getByText("nancy's laptop")).toBeVisible();
-    await expect(canvas.getByText("nancy's phone")).toBeVisible();
-  },
-};
-
-export const EraseThisDevice: Story = {
-  render: () => <SettingsDemo initialScreen="erase" />,
-  parameters: { haruspex: { flow: "settings", needs: ["peer.destroyIdentity"] } },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name: "destroy identity…" }));
-    await userEvent.type(canvas.getByRole("textbox"), confirmationWord);
-    await expect(canvas.getByRole("button", { name: "destroy identity and data" })).toBeEnabled();
-  },
-};
-
-export const FirstRunQuestions: Story = {
-  render: () => <SettingsDemo firstRun />,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await expect(canvas.getByRole("heading", { name: "who can see me online" })).toBeVisible();
-    await userEvent.click(canvas.getByRole("button", { name: "continue" }));
-    await expect(canvas.getByRole("heading", { name: "friend requests" })).toBeVisible();
-    await expect(canvas.getByText("question 2 of 2")).toBeVisible();
-  },
-};
-
-export const KeyboardOnlyPath: Story = {
-  render: () => <SettingsDemo />,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
+  play: autoplay(async ({ canvasElement, globals }) => {
+    const canvas = within(canvasElement), t = storyTranslator(globals.locale);
     // the search field comes first, then the rows.
     await userEvent.tab();
     await userEvent.tab();
@@ -222,5 +146,70 @@ export const KeyboardOnlyPath: Story = {
     const presence = canvas.getByRole("button", { name: /who can see me online/ });
     await expect(presence).toHaveFocus();
     await expect(presence).toHaveTextContent("everyone");
+
+    const search = canvas.getByRole("searchbox", { name: "search settings" });
+    await userEvent.type(search, "online");
+    await expect(canvas.getByRole("button", { name: /who can see me online/ })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: /security/ })).toBeNull();
+    await userEvent.type(search, "zzz");
+    await expect(canvas.getByText("no settings match")).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "clear search" }));
+    await expect(canvas.getByRole("button", { name: /security/ })).toBeVisible();
+
+    await userEvent.type(search, t("settings-notifications-title"));
+    await userEvent.click(canvas.getByRole("button", { name: new RegExp(t("settings-notifications-title")) }));
+    await expect(canvas.getByRole("heading", { name: t("settings-notifications-title") })).toBeVisible();
+    await expect(canvas.getAllByRole("switch")).toHaveLength(5);
+    await userEvent.keyboard("{Escape}");
+    await expect(canvas.getByRole("button", { name: new RegExp(t("settings-notifications-title")) })).toHaveFocus();
+  }),
+};
+
+const states = {
+  "nobody on this device": {
+    caption: "nobody can reach this device: a note says so and the friend requests row is disabled.",
+    args: { initialReachability: "nobody" },
   },
+  "locked rows": { caption: "rows an app has locked show its reason and their choices are disabled.", args: { locked: true } },
+  reachability: { caption: "who can reach this device.", args: { initialScreen: "reachability" } },
+  presence: { caption: "who can see me online.", args: { initialScreen: "presence" } },
+  "friend requests": { caption: "whether friend requests are allowed.", args: { initialScreen: "requests" } },
+  "security and devices": { caption: "the linked devices and security keys.", args: { initialScreen: "security" } },
+  "erase this device": { caption: "the danger zone; destroy needs the typed word.", args: { initialScreen: "erase" } },
+  "first run": { caption: "the first-run questions, one at a time.", args: { firstRun: true } },
+} satisfies Record<string, { caption: string; args: SettingsDemoProps }>;
+
+export const States: Story = {
+  ...statesStory(states, (args: SettingsDemoProps) => <SettingsDemo {...args} />),
+  play: autoplay(async ({ canvasElement }) => {
+    const nobody = inState(canvasElement, "nobody on this device");
+    await expect(nobody.getByRole("note")).toHaveTextContent("this device is not answering anyone");
+    await expect(nobody.getByRole("button", { name: /friend requests/ })).toBeDisabled();
+
+    const locked = inState(canvasElement, "locked rows");
+    const presence = locked.getByRole("button", { name: /who can see me online/ });
+    await expect(presence).toHaveTextContent("managed by the app");
+    await userEvent.click(presence);
+    await expect(locked.getByRole("note")).toHaveTextContent(/locked by this app:.*managed by the app/);
+    await expect(locked.getByRole("radio", { name: /everyone/ })).toBeDisabled();
+
+    const requests = inState(canvasElement, "friend requests");
+    await userEvent.click(requests.getByRole("radio", { name: /not allowed/ }));
+    await expect(requests.getByRole("radio", { name: /not allowed/ })).toBeChecked();
+
+    const security = inState(canvasElement, "security and devices");
+    await expect(security.getByText("nancy's laptop")).toBeVisible();
+    await expect(security.getByText("nancy's phone")).toBeVisible();
+
+    const erase = inState(canvasElement, "erase this device");
+    await userEvent.click(erase.getByRole("button", { name: "destroy identity…" }));
+    await userEvent.type(erase.getByRole("textbox"), confirmationWord);
+    await expect(erase.getByRole("button", { name: "destroy identity and data" })).toBeEnabled();
+
+    const firstRun = inState(canvasElement, "first run");
+    await expect(firstRun.getByRole("heading", { name: "who can see me online" })).toBeVisible();
+    await userEvent.click(firstRun.getByRole("button", { name: "continue" }));
+    await expect(firstRun.getByRole("heading", { name: "friend requests" })).toBeVisible();
+    await expect(firstRun.getByText("question 2 of 2")).toBeVisible();
+  }),
 };

@@ -6,7 +6,7 @@ export const INBOX_STATES = ["unread", "read", "resolved", "ignored", "dismissed
 export type InboxEntryState = typeof INBOX_STATES[number];
 export type InboxKind =
   | "friend-request" | "request-outcome" | "request-failed" | "group-invite" | "share"
-  | "knock" | "knock-outcome" | "admin-event" | "security" | "device-link" | "system"
+  | "knock" | "knock-outcome" | "app-consent" | "admin-event" | "security" | "device-link" | "system"
   | "chat-message"
   | `app:${string}/${string}`;
 type InboxMessageKey = Extract<MessageKey, `inbox-summary-${string}` | `inbox-notification-${string}` | "policy-update-required-detail">;

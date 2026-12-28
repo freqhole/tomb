@@ -1,9 +1,10 @@
-import { AvatarPicker, canvasResize, checkAvatarFile } from "@freqhole/haruspex/solid/ui";
+import { AvatarPicker, canvasResize, checkAvatarFile, type AvatarPickerProps } from "@freqhole/haruspex/solid/ui";
 import { onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { useArgs } from "storybook/preview-api";
 import { fn } from "storybook/test";
 import { nancyAvatar, people } from "../../_data/cast";
+import { statesStory } from "../../_support/states";
 
 const meta = {
   title: "Components/Profile/Avatar picker",
@@ -55,30 +56,20 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Empty: Story = {
+export const Default: Story = {
   parameters: { docs: { description: { story: "no picture yet, so the colored initials stand in." } } },
 };
-export const Preview: Story = {
-  args: { state: "preview", value: nancyAvatar },
-  parameters: { docs: { description: { story: "a picked picture is previewed before it is saved." } } },
-};
-export const TooBig: Story = {
-  args: { state: "too-big" },
-  parameters: { docs: { description: { story: "the host found the file over the size limit; the message mentions the limit." } } },
-};
-export const WrongType: Story = {
-  args: { state: "wrong-type" },
-  parameters: { docs: { description: { story: "the file is not png, webp or jpeg." } } },
-};
-export const Resized: Story = {
-  args: { state: "resized", value: nancyAvatar, resize: canvasResize },
-  parameters: { docs: { description: { story: "the host passed the canvas resize helper, so a large picture was scaled to 256 px and encoded as webp." } } },
-};
-export const Saving: Story = {
-  args: { state: "saving", value: nancyAvatar },
-  parameters: { docs: { description: { story: "controls are disabled while the picture is stored." } } },
-};
-export const Saved: Story = {
-  args: { state: "saved", value: nancyAvatar },
-  parameters: { docs: { description: { story: "the picture is stored and shown." } } },
-};
+
+const states = {
+  preview: { caption: "a picked picture is previewed before it is saved.", args: { state: "preview", value: nancyAvatar } },
+  "too-big": { caption: "the host found the file over the size limit; the message mentions the limit.", args: { state: "too-big" } },
+  "wrong-type": { caption: "the file is not png, webp or jpeg.", args: { state: "wrong-type" } },
+  resized: {
+    caption: "the host passed the canvas resize helper, so a large picture was scaled to 256 px and encoded as webp.",
+    args: { state: "resized", value: nancyAvatar, resize: canvasResize },
+  },
+  saving: { caption: "controls are disabled while the picture is stored.", args: { state: "saving", value: nancyAvatar } },
+  saved: { caption: "the picture is stored and shown.", args: { state: "saved", value: nancyAvatar } },
+} satisfies Record<string, { caption: string; args: Partial<AvatarPickerProps> }>;
+
+export const States: Story = statesStory(states, (args: AvatarPickerProps) => <AvatarPicker {...args} />);

@@ -5,6 +5,7 @@ const destinations = {
   share: ["inbox", "share"],
   knock: ["inbox", "access-request"],
   "knock-outcome": ["inbox", "app"],
+  "app-consent": ["inbox", "app-consent"],
   app: ["apps", "app"],
   conversation: ["conversations", "conversation"],
   "chat-message": ["conversations", "conversation"],

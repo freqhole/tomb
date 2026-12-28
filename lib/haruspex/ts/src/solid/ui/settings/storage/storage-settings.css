@@ -15,5 +15,3 @@
 .hx-storage__chunk { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--hx-space-2); min-width: 0; }
 .hx-storage__chunk-copy { display: grid; flex: 1 1 10rem; min-width: 0; }
 .hx-storage__confirm { display: grid; flex-basis: 100%; gap: var(--hx-space-3); padding: var(--hx-space-3); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface); }
-.hx-storage__confirm .hx-actions { justify-content: flex-end; }
-.hx-storage__confirm .hx-actions > :first-child { margin-inline-end: 0; }
