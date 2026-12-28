@@ -16,7 +16,7 @@ import { ChatThreadMenu } from "./conversation-header.jsx";
 import type { ChatMessage, ChatMessageDay } from "./types.js";
 
 export interface PeerChatBinding {
-  peer: Pick<Peer, "chat" | "outbox" | "subscribe"> & Partial<Pick<Peer, "key" | "apps">>;
+  peer: Pick<Peer, "chat" | "outbox" | "subscribe"> & Partial<Pick<Peer, "key" | "apps" | "capabilities">>;
   snapshot: PeerSnapshot;
 }
 
@@ -208,7 +208,8 @@ export function PeerChatThread(props: PeerChatBinding & {
         hasOlder={!!history.latest?.next} loadingOlder={history.loading}
         onLoadOlder={() => setPages(value => value + 1)}
         lastReadId={props.thread?.readUpTo?.id} onReadUpTo={read}
-        showReactions {...props.peer.chat.react && { quickReactions: QUICK_REACTIONS, onReact: react(true), onUnreact: react(false) }}
+        showReactions {...(props.peer.capabilities?.().has("reactions") ?? typeof props.peer.chat.react === "function") &&
+          { quickReactions: QUICK_REACTIONS, onReact: react(true), onUnreact: react(false) }}
         // reply, edit and delete wait for the facade. needs: peer.sendMessage (chat.send with replyTo, chat.edit, chat.remove)
         actions={{ onCopy: message => void globalThis.navigator?.clipboard?.writeText(message.text).catch(() => {}) }}
         renderExtras={message => <Show when={props.peer.outbox && message.direction === "own" && message.status === "failed"}>

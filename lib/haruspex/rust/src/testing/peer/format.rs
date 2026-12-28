@@ -220,6 +220,8 @@ pub struct PeerSetup {
     #[serde(default, deserialize_with = "present")]
     pub relays: Option<Vec<CastName>>,
     #[serde(default, deserialize_with = "present")]
+    pub hosted_relay_apps: Option<Vec<String>>,
+    #[serde(default, deserialize_with = "present")]
     pub reachability: Option<ScenarioReachability>,
     #[serde(default)]
     pub locks: SettingLocks,

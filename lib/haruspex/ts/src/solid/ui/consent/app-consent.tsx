@@ -77,6 +77,7 @@ const appCard = (app: ConnectedAppView) => ({
 export function ConnectedApps(props: {
   apps: readonly ConnectedAppView[];
   onRevoke: (id: string) => void;
+  onActivity?: (id: string, enabled: boolean) => void;
   onRelayUse?: (id: string, use: "use" | "off") => void;
 }) {
   const t = useT();
@@ -142,6 +143,11 @@ export function ConnectedApps(props: {
               description={relay().provides ? undefined : t("apps-relay-not-providing")}
               onChange={use => props.onRelayUse?.(app().id, use ? "use" : "off")} />
           )}</Show>
+          <Show when={props.onActivity}>
+            <ToggleRow label={t("consent-app-activity")} checked={app().activity === true}
+              disabled={app().activity === undefined}
+              onChange={enabled => props.onActivity?.(app().id, enabled)} />
+          </Show>
           <div class="hx-flow__actions">
             <button type="button" class="hx-button hx-button--danger" aria-label={t("consent-revoke-app", { app: app().app })}
               onClick={() => { props.onRevoke(app().id); setOpenId(undefined); }}>{t("consent-revoke")}</button>

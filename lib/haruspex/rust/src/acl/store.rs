@@ -267,6 +267,20 @@ pub trait ResourceHost: Send + Sync {
         expires_at: Option<i64>,
         receipt: AdmissionReceipt,
     ) -> Result<RoleGrant, StoreError>;
+
+    /// like `admit`, but rechecks the authenticated actor at commit. callers
+    /// must verify operation-bound proof before requesting an admin grant.
+    async fn admit_as_admin(
+        &self,
+        _resource: &Resource,
+        _identity: &crate::identity::PeerKey,
+        _role: Role,
+        _expires_at: Option<i64>,
+        _receipt: AdmissionReceipt,
+        _actor: Uuid,
+    ) -> Result<RoleGrant, StoreError> {
+        Err(StoreError::NotFound)
+    }
 }
 
 /// role-grant crud. one grant per (subject, resource) pair - granting again

@@ -1,6 +1,7 @@
 {
   "name": "member-authority",
   "resource": { "kind": "hub", "id": "host" },
+  "appResource": { "kind": "app", "id": "wall" },
   "members": [
     { "id": "agnes", "role": "admin" },
     { "id": "nancy", "role": "admin" },
@@ -11,6 +12,8 @@
   "expected": {
     "outsider": "not_admin",
     "forgedProof": "strong_required",
+    "replayedProof": "strong_required",
+    "memberOnlyRole": "blocked",
     "rootChange": "invalid_role",
     "rootRemoval": "root_protected",
     "retainedHandle": "not_admin",

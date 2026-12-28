@@ -2,7 +2,7 @@ import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { checkKnockStatus, requesterStatusReply, sendKnock } from "../../knock/requester.js";
 import { acceptKnock, denyKnock, ignoreKnock } from "../../knock/responder.js";
 import { scopeEqual } from "../../knock/rows.js";
-import { KnockConflictError, type KnockRecord, type KnockTransport } from "../../knock/types.js";
+import { KnockConflictError, type KnockRecord, type KnockScope, type KnockTransport } from "../../knock/types.js";
 import { decodeRequesterKnockOutcomeV1, encodeRequesterKnockOutcomeV1 } from "../../protocol/client/requester-knock.js";
 import { WireKnockScopeSchema } from "../../protocol/shared.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
@@ -35,7 +35,14 @@ export function createKnocks(ctx: CoreContext): KnockService {
 
   async function exchange(to: string, request: Parameters<KnockTransport["sendKnock"]>[1]) {
     const key = parsePeerKey(to);
-    if (!key.ok || !available() || !await friend(ctx, key.peer_key)) throw new Error("peer is not reachable");
+    if (!key.ok || !available() || (request.app === undefined && !await friend(ctx, key.peer_key))) {
+      throw new Error("peer is not reachable");
+    }
+    if (request.app !== undefined &&
+        (!request.app || [...request.app].length > 256 ||
+         request.scope.kind !== "resource" || request.scope.resourceId !== request.app)) {
+      throw new Error("invalid app resource");
+    }
     if (ctx.devices && !(await ctx.devices.active(ctx.key)).includes(ctx.options.transport.self)) {
       throw new Error("the sending device is not active");
     }
@@ -49,7 +56,7 @@ export function createKnocks(ctx: CoreContext): KnockService {
       await ctx.deviceExchange?.announce(key.peer_key, device, stream);
       await stream.send(encodeWire({
         type: "knock-request", v: 1, nodeId: ctx.key, knockId: request.knockId,
-        message: request.message ?? "", scope, ext: {},
+        message: request.message ?? "", scope, ...(request.app === undefined ? {} : { app: request.app }), ext: {},
       }));
       for await (const frame of stream.frames()) {
         if (!available() || !ctx.inboundBudget.allow(device)) break;
@@ -57,7 +64,7 @@ export function createKnocks(ctx: CoreContext): KnockService {
         if (reply?.type === "knock-ack" && reply.knockId === request.knockId && reply.ackerNodeId === key.peer_key) return reply;
         if (reply?.type === "knock-outcome" && reply.knockId === request.knockId) {
           const outcome = decodeRequesterKnockOutcomeV1(reply);
-          if (outcome) return outcome;
+          if (outcome && outcome.app === request.app) return outcome;
         }
       }
       throw new Error("knock was not acknowledged");
@@ -79,28 +86,36 @@ export function createKnocks(ctx: CoreContext): KnockService {
     },
   };
 
-  const api: PeerAccess = {
-    async knock(text, scope, message = "") {
-      if (!store) return failure("unavailable", "no knock store configured");
-      const key = parsePeerKey(text);
-      if (!key.ok || key.peer_key === ctx.key || !WireKnockScopeSchema.safeParse(scope).success ||
-          typeof message !== "string" || [...message].length > MESSAGE_LIMIT) return failure("refused", "invalid knock");
-      const to = key.peer_key;
-      try {
-        if (!available() || !await friend(ctx, to)) return failure("unreachable", "direct friend transport is unavailable");
-        const pending = (await store.listPending()).filter(({ direction }) => direction === "outbound");
-        if (pending.length >= PENDING_LIMIT || pending.filter(({ nodeId }) => nodeId === to).length >= PER_PEER_LIMIT) {
-          return failure("refused", "outbound knock limit reached");
-        }
-        const { record, deliveryAck } = await sendKnock(store, transport, to,
-          { knockId: ctx.ids.next("knock"), scope, message }, ctx.clock.now());
-        changed();
-        return deliveryAck ? { ok: true, value: record.id } : failure("unreachable", "knock pending without acknowledgement");
-      } catch (error) {
-        return error instanceof KnockConflictError ? failure("already_pending", "a knock for this scope is pending") :
-          failure("failed", error instanceof Error ? error.message : String(error));
+  async function knock(text: string, scope: KnockScope, message = "", app?: string) {
+    if (!store) return failure("unavailable", "no knock store configured");
+    const key = parsePeerKey(text);
+    if (!key.ok || key.peer_key === ctx.key || !WireKnockScopeSchema.safeParse(scope).success ||
+        typeof message !== "string" || [...message].length > MESSAGE_LIMIT ||
+        (app !== undefined && (!app || [...app].length > 256 || scope.kind !== "resource" || scope.resourceId !== app))) {
+      return failure("refused", "invalid knock");
+    }
+    const to = key.peer_key;
+    try {
+      if (!available() || (app === undefined && !await friend(ctx, to))) {
+        return failure("unreachable", "direct friend transport is unavailable");
       }
-    },
+      const pending = (await store.listPending()).filter(({ direction }) => direction === "outbound");
+      if (pending.length >= PENDING_LIMIT || pending.filter(({ nodeId }) => nodeId === to).length >= PER_PEER_LIMIT) {
+        return failure("refused", "outbound knock limit reached");
+      }
+      const { record, deliveryAck } = await sendKnock(store, transport, to,
+        { knockId: ctx.ids.next("knock"), scope, message, ...(app === undefined ? {} : { app }) }, ctx.clock.now());
+      changed();
+      return deliveryAck ? { ok: true as const, value: record.id } : failure("unreachable", "knock pending without acknowledgement");
+    } catch (error) {
+      return error instanceof KnockConflictError ? failure("already_pending", "a knock for this scope is pending") :
+        failure("failed", error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  const api: PeerAccess = {
+    knock: (to, scope, message = "") => knock(to, scope, message),
+    knockForApp: (app, to, scope, message = "") => knock(to, scope, message, app),
     async respondToKnock(id, decision, options) {
       if (!store) return failure("unavailable", "no knock store configured");
       try {
@@ -136,7 +151,7 @@ export function createKnocks(ctx: CoreContext): KnockService {
         const resolved = decision === "accept" ? await acceptKnock(store, id, () => ({}), ctx.key, now)
           : await denyKnock(store, id, ctx.key, now);
         changed();
-        if (available() && await friend(ctx, peer.peer_key)) {
+        if (available() && (record.metadata?.app !== undefined || await friend(ctx, peer.peer_key))) {
           ctx.track(ctx.send(peer.peer_key, encodeRequesterKnockOutcomeV1(requesterStatusReply(resolved))));
         }
         return { ok: true };
@@ -158,25 +173,30 @@ export function createKnocks(ctx: CoreContext): KnockService {
     async receive(from, message, stream) {
       if (!store) return;
       await serialize(async () => {
-        if (!await admit(from, message.type === "knock-request")) return;
+        if (!available()) return;
         if (message.type === "knock-outcome") {
           const reply = decodeRequesterKnockOutcomeV1(message);
           if (!reply || reply.status === "pending") return;
           const held = await store.getKnock(reply.knockId);
-          if (held?.direction !== "outbound" || held.nodeId !== from || held.status !== "pending") return;
+          const heldApp = typeof held?.metadata?.app === "string" ? held.metadata.app : undefined;
+          if (held?.direction !== "outbound" || held.nodeId !== from || held.status !== "pending" || reply.app !== heldApp) return;
           await store.recordDecision(held.id, { outcome: message.status === "accepted" ? "accepted" : "denied",
             byNodeId: from, at: ctx.clock.now() });
           changed();
           return;
         }
+        if (message.app !== undefined) return;
+        if (!await admit(from, true)) return;
         const { knockId: id, scope, message: text } = message;
         if (message.nodeId !== from || !id || id.length > 256 || [...text].length > MESSAGE_LIMIT) return;
         const existing = await store.getKnock(id);
         if (existing && (existing.direction !== "inbound" || existing.nodeId !== from ||
-          !scopeEqual(existing.scope, scope) || existing.message !== text || existing.dismissedAt !== undefined)) return;
+          !scopeEqual(existing.scope, scope) || existing.message !== text ||
+          existing.dismissedAt !== undefined)) return;
         if (!existing) {
           if (!await store.mergeKnock({
-            id, nodeId: from, direction: "inbound", scope, message: text, createdAt: ctx.clock.now(), status: "pending", decisions: [],
+            id, nodeId: from, direction: "inbound", scope, message: text, createdAt: ctx.clock.now(),
+            status: "pending", decisions: [],
           })) return;
           const pending = (await store.listPending()).filter(({ direction }) => direction === "inbound")
             .sort((a, b) => b.createdAt - a.createdAt || Number(b.id === id) - Number(a.id === id));
@@ -197,9 +217,14 @@ export function createKnocks(ctx: CoreContext): KnockService {
       });
     },
     async arrived(from) {
-      if (!store || !available() || (from !== undefined && !await friend(ctx, from))) return;
-      for (const row of await store.listPending()) {
+      if (!store || !available()) return;
+      const isFriend = from === undefined ? undefined : await friend(ctx, from);
+      const pending = await store.listPending();
+      if (from !== undefined && !isFriend && !pending.some(({ direction, nodeId, metadata }) =>
+        direction === "outbound" && nodeId === from && typeof metadata?.app === "string")) return;
+      for (const row of pending) {
         if (row.direction !== "outbound" || (from !== undefined && row.nodeId !== from) || checking.has(row.id)) continue;
+        if (from !== undefined && !isFriend && typeof row.metadata?.app !== "string") continue;
         checking.add(row.id);
         try {
           const next = await checkKnockStatus(store, transport, row.id, { now: () => ctx.clock.now() });

@@ -30,11 +30,14 @@ for admins, share where permitted) and the Haruspex avatar, which opens the soci
 a viewer sees the board read-only.
 
 the cast host writes the friend links of the cast and of the wall app peer to
-`.data/cast/links.json` (gitignored). the web dev server serves it as `/cast-links.json`, so with
-the cast running the wall shows **connect to the cast's wall**; you can also paste a wall link.
-connecting sends a friend request to the wall peer and knocks for access; the wall opens once
-the authority admits you. open `?wall=viewer`, `?wall=member` or `?wall=admin` for a local-only
-wall without a peer.
+`.data/cast/links.json` (gitignored). the web dev server serves it as `/cast-links.json`. the first
+time an identity sees it, the app connects to the cast's wall automatically ("connecting to the
+cast's wall..." shows in the toolbar) and remembers that it tried; afterwards **connect to the
+cast's wall** and a pasted wall link (a friend link or bare node ID) stay available, and
+**disconnect** forgets the wall. connecting sends a friend request to the wall peer and an
+app-qualified knock for access; the wall opens once the authority admits you. a viewer's role
+badge explains that an admin grants paint access. open `?wall=viewer`, `?wall=member` or
+`?wall=admin` for a local-only wall without a peer.
 
 ## friend the terminal cast
 

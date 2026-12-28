@@ -1,4 +1,5 @@
-// backup scenario commands: `enableBackup`, `disableBackup`, `rotateBackup` and `restoreBackup`.
+// backup scenario commands: `enableBackup`, `disableBackup`, `rotateBackup`, `restoreBackup` and
+// `backupUsage`.
 // the recovery code an enable shows once is kept by cast name, so another peer can restore with
 // `codeFrom`; the view reports the status and the last restore. the twin of rust's
 // `testing/peer/world/backup.rs`.
@@ -8,7 +9,7 @@ import type { LocalPeer } from "../../../peer/api.js";
 import type { BackupResult } from "../../../peer/backup.js";
 import { isRefusal, matchRefusal, type Outcome } from "../refusal.js";
 
-const commands = ["enableBackup", "disableBackup", "rotateBackup", "restoreBackup"] as const;
+const commands = ["enableBackup", "disableBackup", "rotateBackup", "restoreBackup", "backupUsage"] as const;
 type BackupScenarioCommand = typeof commands[number];
 
 export function isBackupCommand(command: string): command is BackupScenarioCommand {
@@ -18,6 +19,7 @@ export function isBackupCommand(command: string): command is BackupScenarioComma
 // assumption (CHAT): module-wide, as rust's process-wide stash; the backup scenarios run one at a time.
 const codes = new Map<string, string>();
 const restored = new Map<string, unknown>();
+const usages = new Map<string, unknown>();
 
 const ok = { ok: true as const };
 const check = (result: BackupResult<unknown>, refused: unknown): Outcome => isRefusal(refused) ? matchRefusal(result, refused)
@@ -61,6 +63,35 @@ export function createBackupScenario(
         }
         return check(result, args.refused);
       }
+      case "backupUsage": {
+        const result = await peer.backup.usage();
+        if (result.ok) {
+          if (typeof args.expectHubCount === "number" && result.value.hubs.length !== args.expectHubCount) {
+            return { ok: false, error: "unexpected number of backup hubs" };
+          }
+          for (const hub of result.value.hubs) {
+            if (hub.used !== hub.datasets.reduce((sum, dataset) => sum + dataset.bytes, 0)) {
+              return { ok: false, error: "backup usage total does not match dataset sizes" };
+            }
+            if (hub.allowed !== undefined && hub.allowed < hub.used) {
+              return { ok: false, error: "backup allowance is below usage" };
+            }
+            if (args.expectNoLimit === true && hub.allowed !== undefined) {
+              return { ok: false, error: "unexpected backup allowance" };
+            }
+            if (Array.isArray(args.expectDatasets)) {
+              const names = hub.datasets.map((dataset) => dataset.name).sort();
+              if (JSON.stringify(names) !== JSON.stringify(args.expectDatasets)) {
+                return { ok: false, error: "unexpected backup dataset names" };
+              }
+            }
+          }
+          usages.set(name, {
+            hubs: result.value.hubs.map((hub) => ({ ...hub, hub: nameOf(hub.hub) })),
+          });
+        }
+        return check(result, args.refused);
+      }
     }
   }
 
@@ -72,6 +103,7 @@ export function createBackupScenario(
     return {
       state, hub: hub === null ? null : nameOf(hub), seq, generation, pending,
       ...(reason !== null && { reason: reason.code }), ...(last !== undefined && { restored: last }),
+      ...(usages.has(name) && { usage: usages.get(name) }),
     };
   }
 

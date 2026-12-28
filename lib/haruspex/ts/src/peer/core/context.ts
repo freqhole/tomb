@@ -140,6 +140,8 @@ export interface CoreContextOptions extends VersionOptions, ConsentOptions, Knoc
     readonly policy?: RelayPolicy;
     readonly relays?: readonly PeerKey[];
     readonly outbox?: RelayStore;
+    /** app ids this relay advertises; omitted retains the unrestricted reply. */
+    readonly hostedApps?: readonly string[];
     /** friend relay or hub, the class table and the hook naming a storing identity's class (BACKUP-1a3). */
     readonly hub?: RelayHub;
   };

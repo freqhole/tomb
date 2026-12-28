@@ -186,6 +186,21 @@ it("projects friend requests/outcomes, groups and failures, dispatches actions, 
   } finally { await Promise.all([nancy.close(), sluggo.close()]); }
 });
 
+it("marks only matching unread inbox entries as read in one batch", async () => {
+  const { peers: { nancy, sluggo }, env } = buildAddressWorld(["nancy", "sluggo"]);
+  try {
+    await nancy.addFriend(sluggo.key);
+    await settleScenario(env);
+    expect(await rows(sluggo.inbox.list({ kind: "friend-request", state: "unread" }))).toHaveLength(1);
+    expect(await sluggo.notifications.markAllRead({ kind: "group-invite" })).toEqual({ ok: true });
+    expect(await rows(sluggo.inbox.list({ kind: "friend-request", state: "unread" }))).toHaveLength(1);
+    expect(await sluggo.notifications.markAllRead({ kind: "friend-request" })).toEqual({ ok: true });
+    expect(await rows(sluggo.inbox.list({ kind: "friend-request", state: "read" }))).toHaveLength(1);
+    expect(await sluggo.notifications.markAllRead()).toEqual({ ok: true });
+    expect(await rows(sluggo.inbox.list({ state: "unread" }))).toHaveLength(0);
+  } finally { await Promise.all([nancy.close(), sluggo.close()]); }
+});
+
 it("keeps an expired outbox failure visible without offering a retry", async () => {
   const notify = vi.fn();
   const { peers: { nancy, sluggo }, clock, env } = buildAddressWorld(["nancy", "sluggo"], undefined, undefined,

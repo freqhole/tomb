@@ -27,7 +27,12 @@ export function requesterStatusReply(record: KnockRecord) {
   if (record.direction !== "inbound") {
     throw new Error("cannot build a requester status reply for an outbound knock");
   }
-  return { knockId: record.id, status: requesterStatus(record.status) };
+  const app = record.metadata?.app;
+  return {
+    knockId: record.id,
+    status: requesterStatus(record.status),
+    ...(typeof app === "string" ? { app } : {}),
+  };
 }
 
 export interface CheckKnockStatusOptions {
@@ -63,8 +68,10 @@ export async function sendKnock(
     scope: request.scope,
     message: request.message,
     ...(createdAt === undefined ? {} : { createdAt }),
-    metadata:
-      request.requesterName !== undefined ? { requesterName: request.requesterName } : undefined,
+    metadata: request.app === undefined && request.requesterName === undefined ? undefined : {
+      ...(request.app === undefined ? {} : { app: request.app }),
+      ...(request.requesterName === undefined ? {} : { requesterName: request.requesterName }),
+    },
   });
 
   let deliveryAck: KnockDeliveryAck | null = null;
@@ -113,6 +120,7 @@ export async function checkKnockStatus(
       reply = await transport.checkKnockStatus(record.nodeId, {
         knockId: record.id,
         scope: record.scope,
+        ...(typeof record.metadata?.app === "string" ? { app: record.metadata.app } : {}),
         message: record.message,
         ...(typeof record.metadata?.requesterName === "string"
           ? { requesterName: record.metadata.requesterName }
@@ -144,6 +152,8 @@ async function applyStatusReply(
   if (reply.knockId !== record.id) {
     throw new Error(`status reply for knock ${reply.knockId} does not match ${record.id}`);
   }
+  const app = typeof record.metadata?.app === "string" ? record.metadata.app : undefined;
+  if (reply.app !== app) throw new Error("status reply app does not match the knock");
   if (reply.status === "pending") return record;
   if (reply.status !== "accepted" && reply.status !== "declined" && reply.status !== "denied") {
     throw new TypeError("invalid requester knock status");

@@ -27,6 +27,7 @@ export interface PeerGroupsSnapshot {
   readonly invites: readonly {
     readonly id: string;
     readonly group: GroupWithOwner;
+    readonly receivedAt: number;
     readonly expiresAt?: number;
   }[];
 }

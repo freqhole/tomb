@@ -42,6 +42,7 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
     sends: z.enum(["unsigned", "unsigned-first-retry", "tampered-deadline", "vouched-claim", "malformed-apps"]).optional(),
     /** the peers it hands undelivered items to first, before its reachable friends. */
     relays: z.array(names).optional(),
+    hostedRelayApps: z.array(z.string()).optional(),
     reachability: z.enum([...REACHABILITY, "default"]).optional(),
     /** settings the app fixes, each with the reason the person sees. */
     locks: z.strictObject({

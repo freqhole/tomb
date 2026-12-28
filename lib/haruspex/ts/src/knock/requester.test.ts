@@ -272,6 +272,27 @@ describe("sendKnock", () => {
     expect(transport.sendKnock).toHaveBeenCalledWith(NODE_ID, request);
   });
 
+  it("persists app qualification and carries it through status checks", async () => {
+    const request = {
+      knockId: "app-knock",
+      scope: { kind: "resource", resourceId: "wall" } as const,
+      app: "wall",
+    };
+    const store = makeStore();
+    const transport = makeTransport({
+      checkKnockStatus: vi.fn().mockResolvedValue({ knockId: "app-knock", status: "accepted", app: "wall" }),
+    });
+
+    const sent = await sendKnock(store, transport, NODE_ID, request);
+    expect(sent.record.metadata).toEqual({ app: "wall" });
+    await checkKnockStatus(store, transport, sent.record.id);
+
+    expect(transport.checkKnockStatus).toHaveBeenCalledWith(NODE_ID, expect.objectContaining(request));
+    await expect(checkKnockStatus(store, makeTransport({
+      checkKnockStatus: vi.fn().mockResolvedValue({ knockId: "app-knock", status: "accepted", app: "other" }),
+    }), sent.record.id)).rejects.toThrow("status reply app does not match the knock");
+  });
+
   it("discards an acknowledgement for a different knock id without resolving the request", async () => {
     const store = makeStore();
     const transport = makeTransport({
@@ -415,6 +436,16 @@ describe("checkKnockStatus", () => {
       byNodeId: "admin", outcome: "denied", at: 1,
     });
     expect(requesterStatusReply(denied)).toEqual({ knockId: "private", status: "declined" });
+  });
+
+  it("echoes only app qualification in the status reply", async () => {
+    const store = makeStore();
+    const record = await store.createKnock({
+      id: "app-private", nodeId: NODE_ID, direction: "inbound", scope: { kind: "resource", resourceId: "wall" },
+      metadata: { app: "wall", reason: "private" },
+    });
+    const denied = await store.denyDecision(record.id, { byNodeId: "admin", outcome: "denied", at: 1 });
+    expect(requesterStatusReply(denied)).toEqual({ knockId: "app-private", status: "declined", app: "wall" });
   });
 
   it("does not build requester-visible replies from outbound records", async () => {

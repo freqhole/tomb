@@ -9,15 +9,18 @@ import { checkLimit } from "../../../social/core/limits.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import {
   CHAT_CONTENT_TYPE, chatFailure, type ChatCarrierEnvelope, type ChatEvent, type ChatMessageStatus, type ChatResult,
-  type PeerChatOptions,
+  type PeerChatOptions, type ChatSendInput,
 } from "../../chat.js";
 import type { OutboxDelivery, OutboxItem } from "../../outbox.js";
 import type { CoreContext } from "../context.js";
 import { isFriend } from "../devices/directory.js";
 import { text as applyText } from "./apply.js";
-import { encode, id as contentId, pairThread, textContent } from "./content.js";
+import { takeReactions } from "./backlog.js";
+import { CHAT_QUOTE_MAX, encode, id as contentId, pairThread, parse, textContent } from "./content.js";
+import { chatMutation } from "./mutation.js";
 import {
-  CHAT_OUTBOX, listThreads, loadOut, MESSAGE_KIND, loadThread, pairPeer, putMessage, putOut, putStatus, putThread,
+  applyReaction, CHAT_OUTBOX, findMessage, listThreads, loadOut, MESSAGE_KIND, loadThread, pairPeer,
+  putMessage, putOut, putStatus, putThread, resolveReplies,
 } from "./records.js";
 
 export type Emit = (current: CoreContext, event: ChatEvent) => void;
@@ -89,7 +92,7 @@ async function pendingTo(current: CoreContext, friend: PeerKey): Promise<number>
   return count;
 }
 
-export async function sendText(current: CoreContext, emit: Emit, thread: string, text: string): Promise<ChatResult<string>> {
+export async function sendText(current: CoreContext, emit: Emit, thread: string, input: ChatSendInput): Promise<ChatResult<string>> {
   const me = current.key;
   const [record, newest] = await reading(current.store, async (tx) =>
     [await loadThread(tx, thread), (await tx.pageOrdered(MESSAGE_KIND, thread, { limit: 1 }))[0]?.at] as const);
@@ -107,16 +110,28 @@ export async function sendText(current: CoreContext, emit: Emit, thread: string,
   // the id source is random in production and device-scoped in deterministic worlds.
   const nonce = contentId(current.options.signer.key, current.ids.next("chat-message"));
   const id = contentId(me, nonce);
-  const content = textContent(nonce, now, text);
-  encode(content);
+  const parent = input.replyTo === undefined ? undefined
+    : await reading(current.store, (tx) => findMessage(tx, thread, input.replyTo!));
+  if (input.replyTo !== undefined && !parent) return chatFailure("not_found", "no such chat message");
+  const content = { ...textContent(nonce, now, input.text), ...(input.ext && { ext: input.ext }),
+    ...(parent && { reply: { to: parent.id, quote: [...parent.text].slice(0, CHAT_QUOTE_MAX).join("") } }) };
+  if (parse(encode(content), current.limits.chatText).type !== "known") return chatFailure("failed", "invalid chat content");
   const message = { ...applyText(thread, id, me, content, now)!, status: "pending" as const };
-  const inserted = await writing(current.store, async (tx) => {
+  const inserted = await chatMutation(current, () => writing(current.store, async (tx) => {
     if (!await putMessage(tx, message)) throw new Error("chat message id already exists");
+    const changed = await resolveReplies(tx, thread, id, now);
+    let reactionChanged = false;
+    for (const waiting of await takeReactions(tx, thread, id, now)) {
+      reactionChanged = await applyReaction(tx, thread, id, waiting.scope.sender, waiting.content, now) || reactionChanged;
+    }
     await putOut(tx, id, { conversation: thread, content }, undefined, now);
-    return current.outbox.insert(tx, { id, kind: CHAT_OUTBOX, target: friend, payloadRef: id });
-  });
+    const result = await current.outbox.insert(tx, { id, kind: CHAT_OUTBOX, target: friend, payloadRef: id });
+    return result.ok ? { ...result, changed, reactionChanged } : result;
+  }));
   if (!inserted.ok) return inserted.reason === "limit_reached" ? inserted : chatFailure("failed", inserted.detail);
   emit(current, { type: "chat.message", thread, message: id });
+  for (const reply of inserted.changed) emit(current, { type: "chat.changed", thread, message: reply });
+  if (inserted.reactionChanged) emit(current, { type: "chat.changed", thread, message: id });
   current.track(current.outbox.committed(inserted.value));
   return { ok: true, value: id };
 }
@@ -126,7 +141,7 @@ export const carrierOf = (current: CoreContext, chat: PeerChatOptions) => chat.c
 
 async function setStatus(current: CoreContext, emit: Emit, item: OutboxItem, status: ChatMessageStatus): Promise<void> {
   const now = current.clock.now();
-  if (await writing(current.store, (tx) => putStatus(tx, item.id, status, now))) {
+  if (await chatMutation(current, () => writing(current.store, (tx) => putStatus(tx, item.id, status, now)))) {
     emit(current, { type: "chat.status", thread: pairThread(current.key, item.target), message: item.id, status });
   }
 }
@@ -141,24 +156,21 @@ export const failed = (current: CoreContext, emit: Emit, item: OutboxItem) => se
 export async function carry(current: CoreContext, emit: Emit, chat: PeerChatOptions, item: OutboxItem): Promise<OutboxDelivery> {
   const now = current.clock.now();
   const thread = pairThread(current.key, item.target);
-  const stored = await reading(current.store, (tx) => loadOut(tx, item.id));
-  if (!stored) return { status: "fail", reason: "the chat outbox content is missing" };
-  let { row } = stored;
-  const { body } = stored;
-  if (!body) return { status: "accepted" };
-  let waiting: readonly ChatCarrierEnvelope[];
-  if ("items" in body) waiting = body.items;
-  else {
+  const staged = await chatMutation(current, async () => {
+    const stored = await reading(current.store, (tx) => loadOut(tx, item.id));
+    if (!stored) return { result: { status: "fail", reason: "the chat outbox content is missing" } as OutboxDelivery };
+    const { body } = stored;
+    if (!body) return { result: { status: "accepted" } as OutboxDelivery };
+    if ("items" in body) return { row: stored.row, waiting: body.items };
     if (body.conversation !== thread) throw new Error("chat outbox conversation does not match its audience");
-    try {
-      waiting = await chat.seal.seal(item.target, CHAT_CONTENT_TYPE, encode(body.content), now);
-    } catch (error) {
-      return { status: "retry", reason: detail(error) };
-    }
-    const items = waiting;
-    const previous = row;
-    row = await writing(current.store, (tx) => putOut(tx, item.id, { items }, previous, now));
-  }
+    let items: readonly ChatCarrierEnvelope[];
+    try { items = await chat.seal.seal(item.target, CHAT_CONTENT_TYPE, encode(body.content), now); }
+    catch (error) { return { result: { status: "retry", reason: detail(error) } as OutboxDelivery }; }
+    const row = await writing(current.store, (tx) => putOut(tx, item.id, { items }, stored.row, now));
+    return { row, waiting: items };
+  });
+  if ("result" in staged && staged.result) return staged.result;
+  const { row, waiting } = staged;
   const carrier = carrierOf(current, chat);
   if (!carrier) return { status: "retry", reason: "chat has no carrier" };
   const queue: ChatCarrierEnvelope[] = [...waiting];
@@ -181,10 +193,10 @@ export async function carry(current: CoreContext, emit: Emit, chat: PeerChatOpti
     return { status: "retry", reason: refused };
   }
   const status = held ? "sent" : "delivered";
-  const changed = await writing(current.store, async (tx) => {
+  const changed = await chatMutation(current, () => writing(current.store, async (tx) => {
     await putOut(tx, item.id, undefined, previous, now);
     return putStatus(tx, item.id, status, now);
-  });
+  }));
   if (changed) emit(current, { type: "chat.status", thread, message: item.id, status });
   return { status: "accepted" };
 }

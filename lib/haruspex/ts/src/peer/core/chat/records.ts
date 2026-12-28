@@ -1,7 +1,7 @@
 // chat history at rest: a thread is an owner-bound opaque social record, its messages are one
 // ordered stream (kind `chat_message`, stream = thread id), and the read marker is the synced
 // `chat_read` record. none of these leave the device except the read marker, to siblings. an own
-// message's delivery status (`chat_status`) and its outbox body (`chat_out`: the content until it
+// message's delivery status (`chat_marks`) and its outbox body (`chat_out`: the content until it
 // is sealed, then only the ciphertext items waiting for a carrier) are opaque records keyed by
 // message id.
 
@@ -11,7 +11,7 @@ import { DEFAULT_RECORD_LIMITS, measureJson } from "../../../record/extra.js";
 import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../../../social/core/contracts.js";
 import type { JsonValue } from "../../../social/policy/validate.js";
 import { SOCIAL_LIMIT_BOUNDS } from "../../../social/core/limits.js";
-import type { OrderedPage } from "../../../social/core/ordered.js";
+import { ORDERED_PAGE_MAX, type OrderedPage } from "../../../social/core/ordered.js";
 import { RecordIdSchema } from "../../../social/core/primitives.js";
 import { SocialStoreError } from "../../../social/core/store-error.js";
 import type { PeerKey } from "../../../identity/index.js";
@@ -19,7 +19,8 @@ import {
   CHAT_CONTENT_TYPE, ciphertextFromSealed, type ChatCarrierEnvelope, type ChatCursor, type ChatMessageStatus,
   type StoredChatMessage,
 } from "../../chat.js";
-import { CHAT_EXT_MAX, parse, type ChatContent } from "./content.js";
+import { CHAT_EXT_MAX, parse, type ChatContent, type Reply } from "./content.js";
+import { projectReactions, reaction, type ReactionRegister } from "./apply.js";
 
 export const CHAT_OUTBOX = "chat-message";
 export const THREAD_KIND = "chat_thread";
@@ -60,6 +61,8 @@ export const chatMessageSchema = z.strictObject({
   contentType: z.literal(CHAT_CONTENT_TYPE),
   ext: extBody.optional(),
   status: z.enum(["pending", "sent", "delivered", "failed"]).optional(),
+  reply: z.strictObject({ to: chatId, state: z.enum(["held", "missing", "deleted"]).optional(), quote: z.string().optional() }).optional(),
+  reactions: z.array(z.strictObject({ key: z.string(), by: z.array(peerKeyText) })).optional(),
 });
 
 export async function listThreads(tx: SocialTransaction): Promise<{ row: OpaqueSocialRecord; body: ThreadRecord }[]> {
@@ -106,18 +109,36 @@ export async function pageMessages(
     }
     return body.data as StoredChatMessage;
   });
-  // an own message's latest status lives beside it, since history entries are written once.
   return Promise.all(messages.map(async (message) => {
-    const status = message.status && (await loadStatus(tx, message.id))?.status;
-    return status ? { ...message, status } : message;
+    const marks = (await loadMarks(tx, message.id))?.body;
+    const status = message.status && marks?.status;
+    const reactions = projectReactions(marks?.reactions[thread] ?? []);
+    let reply = message.reply;
+    if (reply) {
+      const held = await findMessage(tx, thread, reply.to);
+      const parentMarks = held ? undefined : (await loadMarks(tx, reply.to))?.body;
+      const quote = parentMarks?.quotes[`${thread}/${message.id}`];
+      reply = { to: reply.to, state: held ? "held" : "missing", ...(quote !== undefined && { quote }) };
+    }
+    return { ...message, ...(status && { status }), ...(reply && { reply }), ...(reactions.length > 0 && { reactions }) };
   }));
 }
 
-const STATUS_KIND = "chat_status";
+const MARKS_KIND = "chat_marks";
 const OUT_KIND = "chat_out";
 // one carrier item per device, plus the seal's control items.
 const OUT_LIMITS = { maxBytes: 16 * 1024 * 1024, maxDepth: 10 };
-const statusBody = z.strictObject({ status: z.enum(["pending", "sent", "delivered", "failed"]) });
+const registerBody = z.strictObject({
+  sender: peerKeyText, key: z.string(), on: z.boolean(), at: z.int().nonnegative(), nonce: z.string(),
+});
+const marksBody = z.strictObject({
+  status: z.enum(["pending", "sent", "delivered", "failed"]).optional(),
+  reactions: z.record(z.string(), z.array(registerBody)).default({}),
+  quotes: z.record(z.string(), z.string()).default({}),
+  references: z.record(z.string(), z.array(z.string())).default({}),
+});
+export type Marks = { status?: ChatMessageStatus; reactions: Record<string, ReactionRegister[]>;
+  quotes: Record<string, string>; references: Record<string, string[]> };
 const sealedItem = z.strictObject({
   to: peerKeyText, device: z.string(), out: z.int().nonnegative(), sealed: z.string().regex(/^(?:[0-9a-f]{2})*$/),
 });
@@ -145,20 +166,76 @@ async function loadRecord(tx: SocialTransaction, kind: string, id: string): Prom
   return (key.success ? await tx.loadOpaque(kind, key.data, DEFAULT_RECORD_LIMITS) : null) ?? undefined;
 }
 
-async function loadStatus(tx: SocialTransaction, message: string) {
-  const row = await loadRecord(tx, STATUS_KIND, message);
+export async function loadMarks(tx: SocialTransaction, message: string): Promise<{ body: Marks; row: OpaqueSocialRecord } | undefined> {
+  const row = await loadRecord(tx, MARKS_KIND, message);
   if (!row) return undefined;
-  const body = statusBody.safeParse(row.value);
-  if (!body.success) throw new SocialStoreError("corrupt_record", "invalid chat status record", row.id);
-  return { status: body.data.status as ChatMessageStatus, row };
+  const body = marksBody.safeParse(row.value);
+  if (!body.success || row.version !== 1) throw new SocialStoreError("corrupt_record", "invalid chat marks record", row.id);
+  return { body: body.data as Marks, row };
+}
+
+export const emptyMarks = (): Marks => ({ reactions: {}, quotes: {}, references: {} });
+
+export async function putMarks(tx: SocialTransaction, message: string, marks: Marks,
+  previous: OpaqueSocialRecord | undefined, at: number): Promise<void> {
+  const value = marksBody.parse(marks);
+  await putRecord(tx, MARKS_KIND, message, value as JsonValue, previous, at);
+}
+
+export async function applyReaction(tx: SocialTransaction, thread: string, message: string, sender: PeerKey,
+  content: ChatContent, now: number): Promise<boolean> {
+  const previous = await loadMarks(tx, message);
+  const marks = previous?.body ?? emptyMarks();
+  const registers = marks.reactions[thread] ??= [];
+  if (!reaction(registers, sender, content)) return false;
+  await putMarks(tx, message, marks, previous?.row, now);
+  return true;
 }
 
 /** records an own message's status; false when it already had it. */
 export async function putStatus(tx: SocialTransaction, message: string, status: ChatMessageStatus, at: number): Promise<boolean> {
-  const previous = await loadStatus(tx, message);
-  if (previous?.status === status) return false;
-  await putRecord(tx, STATUS_KIND, message, statusBody.parse({ status }), previous?.row, at);
+  const previous = await loadMarks(tx, message);
+  if (previous?.body.status === status) return false;
+  await putMarks(tx, message, { ...(previous?.body ?? emptyMarks()), status }, previous?.row, at);
   return true;
+}
+
+export async function findMessage(tx: SocialTransaction, thread: string, id: string): Promise<StoredChatMessage | undefined> {
+  let before: { at: number; id: string } | undefined;
+  for (;;) {
+    const entries = await tx.pageOrdered(MESSAGE_KIND, thread, { before, limit: ORDERED_PAGE_MAX });
+    for (const entry of entries) {
+      const body = chatMessageSchema.safeParse(entry.value);
+      if (!body.success || body.data.id !== entry.id || body.data.sentAt !== entry.at || body.data.threadId !== thread) {
+        throw corrupt(entry.id, "invalid chat message record");
+      }
+      if (entry.id === id) return body.data as StoredChatMessage;
+    }
+    if (entries.length < ORDERED_PAGE_MAX) return undefined;
+    const last = entries[entries.length - 1];
+    before = { at: last.at, id: last.id };
+  }
+}
+
+export async function rememberQuote(tx: SocialTransaction, thread: string, message: string,
+  reply: Reply | undefined, at: number): Promise<void> {
+  if (!reply || await findMessage(tx, thread, reply.to)) return;
+  const previous = await loadMarks(tx, reply.to);
+  const marks = previous?.body ?? emptyMarks();
+  const waiting = marks.references[thread] ??= [];
+  if (!waiting.includes(message)) waiting.push(message);
+  if (reply.quote !== undefined) marks.quotes[`${thread}/${message}`] = reply.quote;
+  await putMarks(tx, reply.to, marks, previous?.row, at);
+}
+
+export async function resolveReplies(tx: SocialTransaction, thread: string, parent: string, at: number): Promise<string[]> {
+  const previous = await loadMarks(tx, parent);
+  if (!previous) return [];
+  const replies = previous.body.references[thread] ?? [];
+  delete previous.body.references[thread];
+  for (const reply of replies) delete previous.body.quotes[`${thread}/${reply}`];
+  if (replies.length > 0) await putMarks(tx, parent, previous.body, previous.row, at);
+  return replies;
 }
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");

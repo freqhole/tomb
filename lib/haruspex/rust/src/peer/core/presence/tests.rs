@@ -7,6 +7,17 @@ use crate::{
 };
 
 #[tokio::test]
+async fn app_status_consent_fixture_passes() {
+    let scenario = parse_scenario(include_str!(
+        "../../../../fixtures/scenarios/access/app-status.json"
+    ))
+    .unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let report = run_scenario(&scenario, &world).await.unwrap();
+    assert!(report.ok, "{:#?}", report.steps);
+}
+
+#[tokio::test]
 async fn last_seen_survives_restart_and_expires_at_ninety_seconds() {
     let scenario = parse_scenario(
         r#"{"name":"presence-clock","cast":["nancy","sluggo"],"steps":[

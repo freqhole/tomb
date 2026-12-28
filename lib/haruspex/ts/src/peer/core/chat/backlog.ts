@@ -149,6 +149,16 @@ export async function keepWaiting(tx: SocialTransaction, item: Waiting, now: num
   return evicted;
 }
 
+export async function takeReactions(tx: SocialTransaction, conversation: string, target: string, now: number): Promise<Waiting[]> {
+  const { live } = await load(tx, WAITING, waitingBody, CHAT_WAITING_MS, now);
+  const matching = live.filter(({ body }) =>
+    body.scope.conversation === conversation && body.target === target && body.content.kind === "react")
+    .sort((a, b) => a.body.content.at - b.body.content.at ||
+      (a.body.content.nonce < b.body.content.nonce ? -1 : a.body.content.nonce > b.body.content.nonce ? 1 : 0));
+  for (const { row } of matching) await clear(tx, row, now);
+  return matching.map(({ body }) => body);
+}
+
 /** loads both stores, which expires what is due, and answers the kept unknown content and the next expiry. */
 export async function sweepIn(tx: SocialTransaction, now: number) {
   const unknown = await load(tx, UNKNOWN, unknownBody, CHAT_UNKNOWN_MS, now);

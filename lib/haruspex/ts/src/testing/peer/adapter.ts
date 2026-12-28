@@ -1,5 +1,5 @@
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
-import type { LocalPeer, PeerResult, PresenceAudience, ProfilePatch, RelayUse, SettingsPatch } from "../../peer/api.js";
+import type { LocalPeer, OwnProfile, PeerResult, PresenceAudience, ProfilePatch, RelayUse, SettingsPatch } from "../../peer/api.js";
 import type { AppRegistration, AppResult, PeerApps } from "../../peer/apps.js";
 import type { OutboxFailure, OutboxResult } from "../../peer/outbox.js";
 import { sharedGroups } from "../../panel/view-models/friend-detail.js";
@@ -97,6 +97,13 @@ export function createScenarioPeer<Name extends CastAddress>(
         }
         case "revokeConsent":
           return commandResult(await peer.apps.revoke(String(args.app)));
+        case "setAppActivity":
+          return commandResult(await peer.apps.setActivity(String(args.app), args.enabled === true));
+        case "setAppStatus": {
+          const result = await peer.as(String(args.app)).setStatus(args.status as Parameters<ReturnType<LocalPeer["as"]>["setStatus"]>[0]);
+          const actual = result.ok ? "allow" : "decision" in result ? result.decision : result.reason;
+          return actual === args.decision ? { ok: true } : { ok: false, error: `expected ${String(args.decision)}, got ${actual}` };
+        }
         case "readDataset":
         case "readExt":
         case "writeExt": {
@@ -215,6 +222,7 @@ export function createScenarioPeer<Name extends CastAddress>(
       // the facade tells subscribers on the next task, so a notice may still be on its way.
       if (!notified) await new Promise((resolve) => setTimeout(resolve, 0));
       const { friends, blocked, requests, presence, reachability, settings, limits, findings, versionNotices, groups, outbox, access, inbox } = await peer.snapshot();
+      const { status } = await peer.profile.get();
       const connections = await peer.settings.connections();
       const page = outboxFixture && await peer.outbox.list();
       const apps = await peer.apps.list();
@@ -246,6 +254,7 @@ export function createScenarioPeer<Name extends CastAddress>(
           inboxKnocks: inbox.byKind.knock?.unread ?? 0,
           inboxOutcomes: inbox.byKind["knock-outcome"]?.unread ?? 0,
         },
+        profile: { status } satisfies Pick<OwnProfile, "status">,
         apps: apps.ok ? apps.value : undefined,
         appData: appData.view(findings),
         friends: edges.sort((a, b) => a.peer.localeCompare(b.peer)),

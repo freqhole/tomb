@@ -291,6 +291,17 @@ pub enum RelayAppsAny {
     Any,
 }
 
+impl RelayApps {
+    pub(crate) fn within_bounds(&self) -> bool {
+        match self {
+            Self::Any(_) => true,
+            Self::Only(apps) => {
+                apps.len() <= MAX_LIMITS_ENTRIES && apps.iter().all(|app| text(app, MAX_APP))
+            }
+        }
+    }
+}
+
 /// one kind's row of the limits document.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RelayKindLimits {
@@ -473,13 +484,7 @@ impl RelayMessage {
                 ..
             } => {
                 *v == V2
-                    && match apps {
-                        RelayApps::Any(_) => true,
-                        RelayApps::Only(apps) => {
-                            apps.len() <= MAX_LIMITS_ENTRIES
-                                && apps.iter().all(|app| text(app, MAX_APP))
-                        }
-                    }
+                    && apps.within_bounds()
                     && kinds.len() <= MAX_LIMITS_ENTRIES
                     && kinds
                         .iter()

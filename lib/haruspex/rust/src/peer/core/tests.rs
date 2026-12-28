@@ -65,6 +65,31 @@ fn options(
     )
 }
 
+#[tokio::test]
+async fn hosted_relay_apps_must_fit_the_wire_limits() {
+    let network = LoopbackNetwork::default();
+    let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    for apps in [
+        vec![String::new()],
+        vec!["x".repeat(65)],
+        vec!["a".into(); 65],
+    ] {
+        let mut peer_options = options(
+            Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap()),
+            &network,
+            local.clone(),
+            ManualClock::default(),
+        );
+        let mut relay = PeerRelayOptions::new(Arc::new(crate::relay::MemoryRelayStore::default()));
+        relay.hosted_apps = Some(apps);
+        peer_options.relay = Some(relay);
+        assert!(matches!(
+            PeerCore::open(peer_options),
+            Err(PeerError::Invalid("invalid hosted relay apps"))
+        ));
+    }
+}
+
 fn upsert(record: SocialRecord) -> DeltaOperation {
     DeltaOperation::Upsert { record }
 }

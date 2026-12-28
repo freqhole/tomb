@@ -8,6 +8,7 @@ use crate::{
     identity::Ed25519Signer,
     invite::{sqlite::SqliteInviteStore, InviteCode, InviteCodeType, InviteStore},
     knock::{sqlite::SqliteKnockStore, MemoryStrongAuthorizer},
+    sqlite::admin::SqliteAdminAuthority,
     testing::peer::ManualClock,
 };
 
@@ -171,12 +172,16 @@ impl World {
         crate::api::wire_id(self.host.members[&self.keys[name]])
     }
 
-    async fn open(&self, key: PeerKey, resource: AdminResource) -> Result<PeerAdmin, AdminError> {
+    async fn open(
+        &self,
+        key: PeerKey,
+        resource: AdminResource,
+    ) -> Result<PeerAdmin<'_>, AdminError> {
         let clock = ManualClock::new(crate::social::UnixMillis::new(2000).unwrap());
-        PeerAdmin::open(self.host.clone(), key, Arc::new(clock), resource).await
+        PeerAdmin::open(self.host.clone(), key, Arc::new(clock), resource, None).await
     }
 
-    async fn admin(&self, name: &str) -> PeerAdmin {
+    async fn admin(&self, name: &str) -> PeerAdmin<'_> {
         self.open(self.keys[name].clone(), self.host.resource.clone())
             .await
             .unwrap()
@@ -185,6 +190,402 @@ impl World {
 
 fn key_for_nancy() -> PeerKey {
     key(1)
+}
+
+#[tokio::test]
+async fn admin_bridge_app_authority() {
+    use crate::{
+        account::AccountStore,
+        acl::{
+            sqlite::SqliteGrantStore, AclEvaluator, GrantStore, Resource, ResourceHost,
+            ResourcePolicy, RoleGrant, Subject,
+        },
+        group::sqlite::SqliteGroupStore,
+        identity::{sqlite::SqliteIdentityStore, DeviceNode, Identity, IdentityStore},
+        knock::{KnockDirection, KnockScope},
+        peer::{PeerBridge, PeerCore, PeerOptions},
+        social::{MemorySocialStore, SenderProfile, UnixMillis},
+        testing::peer::{LoopbackNetwork, SeqIds},
+    };
+    use serde_json::json;
+
+    let scenario = fixture(include_str!(
+        "../../../fixtures/scenarios/admin/member-authority.json"
+    ));
+    let requests = fixture(include_str!(
+        "../../../fixtures/scenarios/admin/requests-and-invites.json"
+    ));
+    let resource: AdminResource = serde_json::from_value(scenario["appResource"].clone()).unwrap();
+    assert_eq!(requests["app"]["resource"], scenario["appResource"]);
+    let hub: AdminResource = serde_json::from_value(scenario["resource"].clone()).unwrap();
+    let app = Resource::app(&resource.id);
+    let outside = Resource::app("elsewhere");
+    let pool = crate::sqlite::test_pool().await;
+    let identities = SqliteIdentityStore::new(pool.clone());
+    let grants = SqliteGrantStore::new(pool.clone());
+    let knocks = Arc::new(SqliteKnockStore::new(pool.clone()));
+    let net = LoopbackNetwork::default();
+    let clock = Arc::new(ManualClock::new(
+        UnixMillis::new(requests["app"]["now"].as_i64().unwrap()).unwrap(),
+    ));
+    let mut people = HashMap::new();
+    for (index, row) in scenario["members"].as_array().unwrap().iter().enumerate() {
+        let name = row["id"].as_str().unwrap();
+        let role: Role = serde_json::from_value(row["role"].clone()).unwrap();
+        if role == Role::Root {
+            continue;
+        }
+        let signer = Arc::new(Ed25519Signer::from_seed(&[index as u8; 32]));
+        let key = signer.key().clone();
+        let id = Uuid::new_v4();
+        identities
+            .upsert_identity(Identity {
+                id,
+                username: Some(name.into()),
+                created_at: 1,
+                metadata: None,
+                deleted_at: None,
+            })
+            .await
+            .unwrap();
+        identities
+            .add_device(DeviceNode {
+                identity_id: id,
+                node_id: key.canonical_text().unwrap(),
+                instance_name: None,
+                created_at: 1,
+                last_seen_at: 1,
+                deleted_at: None,
+            })
+            .await
+            .unwrap();
+        if name != "fritzi" {
+            grants
+                .grant(RoleGrant {
+                    subject: Subject::Identity { identity_id: id },
+                    resource: app.clone(),
+                    role,
+                    granted_by: "seed".into(),
+                    granted_at: 1,
+                    expires_at: None,
+                    removed_at: None,
+                })
+                .await
+                .unwrap();
+        }
+        people.insert(name, (signer, id));
+    }
+    let signed = |name: &str| {
+        json!([
+            "peer.admin",
+            "app",
+            resource.id,
+            "member",
+            "change-role",
+            crate::api::wire_id(people[name].1),
+            "member"
+        ])
+        .to_string()
+    };
+    let authorizer = MemoryStrongAuthorizer::new(
+        ["agnes", "nancy"]
+            .map(|name| (people[name].0.key().canonical_text().unwrap(), signed(name))),
+    );
+    let authority = Arc::new(SqliteAdminAuthority::new(
+        pool.clone(),
+        vec![hub.clone(), resource.clone()],
+        clock.clone(),
+        Arc::new(Events),
+        Some(Arc::new(authorizer)),
+        Vec::new(),
+    ));
+    authority
+        .admission()
+        .set_policy(&app, &ResourcePolicy::default())
+        .await
+        .unwrap();
+    let make_peer = |name: &str| {
+        let signer = people[name].0.clone();
+        let key = signer.key().clone();
+        let mut options = PeerOptions::new(
+            SenderProfile {
+                name: name.into(),
+                bio: None,
+                avatar: None,
+                accent: None,
+            },
+            Arc::new(MemorySocialStore::new(key.clone()).unwrap()),
+            Arc::new(net.transport_for(key)),
+            signer,
+            clock.clone(),
+            Arc::new(SeqIds::new(name)),
+        );
+        authority.bind(&mut options);
+        PeerCore::open(options).unwrap()
+    };
+    let agnes = make_peer("agnes");
+    let nancy = make_peer("nancy");
+    let agnes_admin = agnes.admin(resource.clone()).await.unwrap();
+    let nancy_admin = nancy.admin(resource.clone()).await.unwrap();
+    let bridge = PeerBridge::new(make_peer("agnes"));
+    let outsider = PeerBridge::new(make_peer("sluggo"));
+    let call =
+        |resource: &AdminResource, request| json!({ "resource": resource, "request": request });
+    assert_eq!(
+        bridge
+            .call("administeredResources", json!({}))
+            .await
+            .unwrap(),
+        json!([resource])
+    );
+    assert_eq!(
+        outsider
+            .call("administeredResources", json!({}))
+            .await
+            .unwrap(),
+        json!([])
+    );
+    assert_eq!(outsider.call("admin", json!({
+        "resource": resource, "request": {"kind": "list_members"}, "actor": people["agnes"].0.key()
+    })).await.unwrap_err().code, "bad_request");
+    assert_eq!(
+        outsider
+            .call("admin", call(&resource, json!({"kind": "open"})))
+            .await
+            .unwrap_err()
+            .code,
+        "not_admin"
+    );
+    assert_eq!(
+        bridge
+            .call("admin", call(&hub, json!({"kind": "open"})))
+            .await
+            .unwrap_err()
+            .code,
+        "not_admin"
+    );
+    let rows = bridge
+        .call("admin", call(&resource, json!({"kind": "list_members"})))
+        .await
+        .unwrap();
+    assert_eq!(rows.as_array().unwrap().len(), 3);
+    assert!(rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row.as_object().unwrap().len() == 4));
+
+    let requester = people["fritzi"].0.key().canonical_text().unwrap();
+    let mut knock_ids = HashMap::new();
+    for row in requests["app"]["requests"].as_array().unwrap() {
+        let name = row["id"].as_str().unwrap();
+        let id = Uuid::new_v4();
+        knocks
+            .create_knock_with_id(
+                id,
+                &requester,
+                KnockDirection::Inbound,
+                KnockScope::Resource {
+                    resource_id: app.id.clone(),
+                    requested_role: Some(Role::Viewer),
+                },
+                name.into(),
+                row["createdAt"].as_i64().unwrap() / 1000,
+                0,
+                Some(json!({"app": app.id, "identity": requester, "username": name})),
+            )
+            .await
+            .unwrap();
+        knock_ids.insert(name, id);
+        if name == "candidate" {
+            assert!(matches!(
+                knocks
+                    .accept(
+                        id,
+                        &crate::knock::AcceptKnock {
+                            link_account: None,
+                            username: Some("wrong path".into()),
+                            role: Role::Viewer
+                        },
+                        &crate::api::wire_id(people["agnes"].1),
+                        2,
+                    )
+                    .await,
+                Err(crate::knock::KnockManagementError::NotFound)
+            ));
+            let answer = json!({"id": id, "decision": "accept", "options": {"role": "viewer"}});
+            assert_eq!(
+                bridge.call("access_answer", answer).await.unwrap()["reason"],
+                json!("not_found")
+            );
+            assert_eq!(
+                bridge.call("admin", call(&resource, json!({
+                    "kind": "decide", "id": id, "decision": {"kind": "accept", "role": "viewer", "expiresAt": requests["app"]["now"]}
+                }))).await.unwrap_err().code,
+                "invalid_options"
+            );
+            bridge.call("admin", call(&resource, json!({
+                "kind": "decide", "id": id, "decision": {"kind": "accept", "role": "viewer", "expiresAt": requests["app"]["expiresAt"]}
+            }))).await.unwrap();
+        }
+    }
+    bridge
+        .call(
+            "admin",
+            call(
+                &resource,
+                json!({
+                    "kind": "decide", "id": knock_ids["ignore"], "decision": {"kind": "ignore"}
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    assert!(knocks
+        .get_knock(knock_ids["ignore"])
+        .await
+        .unwrap()
+        .is_none());
+    let fritzi = people["fritzi"].1;
+    let roles = grants
+        .grants_for(Subject::Identity {
+            identity_id: fritzi,
+        })
+        .await
+        .unwrap();
+    assert_eq!(roles.len(), 1);
+    assert_eq!(roles[0].resource, app);
+    assert_eq!(roles[0].expires_at, Some(4));
+    assert!(grants.grants_on(outside).await.unwrap().is_empty());
+    let target = crate::api::wire_id(fritzi);
+    agnes_admin.remove_member(&target, None).await.unwrap();
+    assert!(SqliteAccountStore::new(pool.clone())
+        .get(fritzi)
+        .await
+        .unwrap()
+        .is_none());
+    let member = agnes_admin
+        .list_members(AdminMemberListOptions {
+            include_removed: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == target)
+        .unwrap();
+    assert_eq!(member.status, AdminMemberStatus::Removed);
+    agnes_admin.restore_member(&target, None).await.unwrap();
+    let restored = authority
+        .admission()
+        .standing(&app, people["fritzi"].0.key())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (restored.removed_at, restored.expires_at),
+        (None, roles[0].expires_at)
+    );
+    let evaluator = AclEvaluator::new(
+        Arc::new(SqliteGrantStore::new(pool.clone())),
+        Arc::new(SqliteGroupStore::new(pool)),
+    );
+    assert_eq!(
+        evaluator
+            .effective_role(fritzi, &app, &[], 3, None)
+            .await
+            .unwrap(),
+        Some(Role::Viewer)
+    );
+    assert_eq!(
+        evaluator
+            .effective_role(fritzi, &app, &[], 4, None)
+            .await
+            .unwrap(),
+        None
+    );
+
+    let a = crate::api::wire_id(people["agnes"].1);
+    let n = crate::api::wire_id(people["nancy"].1);
+    let proof = StrongAssertion {
+        proof: "test".into(),
+    };
+    assert_eq!(
+        agnes_admin.remove_member(&a, Some(&proof)).await,
+        Err(AdminError::StrongRequired)
+    );
+    let (left, right) = tokio::join!(
+        agnes_admin.change_member_role(&a, Role::Member, Some(&proof)),
+        nancy_admin.change_member_role(&n, Role::Member, Some(&proof)),
+    );
+    assert!(matches!(
+        (left, right),
+        (Ok(()), Err(AdminError::LastAdmin)) | (Err(AdminError::LastAdmin), Ok(()))
+    ));
+    let admin_rows: Vec<_> = grants
+        .grants_on(app)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.role == Role::Admin)
+        .collect();
+    assert_eq!(admin_rows.len(), 1);
+    let survivor = if admin_rows[0].subject
+        == (Subject::Identity {
+            identity_id: people["agnes"].1,
+        }) {
+        ("agnes", agnes_admin, nancy_admin)
+    } else {
+        ("nancy", nancy_admin, agnes_admin)
+    };
+    assert_eq!(
+        survivor.2.list_members(Default::default()).await,
+        Err(AdminError::NotAdmin)
+    );
+    let survivor_bridge = PeerBridge::new(make_peer(survivor.0));
+    let list = || call(&resource, json!({"kind": "list_members"}));
+    survivor_bridge.call("admin", list()).await.unwrap();
+    let mut identity = identities
+        .get_identity(people[survivor.0].1)
+        .await
+        .unwrap()
+        .unwrap();
+    identity.deleted_at = Some(5);
+    identities.upsert_identity(identity.clone()).await.unwrap();
+    assert_eq!(
+        survivor_bridge
+            .call("admin", list())
+            .await
+            .unwrap_err()
+            .code,
+        "not_admin"
+    );
+    assert_eq!(
+        survivor_bridge
+            .call("administeredResources", json!({}))
+            .await
+            .unwrap(),
+        json!([])
+    );
+    identity.deleted_at = None;
+    identities.upsert_identity(identity).await.unwrap();
+    survivor_bridge.call("admin", list()).await.unwrap();
+    identities
+        .remove_device(&people[survivor.0].0.key().canonical_text().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        survivor.1.list_members(Default::default()).await,
+        Err(AdminError::NotAdmin)
+    );
+    assert_eq!(
+        survivor_bridge
+            .call("admin", call(&resource, json!({"kind": "list_members"})))
+            .await
+            .unwrap_err()
+            .code,
+        "not_admin"
+    );
 }
 
 #[tokio::test]
@@ -228,6 +629,30 @@ async fn admin_member_authority() {
     let proof = StrongAssertion {
         proof: "test".into(),
     };
+    assert_reason(
+        nancy
+            .remove_member(&world.id("agnes"), Some(&proof))
+            .await
+            .unwrap_err(),
+        &expected["replayedProof"],
+    );
+    agnes
+        .change_member_role(&world.id("sluggo"), Role::Blocked, None)
+        .await
+        .unwrap();
+    assert!(agnes
+        .list_members(Default::default())
+        .await
+        .unwrap()
+        .iter()
+        .any(|row| {
+            row.id == world.id("sluggo")
+                && serde_json::to_value(row.role).unwrap() == expected["memberOnlyRole"]
+        }));
+    agnes
+        .change_member_role(&world.id("sluggo"), Role::Member, None)
+        .await
+        .unwrap();
     assert_reason(
         agnes
             .change_member_role(&world.id("fritzi"), Role::Admin, Some(&proof))
@@ -353,7 +778,10 @@ async fn admin_requests_and_invites() {
                 id: Uuid::new_v4(),
                 code: row["code"].as_str().unwrap().into(),
                 code_type: kind,
-                grants_role: Role::Member,
+                grants_role: row["role"]
+                    .as_str()
+                    .and_then(Role::parse)
+                    .unwrap_or(Role::Member),
                 link_for_user_id: (kind == InviteCodeType::AccountLink)
                     .then(|| world.host.members[&world.keys["agnes"]]),
                 link_expires_at: row["expiresAt"].as_i64().map(|ms| ms / 1000),
@@ -374,6 +802,14 @@ async fn admin_requests_and_invites() {
             .await
             .unwrap_err(),
         &expected["persistentIgnore"],
+    );
+    let blocked = AdminRequestDecision::Accept {
+        role: Role::Blocked,
+        expires_at: None,
+    };
+    assert_eq!(
+        admin.decide_request(target, blocked, None).await,
+        Err(AdminError::InvalidRole)
     );
     let accept = AdminRequestDecision::Accept {
         role: Role::Member,
@@ -458,8 +894,18 @@ async fn admin_requests_and_invites() {
         assert_eq!(codes, expected_codes);
     }
     assert_eq!(
-        admin.revoke_invite("private-account-link").await,
+        admin.revoke_invite("private-account-link", None).await,
         Err(AdminError::NotFound)
+    );
+    assert_eq!(
+        admin.revoke_invite("privileged-invite", None).await,
+        Err(AdminError::StrongRequired)
+    );
+    assert_eq!(
+        admin
+            .change_invite_role("privileged-invite", Role::Viewer, None)
+            .await,
+        Err(AdminError::StrongRequired)
     );
     assert_eq!(
         admin.share_invite_text("already-expired").await,
@@ -475,6 +921,11 @@ async fn admin_requests_and_invites() {
         admin.generate_invites(options, None).await.unwrap_err(),
         &expected["adminInvite"],
     );
+    options.role = Role::Blocked;
+    assert_eq!(
+        admin.generate_invites(options, None).await,
+        Err(AdminError::InvalidRole)
+    );
     options.role = Role::Viewer;
     let created = admin.generate_invites(options, None).await.unwrap();
     assert_eq!(created, ["generated-4-0", "generated-4-1"]);
@@ -488,7 +939,7 @@ async fn admin_requests_and_invites() {
         .change_invite_role(code, Role::Member, None)
         .await
         .unwrap();
-    admin.revoke_invite(code).await.unwrap();
+    admin.revoke_invite(code, None).await.unwrap();
     assert_eq!(
         admin.share_invite_text(code).await,
         Err(AdminError::NotFound)

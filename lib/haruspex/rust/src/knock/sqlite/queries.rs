@@ -49,7 +49,7 @@ impl TryFrom<KnockRow> for KnockRecord {
     }
 }
 
-pub(super) async fn get_knock_on(
+pub(crate) async fn get_knock_on(
     connection: &mut sqlx::SqliteConnection,
     knock_id: Uuid,
 ) -> Result<Option<KnockRecord>, StoreError> {

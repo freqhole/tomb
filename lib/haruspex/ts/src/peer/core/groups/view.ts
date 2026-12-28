@@ -26,8 +26,9 @@ export function projectGroups(
       pendingInvites: pending.map(({ id, peer }) => ({ id, person: person(peer) })),
     })) ?? [],
     memberOf: state?.memberOf.map(({ body }) => member(body)) ?? [],
-    invites: state?.invites.map(({ body }) => ({
+    invites: state?.invites.map(({ row, body }) => ({
       id: body.inviteId, group: member(body),
+      receivedAt: row.updatedAt,
       ...(body.expiresAt === undefined ? {} : { expiresAt: body.expiresAt }),
     })) ?? [],
   };

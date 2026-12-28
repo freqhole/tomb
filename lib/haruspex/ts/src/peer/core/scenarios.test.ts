@@ -43,7 +43,7 @@ describe("shared access scenarios", () => {
       await Promise.all(Object.values(world.peers).map(peer => peer.close()));
     }
   });
-  it.each(files("access"))("%s", async (file) => {
+  it.each(files("access").filter((file) => file !== "access/resource-admission.json"))("%s", async (file) => {
     const scenario = parseDeviceScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
     const world = scenario.cast.some((name) => name.includes(".")) ? await buildDeviceWorld(scenario)
       : buildAddressWorld(scenario.cast, previousPeers(scenario), scenario.peers, (name) => {

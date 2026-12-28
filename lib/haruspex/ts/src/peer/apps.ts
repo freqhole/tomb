@@ -4,6 +4,7 @@ import type { AppEntry, AppPatch, InboxStore, RegistryError } from "../inbox/mod
 import { compareInboxIds } from "../inbox/state.js";
 import type { ExtRegistry } from "../record/ext_registry.js";
 import type { Scope, UnlistedAppPolicy } from "../social/access/scope.js";
+import type { ProfileStatus } from "../social/profile/profile.js";
 
 export interface ConsentOptions {
   /** policy for an app without an explicit grant; defaults to prompt. */
@@ -16,6 +17,10 @@ export interface ConsentOptions {
 }
 
 export interface AppConsent {
+  /** enables or disables this app's separately attributed status; disabled by default. */
+  setActivity(app: string, enabled: boolean): Promise<AppResult>;
+  /** reads this app's activity answer; an unset answer is false. */
+  getActivity(app: string): Promise<AppResult<boolean>>;
   request(app: string, scopes: { read: readonly Scope[]; write: readonly Scope[] }, reason: string):
     Promise<AppResult<{ id: string; status: "pending" }>>;
   grant(id: string, options: { access: "full" | "read-only"; expiresAt?: number }): Promise<AppResult>;
@@ -29,6 +34,7 @@ export type ScopedResult<T = void> =
   | { ok: false; reason: "unavailable" | "failed" };
 
 export interface ScopedPeer extends AppDataPeer {
+  setStatus(status: ProfileStatus | null): Promise<ScopedResult>;
   readDataset(name: string): Promise<ScopedResult<unknown>>;
   readExt(namespace: string): Promise<ScopedResult<unknown>>;
   writeExt(namespace: string, value: unknown): Promise<ScopedResult>;

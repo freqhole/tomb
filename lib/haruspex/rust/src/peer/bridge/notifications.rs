@@ -124,6 +124,20 @@ pub(super) async fn mark_read(core: &PeerCore, input: Value) -> Result<Value, Br
     result(core.notifications().mark_read(&entry_id).await)
 }
 
+pub(super) async fn mark_all_read(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize, Default)]
+    struct Input {
+        #[serde(default)]
+        filter: InboxFilter,
+    }
+    let Input { filter } = if input.is_null() {
+        Input::default()
+    } else {
+        params(input)?
+    };
+    result(core.notifications().mark_all_read(filter).await)
+}
+
 pub(super) async fn policy(core: &PeerCore) -> Result<Value, BridgeError> {
     json_value(core.notifications().policy().await?)
 }

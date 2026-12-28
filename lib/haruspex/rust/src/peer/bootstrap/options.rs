@@ -50,6 +50,8 @@ pub struct BootstrapOptions {
     pub chat: bool,
     /// the host's deletion of this device's data for `erase_device`; without one, erase is refused.
     pub wipe: Option<Arc<dyn crate::peer::WipePort>>,
+    /// trusted host composition of administration and resource admission.
+    pub admin_authority: Option<Arc<crate::sqlite::admin::SqliteAdminAuthority>>,
 }
 
 impl BootstrapOptions {
@@ -70,6 +72,7 @@ impl BootstrapOptions {
             limits: SocialLimits::default(),
             chat: true,
             wipe: None,
+            admin_authority: None,
         }
     }
 }

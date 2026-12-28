@@ -84,12 +84,13 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     [...IMPLEMENTED_CAPABILITIES].filter(capability => options.relay || capability !== "relayList" && capability !== "relayPolicy"),
   );
   if (options.wipe) capabilities.add("wipe");
+  if (options.chat) capabilities.add("reactions");
   const erase = (action: Parameters<typeof core.erase>[0], progress?: Parameters<typeof core.erase>[1]) =>
     core.erase(action, progress).catch(failed);
   const writeConnections = (change: RelayChange) => core.writeConnections(change).catch(failed);
   const facade: LocalPeer = {
     key: core.key,
-    admin: bindPeerAdmin(core.key, options.clock, options.adminAuthority),
+    ...bindPeerAdmin(core.key, options.clock, options.adminAuthority),
     trace: core.trace,
     groups: core.groups,
     chat: core.chat,

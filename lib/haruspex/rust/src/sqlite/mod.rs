@@ -23,6 +23,8 @@ use sqlx::SqlitePool;
 use std::path::Path;
 use thiserror::Error;
 
+pub mod admin;
+
 /// default filename used by [`open`]. a consuming app that wants a
 /// different name or a db file that isn't a direct child of its data
 /// directory (e.g. sharing one directory across several sqlite files, or

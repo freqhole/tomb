@@ -385,6 +385,10 @@ pub enum SealedState {
     WaitingForDevice,
     /// a commit was missed or a device is being added again: items wait until it catches up.
     CatchingUp,
+    /// the thread was archived after its peer removed this identity or its devices.
+    Removed,
+    /// the thread uses a suite this build no longer supports.
+    UnsupportedSuite,
 }
 
 /// the sealed thread with one friend.

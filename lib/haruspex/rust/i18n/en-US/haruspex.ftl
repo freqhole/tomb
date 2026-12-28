@@ -839,6 +839,7 @@ consent-decline = decline
 consent-connected-apps = connected apps
 consent-no-apps = no connected apps
 consent-no-apps-detail = apps you give access to will appear here.
+consent-app-activity = show this app's profile status
 consent-revoke = revoke
 consent-revoke-app = revoke { $app }
 consent-search = search apps

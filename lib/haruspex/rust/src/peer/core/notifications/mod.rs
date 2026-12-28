@@ -334,6 +334,20 @@ impl PeerNotifications<'_> {
             .await
     }
 
+    pub async fn mark_all_read(&self, filter: InboxFilter) -> InboxResult {
+        let ctx = &self.0.inner;
+        let changes = ctx
+            .read_inbox()
+            .await
+            .map_err(failed)?
+            .into_iter()
+            .filter(|row| row.state == InboxEntryState::Unread && filter.matches(row))
+            .map(|row| (row.id, status(ctx, InboxEntryState::Read), None))
+            .collect();
+        ctx.write_inbox_states(changes).await.map_err(failed)?;
+        Ok(InboxActionResult::default())
+    }
+
     pub async fn policy(&self) -> Result<NotificationPolicy, PeerError> {
         self.0.inner.notification_policy().await
     }

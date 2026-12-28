@@ -91,6 +91,24 @@ export function SettingsTab(props: {
       }
     },
   );
+  const [activities, { refetch: refreshActivities }] = createResource(
+    () => consent && section() === "apps" ? (props.view.access?.appGrants ?? [])
+      .filter(grant => grant.deleted_at === null && (grant.expires_at === null || grant.expires_at > now()))
+      .map(grant => grant.app).join("\n") : undefined,
+    async (apps) => {
+      try {
+        const values = await Promise.all(apps.split("\n").filter(Boolean).map(async app => {
+          const result = await consent!.getActivity(app);
+          if (!result.ok) throw new Error(result.detail);
+          return [app, result.value] as const;
+        }));
+        return Object.fromEntries(values);
+      } catch (error) {
+        console.error("could not load app activity", error);
+        throw error;
+      }
+    },
+  );
   const connectedApps = () => (props.view.access?.appGrants ?? [])
     .filter(grant => grant.deleted_at === null && (grant.expires_at === null || grant.expires_at > now()))
     .map(grant => {
@@ -101,6 +119,7 @@ export function SettingsTab(props: {
         read: grant.scopes.filter(item => item.verb === "read").map(({ scope }) => scope.kind === "ext_namespace" ? scope.namespace : scope.name),
         write: grant.scopes.filter(item => item.verb === "write").map(({ scope }) => scope.kind === "ext_namespace" ? scope.namespace : scope.name),
         expires: grant.expires_at === null ? t("consent-never") : new Date(grant.expires_at).toJSON() ?? String(grant.expires_at),
+        activity: activities()?.[grant.app],
       };
     });
   const appCommand = (command: () => ReturnType<NonNullable<typeof consent>["revoke"]>) => {
@@ -109,6 +128,11 @@ export function SettingsTab(props: {
       return result.ok ? result : { ok: false, reason: "failed", detail: result.detail };
     });
   };
+  const changeActivity = (app: string, enabled: boolean) => appCommand(async () => {
+    const result = await consent!.setActivity(app, enabled);
+    if (result.ok) refreshActivities();
+    return result;
+  });
   const privacy = createMemo(() => privacySettingsView(props.view.settings, props.update));
   const reach = () => {
     const value = privacy().reachability.value;
@@ -125,12 +149,14 @@ export function SettingsTab(props: {
       enabled: () => !props.panel.security && (!!props.panel.devices || !!props.view.devices?.entries.length && peer.capabilities().has("deviceOps") && peer.capabilities().has("deviceLink")) },
     { id: "apps", label: "consent-connected-apps", content: () => props.panel.apps ? <ConnectedApps {...props.panel.apps} /> : <>
       <Show when={registrations()?.ok === false}><p role="alert">{t("panel-load-failed")}</p></Show>
+      <Show when={activities.error}><p role="alert">{t("panel-load-failed")}</p></Show>
       <Show when={registrations.loading}><Loading variant="skeleton" /></Show>
       <Show when={registrations()?.ok}>
         <For each={props.view.access?.consent}>{request => <AppConsent request={{ ...request, expires: request.expires || t("consent-never") }}
           onDecision={decision => appCommand(() => decision === "declined" ? consent!.decline(request.id)
             : consent!.grant(request.id, { access: decision === "read-only" ? "read-only" : "full" }))} />}</For>
-        <ConnectedApps apps={connectedApps()} onRevoke={id => appCommand(() => consent!.revoke(id))} />
+        <ConnectedApps apps={connectedApps()} onRevoke={id => appCommand(() => consent!.revoke(id))}
+            onActivity={consent ? changeActivity : undefined} />
       </Show>
     </>, enabled: () => !!props.panel.apps || !!consent && !!props.view.access },
   ] as const;

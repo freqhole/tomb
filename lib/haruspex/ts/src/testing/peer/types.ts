@@ -8,6 +8,7 @@ import type { PeerOptions } from "../../peer/assemble.js";
 import type { AppRegistration } from "../../peer/apps.js";
 import type { Clock } from "../../peer/ports.js";
 import type { UnixMillis } from "../../social/core/primitives.js";
+import type { ProfileStatus } from "../../social/profile/profile.js";
 import type { TransportStatus } from "../../transport/ports.js";
 import type { groupScenarioView } from "./groups/adapter.js";
 import type { createChatScenario } from "./chat/adapter.js";
@@ -133,7 +134,7 @@ export interface ScenarioView {
   readonly dials?: Readonly<Record<string, number>>;
   readonly devices?: DeviceSnapshot;
   readonly connection?: PeerSnapshot["connection"];
-  readonly profile?: Pick<PeerSnapshot["self"], "bio">;
+  readonly profile?: Pick<PeerSnapshot["self"], "bio"> & { readonly status?: ProfileStatus | null };
   readonly wipes?: number;
   readonly deviceViews?: ReturnType<typeof deviceViews>;
   /** device sets replayed from this peer's device op store (ts runner), by identity label. */

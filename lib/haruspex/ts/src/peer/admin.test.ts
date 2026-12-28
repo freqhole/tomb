@@ -6,13 +6,15 @@ import type { FreqholeRole } from "../permissions/index.js";
 import type { StrongAuthorizer } from "../knock/types.js";
 import { castKey } from "../testing/peer/cast.js";
 import { buildAddressWorld, countingTransport } from "../testing/peer/world.js";
-import type { AdminRequest, AdminResource, LocalAdminAuthority } from "./admin.js";
+import { PeerAdminError, type AdminRequest, type AdminRequestDecision, type AdminResource, type LocalAdminAuthority } from "./admin.js";
 
 interface Fixture {
   resource: AdminResource;
+  appResource?: AdminResource;
+  app?: { resource: AdminResource; now: number; expiresAt: number; requests: NonNullable<Fixture["requests"]> };
   members: { id: string; role: FreqholeRole }[];
   requests?: Pick<AdminRequest, "id" | "status" | "createdAt">[];
-  invites?: { code: string; type: string; expiresAt?: number }[];
+  invites?: { code: string; type: string; role?: FreqholeRole; expiresAt?: number }[];
 }
 
 function fixture<T>(name: string): Fixture & { expected: T } {
@@ -25,23 +27,35 @@ function setup(seed: Fixture, strongAuthorizer?: StrongAuthorizer) {
     [id, { id, username: id, role, created_at: 0, updated_at: 0, haruspex_user_id: "not-in-public-projection" }]));
   const knocks = new Map<string, KnockRow>(seed.requests?.map(({ id, status, createdAt }) =>
     [id, { id, username: id, status, created_at: createdAt / 1000, node_id: "private-device", message: "hello" }]));
-  const invites = new Map<string, AdminInviteInfo>(seed.invites?.map(({ code, type, expiresAt }) =>
-    [code, { code, code_type: type, grants_role: "member", created_at: 0, is_active: true,
+  const invites = new Map<string, AdminInviteInfo>(seed.invites?.map(({ code, type, role, expiresAt }) =>
+    [code, { code, code_type: type, grants_role: role ?? "member", created_at: 0, is_active: true,
       expires_at: expiresAt === undefined ? undefined : expiresAt / 1000 }]));
   const dispatchOrThrow = vi.fn(async (command: string, args?: unknown) => {
     const { user_id, role, include_deleted, limit, offset, knock_id, code } = (args ?? {}) as Record<string, string>;
     switch (command) {
+      case "resource_members_list":
       case "users_list":
         return [...accounts.values()].filter((row) => (include_deleted || row.deleted_at == null) && (!role || row.role === role))
           .slice(Number(offset) || 0, limit ? (Number(offset) || 0) + Number(limit) : undefined);
-      case "users_get": return accounts.get(user_id);
-      case "users_update_role": accounts.get(user_id)!.role = role; return;
-      case "users_delete": accounts.get(user_id)!.deleted_at = 1; return;
-      case "users_restore": accounts.get(user_id)!.deleted_at = null; return;
+      case "resource_members_get": case "users_get": return accounts.get(user_id);
+      case "resource_members_update_role": case "users_update_role": accounts.get(user_id)!.role = role; return;
+      case "resource_members_delete": case "users_delete": accounts.get(user_id)!.deleted_at = 1; return;
+      case "resource_members_restore": case "users_restore": accounts.get(user_id)!.deleted_at = null; return;
       case "knocks_list": return [...knocks.values()].filter((row) => row.status === "pending");
       case "knocks_list_all": return [...knocks.values()];
       case "knocks_accept": knocks.get(knock_id)!.status = "accepted"; return;
       case "knocks_reject": knocks.get(knock_id)!.status = "rejected"; return;
+      case "knocks_ignore": throw new PeerAdminError("not_implemented", "no persistent suppression in this hub adapter");
+      case "resource_knocks_list":
+        return [...knocks.values()].map((row) => ({
+          id: row.id, name: row.username, message: row.message, status: row.status, createdAt: row.created_at * 1000,
+        }));
+      case "resource_knocks_decide": {
+        const { decision } = args as { decision: AdminRequestDecision };
+        if (decision.kind === "ignore") knocks.delete(knock_id);
+        else knocks.get(knock_id)!.status = decision.kind === "accept" ? "accepted" : "rejected";
+        return;
+      }
       case "invites_list": return [...invites.values()];
       case "invites_generate": return { codes: [{ code: "cobweb-key" }] };
       case "invites_update_role": invites.get(code)!.grants_role = role; return;
@@ -54,13 +68,15 @@ function setup(seed: Fixture, strongAuthorizer?: StrongAuthorizer) {
   const world = buildAddressWorld(names, (transport) => countingTransport(transport, dials), undefined, (name) => {
     if (name === "butch") return {};
     const adminAuthority: LocalAdminAuthority = {
+      resources: () => [seed.resource, { ...seed.resource, id: "other" }, seed.resource],
       async withResource(resource, run) {
         if (resource.id !== seed.resource.id || resource.kind !== seed.resource.kind) return undefined;
         const next = tail.then(() => run({
           // sluggo's facade is intentionally bound to a different authenticated session.
           identity: castKey(name === "sluggo" ? "agnes" : name),
           async roleOf(identity) {
-            const member = names.find((candidate) => castKey(candidate) === identity);
+            // the mis-bound session answers for its own admin identity; only the facade's identity check refuses it.
+            const member = name === "sluggo" ? "agnes" : names.find((candidate) => castKey(candidate) === identity);
             const row = member && accounts.get(member);
             return row && row.deleted_at == null ? row.role as FreqholeRole : null;
           },
@@ -73,12 +89,12 @@ function setup(seed: Fixture, strongAuthorizer?: StrongAuthorizer) {
     };
     return { adminAuthority };
   });
-  return { ...world, dispatchOrThrow, dials };
+  return { ...world, dispatchOrThrow, dials, accounts };
 }
 
 describe("shared local administration fixtures", () => {
   it("rechecks the authenticated identity and protects root and the last admin", async () => {
-    const seed = fixture<Record<"outsider" | "forgedProof" | "rootChange" | "rootRemoval" | "retainedHandle" | "finalAdminRemoval", string>>(
+    const seed = fixture<Record<"outsider" | "forgedProof" | "replayedProof" | "memberOnlyRole" | "rootChange" | "rootRemoval" | "retainedHandle" | "finalAdminRemoval", string>>(
       "member-authority",
     );
     const { peers, dispatchOrThrow, dials } = setup(seed, {
@@ -93,10 +109,22 @@ describe("shared local administration fixtures", () => {
       await expect(peers.fritzi.admin(resource)).rejects.toMatchObject({ reason: expected.outsider });
       await expect(peers.butch.admin(resource)).rejects.toMatchObject({ reason: expected.outsider });
       await expect(peers.agnes.admin({ ...resource, id: "other" })).rejects.toMatchObject({ reason: expected.outsider });
+      await expect(peers.agnes.administeredResources()).resolves.toEqual([resource]);
+      await expect(peers.sluggo.administeredResources()).resolves.toEqual([]);
       expect(dispatchOrThrow).not.toHaveBeenCalled();
       const agnes = await peers.agnes.admin(resource);
       const nancy = await peers.nancy.admin(resource);
       await expect(agnes.members.remove("nancy", { proof: "forged" })).rejects.toMatchObject({ reason: expected.forgedProof });
+      await expect(agnes.members.changeRole("nancy", "viewer", {
+        proof: '["peer.admin","hub","host","member","remove","nancy",null]',
+      })).rejects.toMatchObject({ reason: expected.replayedProof });
+      await agnes.members.changeRole("sluggo", "blocked");
+      expect(await agnes.members.list()).toContainEqual({
+        id: "sluggo", name: "sluggo", role: expected.memberOnlyRole, status: "active",
+      });
+
+      await expect(agnes.invites.generate({ role: "blocked" as never }))
+        .rejects.toMatchObject({ reason: "invalid_role" });
       // malformed JavaScript callers cannot offer root either.
       await expect(agnes.members.changeRole("sluggo", "root" as never)).rejects.toMatchObject({ reason: expected.rootChange });
       await expect(agnes.members.remove("root")).rejects.toMatchObject({ reason: expected.rootRemoval });
@@ -113,6 +141,80 @@ describe("shared local administration fixtures", () => {
         .toEqual([{ id: "nancy", name: "nancy", role: "admin", status: "removed" }]);
       expect(await agnes.members.list()).toContainEqual({ id: "sluggo", name: "sluggo", role: "viewer", status: "active" });
       expect(dials).toEqual([]);
+    } finally {
+      await Promise.all(Object.values(peers).map((peer) => peer.close()));
+    }
+  });
+
+  it("keeps only one admin when two step down on the same app", async () => {
+    const seed = fixture<{ finalAdminRemoval: string }>("member-authority");
+    const resource = seed.appResource!;
+    const { peers, dispatchOrThrow } = setup({ ...seed, resource }, {
+      async requireStrong(actor, operation, assertion) {
+        const who = actor.nodeId === castKey("agnes") ? "agnes" : "nancy";
+        const signed = JSON.stringify(["peer.admin", resource.kind, resource.id, "member", "change-role", who, "member"]);
+        return operation === signed && assertion?.proof === who
+          ? { ok: true, value: { operation, proof: who } }
+          : { ok: false, error: { kind: "invalid-proof" } };
+      },
+    });
+    try {
+      const [a, b] = await Promise.all([peers.agnes.admin(resource), peers.nancy.admin(resource)]);
+      const results = await Promise.allSettled([
+        a.members.changeRole("agnes", "member", { proof: "agnes" }),
+        b.members.changeRole("nancy", "member", { proof: "nancy" }),
+      ]);
+      expect(results.map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
+      expect(results[1]).toMatchObject({ reason: { reason: seed.expected.finalAdminRemoval } });
+      await expect(a.members.list()).rejects.toMatchObject({ reason: "not_admin" });
+      expect((await b.members.list()).filter(({ role }) => role === "admin").map(({ id }) => id)).toEqual(["nancy"]);
+      expect(dispatchOrThrow.mock.calls.every(([method]) => method.startsWith("resource_members_"))).toBe(true);
+    } finally {
+      await Promise.all(Object.values(peers).map((peer) => peer.close()));
+    }
+  });
+
+  it("keeps app acceptance and ignore out of hub registration", async () => {
+    const seed = fixture<unknown>("requests-and-invites");
+    const { resource, now, expiresAt, requests } = seed.app!;
+    const { peers, clock, dispatchOrThrow } = setup({ ...seed, resource, requests });
+    try {
+      const admin = await peers.agnes.admin(resource);
+      await expect(admin.requests.decide("candidate", { kind: "accept", role: "viewer", expiresAt: 0 }))
+        .rejects.toMatchObject({ reason: "invalid_options" });
+      const decision = { kind: "accept", role: "viewer", expiresAt: clock.now() + expiresAt - now } as const;
+      await admin.requests.decide("candidate", decision);
+      await admin.requests.decide("ignore", { kind: "ignore" });
+      expect(dispatchOrThrow).toHaveBeenCalledWith("resource_knocks_decide", { knock_id: "candidate", decision });
+      expect(dispatchOrThrow.mock.calls.every(([method]) => method.startsWith("resource_knocks_"))).toBe(true);
+      expect(await admin.requests.list(true)).toEqual([
+        { id: "candidate", name: "candidate", message: "hello", status: "accepted", createdAt: 1000 },
+      ]);
+    } finally {
+      await Promise.all(Object.values(peers).map((peer) => peer.close()));
+    }
+  });
+
+  it("rechecks authority between filtered app decisions", async () => {
+    const seed = fixture<unknown>("requests-and-invites");
+    const { resource, requests } = seed.app!;
+    const { peers, dispatchOrThrow, accounts } = setup({
+      ...seed, resource, requests, members: [...seed.members, { id: "nancy", role: "admin" }],
+    });
+    try {
+      const admin = await peers.agnes.admin(resource);
+      const dispatch = dispatchOrThrow.getMockImplementation()!;
+      await dispatchOrThrow.withImplementation(async (method, args) => {
+        const result = await dispatch(method, args);
+        if (method === "resource_knocks_decide") accounts.get("agnes")!.role = "viewer";
+        return result;
+      }, async () => {
+        expect(await admin.requests.decideAll({}, { kind: "deny" })).toEqual([
+          { id: "candidate", ok: true },
+          { id: "ignore", ok: false, reason: "not_admin" },
+        ]);
+      });
+      expect((await (await peers.nancy.admin(resource)).requests.list()).map(({ id }) => id)).toEqual(["ignore"]);
     } finally {
       await Promise.all(Object.values(peers).map((peer) => peer.close()));
     }
@@ -145,6 +247,8 @@ describe("shared local administration fixtures", () => {
         await expect(admin.invites.shareText(code)).rejects.toMatchObject({ reason: "not_found" });
       }
       await expect(admin.invites.revoke("private-account-link")).rejects.toMatchObject({ reason: "not_found" });
+      await expect(admin.invites.revoke("privileged-invite")).rejects.toMatchObject({ reason: expected.adminInvite });
+      await expect(admin.invites.changeRole("privileged-invite", "viewer")).rejects.toMatchObject({ reason: expected.adminInvite });
       await expect(admin.invites.generate({ role: "admin" }, { proof: "unchecked" }))
         .rejects.toMatchObject({ reason: expected.adminInvite });
       await expect(admin.invites.generate({ role: "viewer", count: 0xffffffff }))

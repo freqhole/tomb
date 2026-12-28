@@ -1,8 +1,11 @@
 import { z } from "zod";
+import { parsePeerKey } from "../identity/index.js";
 import { WireKnockScopeSchema } from "../protocol/shared.js";
 import { appGrantRecordFromWire } from "../social/access/grant.js";
 import type { PeerAccess } from "./access.js";
 import type { AppConsent } from "./apps.js";
+import type { ProfileStatus } from "../social/profile/profile.js";
+import type { ScopedResult } from "./apps.js";
 import type { Channel } from "./ports.js";
 
 const knockFailure = z.object({
@@ -39,7 +42,11 @@ export const wireAccess = z.object({
   })),
 });
 
-export function createRemoteAccess(channel: Channel): { access: PeerAccess; consent: AppConsent } {
+export function createRemoteAccess(channel: Channel): {
+  access: PeerAccess;
+  consent: AppConsent;
+  setStatus(app: string, status: ProfileStatus | null): Promise<ScopedResult>;
+} {
   async function call<T>(
     method: string, params: Record<string, unknown>, schema: z.ZodType<T>, knock = false,
   ): Promise<T | { ok: false; reason: "failed"; detail: string }> {
@@ -59,14 +66,39 @@ export function createRemoteAccess(channel: Channel): { access: PeerAccess; cons
   }
   const knockDone = z.union([done, knockFailure]);
   const consentDone = z.union([done, consentFailure]);
+  const scopedStatus = z.union([
+    done,
+    z.object({ ok: z.literal(false), decision: z.enum(["needs_prompt", "deny"]) }),
+    z.object({ ok: z.literal(false), reason: z.enum(["unavailable", "failed"]) }),
+  ]);
+  async function setStatus(app: string, status: ProfileStatus | null): Promise<ScopedResult> {
+    const result = await call("app_set_status", { app, status }, scopedStatus);
+    return "detail" in result ? { ok: false, reason: "failed" } : result;
+  }
+  function knockForApp(app: string, to: string, scope: Parameters<PeerAccess["knockForApp"]>[2], message?: string) {
+    const key = parsePeerKey(to);
+    if (!key.ok || !app || [...app].length > 256 || scope.kind !== "resource" || scope.resourceId !== app ||
+        !WireKnockScopeSchema.safeParse(scope).success || (message !== undefined && [...message].length > 280)) {
+      return Promise.resolve({ ok: false as const, reason: "refused" as const, detail: "invalid knock" });
+    }
+    return call("access_knock", {
+      app, to: key.peer_key, scope, ...(message === undefined ? {} : { message }),
+    }, z.union([z.object({ ok: z.literal(true), value: z.string() }), knockFailure]), true);
+  }
   return {
     access: {
       knock: (to, scope, message) => call("access_knock", { to, scope, ...(message === undefined ? {} : { message }) },
         z.union([z.object({ ok: z.literal(true), value: z.string() }), knockFailure]), true),
+      knockForApp,
       respondToKnock: (id, decision, options) => call("access_answer", { id, decision, ...(options === undefined ? {} : { options }) },
         knockDone, true),
     },
     consent: {
+      setActivity: (app, enabled) => call("app_set_activity", { app, enabled }, consentDone),
+      getActivity: (app) => call("app_get_activity", { app }, z.union([
+        z.object({ ok: z.literal(true), value: z.boolean() }),
+        consentFailure,
+      ])),
       request: (app, scopes, reason) => call("consent_request", { app, scopes, reason }, z.union([
         z.object({ ok: z.literal(true), value: z.object({ id: z.string(), status: z.literal("pending") }) }),
         consentFailure,
@@ -75,5 +107,6 @@ export function createRemoteAccess(channel: Channel): { access: PeerAccess; cons
       decline: (id) => call("consent_decline", { id }, consentDone),
       revoke: (app) => call("consent_revoke", { app }, consentDone),
     },
+    setStatus,
   };
 }

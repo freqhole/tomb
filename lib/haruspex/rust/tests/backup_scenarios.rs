@@ -13,7 +13,7 @@ async fn shared_backup_scenarios() {
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 4);
+    assert_eq!(paths.len(), 5);
     let mut failures = Vec::new();
     for path in paths {
         let scenario = parse_scenario(&fs::read_to_string(&path).unwrap())

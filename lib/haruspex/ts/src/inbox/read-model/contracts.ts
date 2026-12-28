@@ -97,6 +97,7 @@ export interface PeerNotifications {
   list(filter?: NotificationFilter): Promise<readonly Notification[]>;
   subscribe(listener: NotificationSink, filter?: NotificationFilter): () => void;
   markRead(entryId: string): Promise<InboxResult>;
+  markAllRead(filter?: InboxFilter): Promise<InboxResult>;
   policy(): Promise<NotificationPolicy>;
   setPolicy(policy: NotificationPolicy): Promise<InboxResult>;
   setContext(context: NotificationContext): Promise<InboxResult>;

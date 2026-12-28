@@ -58,7 +58,8 @@ async fn identity_id_on(
         .canonical_text()
         .map_err(|_| StoreError::NotFound)?;
     let id: Option<String> = sqlx::query_scalar(
-        "SELECT identity_id FROM device_nodez WHERE node_id = ?1 AND deleted_at IS NULL",
+        "SELECT d.identity_id FROM device_nodez d JOIN identityz i ON i.id = d.identity_id
+         WHERE d.node_id = ?1 AND d.deleted_at IS NULL AND i.deleted_at IS NULL",
     )
     .bind(node_id)
     .fetch_optional(&mut *connection)
@@ -120,8 +121,36 @@ impl ResourceHost for SqliteResourceHost {
         expires_at: Option<i64>,
         receipt: AdmissionReceipt,
     ) -> Result<RoleGrant, StoreError> {
+        self.admit_checked(resource, identity, role, expires_at, receipt, None)
+            .await
+    }
+
+    async fn admit_as_admin(
+        &self,
+        resource: &Resource,
+        identity: &PeerKey,
+        role: Role,
+        expires_at: Option<i64>,
+        receipt: AdmissionReceipt,
+        actor: Uuid,
+    ) -> Result<RoleGrant, StoreError> {
+        self.admit_checked(resource, identity, role, expires_at, receipt, Some(actor))
+            .await
+    }
+}
+
+impl SqliteResourceHost {
+    async fn admit_checked(
+        &self,
+        resource: &Resource,
+        identity: &PeerKey,
+        role: Role,
+        expires_at: Option<i64>,
+        receipt: AdmissionReceipt,
+        actor: Option<Uuid>,
+    ) -> Result<RoleGrant, StoreError> {
         if !role.is_assignable()
-            || role.is_admin()
+            || (role.is_admin() && (actor.is_none() || expires_at.is_some()))
             || expires_at.is_some_and(|expires| expires <= receipt.at)
         {
             return Err(StoreError::Conflict(
@@ -140,6 +169,38 @@ impl ResourceHost for SqliteResourceHost {
             serde_json::from_str(&policy_json.ok_or(StoreError::NotFound)?)?;
         policy.validate()?;
         let identity_id = identity_id_on(&mut tx, identity).await?;
+        if let Some(actor) = actor {
+            let device = PeerKey::parse(&receipt.by_node_id).map_err(|_| StoreError::NotFound)?;
+            if identity_id_on(&mut tx, &device).await? != actor
+                || !direct_standing_on(&mut tx, actor, resource)
+                    .await?
+                    .is_some_and(|row| {
+                        row.role.is_admin()
+                            && row.removed_at.is_none()
+                            && row.expires_at.is_none_or(|at| at > receipt.at)
+                    })
+            {
+                return Err(StoreError::NotFound);
+            }
+            let row = crate::knock::sqlite::resource_knock_on(&mut tx, receipt.knock_id).await?;
+            let identity_text = identity
+                .canonical_text()
+                .map_err(|_| StoreError::NotFound)?;
+            let row = row
+                .filter(|row| {
+                    row.app_request(&resource.id)
+                        && row
+                            .metadata
+                            .as_ref()
+                            .and_then(|metadata| metadata["identity"].as_str())
+                            == Some(identity_text.as_str())
+                })
+                .ok_or(StoreError::NotFound)?;
+            let requester = PeerKey::parse(&row.node_id).map_err(|_| StoreError::NotFound)?;
+            if identity_id_on(&mut tx, &requester).await? != identity_id {
+                return Err(StoreError::NotFound);
+            }
+        }
         let existing = direct_standing_on(&mut tx, identity_id, resource).await?;
         if let Some(existing) = &existing {
             if existing.role == Role::Blocked || existing.removed_at.is_some() {
@@ -153,6 +214,7 @@ impl ResourceHost for SqliteResourceHost {
                 .expires_at
                 .is_none_or(|expires| expires > receipt.at)
                 && existing.role >= role
+                && !(role.is_admin() && existing.expires_at.is_some())
         }) {
             Some(existing) => existing,
             None => {

@@ -157,6 +157,7 @@ export function buildAddressWorld<Name extends CastAddress>(
         store: setup?.alters === "expiry" ? extendingExpiry(held[name]) : held[name],
         policy: setup?.holds === "nobody" ? { ...DEFAULT_RELAY_POLICY, holdFor: "nobody" } : DEFAULT_RELAY_POLICY,
         relays: setup?.relays?.map((relay) => cast[relay].key),
+        hostedApps: setup?.hostedRelayApps,
         outbox: createMemoryRelayStore(),
       },
     })];

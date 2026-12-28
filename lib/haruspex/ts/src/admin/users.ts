@@ -34,13 +34,13 @@ export interface AdminGenerateInvites {
 }
 
 /** every user, device and invite operation an admin target offers. */
-export function adminUserOps(dispatch: AdminDispatch) {
+export function adminUserOps(dispatch: AdminDispatch, members: "users" | "resource_members" = "users") {
   const call = (command: string, args?: unknown) => dispatch.dispatchOrThrow(command, args);
   const parse = <T>(schema: z.ZodType<T>, data: unknown) => schema.parse(data ?? null);
 
   return {
     async listUsers(options: AdminListOptions = {}): Promise<AdminUserSummary[]> {
-      const data = await call("users_list", {
+      const data = await call(`${members}_list`, {
         include_deleted: options.includeDeleted ?? false,
         ...(options.role === undefined ? {} : { role: options.role }),
         ...(options.limit === undefined ? {} : { limit: options.limit }),
@@ -49,7 +49,7 @@ export function adminUserOps(dispatch: AdminDispatch) {
       return parse(z.array(AdminUserSummarySchema), data ?? []);
     },
     async getUser(id: string): Promise<AdminUserSummary> {
-      return parse(AdminUserSummarySchema, await call("users_get", { user_id: id }));
+      return parse(AdminUserSummarySchema, await call(`${members}_get`, { user_id: id }));
     },
     async listPeers(options: AdminListOptions = {}): Promise<AdminPeerSummary[]> {
       const data = await call("peers_list_all", {
@@ -66,16 +66,16 @@ export function adminUserOps(dispatch: AdminDispatch) {
       return parse(z.array(KnockRequestSchema), data ?? []);
     },
     async updateRole(userId: string, role: string): Promise<void> {
-      await call("users_update_role", { user_id: userId, role });
+      await call(`${members}_update_role`, { user_id: userId, role });
     },
     async deleteUser(userId: string): Promise<void> {
-      await call("users_delete", { user_id: userId });
+      await call(`${members}_delete`, { user_id: userId });
     },
     async hardDeleteUser(userId: string): Promise<void> {
       await call("users_hard_delete", { user_id: userId });
     },
     async restoreUser(userId: string): Promise<void> {
-      await call("users_restore", { user_id: userId });
+      await call(`${members}_restore`, { user_id: userId });
     },
     /** a 24-hour code that lets the account add a passkey on a new device. */
     async generateAccountLink(userId: string): Promise<string> {

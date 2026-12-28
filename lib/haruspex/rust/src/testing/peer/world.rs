@@ -372,6 +372,7 @@ async fn build_world(
                     .map(|relay| cast_key(*relay).clone())
                     .collect(),
                 hub: crate::relay::RelayHub::default(),
+                hosted_apps: setup.and_then(|setup| setup.hosted_relay_apps.clone()),
             },
             avatars: Arc::new(MemoryAvatarStore::default()),
             agent: setup.and_then(|setup| setup.agent.clone()),

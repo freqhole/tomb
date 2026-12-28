@@ -4,7 +4,7 @@ import { buildAddressWorld, buildWorld } from "../../../testing/peer/world.js";
 import type { PeerKey } from "../../../identity/index.js";
 import { ciphertextFromSealed, type PeerChatOptions } from "../../chat.js";
 import { writeChatHistory } from "./records.js";
-import { encode, pairThread, textContent } from "./content.js";
+import { encode, id, pairThread, textContent } from "./content.js";
 
 const worlds: { peers: Record<string, { close(): Promise<void> }> }[] = [];
 afterEach(async () => {
@@ -68,6 +68,79 @@ it("answers send and open with typed failures and never sends", async () => {
   await settleScenario(world.env);
   expect(await nancy.chat.open(sluggo.key)).toMatchObject({ ok: false, reason: "unavailable" });
   expect((await nancy.chat.messages("older").before(undefined, 10)).items).toHaveLength(3);
+});
+
+it("caps active reactions and replaces an unsealed register without adding an outbox item", async () => {
+  const chat: PeerChatOptions = {
+    seal: {
+      async seal() { throw new Error("waiting for a device"); },
+      async acked() { return []; },
+      async open() { return { chats: [], carry: [], taken: false }; },
+    },
+  };
+  const world = buildAddressWorld(["nancy", "sluggo"], undefined, undefined, (name) => name === "nancy" ? { chat } : {});
+  worlds.push(world);
+  const { nancy, sluggo } = world.peers;
+  await nancy.addFriend(sluggo.key);
+  await settleScenario(world.env);
+  await sluggo.respondToRequest((await sluggo.snapshot()).requests.incoming[0].id, "accept");
+  await settleScenario(world.env);
+  const thread = pairThread(nancy.key, sluggo.key);
+  const message = id(sluggo.key, "00000000000000000000000000000001");
+  await writeChatHistory(world.stores.nancy, {
+    thread: { threadId: thread, members: [nancy.key, sluggo.key], createdAt: 1 },
+    messages: [{ id: message, author: sluggo.key, sentAt: 1, text: "parent" }],
+  });
+  expect(await nancy.chat.react(thread, message, "\n", true)).toMatchObject({ ok: false, reason: "invalid_reaction" });
+  for (let index = 0; index < 16; index++) {
+    expect(await nancy.chat.react(thread, message, `key${index}`, true)).toEqual({ ok: true });
+  }
+  await settleScenario(world.env);
+  expect(await nancy.chat.react(thread, message, "overflow", true)).toMatchObject({ ok: false });
+  expect(await nancy.chat.react(thread, message, "key0", false)).toEqual({ ok: true });
+  const outbox = await nancy.outbox.list({ kind: "chat-message", limit: 100 });
+  expect(outbox.items.filter(({ status }) => status === "pending" || status === "waiting")).toHaveLength(16);
+  const [parent] = (await nancy.chat.messages(thread).before(undefined, 1)).items;
+  expect(parent.reactions).toHaveLength(15);
+  expect(parent.reactions?.some(({ key }) => key === "key0")).toBe(false);
+  expect(await nancy.chat.react(thread, message, "overflow", true)).toEqual({ ok: true });
+});
+
+it("sends a bounded parent quote and app data in sealed content", async () => {
+  const bodies: unknown[] = [];
+  const chat: PeerChatOptions = {
+    seal: {
+      async seal(_to, _type, body) {
+        bodies.push(JSON.parse(new TextDecoder().decode(body)));
+        return [];
+      },
+      async acked() { return []; },
+      async open() { return { chats: [], carry: [], taken: false }; },
+    },
+    carrier: { async deliver() { return { ok: true, receipt: "delivered" }; } },
+  };
+  const world = buildAddressWorld(["nancy", "sluggo"], undefined, undefined, (name) => name === "nancy" ? { chat } : {});
+  worlds.push(world);
+  const { nancy, sluggo } = world.peers;
+  await nancy.addFriend(sluggo.key);
+  await settleScenario(world.env);
+  await sluggo.respondToRequest((await sluggo.snapshot()).requests.incoming[0].id, "accept");
+  await settleScenario(world.env);
+  const thread = pairThread(nancy.key, sluggo.key);
+  const parent = id(sluggo.key, "00000000000000000000000000000001");
+  await writeChatHistory(world.stores.nancy, {
+    thread: { threadId: thread, members: [nancy.key, sluggo.key], createdAt: 1 },
+    messages: [{ id: parent, author: sluggo.key, sentAt: 1, text: "😀".repeat(150) }],
+  });
+  const sent = await nancy.chat.send(thread, { text: "reply", replyTo: parent, ext: { example: { value: 1 } } });
+  expect(sent.ok).toBe(true);
+  await settleScenario(world.env);
+  expect(bodies).toContainEqual(expect.objectContaining({
+    kind: "text", text: "reply", reply: { to: parent, quote: "😀".repeat(140) }, ext: { example: { value: 1 } },
+  }));
+  expect((await nancy.chat.messages(thread).before(undefined, 2)).items[0]).toMatchObject({
+    reply: { to: parent, state: "held" }, ext: { example: { value: 1 } },
+  });
 });
 
 it("returns a pending message before an unreachable carrier finishes, then delivers on retry", async () => {

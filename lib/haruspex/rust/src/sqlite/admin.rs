@@ -1,0 +1,381 @@
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use sqlx::{SqliteConnection, SqlitePool};
+use tokio::sync::{Mutex, MutexGuard};
+use uuid::Uuid;
+
+use crate::{
+    account::{
+        sqlite::{admin::ensure_other_admin_on, SqliteAccountStore},
+        Account, AccountQuery, AccountStore, ManagedAccountStore,
+    },
+    acl::{
+        sqlite::{SqliteGrantStore, SqliteResourceHost},
+        AclEvaluator, Resource, ResourceHost, Role,
+    },
+    api::knocks::{KnockApi, KnockEvents},
+    error::StoreError,
+    group::sqlite::SqliteGroupStore,
+    identity::{lookup::active_identity_for_device, sqlite::SqliteIdentityStore, PeerKey},
+    invite::{code::generate_word_code, sqlite::SqliteInviteStore, ManagedInviteStore},
+    knock::{sqlite::SqliteKnockStore, StrongAuthorizer},
+    lychgate_admin::resource::{
+        account_error, AdminError, AdminKnockStore, AdminMemberEdit, AdminResource,
+        AdminResourceKind, LocalAdminAuthority, LocalAdminSession,
+    },
+    peer::{Clock, PeerOptions},
+};
+
+/// one binding per host, shared by its peers. the owned resources are supplied
+/// by host composition, never by discovery registrations.
+pub struct SqliteAdminAuthority {
+    pool: SqlitePool,
+    resources: Vec<AdminResource>,
+    clock: Arc<dyn Clock>,
+    events: Arc<dyn KnockEvents>,
+    strong: Option<Arc<dyn StrongAuthorizer>>,
+    words: Vec<String>,
+    accounts: SqliteAccountStore,
+    identities: SqliteIdentityStore,
+    evaluator: AclEvaluator,
+    knocks: Arc<SqliteKnockStore>,
+    invites: SqliteInviteStore,
+    admission: Arc<SqliteResourceHost>,
+    lock: Mutex<()>,
+}
+
+impl SqliteAdminAuthority {
+    pub fn new(
+        pool: SqlitePool,
+        resources: Vec<AdminResource>,
+        clock: Arc<dyn Clock>,
+        events: Arc<dyn KnockEvents>,
+        strong: Option<Arc<dyn StrongAuthorizer>>,
+        words: Vec<String>,
+    ) -> Self {
+        Self {
+            accounts: SqliteAccountStore::new(pool.clone()),
+            identities: SqliteIdentityStore::new(pool.clone()),
+            evaluator: AclEvaluator::new(
+                Arc::new(SqliteGrantStore::new(pool.clone())),
+                Arc::new(SqliteGroupStore::new(pool.clone())),
+            ),
+            knocks: Arc::new(SqliteKnockStore::new(pool.clone())),
+            invites: SqliteInviteStore::new(pool.clone()),
+            admission: Arc::new(SqliteResourceHost::new(pool.clone())),
+            lock: Mutex::new(()),
+            pool,
+            resources,
+            clock,
+            events,
+            strong,
+            words,
+        }
+    }
+
+    pub fn admission(&self) -> Arc<SqliteResourceHost> {
+        self.admission.clone()
+    }
+
+    /// attach the same authority and request store to the peer's local facade
+    /// and inbound knock path.
+    pub fn bind(self: &Arc<Self>, options: &mut PeerOptions) {
+        options.admin_authority = Some(self.clone());
+        options.resource_host = Some(self.admission.clone());
+        options.knock_store = Some(self.knocks.clone());
+    }
+}
+
+struct Session<'a> {
+    host: &'a SqliteAdminAuthority,
+    _guard: MutexGuard<'a, ()>,
+    device: PeerKey,
+    actor: Uuid,
+    resource: Resource,
+}
+
+#[async_trait]
+impl LocalAdminAuthority for SqliteAdminAuthority {
+    fn resources(&self) -> &[AdminResource] {
+        &self.resources
+    }
+
+    async fn acquire(
+        &self,
+        resource: &AdminResource,
+        actor: &PeerKey,
+    ) -> Result<Option<Box<dyn LocalAdminSession + '_>>, AdminError> {
+        if !self.resources.contains(resource) {
+            return Ok(None);
+        }
+        let guard = self.lock.lock().await;
+        let resource = match resource.kind {
+            AdminResourceKind::App => {
+                let resource = Resource::app(&resource.id);
+                match self.admission.policy(&resource).await {
+                    Ok(_) => resource,
+                    Err(StoreError::NotFound) => return Ok(None),
+                    Err(error) => return Err(failed(error)),
+                }
+            }
+            AdminResourceKind::Hub => Resource::instance(),
+        };
+        let node = actor.canonical_text().map_err(|_| AdminError::NotAdmin)?;
+        let Some(identity) = active_identity_for_device(&self.identities, &node)
+            .await
+            .map_err(failed)?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(Box::new(Session {
+            host: self,
+            _guard: guard,
+            device: actor.clone(),
+            actor: identity.id,
+            resource,
+        })))
+    }
+}
+
+fn failed(error: impl std::fmt::Display) -> AdminError {
+    tracing::warn!(%error, "resource administration failed");
+    AdminError::Failed
+}
+
+#[derive(sqlx::FromRow)]
+struct MemberRow {
+    id: String,
+    username: String,
+    role: String,
+    created_at: i64,
+    deleted_at: Option<i64>,
+    identity_deleted_at: Option<i64>,
+    expires_at: Option<i64>,
+}
+
+impl MemberRow {
+    fn account(self) -> Result<Account, AdminError> {
+        Ok(Account {
+            id: Uuid::parse_str(&self.id).map_err(failed)?,
+            username: self.username,
+            role: Role::parse(&self.role).ok_or_else(|| failed("invalid stored member role"))?,
+            created_at: self.created_at,
+            deleted_at: self.deleted_at,
+            metadata: None,
+        })
+    }
+}
+
+const MEMBER_ROWS: &str = "SELECT i.id, COALESCE(i.username, i.id) AS username, g.role,
+    i.created_at, COALESCE(i.deleted_at, g.removed_at) AS deleted_at,
+    i.deleted_at AS identity_deleted_at, g.expires_at
+    FROM role_grantz g JOIN identityz i ON i.id = g.subject_id
+    WHERE g.subject_kind = 'identity' AND g.resource_kind = ?1 AND g.resource_id = ?2";
+
+async fn member_on(
+    connection: &mut SqliteConnection,
+    resource: &Resource,
+    id: Uuid,
+) -> Result<Option<MemberRow>, AdminError> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!("{MEMBER_ROWS} AND i.id = ?3")))
+        .bind(&resource.kind)
+        .bind(&resource.id)
+        .bind(id.to_string())
+        .fetch_optional(connection)
+        .await
+        .map_err(failed)
+}
+
+#[async_trait]
+impl LocalAdminSession for Session<'_> {
+    fn identity(&self) -> &PeerKey {
+        &self.device
+    }
+
+    fn resource_kind(&self) -> AdminResourceKind {
+        if self.resource.kind == "instance" {
+            AdminResourceKind::Hub
+        } else {
+            AdminResourceKind::App
+        }
+    }
+
+    fn account_id(&self) -> Uuid {
+        self.actor
+    }
+
+    async fn role_of(&self, identity: &PeerKey) -> Result<Option<Role>, AdminError> {
+        if identity != &self.device {
+            return Ok(None);
+        }
+        let node = identity
+            .canonical_text()
+            .map_err(|_| AdminError::NotAdmin)?;
+        if !active_identity_for_device(&self.host.identities, &node)
+            .await
+            .map_err(failed)?
+            .is_some_and(|identity| identity.id == self.actor)
+        {
+            return Ok(None);
+        }
+        let now = self.host.clock.now().get().div_euclid(1000);
+        self.host
+            .evaluator
+            .effective_role(self.actor, &self.resource, &[], now, None)
+            .await
+            .map_err(failed)
+    }
+
+    fn accounts(&self) -> &dyn ManagedAccountStore {
+        &self.host.accounts
+    }
+
+    async fn member(&self, id: Uuid) -> Result<Option<Account>, AdminError> {
+        if self.resource.kind == "instance" {
+            return self.host.accounts.get(id).await.map_err(failed);
+        }
+        let mut connection = self.host.pool.acquire().await.map_err(failed)?;
+        member_on(&mut connection, &self.resource, id)
+            .await?
+            .map(MemberRow::account)
+            .transpose()
+    }
+
+    async fn members(&self, query: &AccountQuery) -> Result<Vec<Account>, AdminError> {
+        if self.resource.kind == "instance" {
+            return self
+                .accounts()
+                .list_as(self.actor, query)
+                .await
+                .map_err(account_error);
+        }
+        let rows: Vec<MemberRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{MEMBER_ROWS} AND (?3 OR (i.deleted_at IS NULL AND g.removed_at IS NULL))
+            AND (?4 IS NULL OR (g.role = ?4 AND g.expires_at IS NULL))
+            ORDER BY i.created_at DESC, i.id LIMIT ?5 OFFSET ?6"
+        )))
+        .bind(&self.resource.kind)
+        .bind(&self.resource.id)
+        .bind(query.include_deleted)
+        .bind(query.role.map(|role| role.as_str()))
+        .bind(i64::from(query.limit.unwrap_or(50)))
+        .bind(i64::from(query.offset.unwrap_or(0)))
+        .fetch_all(&self.host.pool)
+        .await
+        .map_err(failed)?;
+        rows.into_iter().map(MemberRow::account).collect()
+    }
+
+    async fn edit_member(
+        &self,
+        target: &Account,
+        edit: AdminMemberEdit,
+        now: i64,
+    ) -> Result<(), AdminError> {
+        use AdminMemberEdit::*;
+
+        let mut tx = self
+            .host
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(failed)?;
+        let now = now.max(self.host.clock.now().get().div_euclid(1000));
+        let node = self
+            .device
+            .canonical_text()
+            .map_err(|_| AdminError::NotAdmin)?;
+        let still_bound: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM device_nodez WHERE node_id = ?1 AND identity_id = ?2 AND deleted_at IS NULL)",
+        )
+        .bind(&node).bind(self.actor.to_string()).fetch_one(&mut *tx).await.map_err(failed)?;
+        let actor = member_on(&mut tx, &self.resource, self.actor).await?;
+        if !still_bound
+            || !actor.is_some_and(|row| {
+                row.deleted_at.is_none()
+                    && row.expires_at.is_none_or(|at| at > now)
+                    && Role::parse(&row.role).is_some_and(|role| role.is_admin())
+            })
+        {
+            return Err(AdminError::NotAdmin);
+        }
+
+        let current = member_on(&mut tx, &self.resource, target.id)
+            .await?
+            .ok_or(AdminError::NotFound)?;
+        if current.role == Role::Root.as_str() {
+            return Err(AdminError::RootProtected);
+        }
+        if self.resource.kind != "instance" && current.identity_deleted_at.is_some() {
+            return Err(AdminError::NotFound);
+        }
+        if current.role != target.role.as_str() || current.deleted_at != target.deleted_at {
+            return Err(AdminError::Failed);
+        }
+        if target.role == Role::Admin
+            && target.deleted_at.is_none()
+            && current.expires_at.is_none()
+            && matches!(edit, ChangeRole(_) | Remove)
+        {
+            ensure_other_admin_on(&mut tx, &self.resource, target.id)
+                .await
+                .map_err(account_error)?;
+        }
+        if self.resource.kind == "instance" && !matches!(edit, ChangeRole(_)) {
+            sqlx::query("UPDATE identityz SET deleted_at = ?1 WHERE id = ?2")
+                .bind(matches!(edit, Remove).then_some(now))
+                .bind(target.id.to_string())
+                .execute(&mut *tx)
+                .await
+                .map_err(failed)?;
+        } else if let ChangeRole(role) = edit {
+            sqlx::query("UPDATE role_grantz SET role = ?4, granted_by = ?5, granted_at = ?6,
+                expires_at = CASE WHEN ?4 IN ('blocked', 'admin') THEN NULL ELSE expires_at END
+                WHERE resource_kind = ?1 AND resource_id = ?2 AND subject_id = ?3 AND subject_kind = 'identity'")
+                .bind(&self.resource.kind).bind(&self.resource.id).bind(target.id.to_string())
+                .bind(role.as_str()).bind(node).bind(now)
+                .execute(&mut *tx).await.map_err(failed)?;
+        } else {
+            sqlx::query(
+                "UPDATE role_grantz SET removed_at = ?4 WHERE resource_kind = ?1
+                AND resource_id = ?2 AND subject_id = ?3 AND subject_kind = 'identity'",
+            )
+            .bind(&self.resource.kind)
+            .bind(&self.resource.id)
+            .bind(target.id.to_string())
+            .bind(matches!(edit, Remove).then_some(now))
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+        }
+        tx.commit().await.map_err(failed)
+    }
+
+    fn knocks(&self) -> KnockApi<'_, dyn AdminKnockStore + '_> {
+        KnockApi {
+            knocks: self.host.knocks.as_ref(),
+            default_role: Role::Member,
+            events: self.host.events.as_ref(),
+            retry_after_seconds: 1,
+        }
+    }
+
+    fn resource_host(&self) -> Option<&dyn ResourceHost> {
+        Some(self.host.admission.as_ref())
+    }
+
+    fn invites(&self) -> &dyn ManagedInviteStore {
+        &self.host.invites
+    }
+
+    fn new_invite_codes(&self, word_count: usize, count: u32) -> Result<Vec<String>, AdminError> {
+        (0..count)
+            .map(|_| generate_word_code(&self.host.words, word_count).map_err(failed))
+            .collect()
+    }
+
+    fn strong_authorizer(&self) -> Option<&dyn StrongAuthorizer> {
+        self.host.strong.as_deref()
+    }
+}

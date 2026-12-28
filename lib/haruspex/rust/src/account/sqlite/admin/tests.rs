@@ -138,7 +138,11 @@ async fn only_admins_list_and_restore_and_change_roles() {
 #[tokio::test]
 async fn a_deleted_actor_is_not_authorized() {
     let (store, [_, admin, member, _]) = setup().await;
-    store.delete_as(admin.id, admin.id, 10).await.unwrap();
+    assert!(matches!(
+        store.delete_as(admin.id, admin.id, 10).await,
+        Err(AccountManagementError::LastAdmin)
+    ));
+    store.set_deleted_at(admin.id, Some(10)).await.unwrap();
     assert!(matches!(
         store.set_role_as(admin.id, member.id, Role::Viewer).await,
         Err(AccountManagementError::NotAuthorized)

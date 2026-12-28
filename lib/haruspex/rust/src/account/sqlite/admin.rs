@@ -9,7 +9,7 @@ use super::super::{
     Account, AccountManagementError, AccountQuery, AccountStore, ManagedAccountStore,
 };
 use super::{first_root_on, get_on, SqliteAccountStore, UPSERT_GRANT};
-use crate::acl::Role;
+use crate::acl::{Resource, Role};
 use crate::error::StoreError;
 use crate::registration::validate_username;
 
@@ -47,6 +47,47 @@ async fn target_account(
 
 fn store(error: sqlx::Error) -> AccountManagementError {
     AccountManagementError::Store(error.into())
+}
+
+pub(crate) async fn ensure_other_admin_on(
+    connection: &mut SqliteConnection,
+    resource: &Resource,
+    target: Uuid,
+) -> Result<(), AccountManagementError> {
+    let another: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM role_grantz g JOIN identityz i ON i.id = g.subject_id
+         WHERE g.subject_kind = 'identity' AND g.resource_kind = ?1 AND g.resource_id = ?2
+           AND g.role = 'admin' AND g.expires_at IS NULL AND g.removed_at IS NULL
+           AND i.deleted_at IS NULL AND i.id != ?3)",
+    )
+    .bind(&resource.kind)
+    .bind(&resource.id)
+    .bind(target.to_string())
+    .fetch_one(connection)
+    .await
+    .map_err(store)?;
+    if !another {
+        return Err(AccountManagementError::LastAdmin);
+    }
+    Ok(())
+}
+
+async fn set_instance_role(
+    connection: &mut SqliteConnection,
+    target: Uuid,
+    role: Role,
+    now: i64,
+) -> Result<(), AccountManagementError> {
+    sqlx::query(UPSERT_GRANT)
+        .bind(Uuid::new_v4().to_string())
+        .bind(target.to_string())
+        .bind(role.as_str())
+        .bind(ROOT_GRANTOR)
+        .bind(now)
+        .execute(connection)
+        .await
+        .map_err(store)?;
+    Ok(())
 }
 
 fn username_conflict(error: sqlx::Error) -> AccountManagementError {
@@ -188,28 +229,41 @@ impl ManagedAccountStore for SqliteAccountStore {
         target: Uuid,
         role: Role,
     ) -> Result<Account, AccountManagementError> {
+        if !role.is_assignable() {
+            return Err(AccountManagementError::RootNotGrantable);
+        }
+        self.set_member_role_as(actor, target, role).await
+    }
+
+    async fn set_member_role_as(
+        &self,
+        actor: Uuid,
+        target: Uuid,
+        role: Role,
+    ) -> Result<Account, AccountManagementError> {
         let mut tx = self
             .pool
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(store)?;
         admin_actor(&mut tx, actor).await?;
-        if !role.is_assignable() {
+        if role == Role::Root {
             return Err(AccountManagementError::RootNotGrantable);
         }
         let account = target_account(&mut tx, target).await?;
         if account.role == Role::Root {
             return Err(AccountManagementError::RootProtected);
         }
-        sqlx::query(UPSERT_GRANT)
-            .bind(Uuid::new_v4().to_string())
-            .bind(target.to_string())
-            .bind(role.as_str())
-            .bind(ROOT_GRANTOR)
-            .bind(time::OffsetDateTime::now_utc().unix_timestamp())
-            .execute(&mut *tx)
-            .await
-            .map_err(store)?;
+        if account.role == Role::Admin && account.deleted_at.is_none() && role < Role::Admin {
+            ensure_other_admin_on(&mut tx, &Resource::instance(), target).await?;
+        }
+        set_instance_role(
+            &mut tx,
+            target,
+            role,
+            time::OffsetDateTime::now_utc().unix_timestamp(),
+        )
+        .await?;
         let account = target_account(&mut tx, target).await?;
         tx.commit().await.map_err(store)?;
         Ok(account)
@@ -256,7 +310,13 @@ impl ManagedAccountStore for SqliteAccountStore {
         if actor != target && acting.role < Role::Admin {
             return Err(AccountManagementError::NotAuthorized);
         }
-        target_account(&mut tx, target).await?;
+        let account = target_account(&mut tx, target).await?;
+        if account.role == Role::Root {
+            return Err(AccountManagementError::RootProtected);
+        }
+        if account.role == Role::Admin && account.deleted_at.is_none() {
+            ensure_other_admin_on(&mut tx, &Resource::instance(), target).await?;
+        }
         sqlx::query("UPDATE identityz SET deleted_at = COALESCE(deleted_at, ?1) WHERE id = ?2")
             .bind(now)
             .bind(target.to_string())
@@ -279,7 +339,10 @@ impl ManagedAccountStore for SqliteAccountStore {
             .await
             .map_err(store)?;
         admin_actor(&mut tx, actor).await?;
-        target_account(&mut tx, target).await?;
+        let account = target_account(&mut tx, target).await?;
+        if account.role == Role::Root {
+            return Err(AccountManagementError::RootProtected);
+        }
         sqlx::query("UPDATE identityz SET deleted_at = NULL WHERE id = ?1")
             .bind(target.to_string())
             .execute(&mut *tx)
@@ -303,6 +366,9 @@ impl ManagedAccountStore for SqliteAccountStore {
         let account = target_account(&mut connection, target).await?;
         if account.role == Role::Root {
             return Err(AccountManagementError::RootProtected);
+        }
+        if account.role == Role::Admin && account.deleted_at.is_none() {
+            ensure_other_admin_on(&mut connection, &Resource::instance(), target).await?;
         }
         Ok(account)
     }

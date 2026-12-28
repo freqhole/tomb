@@ -20,13 +20,16 @@ AppResult
 AppSend
 AppSubscription
 AvatarStore
+BackupDatasetUsage
 BackupEnabled
+BackupHubUsage
 BackupReason
 BackupReasonCode
 BackupRestored
 BackupResult
 BackupState
 BackupStatus
+BackupUsage
 BridgeEvent
 BridgeReply
 BridgeRequest

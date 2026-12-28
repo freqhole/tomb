@@ -296,12 +296,14 @@ export interface Peer {
 /** a local peer owns the delivery engine; remote support follows the Rust implementation. */
 export interface LocalPeer extends Peer {
   admin(resource: AdminResource): Promise<PeerAdmin>;
+  administeredResources(): Promise<AdminResource[]>;
   readonly access: PeerAccess;
   readonly apps: PeerApps & AppConsent;
   readonly settings: PeerSettingsApi & {
     /** the knock audience is synced to this identity's other devices. */
     update(patch: SettingsPatch): Promise<PeerResult>;
   };
+  /** host-bound app identity; consent is checked for this id and the root peer stays host-only. */
   as(app: string): ScopedPeer;
   readonly inbox: PeerInbox;
   readonly shares: PeerShares;

@@ -20,6 +20,8 @@ const query = new URLSearchParams(location.search);
 // NAME=<cast> runs as that seeded cast member in memory; otherwise as the user's own persisted identity.
 const seed = import.meta.env.VITE_NECROPOLIS_NAME || undefined;
 const wallKey = `necropolis.wall.${seed ?? "me"}`;
+// set once this identity has tried the cast's wall, so the automatic connect happens only once.
+const autoKey = `${wallKey}.auto`;
 
 async function start() {
   const bridge = query.get("bridge");
@@ -44,6 +46,7 @@ function Necropolis(props: { peer: Peer | RemotePeer }) {
   const [wall, setWall] = createSignal(localStorage.getItem(wallKey) ?? undefined);
   const [castLink, setCastLink] = createSignal<string>();
   const [client, setClient] = createSignal<WallClient>();
+  const [tried, setTried] = createSignal(localStorage.getItem(autoKey) !== null);
   void castWallLink().then(setCastLink);
   onCleanup(() => client()?.close());
 
@@ -58,7 +61,10 @@ function Necropolis(props: { peer: Peer | RemotePeer }) {
   const connection: WallConnection | undefined = canJoinWall(peer) ? {
     get wall() { return wall(); },
     get castLink() { return castLink(); },
+    get auto() { return !tried() && !wall(); },
     async connect(text) {
+      localStorage.setItem(autoKey, "1");
+      setTried(true);
       const link = wallLinkText(text);
       const parsed = parseWallLink(link);
       if (!parsed.ok) return { ok: false, reason: "invalid", detail: parsed.error };
@@ -68,6 +74,12 @@ function Necropolis(props: { peer: Peer | RemotePeer }) {
       setWall(parsed.peer_key);
       await open(peer, parsed.peer_key);
       return result;
+    },
+    disconnect() {
+      client()?.close();
+      setClient(undefined);
+      localStorage.removeItem(wallKey);
+      setWall(undefined);
     },
   } : undefined;
   return <WallApp data={client()} connection={connection} account={<SocialPanel peer={peer} expandable />} />;

@@ -12,6 +12,10 @@ import { canonicalJson } from "../../../record/canonical.js";
 import { DEFAULT_RECORD_LIMITS } from "../../../record/extra.js";
 import type { SocialSnapshot, SocialTransaction } from "../../../social/core/contracts.js";
 import type { JsonValue } from "../../../social/policy/types.js";
+import { createExtRegistry } from "../../../record/ext_registry.js";
+import { authorize } from "../../../social/access/rules.js";
+import { grantsFromRecords } from "../../../social/access/grant.js";
+import type { Scope } from "../../../social/access/scope.js";
 import { RecordIdSchema, type UnixMillis } from "../../../social/core/primitives.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import { ProfileRules, validateStatus, type ProfileStatus } from "../../../social/profile/profile.js";
@@ -20,6 +24,7 @@ import type { CoreContext } from "../context.js";
 import { dialDevice } from "../devices/dial.js";
 import { isFriend } from "../devices/directory.js";
 import { scopeFor } from "../ids.js";
+import { appAnswers, loadSettings, readAppStatuses } from "../presence/settings.js";
 import { checkPatch, disclosedFields, extVersions, profileResponse, type OwnProfile, type ProfilePatch, type ProfileUpdateError } from "./rules.js";
 
 const OWN_KIND = "peer_core_own_ext";
@@ -164,11 +169,28 @@ const put = (ctx: CoreContext, kind: string, text: string, value: JsonValue) => 
 
 export async function readOwnProfile(ctx: CoreContext, tx?: SocialTransaction): Promise<OwnProfile> {
   const load = (tx: SocialTransaction) => tx.loadOpaque(OWN_KIND, OWN_ID, DEFAULT_RECORD_LIMITS);
-  const record = await (tx === undefined ? transact(ctx, load) : load(tx));
+  const [record, social, saved] = tx === undefined
+    ? await transact(ctx, (transaction) => Promise.all([
+      load(transaction), transaction.load(scopeFor(ctx.key, [], ["app_grant"])), loadSettings(ctx, transaction),
+    ]))
+    : await Promise.all([load(tx), tx.load(scopeFor(ctx.key, [], ["app_grant"])), loadSettings(ctx, tx)]);
   const { name, bio = null, avatar = null, accent = null } = ctx.profile;
+  const manual = current(ctx.status, ctx.clock.now());
+  const activity = appAnswers(saved.app_activity);
+  const statuses = readAppStatuses(saved.app_statuses);
+  const registry = ctx.options.extensions ?? createExtRegistry();
+  const grants = grantsFromRecords(social.appGrants);
+  const now = ctx.clock.now();
+  const action: Scope = { kind: "action", name: "status:write" };
+  const selected = Object.entries(statuses)
+    .filter(([app, value]) => activity[app] === true && value.status !== null && current(value.status, now) !== null &&
+      authorize({ unlisted: ctx.options.unlisted ?? "prompt" }, grants, registry, { app }, action, "write", now) === "allow")
+    // newest HLC wins; ties use descending app id for stable projection.
+    .sort(([leftApp, left], [rightApp, right]) =>
+      right.hlc.localeCompare(left.hlc) || leftApp.localeCompare(rightApp))[0];
   return {
     name, bio, avatar, accent, ext: record?.deletedAt === null ? record.value as OwnProfile["ext"] : {},
-    status: current(ctx.status, ctx.clock.now()),
+    status: manual ?? (selected ? { ...selected[1].status!, via: selected[0] } : null),
   };
 }
 
@@ -199,7 +221,9 @@ export async function readProfiles(ctx: CoreContext, { edges }: SocialSnapshot) 
     statuses: new Map(statusRows.flatMap(({ id, deletedAt, value }): [PeerKey, ProfileStatus][] => {
       const key = ofFriend(id, deletedAt);
       const valid = validateStatus(value);
-      const status = valid.ok ? current(valid.value, now) : null;
+      const via = typeof value === "object" && value !== null && "via" in value &&
+        typeof value.via === "string" && value.via !== "" ? value.via : undefined;
+      const status = valid.ok ? current({ ...valid.value, ...(via ? { via } : {}) }, now) : null;
       return key && status ? [[key, status]] : [];
     })),
   };
@@ -231,7 +255,9 @@ export async function receiveProfile(ctx: CoreContext, from: PeerKey, device: Pe
   }
   await put(ctx, FRIEND_KIND, from, ext ?? {});
   const valid = validateStatus(status);
-  await put(ctx, FRIEND_STATUS_KIND, from, valid?.ok ? { ...valid.value } : null);
+  const via = typeof status?.via === "string" && status.via !== "" ? status.via : undefined;
+  await put(ctx, FRIEND_STATUS_KIND, from, valid?.ok
+    ? { ...valid.value, ...(via ? { via } : {}) } : null);
   if (avatar !== undefined && avatar !== (edge?.card?.avatar ?? null)) await ctx.avatars.cleanup();
   const actual = revision(message);
   if (actual !== undefined) state(ctx).revisions.set(from, actual);

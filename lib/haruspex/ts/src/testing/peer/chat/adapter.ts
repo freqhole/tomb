@@ -23,7 +23,7 @@ export interface SealedChatWorld {
   view(key: PeerKey): { events: ChatEvent[]; wire: { items: number; taken: number; plaintext: boolean; ticketsTraded: boolean } };
 }
 
-const commands = ["seedChat", "sendMessage", "sendSealed", "upgradeChat", "openChat", "markRead", "pageMessages",
+const commands = ["seedChat", "sendMessage", "reactMessage", "sendSealed", "upgradeChat", "openChat", "markRead", "pageMessages",
   "setChatContext", "muteChat"] as const;
 type ChatScenarioCommand = typeof commands[number];
 
@@ -81,7 +81,17 @@ export function createChatScenario(
           thread = opened.value;
         }
         sealed?.sent(String(args.text));
-        return check(await peer.chat.send(thread, { text: String(args.text) }), args.refused);
+        return check(await peer.chat.send(thread, { text: String(args.text),
+          ...(typeof args.replyTo === "string" && { replyTo: args.replyTo }) }), args.refused);
+      }
+      case "reactMessage": {
+        const friend = keyOf(args.with);
+        if (friend) {
+          const found = (await peer.chat.threads()).find(({ members }) => members.length === 1 && members[0] === friend);
+          if (!found) return error("no chat thread with that peer");
+          thread = found.id;
+        }
+        return check(await peer.chat.react(thread, String(args.message), String(args.key), args.on === true), args.refused);
       }
       case "sendSealed": {
         const to = keyOf(args.to);
@@ -156,8 +166,9 @@ export function createChatScenario(
       })),
       ...(page && {
         page: {
-          items: page.items.map(({ id, author, text, sentAt, status }) => ({
+          items: page.items.map(({ id, author, text, sentAt, status, reply, reactions }) => ({
             id, from: nameOf(author), text, at: sentAt, status: status ?? null,
+            ...(reply && { reply }), reactions: reactions ?? [],
           })),
           // the page's order as one value, since an expected list matches in any order.
           texts: page.items.map(({ text }) => text).join(","),

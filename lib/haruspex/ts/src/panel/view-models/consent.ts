@@ -17,6 +17,8 @@ export interface ConsentRequestView {
  * `APP_ICON_MAX_CHARS` falls back to the app's letter. `description` is one line of at most `APP_DESCRIPTION_MAX_CHARS`.
  */
 export type ConnectedAppView = Pick<ConsentRequestView, "id" | "app" | "read" | "write" | "expires"> & AppDisplay & {
+  /** whether this app may publish its separately attributed status; unset is off. */
+  activity?: boolean;
   /**
    * the app's relay provider state: absent when the app never offered one. `provides` can flip while a screen is open;
    * it never resets `relayUse`. needs: `AppView.relay` from `peer.apps.list()` (RELAY-APP-1).

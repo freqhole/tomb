@@ -174,6 +174,16 @@ export function createInboxService(context: () => Promise<CoreContext>, commands
       if (event.type === "notification" && (!filter || filter(event.notification))) listener(event.notification);
     }),
     markRead: (id) => setState(id, "read"),
+    async markAllRead(filter = {}) {
+      try {
+        const ctx = await context();
+        const unread = (await read(ctx)).filter(({ row }) => row.state === "unread" && matches(row, filter));
+        await write(ctx, unread.map(({ row: { id } }) => ({ id, status: status(ctx, "read") })));
+        return OK;
+      } catch {
+        return failure("failed");
+      }
+    },
     async policy() { return structuredClone(policy(await context())); },
     async setPolicy(input) {
       const result = notificationPolicy.safeParse(input);

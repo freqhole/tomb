@@ -402,20 +402,47 @@ impl SealPort for ManagedSeal {
         let inner = self.inner.lock().await;
         let view = inner.seal.snapshot();
         let busy = view.orphans + view.held_commits + view.intents > 0;
-        inner
+        let identities: std::collections::BTreeSet<_> = inner
             .allowed
             .0
-            .iter()
-            .filter(|(identity, _)| **identity != view.me.identity)
-            .filter_map(|(identity, devices)| {
+            .keys()
+            .chain(view.threads.iter().map(|thread| &thread.peer))
+            .filter(|identity| **identity != view.me.identity)
+            .cloned()
+            .collect();
+        identities
+            .into_iter()
+            .filter_map(|identity| {
+                let devices_allowed = inner.allowed.0.get(&identity).cloned().unwrap_or_default();
                 let thread = view
                     .threads
                     .iter()
-                    .find(|thread| &thread.peer == identity && thread.primary && !thread.archived);
-                let ticketed = devices
+                    .find(|thread| thread.peer == identity && thread.primary && !thread.archived);
+                let archived = view
+                    .threads
+                    .iter()
+                    .any(|thread| thread.peer == identity && thread.archived);
+                let ticketed = devices_allowed
                     .iter()
                     .any(|device| view.tickets.get(device).copied().unwrap_or_default() > 0);
                 let (state, devices, suite) = match thread {
+                    Some(thread)
+                        if !matches!(
+                            crate::seal::suite::lookup(&thread.suite),
+                            Ok(suite) if suite.status != crate::seal::suite::SuiteStatus::Retired
+                        ) =>
+                    {
+                        (
+                            SealedState::UnsupportedSuite,
+                            thread
+                                .members
+                                .iter()
+                                .filter(|member| member.identity == identity)
+                                .map(|member| member.device.clone())
+                                .collect(),
+                            thread.suite.clone(),
+                        )
+                    }
                     Some(thread) => (
                         if busy {
                             SealedState::CatchingUp
@@ -425,10 +452,21 @@ impl SealPort for ManagedSeal {
                         thread
                             .members
                             .iter()
-                            .filter(|member| &member.identity == identity)
+                            .filter(|member| member.identity == identity)
                             .map(|member| member.device.clone())
                             .collect(),
                         thread.suite.clone(),
+                    ),
+                    None if archived => (
+                        SealedState::Removed,
+                        Vec::new(),
+                        view.threads
+                            .iter()
+                            .find(|thread| thread.peer == identity && thread.archived)
+                            .map_or_else(
+                                || self.options.current_suite.clone(),
+                                |thread| thread.suite.clone(),
+                            ),
                     ),
                     None => (
                         if ticketed {
@@ -441,7 +479,7 @@ impl SealPort for ManagedSeal {
                     ),
                 };
                 Some(SealedThread {
-                    peer: PeerKey::parse(identity).ok()?,
+                    peer: PeerKey::parse(&identity).ok()?,
                     state,
                     devices,
                     classical_only: suite != self.options.current_suite,

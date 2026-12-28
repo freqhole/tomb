@@ -8,19 +8,25 @@ const HEART = String.fromCodePoint(0x2764, 0xfe0f);
 /*
  * a stand-in for read receipts and reactions (docs/haruspex-chat-events.md sections 11 and 13, card CHAT-EVENTS-2)
  * and relay holds (docs/haruspex-relay-app-spec.md section 2.7, card RELAY-APP-8) until the core fills `readBy`,
- * `reactions` and `heldBy` and implements `chat.react`; delete it then. a friend who answered has read everything
- * before the answer and hearts the message they answered, a message to an offline friend that has not arrived is
+ * `reactions` and `heldBy` and implements `chat.react`; delete it then. a friend who answered or reacted has read
+ * everything before that message, a message to an offline friend that has not arrived is
  * held by nancy's freqhole relay (status `sent`, as the core will report it), and nancy's reactions live in memory.
  */
 export function withSampleChatEvents<P extends Peer>(peer: P, online: (key: Peer["key"]) => boolean): P {
   const mine = new Map<string, Set<string>>();
-  // the newest friend reply and nancy's message it answered (the newest of hers before it).
   const answered = async (thread: string) => {
     const items = (await peer.chat.messages(thread).before(undefined, 20)).items;
-    const index = items.findIndex(item => item.author !== peer.key);
-    if (index < 0) return undefined;
-    const message = items.slice(index).find(item => item.author === peer.key);
-    return message && { reader: items[index].author, message };
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index];
+      if (item.author !== peer.key) {
+        const message = items.slice(index).find(candidate => candidate.author === peer.key);
+        if (message) return { reader: item.author, message };
+      } else {
+        const reader = item.reactions?.flatMap(reaction => reaction.by).find(key => key !== peer.key);
+        if (reader) return { reader, message: item };
+      }
+    }
+    return undefined;
   };
   const decorate = (thread: string) => async (page: ChatPage): Promise<ChatPage> => {
     const friends = (await peer.chat.threads()).find(({ id }) => id === thread)?.members ?? [];

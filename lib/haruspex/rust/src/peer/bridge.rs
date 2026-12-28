@@ -23,6 +23,8 @@
 //!   `snapshot.access` and `snapshot.registeredApps` are always present, including when empty, so
 //!   callers can distinguish supported empty app/access state from an older bridge. scoped app
 //!   reads are not on this bridge: they require a host-bound app principal.
+//! - `administeredResources {}` and `admin {resource, request}` use the authenticated
+//!   peer's authority binding. `request.kind` selects the typed operation.
 //! - `app_send {app, to, body}` sends direct app data and answers `"delivered"`, `"unreachable"`
 //!   or `"refused"`; `app_subscribe {app}` and `app_unsubscribe {app}` turn the event
 //!   `{ type: "app.data", item: { app, from, body } }` on and off, where `from` is the
@@ -37,7 +39,7 @@
 //! - `shares_list {app?, unread?, dismissed?, limit?, after?}`, `shares_mark_read {id}`,
 //!   `shares_dismiss {id}`, `shares_restore {id}`, `shares_send {draft}`. send validates only.
 //! - `notifications_list`, `notifications_mark_read {entryId}`, `notifications_policy` and
-//!   `notifications_set_policy {policy}`. predicates run on the caller side; events are
+//!   `notifications_mark_all_read {filter?}`, `notifications_set_policy {policy}`. predicates run on the caller side; events are
 //!   `{ type: "inbox.entry", entry }` and `{ type: "notification", notification }`.
 //!   an intake host sharing an active peer's inbox sets `LinkHostOptions::on_link_request`
 //!   to `PeerCore::link_request_hook()`; a first-run bootstrap has no active inbox yet.
@@ -125,7 +127,10 @@
 use std::{future::Future, pin::Pin};
 
 mod access;
+mod admin;
 mod app_data;
+#[cfg(feature = "backup")]
+mod backup;
 mod chat;
 mod notifications;
 mod shares;
@@ -187,6 +192,25 @@ const METHODS: &[(&str, Method)] = &[
     ("notifications_mark_read", |core, input| {
         Box::pin(notifications::mark_read(core, input))
     }),
+    ("notifications_mark_all_read", |core, input| {
+        Box::pin(notifications::mark_all_read(core, input))
+    }),
+    #[cfg(feature = "backup")]
+    ("backup_status", |core, _| Box::pin(backup::status(core))),
+    #[cfg(feature = "backup")]
+    ("backup_enable", |core, input| {
+        Box::pin(backup::enable(core, input))
+    }),
+    #[cfg(feature = "backup")]
+    ("backup_disable", |core, _| Box::pin(backup::disable(core))),
+    #[cfg(feature = "backup")]
+    ("backup_rotate", |core, _| Box::pin(backup::rotate(core))),
+    #[cfg(feature = "backup")]
+    ("backup_restore", |core, input| {
+        Box::pin(backup::restore(core, input))
+    }),
+    #[cfg(feature = "backup")]
+    ("backup_usage", |core, _| Box::pin(backup::usage(core))),
     ("notifications_policy", |core, _| {
         Box::pin(notifications::policy(core))
     }),
@@ -279,6 +303,15 @@ const METHODS: &[(&str, Method)] = &[
     ("consent_revoke", |core, input| {
         Box::pin(access::revoke(core, input))
     }),
+    ("app_set_activity", |core, input| {
+        Box::pin(access::set_activity(core, input))
+    }),
+    ("app_get_activity", |core, input| {
+        Box::pin(access::get_activity(core, input))
+    }),
+    ("app_set_status", |core, input| {
+        Box::pin(access::set_status(core, input))
+    }),
     ("registerApp", |core, params| {
         Box::pin(register_app(core, params))
     }),
@@ -297,6 +330,10 @@ const METHODS: &[(&str, Method)] = &[
         Box::pin(remove_app(core, params))
     }),
     ("profileGet", |core, _| Box::pin(profile_get(core))),
+    ("administeredResources", |core, params| {
+        Box::pin(admin::list(core, params))
+    }),
+    ("admin", |core, params| Box::pin(admin::call(core, params))),
     ("profileUpdate", |core, params| {
         Box::pin(profile_update(core, params))
     }),

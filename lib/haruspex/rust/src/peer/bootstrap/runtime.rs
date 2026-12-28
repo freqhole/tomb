@@ -190,6 +190,9 @@ impl BootstrapRuntime for Runtime {
                 .clone()
                 .unwrap_or_else(|| Arc::new(RandomIds)),
         );
+        if let Some(authority) = &self.options.admin_authority {
+            authority.bind(&mut options);
+        }
         let mut devices = PeerDeviceOptions::new(material.identity.clone(), stores.devices);
         devices.sync = Some(PeerSyncOptions::default());
         options.devices = Some(devices);

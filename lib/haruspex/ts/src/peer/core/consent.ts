@@ -11,6 +11,8 @@ import type { CoreContext } from "./context.js";
 import { sendAppData } from "./send.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
 import { entry } from "./notifications/entry.js";
+import { appAnswers, clearAppStatus, getAppActivity, loadSettings, setAppActivity, setAppStatus } from "./presence/settings.js";
+import { validateStatus } from "../../social/profile/profile.js";
 
 const MAX_PENDING = 256;
 const failure = (reason: "failed" | "not_found", detail: string) => ({ ok: false, reason, detail } as const);
@@ -28,11 +30,14 @@ export function createConsent(
     catch (error) { return failure("failed", error instanceof Error ? error.message : String(error)); }
   });
 
-  async function replace(ctx: CoreContext, app: string, grant?: AppGrantBody) {
+  async function replace(ctx: CoreContext, app: string, grant?: AppGrantBody): Promise<boolean> {
     const now = ctx.clock.now();
     const tx = await ctx.store.begin();
     try {
       const { appGrants } = await tx.load(scopeFor(ctx.key, [], ["app_grant"]));
+      const clearStatus = appGrants.some(row => row.app === app && row.deleted_at === null &&
+        ((row.expires_at !== null && row.expires_at <= now) ||
+          !row.scopes.some(({ scope, verb }) => verb === "write" && scope.kind === "action" && scope.name === "status:write")));
       const operations: DeltaOperation[] = appGrants.filter((row) => row.app === app && row.deleted_at === null)
         .map((row) => ({
           op: "tombstone", record_kind: "app_grant", id: RecordIdSchema.parse(row.id),
@@ -46,6 +51,7 @@ export function createConsent(
       });
       if (operations.length) await tx.apply({ operations, claim: null, policyTrace: [], rateWindows: [] });
       await tx.commit();
+      return clearStatus;
     } catch (error) {
       await tx.rollback().catch(() => undefined);
       throw error;
@@ -53,6 +59,16 @@ export function createConsent(
   }
 
   const api: AppConsent = {
+    setActivity: (app, enabled) => run<void>(async (ctx) => {
+      if (app === PEER_CORE_CALLER.app || typeof enabled !== "boolean") return failure("failed", "invalid app activity");
+      await setAppActivity(ctx, app, enabled);
+      ctx.options.onChange?.();
+      return { ok: true };
+    }),
+    getActivity: (app) => run<boolean>(async (ctx) => {
+      if (app === PEER_CORE_CALLER.app) return failure("failed", "invalid app activity");
+      return { ok: true, value: await getAppActivity(ctx, app) };
+    }),
     request: (app, { read, write }, reason) => run(async (ctx) => {
       const scopes = structuredClone([
         ...read.map((scope) => ({ scope, verb: "read" as const })),
@@ -79,7 +95,7 @@ export function createConsent(
         granted_at: ctx.clock.now(), expires_at: expiresAt ?? null,
       };
       if (!grant.scopes.length || !validGrantFields(grant)) return failure("failed", "invalid app grant");
-      await replace(ctx, grant.app, grant);
+      if (await replace(ctx, grant.app, grant)) await clearAppStatus(ctx, grant.app);
       pending.delete(id);
       ctx.options.onChange?.();
       return { ok: true };
@@ -92,6 +108,7 @@ export function createConsent(
     revoke: (app) => run<void>(async (ctx) => {
       if (app === PEER_CORE_CALLER.app) return failure("failed", "reserved app");
       await replace(ctx, app);
+      await clearAppStatus(ctx, app);
       ctx.options.onChange?.();
       return { ok: true };
     }),
@@ -114,6 +131,14 @@ export function createConsent(
       }
     }
     return {
+      setStatus: (status) => enqueue(() => permitted<void>({ kind: "action", name: "status:write" }, "write", async (ctx) => {
+        if (appAnswers((await loadSettings(ctx)).app_activity)[app] !== true) return { ok: false, reason: "unavailable" };
+        const valid = status === null ? { ok: true as const, value: null } : validateStatus(status, ctx.clock.now());
+        if (!valid.ok) return { ok: false, reason: "failed" };
+        await setAppStatus(ctx, app, valid.value);
+        ctx.options.onChange?.();
+        return { ok: true };
+      })),
       readDataset: (name) => permitted<unknown>({ kind: "dataset", name }, "read", async (ctx) => {
         switch (name) {
           case "profile": return { ok: true, value: structuredClone(ctx.profile) };

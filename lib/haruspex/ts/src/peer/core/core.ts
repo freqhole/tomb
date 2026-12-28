@@ -1,4 +1,5 @@
 import type { PeerKey } from "../../identity/index.js";
+import { RelayLimitsSchema } from "../../protocol/codegen/schema.js";
 import type { AppEntry, InboxItemDelivery } from "../../inbox/model.js";
 import { createMemoryAvatarStore } from "../../avatar/memory.js";
 import { createAvatarExchange } from "./avatar/index.js";
@@ -136,6 +137,7 @@ export interface PeerCore {
 }
 
 export function createPeerCore(options: CoreContextOptions & NotifyOptions): PeerCore {
+  RelayLimitsSchema.shape.apps.parse(options.relay?.hostedApps ?? "any");
   const trace = createTrace(options.clock);
   const findings: EmergentItem[] = [];
   let suppressed = 0;
@@ -411,6 +413,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     as: consent.scoped,
     access: {
       knock: (...args) => accessCommand<string>((access) => access.knock(...args)),
+      knockForApp: (...args) => accessCommand<string>((access) => access.knockForApp(...args)),
       respondToKnock: (...args) => accessCommand<void>((access) => access.respondToKnock(...args)),
     },
     chat: chat.api,

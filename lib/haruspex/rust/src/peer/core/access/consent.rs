@@ -201,9 +201,15 @@ impl PeerConsent<'_> {
         let envelope =
             Envelope::new(ctx.options.ids.next("app-grant"), now.get()).map_err(|_| INVALID)?;
         let record = SocialRecord::AppGrant(Enveloped::new(envelope, body).map_err(|_| INVALID)?);
-        ctx.replace_app_grant(&request.app, Some(record))
+        let clear_status = ctx
+            .replace_app_grant(&request.app, Some(record))
             .await
             .map_err(|_| STORE_FAILED)?;
+        if clear_status {
+            super::super::settings::clear_app_status(ctx, &request.app)
+                .await
+                .map_err(|_| STORE_FAILED)?;
+        }
         ctx.consent
             .pending
             .lock()
@@ -232,7 +238,32 @@ impl PeerConsent<'_> {
         let ctx = self.0;
         let _changed = ctx.changed_on_return();
         let _operation = ctx.consent.operations.lock().await;
-        ctx.replace_app_grant(app, None)
+        let _ = ctx
+            .replace_app_grant(app, None)
+            .await
+            .map_err(|_| STORE_FAILED)?;
+        super::super::settings::clear_app_status(ctx, app)
+            .await
+            .map_err(|_| STORE_FAILED)
+    }
+
+    pub async fn get_activity(&self, app: &str) -> Result<bool, AppError> {
+        if app.is_empty() || app == PEER_CORE_APP {
+            return Err(INVALID);
+        }
+        super::super::settings::app_activity(self.0, app)
+            .await
+            .map_err(|_| STORE_FAILED)
+    }
+
+    pub async fn set_activity(&self, app: &str, enabled: bool) -> Result<(), AppError> {
+        if app.is_empty() || app == PEER_CORE_APP {
+            return Err(INVALID);
+        }
+        let ctx = self.0;
+        let _changed = ctx.changed_on_return();
+        let _operation = ctx.consent.operations.lock().await;
+        super::super::settings::set_app_activity(ctx, app, enabled)
             .await
             .map_err(|_| STORE_FAILED)
     }
@@ -243,11 +274,26 @@ impl Context {
         &self,
         app: &str,
         grant: Option<SocialRecord>,
-    ) -> Result<(), PeerError> {
+    ) -> Result<bool, PeerError> {
         let now = self.options.clock.now();
         let mut tx = self.options.store.begin().await?;
         let result = async {
             let snapshot = tx.load(&self.scope([])).await?;
+            let clear_status = snapshot.app_grants.iter().any(|row| {
+                row.body.app == app
+                    && !row.envelope.is_deleted()
+                    && (row
+                        .body
+                        .expires_at
+                        .is_some_and(|expires_at| expires_at <= now.get())
+                        || !row.body.scopes.iter().any(|entry| {
+                            entry.verb == Verb::Write
+                                && matches!(
+                                    &entry.scope,
+                                    Scope::Action { name } if name == "status:write"
+                                )
+                        }))
+            });
             let mut operations = Vec::new();
             for row in snapshot
                 .app_grants
@@ -271,19 +317,57 @@ impl Context {
                 })
                 .await?;
             }
-            Ok::<_, PeerError>(())
+            Ok::<_, PeerError>(clear_status)
         }
         .await;
-        if let Err(error) = result {
-            tx.rollback().await;
-            return Err(error);
+        match result {
+            Ok(clear_status) => {
+                tx.commit().await?;
+                Ok(clear_status)
+            }
+            Err(error) => {
+                tx.rollback().await;
+                Err(error)
+            }
         }
-        tx.commit().await?;
-        Ok(())
     }
 }
 
 impl ScopedPeer<'_> {
+    pub async fn set_status(
+        &self,
+        status: Option<crate::social::ProfileStatus>,
+    ) -> Result<(), ScopedError> {
+        let ctx = &self.core.inner;
+        ctx.ensure_hydrated().await?;
+        let _changed = ctx.changed_on_return();
+        let _operation = ctx.consent.operations.lock().await;
+        let social = {
+            let state = ctx.state.lock().await;
+            ctx.read(ctx.scope(state.known.iter())).await?
+        };
+        self.permit(
+            &social.app_grants,
+            &Scope::Action {
+                name: "status:write".to_owned(),
+            },
+            Verb::Write,
+        )?;
+        let status = status
+            .map(|status| {
+                let value = serde_json::to_value(status)
+                    .map_err(|_| ScopedError::Failure { reason: "failed" })?;
+                crate::social::validate_status(&value, Some(ctx.options.clock.now().get()))
+                    .map_err(|_| ScopedError::Failure { reason: "failed" })
+            })
+            .transpose()?;
+        super::super::settings::set_app_status(ctx, &self.app.app, status)
+            .await
+            .map_err(|_| ScopedError::Failure {
+                reason: "unavailable",
+            })
+    }
+
     fn permit(
         &self,
         records: &[Enveloped<AppGrantBody>],

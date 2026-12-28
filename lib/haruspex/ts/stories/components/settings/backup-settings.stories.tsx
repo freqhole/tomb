@@ -8,7 +8,10 @@ import { storyTranslator } from "../../_support/pseudo";
 
 const status = { state: "on", hub: castKey("rollo"), lastOkAt: null, seq: 1, generation: 1, pending: false, reason: null } as const;
 const unavailable = async () => ({ ok: false, reason: "failed", detail: "not available in this example" } as const);
-const backup: PeerBackup = { status: async () => ({ ok: true, value: status }), enable: unavailable, disable: unavailable, rotate: unavailable, restore: unavailable };
+const backup: PeerBackup = {
+  status: async () => ({ ok: true, value: status }), enable: unavailable, disable: unavailable, rotate: unavailable,
+  restore: unavailable, usage: async () => ({ ok: true, value: { hubs: [] } }),
+};
 const usage = { used: 1200, allowed: 4000, datasets: [{ name: "friends", bytes: 400 }, { name: "messages", bytes: 800 }] };
 
 const meta = {

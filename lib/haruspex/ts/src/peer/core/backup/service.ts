@@ -22,7 +22,7 @@ import type { JsonValue } from "../../../social/policy/types.js";
 import type { Cancel } from "../../ports.js";
 import {
   backupFailure, type BackupEnabled, type BackupReason, type BackupResult, type BackupRestored, type BackupState,
-  type BackupStatus, type PeerBackup,
+  type BackupStatus, type BackupUsage, type PeerBackup,
 } from "../../backup.js";
 import type { CoreContext } from "../context.js";
 import { readOwnProfile } from "../profile/index.js";
@@ -121,6 +121,9 @@ async function datasets(ctx: CoreContext): Promise<Datasets> {
 }
 
 const digest = (value: Datasets) => hexEncode(blake3(canonicalJson(value)));
+const datasetSizes = (value: Datasets) => Object.entries(value).map(([name, dataset]) => ({
+  name, bytes: canonicalJson(dataset).length,
+})).sort((left, right) => left.name.localeCompare(right.name));
 
 /** a stable bundle identity id: the first 16 bytes of `blake3(identity key)`, as a v4 uuid. */
 const identityId = (ctx: CoreContext) => uuidFrom(blake3(new TextEncoder().encode(ctx.key)).subarray(0, 16));
@@ -332,6 +335,29 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
 
   const api: PeerBackup = {
     status: () => step(async (current) => status(current, (await load(current)).stored)),
+    usage: () => step(async (current): Promise<BackupUsage> => {
+      const { stored } = await load(current);
+      const control = enabled(stored);
+      const targetHubs = [...new Set(
+        (stored.control?.targets.flatMap(({ hubs: target }) => target) ?? hubs(current)).map((hub) => hub),
+      )];
+      const sets = control === undefined ? {} : await datasets(current);
+      const datasetsByName = control === undefined ? [] : datasetSizes(sets);
+      const used = datasetsByName.reduce((sum, dataset) => sum + dataset.bytes, 0);
+      const reports = await Promise.all(targetHubs.map(async (hub) => {
+        const reply = await exchange(current, hub, { type: "haruspex:relay-info", v: 2 });
+        if (reply.type !== "haruspex:relay-limits") throw new Refused({ code: "hub_unreachable" });
+        const limits = reply.kinds[RELAY_LOCATOR_KIND];
+        const remaining = limits?.quota_remaining?.bytes;
+        return {
+          hub, used,
+          ...(remaining === undefined ? {} : { allowed: used + remaining }),
+          ...(limits === undefined ? {} : { bundleCap: limits.max_payload_bytes }),
+          datasets: datasetsByName,
+        };
+      }));
+      return { hubs: reports };
+    }),
     // assumption (CHAT): "default on once a key source exists" means the app calls this when
     // setup finishes; the facade does not turn itself on, since the code must be shown once.
     enable: (hub) => step(async (current): Promise<BackupEnabled> => {

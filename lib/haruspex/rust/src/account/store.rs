@@ -90,6 +90,8 @@ pub enum AccountManagementError {
     RootNotGrantable,
     #[error("the root account cannot be changed")]
     RootProtected,
+    #[error("cannot remove or demote the last active admin")]
+    LastAdmin,
     #[error("this cannot be done to your own account")]
     CannotTargetSelf,
     #[error("a different root account already exists")]
@@ -107,6 +109,7 @@ impl AccountManagementError {
             Self::InvalidUsername(_) => "invalid_username",
             Self::RootNotGrantable => "root_not_grantable",
             Self::RootProtected => "root_protected",
+            Self::LastAdmin => "last_admin",
             Self::CannotTargetSelf => "cannot_target_self",
             Self::RootExists => "root_exists",
             Self::Store(_) => "account_store_failed",
@@ -121,6 +124,7 @@ impl AccountManagementError {
             Self::InvalidUsername(_) => "error-username-invalid",
             Self::RootNotGrantable => "error-root-not-grantable",
             Self::RootProtected => "error-root-protected",
+            Self::LastAdmin => "error-forbidden",
             Self::CannotTargetSelf => "error-cannot-target-self",
             Self::RootExists => "error-root-exists",
             Self::Store(_) => "error-account-store-failed",
@@ -165,6 +169,15 @@ pub trait ManagedAccountStore: AccountStore {
         target: Uuid,
         role: Role,
     ) -> Result<Account, AccountManagementError>;
+    /// the resource member facade also allows an explicit block.
+    async fn set_member_role_as(
+        &self,
+        actor: Uuid,
+        target: Uuid,
+        role: Role,
+    ) -> Result<Account, AccountManagementError> {
+        self.set_role_as(actor, target, role).await
+    }
     /// an account renames itself.
     async fn rename_self(
         &self,

@@ -20,6 +20,8 @@ use queries::{
 
 pub use journal::PendingDecisionState;
 
+pub(crate) use queries::get_knock_on as resource_knock_on;
+
 pub(crate) async fn record_resource_receipt_on(
     connection: &mut sqlx::SqliteConnection,
     knock_id: Uuid,

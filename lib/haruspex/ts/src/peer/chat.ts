@@ -9,7 +9,7 @@ import type { LimitReached } from "../social/core/limits.js";
 export const CHAT_CONTENT_TYPE = "haruspex:chat";
 
 /** the events the chat facade emits: a message stored, and a delivery status that changed. */
-export const CHAT_EVENTS = ["chat.message", "chat.status"] as const;
+export const CHAT_EVENTS = ["chat.message", "chat.status", "chat.changed"] as const;
 export type ChatEventType = typeof CHAT_EVENTS[number];
 
 export interface ChatCursor {
@@ -28,6 +28,7 @@ export interface StoredChatMessage {
   readonly contentType: typeof CHAT_CONTENT_TYPE;
   /** app data the sender attached, bounded to `CHAT_EXT_MAX` bytes. */
   readonly ext?: Readonly<Record<string, unknown>>;
+  readonly reply?: { readonly to: string; readonly state?: "held" | "missing" | "deleted"; readonly quote?: string };
   /** for a message this identity wrote: how far it got. absent on a message received. */
   readonly status?: ChatMessageStatus;
   /** for a message this identity wrote and a relay holds: the relaying apps' ids, until the recipient has it. */
@@ -69,7 +70,7 @@ export interface ChatHistory {
   after(cursor: ChatCursor, limit: number): Promise<ChatPage>;
 }
 
-export type ChatFailureReason = "unavailable" | "not_found" | "not_a_friend" | "blocked" | "invalid_text" | "failed";
+export type ChatFailureReason = "unavailable" | "not_found" | "not_a_friend" | "blocked" | "invalid_text" | "invalid_reaction" | "failed";
 
 export type ChatResult<T = void> =
   | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })
@@ -79,6 +80,8 @@ export type ChatResult<T = void> =
 
 export interface ChatSendInput {
   readonly text: string;
+  readonly replyTo?: string;
+  readonly ext?: Readonly<Record<string, unknown>>;
 }
 
 export interface PeerChat {
@@ -101,13 +104,14 @@ export interface PeerChat {
    * stored when it is a chat message from a friend, dropped otherwise.
    */
   receive(sealed: Ciphertext): Promise<ChatResult>;
-  /** turns this identity's reaction `key` on a message on or off; absent until the core sends reactions. */
-  react?(thread: string, message: string, key: string, on: boolean): Promise<ChatResult>;
+  /** turns this identity's reaction `key` on a message on or off. */
+  react(thread: string, message: string, key: string, on: boolean): Promise<ChatResult>;
   subscribe(listener: (event: ChatEvent) => void): () => void;
 }
 
 export type ChatEvent =
   | { readonly type: "chat.message"; readonly thread: string; readonly message: string }
+  | { readonly type: "chat.changed"; readonly thread: string; readonly message: string }
   | { readonly type: "chat.status"; readonly thread: string; readonly message: string; readonly status: ChatMessageStatus };
 
 /** a thread as the snapshot shows it: the members as person data. */
@@ -181,7 +185,7 @@ export interface OpenedItem {
  * friend handed out tickets yet (`waiting_for_device`), or a missed commit or a device added again
  * holds items until it catches up (`catching_up`).
  */
-export type SealedState = "ready" | "waiting_for_device" | "catching_up";
+export type SealedState = "ready" | "waiting_for_device" | "catching_up" | "removed" | "unsupported_suite";
 
 /** the sealed thread with one friend, for the chat snapshot. */
 export interface SealedThread {

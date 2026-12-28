@@ -179,6 +179,10 @@ name = "seal-two-devices"
 required-features = ["seal"]
 
 [[example]]
+name = "remote-sealed-bridge"
+required-features = ["test-utils", "seal"]
+
+[[example]]
 name = "knock-exchange"
 required-features = ["test-utils"]
 

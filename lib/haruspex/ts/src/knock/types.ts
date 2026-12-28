@@ -165,6 +165,7 @@ export interface KnockStore {
 export interface KnockRequest {
   knockId: string;
   scope: KnockScope;
+  app?: string;
   message?: string;
   requesterName?: string;
 }
@@ -181,6 +182,7 @@ export interface KnockStatusReply {
   knockId: string;
   /** `denied` is accepted only for the existing protocol compatibility boundary. */
   status: KnockStatus | "declined";
+  app?: string;
   grantedRole?: string;
 }
 

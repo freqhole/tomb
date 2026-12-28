@@ -39,10 +39,11 @@ const wirePage = z.object({ items: z.array(message), next: OrderedCursorSchema.o
 
 const wireEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("chat.message"), item: z.object({ thread: z.string(), message: z.string() }) }),
+  z.object({ type: z.literal("chat.changed"), item: z.object({ thread: z.string(), message: z.string() }) }),
   z.object({ type: z.literal("chat.status"), item: z.object({ thread: z.string(), message: z.string(), status }) }),
 ]);
 
-const reasons = z.enum(["unavailable", "not_found", "not_a_friend", "blocked", "invalid_text", "failed"] satisfies ChatFailureReason[]);
+const reasons = z.enum(["unavailable", "not_found", "not_a_friend", "blocked", "invalid_text", "invalid_reaction", "failed"] satisfies ChatFailureReason[]);
 
 export function createRemoteChat<E extends { readonly code: string; readonly message: string }>(
   channel: ChatChannel<E>, limited: (error: E) => LimitReached | undefined,
@@ -75,7 +76,10 @@ export function createRemoteChat<E extends { readonly code: string; readonly mes
     markRead: (thread, upTo) => command("chat_mark_read", { thread, upTo }),
     mute: (thread, on) => command("chat_mute", { thread, on }),
     open: (friend) => command("chat_open", { friend }, z.string()),
-    send: (thread, { text }) => command("chat_send", { thread, text }, z.string()),
+    send: (thread, input) => input.ext !== undefined
+      ? Promise.resolve({ ok: false, reason: "unavailable", detail: "remote chat does not support app data" })
+      : command("chat_send", { thread, ...input }, z.string()),
+    react: (thread, message, key, on) => command("chat_react", { thread, message, key, on }),
     // sealed items arrive at the peer that holds the seal, never through the bridge.
     receive: async () => CHAT_UNAVAILABLE,
     subscribe: (listener) => channel.onEvent((event) => {

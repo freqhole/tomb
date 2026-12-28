@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::{account::AccountQuery, acl::Role, api::wire_id, knock::StrongAssertion};
 
-use super::{account_error, check_role, AdminError, PeerAdmin};
+use super::{AdminError, PeerAdmin};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -30,18 +30,20 @@ pub struct AdminMemberListOptions {
     pub offset: Option<u32>,
 }
 
-enum Edit {
+#[derive(Clone, Copy)]
+pub enum AdminMemberEdit {
     ChangeRole(Role),
     Remove,
     Restore,
 }
+use AdminMemberEdit as Edit;
 
-impl PeerAdmin {
+impl PeerAdmin<'_> {
     pub async fn list_members(
         &self,
         options: AdminMemberListOptions,
     ) -> Result<Vec<AdminMember>, AdminError> {
-        let (session, caller) = self.authorize().await?;
+        let (session, _) = self.authorize().await?;
         if options.limit == Some(0) {
             return Err(AdminError::InvalidOptions);
         }
@@ -51,11 +53,7 @@ impl PeerAdmin {
             offset: Some(options.offset.unwrap_or(0)),
             ..Default::default()
         };
-        let accounts = session
-            .accounts()
-            .list_as(caller.identity_id.unwrap(), &query)
-            .await
-            .map_err(account_error)?;
+        let accounts = session.members(&query).await?;
         Ok(accounts
             .into_iter()
             .map(|account| AdminMember {
@@ -105,19 +103,16 @@ impl PeerAdmin {
         let (session, caller) = self.authorize().await?;
         let (action, next) = match edit {
             Edit::ChangeRole(role) => {
-                check_role(role)?;
+                if role == Role::Root {
+                    return Err(AdminError::InvalidRole);
+                }
                 ("change-role", Some(role))
             }
             Edit::Remove => ("remove", None),
             Edit::Restore => ("restore", None),
         };
         let target = Uuid::parse_str(id).map_err(|_| AdminError::NotFound)?;
-        let accounts = session.accounts();
-        let account = accounts
-            .get(target)
-            .await
-            .map_err(|_| AdminError::Failed)?
-            .ok_or(AdminError::NotFound)?;
+        let account = session.member(target).await?.ok_or(AdminError::NotFound)?;
         if account.role == Role::Root {
             return Err(AdminError::RootProtected);
         }
@@ -129,17 +124,13 @@ impl PeerAdmin {
             Edit::Restore if active => return Ok(()),
             _ => {}
         }
-        let actor = caller.identity_id.unwrap();
         if account.role == Role::Admin && active {
             let query = AccountQuery {
                 role: Some(Role::Admin),
                 limit: Some(2),
                 ..Default::default()
             };
-            let admins = accounts
-                .list_as(actor, &query)
-                .await
-                .map_err(account_error)?;
+            let admins = session.members(&query).await?;
             if !admins.iter().any(|other| {
                 other.id != target && other.role == Role::Admin && other.deleted_at.is_none()
             }) {
@@ -156,12 +147,8 @@ impl PeerAdmin {
             self.strong(session.as_ref(), &caller, &operation, proof)
                 .await?;
         }
-        match edit {
-            Edit::ChangeRole(role) => accounts.set_role_as(actor, target, role).await,
-            Edit::Remove => accounts.delete_as(actor, target, self.now_seconds()).await,
-            Edit::Restore => accounts.restore_as(actor, target).await,
-        }
-        .map_err(account_error)?;
-        Ok(())
+        session
+            .edit_member(&account, edit, self.now_seconds())
+            .await
     }
 }

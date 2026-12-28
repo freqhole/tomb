@@ -154,6 +154,7 @@ pub enum BackupState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BackupStatus {
     pub state: BackupState,
     pub hub: Option<PeerKey>,
@@ -166,6 +167,7 @@ pub struct BackupStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BackupEnabled {
     /// shown once; `None` when backup was already on.
     pub recovery_code: Option<String>,
@@ -174,12 +176,39 @@ pub struct BackupEnabled {
 
 /// an opened bundle, not applied: the caller confirms before anything is imported (plan 3.7).
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BackupRestored {
     pub identity_id: String,
     pub created_at: u64,
     pub generation: u64,
     pub friends: usize,
     pub datasets: Datasets,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupDatasetUsage {
+    pub name: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupHubUsage {
+    pub hub: PeerKey,
+    pub used: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<u64>,
+    /// the relay's per-put cap for `haruspex:backup`, not its storage quota.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_cap: Option<u64>,
+    pub datasets: Vec<BackupDatasetUsage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupUsage {
+    pub hubs: Vec<BackupHubUsage>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -709,6 +738,71 @@ impl PeerBackup<'_> {
     pub async fn status(&self) -> Result<BackupStatus, PeerError> {
         let (stored, _) = load(self.ctx()).await?;
         status(self.ctx(), &stored).await
+    }
+
+    pub async fn usage(&self) -> Result<BackupUsage, PeerBackupError> {
+        let ctx = self.ctx();
+        let (stored, _) = load(ctx).await?;
+        let control = stored.enabled();
+        let target_hubs = if let Some(control) = &stored.control {
+            control
+                .targets
+                .iter()
+                .flat_map(|target| target.hubs.iter().cloned())
+                .collect::<Vec<_>>()
+        } else {
+            hubs(ctx).await?
+        };
+        let mut unique_hubs = Vec::new();
+        for hub in target_hubs {
+            if !unique_hubs.contains(&hub) {
+                unique_hubs.push(hub);
+            }
+        }
+        let dataset_values = if control.is_some() {
+            datasets(ctx).await?
+        } else {
+            Datasets::new()
+        };
+        let dataset_sizes = dataset_values
+            .iter()
+            .map(|(name, value)| {
+                let bytes = u64::try_from(canonical_json(value)?.len())
+                    .map_err(|_| PeerError::Invalid("backup dataset too large"))?;
+                Ok(BackupDatasetUsage {
+                    name: name.clone(),
+                    bytes,
+                })
+            })
+            .collect::<Result<Vec<_>, PeerError>>()?;
+        let used = dataset_sizes
+            .iter()
+            .map(|dataset| dataset.bytes)
+            .sum::<u64>();
+        let mut reports = Vec::with_capacity(unique_hubs.len());
+        for hub in unique_hubs {
+            let limits = match exchange(ctx, &hub, &RelayMessage::Info { v: 2 }).await {
+                Ok(RelayMessage::Limits { kinds, .. }) => kinds,
+                _ => return Err(BackupReason::HubUnreachable.into()),
+            };
+            let kind = limits.get(RELAY_LOCATOR_KIND);
+            let remaining = kind
+                .and_then(|kind| kind.quota_remaining)
+                .map(|quota| quota.bytes);
+            reports.push(BackupHubUsage {
+                hub,
+                used,
+                allowed: remaining
+                    .map(|bytes| {
+                        used.checked_add(bytes)
+                            .ok_or(PeerError::Invalid("relay quota exceeds supported size"))
+                    })
+                    .transpose()?,
+                bundle_cap: kind.map(|kind| kind.max_payload_bytes),
+                datasets: dataset_sizes.clone(),
+            });
+        }
+        Ok(BackupUsage { hubs: reports })
     }
 
     /// turns backup on with `hub` (or the first relay in use) and a new recovery code, shown

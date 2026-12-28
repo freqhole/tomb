@@ -1,6 +1,6 @@
-//! backup scenario commands: `enableBackup`, `disableBackup`, `rotateBackup` and
-//! `restoreBackup`. the recovery code an enable shows once is kept by cast name, so another peer
-//! can restore with `codeFrom`; the view reports the status and the last restore.
+//! backup scenario commands: `enableBackup`, `disableBackup`, `rotateBackup`, `restoreBackup` and
+//! `backupUsage`. the recovery code an enable shows once is kept by cast name, so another peer can
+//! restore with `codeFrom`; the view reports the status, usage and the last restore.
 
 use std::{
     collections::BTreeMap,
@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "disableBackup",
     "rotateBackup",
     "restoreBackup",
+    "backupUsage",
 ];
 
 pub(super) fn is_backup_command(command: &str) -> bool {
@@ -34,6 +35,7 @@ pub(super) fn is_backup_command(command: &str) -> bool {
 struct Stash {
     codes: BTreeMap<CastName, String>,
     restored: BTreeMap<CastName, Value>,
+    usage: BTreeMap<CastName, Value>,
 }
 
 fn stash() -> &'static SyncMutex<Stash> {
@@ -92,6 +94,63 @@ pub(super) async fn command(
             }
             Ok(())
         }
+        "backupUsage" => {
+            let result = backup.usage().await;
+            if let Some(usage) = check(result, args)? {
+                if args
+                    .get("expectHubCount")
+                    .and_then(Value::as_u64)
+                    .is_some_and(|count| usage.hubs.len() as u64 != count)
+                {
+                    return Err("unexpected number of backup hubs".into());
+                }
+                for hub in &usage.hubs {
+                    if hub.used
+                        != hub
+                            .datasets
+                            .iter()
+                            .map(|dataset| dataset.bytes)
+                            .sum::<u64>()
+                    {
+                        return Err("backup usage total does not match dataset sizes".into());
+                    }
+                    if hub.allowed.is_some_and(|allowed| allowed < hub.used) {
+                        return Err("backup allowance is below usage".into());
+                    }
+                    if args.get("expectNoLimit") == Some(&Value::Bool(true))
+                        && hub.allowed.is_some()
+                    {
+                        return Err("unexpected backup allowance".into());
+                    }
+                    if let Some(expected) = args.get("expectDatasets").and_then(Value::as_array) {
+                        let names = hub
+                            .datasets
+                            .iter()
+                            .map(|dataset| dataset.name.as_str())
+                            .collect::<Vec<_>>();
+                        if names
+                            != expected
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .collect::<Vec<_>>()
+                        {
+                            return Err("unexpected backup dataset names".into());
+                        }
+                    }
+                }
+                let mut value = serde_json::to_value(usage).map_err(display)?;
+                if let Some(hubs) = value.get_mut("hubs").and_then(Value::as_array_mut) {
+                    for hub in hubs {
+                        if let Some(key) = hub.get("hub").and_then(Value::as_str) {
+                            hub["hub"] =
+                                Value::String(name_of(&PeerKey::parse(key).map_err(display)?)?);
+                        }
+                    }
+                }
+                stash().lock().unwrap().usage.insert(name, value);
+            }
+            Ok(())
+        }
         "disableBackup" => backup.disable().await.map(|_| ()).map_err(display),
         "restoreBackup" => {
             let code = match (args.get("code"), args.get("codeFrom")) {
@@ -146,6 +205,9 @@ pub(super) async fn view(name: CastName, core: &PeerCore) -> Result<Value, Strin
     });
     if let Some(reason) = &status.reason {
         view["reason"] = Value::from(reason.code());
+    }
+    if let Some(usage) = stash().lock().unwrap().usage.get(&name) {
+        view["usage"] = usage.clone();
     }
     if let Some(restored) = stash().lock().unwrap().restored.get(&name) {
         view["restored"] = restored.clone();

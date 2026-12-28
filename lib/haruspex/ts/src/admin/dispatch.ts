@@ -11,6 +11,11 @@ export interface AdminDispatch {
   dispatchOrThrow(command: string, args?: unknown): Promise<unknown>;
 }
 
+export const adminRequestSchema = z.strictObject({
+  id: z.string(), name: z.string(), message: z.string(),
+  status: z.enum(["pending", "accepted", "rejected"]), createdAt: z.int(),
+});
+
 /** one structured error from a failed admin command. */
 export const adminErrorDetailSchema = z.object({
   error_type: z.string().optional(),

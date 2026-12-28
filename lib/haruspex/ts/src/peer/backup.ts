@@ -58,6 +58,24 @@ export interface BackupRestored {
   readonly datasets: Datasets;
 }
 
+export interface BackupDatasetUsage {
+  readonly name: string;
+  readonly bytes: number;
+}
+
+export interface BackupHubUsage {
+  readonly hub: PeerKey;
+  readonly used: number;
+  readonly allowed?: number;
+  /** the relay's per-put cap for `haruspex:backup`, not its storage quota. */
+  readonly bundleCap?: number;
+  readonly datasets: readonly BackupDatasetUsage[];
+}
+
+export interface BackupUsage {
+  readonly hubs: readonly BackupHubUsage[];
+}
+
 export type BackupResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly reason: BackupReasonCode; readonly detail: string; readonly prf?: PrfUnavailable };
@@ -75,6 +93,8 @@ export interface PeerBackup {
   rotate(): Promise<BackupResult<BackupEnabled>>;
   /** finds and opens the bundle for `code` at the relays in use; nothing is applied. */
   restore(code: string): Promise<BackupResult<BackupRestored>>;
+  /** per-hub backup dataset sizes and any quota the hub reports. */
+  usage(): Promise<BackupResult<BackupUsage>>;
 }
 
 export const backupFailure = (reason: BackupReason, detail?: string): BackupResult<never> => ({

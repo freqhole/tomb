@@ -11,6 +11,7 @@ export type ProfileStatus = {
   readonly text: string;
   readonly emoji?: string;
   readonly clearAt?: number;
+  readonly via?: string;
 };
 
 export type ProfileRulesError =

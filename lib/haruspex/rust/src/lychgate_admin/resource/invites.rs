@@ -8,7 +8,7 @@ use crate::{
     knock::StrongAssertion,
 };
 
-use super::{check_role, invite_error, AdminError, PeerAdmin};
+use super::{check_role, invite_error, AdminError, AdminResourceKind, PeerAdmin};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,9 +51,17 @@ async fn find(
         .ok_or(AdminError::NotFound)
 }
 
-impl PeerAdmin {
+impl PeerAdmin<'_> {
+    fn check_hub_invites(&self) -> Result<(), AdminError> {
+        if self.resource.kind != AdminResourceKind::Hub {
+            return Err(AdminError::NotImplemented);
+        }
+        Ok(())
+    }
+
     pub async fn list_invites(&self, active_only: bool) -> Result<Vec<AdminInvite>, AdminError> {
         let (session, caller) = self.authorize().await?;
+        self.check_hub_invites()?;
         let rows = session
             .invites()
             .list_as(caller.identity_id.unwrap(), false)
@@ -81,6 +89,7 @@ impl PeerAdmin {
         proof: Option<&StrongAssertion>,
     ) -> Result<Vec<String>, AdminError> {
         let (session, caller) = self.authorize().await?;
+        self.check_hub_invites()?;
         let AdminInviteOptions {
             role,
             count,
@@ -131,11 +140,25 @@ impl PeerAdmin {
         Ok(created.into_iter().map(|row| row.code).collect())
     }
 
-    pub async fn revoke_invite(&self, code: &str) -> Result<(), AdminError> {
+    pub async fn revoke_invite(
+        &self,
+        code: &str,
+        proof: Option<&StrongAssertion>,
+    ) -> Result<(), AdminError> {
         let (session, caller) = self.authorize().await?;
+        self.check_hub_invites()?;
         let invites = session.invites();
         let actor = caller.identity_id.unwrap();
-        find(invites, actor, code).await?;
+        let row = find(invites, actor, code).await?;
+        if row.grants_role == Role::Admin {
+            self.strong(
+                session.as_ref(),
+                &caller,
+                &[json!("invite"), json!("revoke"), json!(code)],
+                proof,
+            )
+            .await?;
+        }
         invites
             .deactivate_as(actor, code)
             .await
@@ -149,6 +172,7 @@ impl PeerAdmin {
         proof: Option<&StrongAssertion>,
     ) -> Result<(), AdminError> {
         let (session, caller) = self.authorize().await?;
+        self.check_hub_invites()?;
         check_role(role)?;
         let invites = session.invites();
         let actor = caller.identity_id.unwrap();
@@ -159,7 +183,7 @@ impl PeerAdmin {
         if row.grants_role == role {
             return Ok(());
         }
-        if role == Role::Admin {
+        if role == Role::Admin || row.grants_role == Role::Admin {
             let operation = [
                 json!("invite"),
                 json!("change-role"),
@@ -181,6 +205,7 @@ impl PeerAdmin {
 
     pub async fn share_invite_text(&self, code: &str) -> Result<String, AdminError> {
         let (session, caller) = self.authorize().await?;
+        self.check_hub_invites()?;
         let row = find(session.invites(), caller.identity_id.unwrap(), code).await?;
         if !active(&row, self.now_seconds()) {
             return Err(AdminError::NotFound);

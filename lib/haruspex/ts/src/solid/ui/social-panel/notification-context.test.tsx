@@ -22,7 +22,8 @@ describe("notification viewing context", () => {
     createRoot(stop => {
       dispose = stop;
       useNotificationContext({
-        list: vi.fn(), subscribe: vi.fn(), markRead: vi.fn(), policy: vi.fn(), setPolicy: vi.fn(), setContext,
+        list: vi.fn(), subscribe: vi.fn(), markRead: vi.fn(), markAllRead: vi.fn(),
+        policy: vi.fn(), setPolicy: vi.fn(), setContext,
       }, thread);
     });
     try {

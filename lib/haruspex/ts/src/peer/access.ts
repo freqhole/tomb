@@ -13,6 +13,7 @@ export type KnockResult<T = void> = ([T] extends [void] ? { ok: true } : { ok: t
 
 export interface PeerAccess {
   knock(to: string, scope: KnockScope, message?: string): Promise<KnockResult<string>>;
+  knockForApp(app: string, to: string, scope: KnockScope, message?: string): Promise<KnockResult<string>>;
   respondToKnock(id: string, decision: "accept" | "deny" | "ignore",
     options?: { role?: string; expiresAt?: number }): Promise<KnockResult>;
 }

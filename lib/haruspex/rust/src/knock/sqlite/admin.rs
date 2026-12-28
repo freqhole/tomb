@@ -36,6 +36,7 @@ async fn pending_on(
 ) -> Result<KnockRecord, KnockManagementError> {
     let record = get_knock_on(connection, knock_id)
         .await?
+        .filter(KnockRecord::account_request)
         .ok_or(KnockManagementError::NotFound)?;
     if record.status != KnockStatus::Pending {
         return Err(KnockManagementError::AlreadyProcessed);
@@ -81,7 +82,7 @@ async fn latest_account_knock_on(
         let record = get_knock_on(connection, id).await?.ok_or_else(|| {
             StoreError::Conflict("account knock history references a missing record".to_string())
         })?;
-        if !matches!(record.scope, KnockScope::Account { .. }) {
+        if !record.account_request() {
             continue;
         }
         match record.status {
@@ -195,8 +196,8 @@ impl ManagedKnockStore for SqliteKnockStore {
         &self,
         node_id: &str,
     ) -> Result<Option<KnockStatus>, KnockManagementError> {
-        Ok(self
-            .find_by_node_id(node_id)
+        let mut connection = self.pool.acquire().await.map_err(store)?;
+        Ok(latest_account_knock_on(&mut connection, node_id)
             .await?
             .map(|record| record.status))
     }
@@ -210,7 +211,7 @@ impl ManagedKnockStore for SqliteKnockStore {
         records.sort_by_key(|record| std::cmp::Reverse(record.created_at));
         let mut connection = self.pool.acquire().await.map_err(store)?;
         let mut listed = Vec::with_capacity(records.len());
-        for record in records {
+        for record in records.into_iter().filter(KnockRecord::account_request) {
             let device = find_device(&mut connection, &record.node_id).await?;
             let owner = match &device {
                 Some(device) => get_on(&mut connection, device.identity_id).await?,
@@ -320,7 +321,9 @@ impl ManagedKnockStore for SqliteKnockStore {
     async fn reject_all(&self, admin: &str, now: i64) -> Result<u64, KnockManagementError> {
         let mut tx = begin(&self.pool).await?;
         let pending: Vec<String> = sqlx::query_scalar(
-            "SELECT id FROM knockz WHERE status = 'pending' AND deleted_at IS NULL ORDER BY created_at ASC",
+            "SELECT id FROM knockz WHERE status = 'pending' AND deleted_at IS NULL
+             AND direction = 'inbound' AND json_extract(scope_json, '$.kind') = 'account'
+             AND json_extract(metadata_json, '$.app') IS NULL ORDER BY created_at ASC",
         )
         .fetch_all(&mut *tx)
         .await
@@ -344,6 +347,14 @@ impl ManagedKnockStore for SqliteKnockStore {
     }
 
     async fn delete(&self, knock_id: Uuid) -> Result<(), KnockManagementError> {
+        if !self
+            .get_knock(knock_id)
+            .await?
+            .as_ref()
+            .is_some_and(KnockRecord::account_request)
+        {
+            return Err(KnockManagementError::NotFound);
+        }
         match self.delete_knock(knock_id).await {
             Err(StoreError::NotFound) => Err(KnockManagementError::NotFound),
             other => Ok(other?),

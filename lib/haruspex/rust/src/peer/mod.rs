@@ -54,8 +54,8 @@ pub use core::{
 };
 #[cfg(feature = "backup")]
 pub use core::{
-    BackupEnabled, BackupReason, BackupRestored, BackupState, BackupStatus, PeerBackup,
-    PeerBackupError, PrfUnavailable,
+    BackupDatasetUsage, BackupEnabled, BackupHubUsage, BackupReason, BackupRestored, BackupState,
+    BackupStatus, BackupUsage, PeerBackup, PeerBackupError, PrfUnavailable,
 };
 pub use core::{
     BackupExportError, PreparedItem, RelayConnection, RelayConnections, RelaySettingsError,

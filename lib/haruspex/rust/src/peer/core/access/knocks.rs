@@ -191,11 +191,25 @@ impl PeerAccess<'_> {
         answer: KnockAnswer,
         options: KnockAnswerOptions,
     ) -> Result<(), KnockError> {
+        let app_authority = self.0.options.admin_authority.is_some();
+        self.respond_to_scoped_knock(id, answer, options, |row| {
+            !app_authority || !row.app_qualified()
+        })
+        .await
+    }
+
+    pub(crate) async fn respond_to_scoped_knock(
+        &self,
+        id: Uuid,
+        answer: KnockAnswer,
+        options: KnockAnswerOptions,
+        matches_scope: impl FnOnce(&KnockRecord) -> bool,
+    ) -> Result<(), KnockError> {
         let ctx = self.0;
         let _changed = ctx.changed_on_return();
         let store = ctx.knock_store()?;
         ctx.ensure_hydrated().await?;
-        let (to, outcome) = {
+        let resolved = {
             let _knocks = ctx.knock_lock.lock().await;
             let row = store
                 .get_knock(id)
@@ -203,6 +217,7 @@ impl PeerAccess<'_> {
                 .filter(|row| {
                     row.direction == KnockDirection::Inbound && row.status == KnockStatus::Pending
                 })
+                .filter(matches_scope)
                 .ok_or(KnockError::new(NotFound, "pending knock not found"))?;
             let to = PeerKey::parse(&row.node_id)
                 .map_err(|_| KnockError::new(Refused, "invalid requester"))?;
@@ -283,18 +298,36 @@ impl PeerAccess<'_> {
             } else {
                 accept_existing_knock(store, id, &row, answer, options, ctx, &to).await?
             };
-            let Some(resolved) = resolved else {
-                return Ok(());
-            };
-            (to, outcome(&resolved))
+            resolved.map(|resolved| (to, resolved))
         };
-        if let Some(outcome) = outcome {
+        if let Some((to, resolved)) = resolved {
+            self.send_knock_outcome(&to, &resolved).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn publish_knock_decision(&self, id: Uuid) -> Result<(), KnockError> {
+        let _changed = self.0.changed_on_return();
+        let row = self
+            .0
+            .knock_store()?
+            .get_knock(id)
+            .await?
+            .ok_or(KnockError::new(NotFound, "resolved knock not found"))?;
+        let to = PeerKey::parse(&row.node_id)
+            .map_err(|_| KnockError::new(Refused, "invalid requester"))?;
+        self.send_knock_outcome(&to, &row).await
+    }
+
+    async fn send_knock_outcome(&self, to: &PeerKey, row: &KnockRecord) -> Result<(), KnockError> {
+        let ctx = self.0;
+        if let Some(outcome) = outcome(row) {
             let app_qualified = matches!(&outcome, CoreMessage::KnockOutcome { app: Some(_), .. });
-            let admitted = app_qualified || ctx.knock_admitted(&to, false).await?;
+            let admitted = app_qualified || ctx.knock_admitted(to, false).await?;
             if admitted {
                 let body = serde_json::to_value(outcome).map_err(PeerError::from)?;
                 // knock outcomes have no relay proof and are retried by the requester.
-                let _ = ctx.send(&to, body).await;
+                let _ = ctx.send(to, body).await;
             }
         }
         Ok(())
@@ -522,6 +555,9 @@ impl Context {
             .await?
             .into_iter()
             .partition(|row| row.direction == KnockDirection::Inbound);
+        if self.options.admin_authority.is_some() {
+            inbound.retain(|row| !row.app_qualified());
+        }
         inbound.truncate(MAX_PENDING);
         outbound.truncate(MAX_PENDING);
         Ok((inbound, outbound))

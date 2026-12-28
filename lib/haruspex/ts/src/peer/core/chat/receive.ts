@@ -11,11 +11,12 @@ import type { CoreContext } from "../context.js";
 import { entry } from "../notifications/entry.js";
 import { text as applyText } from "./apply.js";
 import {
-  CHAT_UNKNOWN_MS, CHAT_WAITING_MS, clear, createExpiry, keepUnknown, keepWaiting, markChecked, sweepIn,
+  CHAT_UNKNOWN_MS, CHAT_WAITING_MS, clear, createExpiry, keepUnknown, keepWaiting, markChecked, sweepIn, takeReactions,
   type Scope, type Unknown,
 } from "./backlog.js";
 import { id as contentId, nonceOf, pairThread, parse, target as targetOf, type Parsed } from "./content.js";
-import { cursorOf, corrupt, putMessage } from "./records.js";
+import { chatMutation } from "./mutation.js";
+import { applyReaction, cursorOf, corrupt, findMessage, putMessage, rememberQuote, resolveReplies } from "./records.js";
 import { ensurePair, friendCheck, writing, type Emit } from "./send.js";
 
 type Parser = (body: Uint8Array, textMax: number) => Parsed;
@@ -65,12 +66,15 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
     const target = targetOf(content, scope.sender);
     if (target !== undefined) {
       const ignored = own && content.kind === "read";
-      await writing(current.store, async (tx) => {
-        // this lane only applies text. later event lanes drain the waiting target.
-        if (!ignored) await keepWaiting(tx, { scope, id, target, content }, now);
+      const result = await writing(current.store, async (tx) => {
+        const held = !ignored && content.kind === "react" && await findMessage(tx, scope.conversation, target);
+        const changed = held ? await applyReaction(tx, scope.conversation, target, scope.sender, content, now) : false;
+        if (!ignored && !held) await keepWaiting(tx, { scope, id, target, content }, now);
         if (replay) await clear(tx, replay, now);
+        return { changed, waiting: !ignored && !held };
       });
-      if (!ignored) expiry(current).arm(now + CHAT_WAITING_MS);
+      if (result.changed) emit(current, { type: "chat.changed", thread: scope.conversation, message: target });
+      if (result.waiting) expiry(current).arm(now + CHAT_WAITING_MS);
       return;
     }
     const thread = scope.conversation;
@@ -83,10 +87,19 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
       const written = await writing(current.store, async (tx) => {
         const available = await ensurePair(current, tx, thread, scope.peer, message.sentAt);
         const inserted = available.ok && await putMessage(tx, message);
+        let changed: string[] = [];
+        let reactionChanged = false;
+        if (inserted) {
+          await rememberQuote(tx, thread, id, content.kind === "text" ? content.reply : undefined, now);
+          changed = await resolveReplies(tx, thread, id, now);
+          for (const waiting of await takeReactions(tx, thread, id, now)) {
+            reactionChanged = await applyReaction(tx, thread, id, waiting.scope.sender, waiting.content, now) || reactionChanged;
+          }
+        }
         const read = inserted && !own && focused
           ? await current.syncStore.writeChatRead(thread, cursorOf(message), tx) : undefined;
         if (replay) await clear(tx, replay, now);
-        return { inserted, read };
+        return { inserted, read, changed, reactionChanged };
       });
       return { ...written, viewing, focused, muted };
     });
@@ -101,6 +114,8 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
       else current.options.onInboxEntry?.(row);
     }
     emit(current, { type: "chat.message", thread, message: id });
+    for (const reply of stored.changed) emit(current, { type: "chat.changed", thread, message: reply });
+    if (stored.reactionChanged) emit(current, { type: "chat.changed", thread, message: id });
   }
 
   async function receive(current: CoreContext, sealed: Ciphertext): Promise<ChatResult<boolean>> {
@@ -115,7 +130,7 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
       if (!scope) continue;
       const parsed = (current.options.chatReader?.parse ?? parse)(item.body, current.limits.chatText);
       if (parsed.type !== "unknown") {
-        await applyParsed(current, scope, parsed, now);
+        await chatMutation(current, () => applyParsed(current, scope, parsed, now));
         continue;
       }
       // newer versions need not have a readable nonce; dedupe those by raw body.
@@ -146,7 +161,7 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
       }
       const parsed = parser(body, current.limits.chatText);
       if (parsed.type === "unknown") await writing(current.store, (tx) => markChecked(tx, row, item, version));
-      else await applyParsed(current, scope, parsed, now, row);
+      else await chatMutation(current, () => applyParsed(current, scope, parsed, now, row));
     }
   }
 

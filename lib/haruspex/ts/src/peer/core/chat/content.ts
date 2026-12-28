@@ -95,6 +95,8 @@ const isString = (value: unknown): value is string => typeof value === "string";
 const hexId = (value: unknown): value is string => isString(value) && /^[0-9a-f]{32}$/.test(value);
 const chars = (text: string) => [...text].length;
 const blank = (text: string) => /^\p{White_Space}*$/u.test(text);
+export const validReactionKey = (key: string) =>
+  encoder.encode(key).length <= CHAT_REACTION_KEY_MAX && !blank(key) && !/\p{Cc}/u.test(key);
 const tag = (value: unknown): value is string => isString(value) && chars(value) >= 1 && chars(value) <= CHAT_TAG_MAX;
 
 function safeInteger(value: unknown): number | undefined {
@@ -148,7 +150,7 @@ function parseValue(value: Record<string, unknown>, textMax: number): Parsed | u
     case "react": {
       const { to, key, on } = value;
       if (!hexId(to) || !isString(key) || typeof on !== "boolean") return;
-      if (encoder.encode(key).length > CHAT_REACTION_KEY_MAX || blank(key) || /\p{Cc}/u.test(key)) return;
+      if (!validReactionKey(key)) return;
       return known({ ...head, kind, to, key, on });
     }
     case "edit": {

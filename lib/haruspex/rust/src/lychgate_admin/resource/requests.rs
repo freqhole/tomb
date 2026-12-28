@@ -3,15 +3,21 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::{
-    acl::{Caller, Role},
+    acl::{AdmissionReceipt, Caller, Resource, Role},
     api::{
         knocks::{KnockRequest, KnockStatus, ProcessKnockRequest},
         wire_id,
     },
-    knock::{KnockDirection, KnockScope, StrongAssertion},
+    error::StoreError,
+    identity::PeerKey,
+    knock::{KnockDecision, KnockRecord, StrongAssertion},
+    peer::{KnockAnswer, KnockErrorCode},
 };
 
-use super::{check_role, knock_result, AdminError, LocalAdminSession, PeerAdmin};
+use super::{
+    check_role, knock_result, AdminError, AdminResource, AdminResourceKind, LocalAdminSession,
+    PeerAdmin,
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,52 +58,54 @@ pub struct AdminRequestOutcome {
 }
 
 impl AdminRequestDecision {
-    fn check(self) -> Result<(), AdminError> {
+    fn check(self, resource: &AdminResource, now: i64) -> Result<(), AdminError> {
         match self {
             Self::Accept { role, expires_at } => {
                 check_role(role)?;
-                if expires_at.is_some() {
+                if expires_at.is_some() && resource.kind == AdminResourceKind::Hub {
                     return Err(AdminError::NotImplemented);
                 }
+                if expires_at.is_some_and(|at| at.div_euclid(1000) <= now || role.is_admin()) {
+                    return Err(AdminError::InvalidOptions);
+                }
             }
-            Self::Ignore => return Err(AdminError::NotImplemented),
-            Self::Deny => {}
+            Self::Ignore | Self::Deny => {}
         }
         Ok(())
     }
 }
 
 async fn list(
+    resource: &AdminResource,
     session: &dyn LocalAdminSession,
     include_resolved: bool,
-) -> Result<Vec<KnockRequest>, AdminError> {
-    let rows = session
-        .knocks()
-        .knocks
-        .list(include_resolved)
-        .await
-        .map_err(|_| AdminError::Failed)?;
-    // the managed account decision API is not a resource-grant or outgoing-knock API.
+) -> Result<Vec<KnockRecord>, AdminError> {
+    let api = session.knocks();
+    let rows = if include_resolved {
+        api.knocks.list_all().await
+    } else {
+        api.knocks.list_pending().await
+    }
+    .map_err(|error| {
+        tracing::warn!(%error, "could not list resource requests");
+        AdminError::Failed
+    })?;
     Ok(rows
         .into_iter()
-        .map(|row| row.record)
-        .filter(|row| {
-            row.direction == KnockDirection::Inbound
-                && matches!(row.scope, KnockScope::Account { .. })
-        })
-        .map(KnockRequest::from)
+        .filter(|row| resource.matches_knock(row))
         .collect())
 }
 
-impl PeerAdmin {
+impl PeerAdmin<'_> {
     pub async fn list_requests(
         &self,
         include_resolved: bool,
     ) -> Result<Vec<AdminRequest>, AdminError> {
         let (session, _) = self.authorize().await?;
-        let rows = list(session.as_ref(), include_resolved).await?;
+        let rows = list(&self.resource, session.as_ref(), include_resolved).await?;
         Ok(rows
             .into_iter()
+            .map(KnockRequest::from)
             .filter(|row| include_resolved || row.status == KnockStatus::Pending)
             .map(|row| AdminRequest {
                 id: row.id,
@@ -116,17 +124,21 @@ impl PeerAdmin {
         proof: Option<&StrongAssertion>,
     ) -> Result<(), AdminError> {
         let (session, caller) = self.authorize().await?;
-        decision.check()?;
-        let id = Uuid::parse_str(id)
-            .map_err(|_| AdminError::NotFound)?
-            .to_string();
-        let rows = list(session.as_ref(), false).await?;
+        decision.check(&self.resource, self.now_seconds())?;
+        let id = Uuid::parse_str(id).map_err(|_| AdminError::NotFound)?;
+        let rows = list(&self.resource, session.as_ref(), false).await?;
         let row = rows
             .into_iter()
-            .find(|row| row.id == id && row.status == KnockStatus::Pending)
+            .find(|row| row.id == id && row.status == crate::knock::KnockStatus::Pending)
             .ok_or(AdminError::NotFound)?;
-        self.decide_pending(session.as_ref(), &caller, &row, decision, proof)
-            .await
+        let publish = self
+            .decide_pending(session.as_ref(), &caller, &row, decision, proof)
+            .await?;
+        drop(session);
+        if publish {
+            self.publish_app_decision(row.id).await;
+        }
+        Ok(())
     }
 
     pub async fn decide_requests(
@@ -135,7 +147,7 @@ impl PeerAdmin {
         decision: AdminRequestDecision,
     ) -> Result<Vec<AdminRequestOutcome>, AdminError> {
         let (session, caller) = self.authorize().await?;
-        decision.check()?;
+        decision.check(&self.resource, self.now_seconds())?;
         if matches!(
             decision,
             AdminRequestDecision::Accept {
@@ -145,25 +157,37 @@ impl PeerAdmin {
         ) {
             return Err(AdminError::StrongRequired);
         }
-        let rows = list(session.as_ref(), false).await?;
+        let rows = list(&self.resource, session.as_ref(), false).await?;
         let mut outcomes = Vec::new();
+        let mut published = Vec::new();
         for row in rows {
             let at = row.created_at.saturating_mul(1000);
-            if row.status != KnockStatus::Pending
+            if row.status != crate::knock::KnockStatus::Pending
                 || filter.created_before.is_some_and(|before| at >= before)
                 || filter.created_at_or_after.is_some_and(|from| at < from)
             {
                 continue;
             }
-            let reason = self
-                .decide_pending(session.as_ref(), &caller, &row, decision, None)
-                .await
-                .err();
+            let result = match self.check_session(session.as_ref()).await {
+                Ok(live) if live.identity_id == caller.identity_id => {
+                    self.decide_pending(session.as_ref(), &live, &row, decision, None)
+                        .await
+                }
+                Ok(_) => Err(AdminError::NotAdmin),
+                Err(error) => Err(error),
+            };
+            if matches!(result, Ok(true)) {
+                published.push(row.id);
+            }
             outcomes.push(AdminRequestOutcome {
-                id: row.id,
-                ok: reason.is_none(),
-                reason,
+                id: row.id.to_string(),
+                ok: result.is_ok(),
+                reason: result.err(),
             });
+        }
+        drop(session);
+        for id in published {
+            self.publish_app_decision(id).await;
         }
         Ok(outcomes)
     }
@@ -172,35 +196,115 @@ impl PeerAdmin {
         &self,
         session: &dyn LocalAdminSession,
         caller: &Caller,
-        row: &KnockRequest,
+        row: &KnockRecord,
         decision: AdminRequestDecision,
         proof: Option<&StrongAssertion>,
-    ) -> Result<(), AdminError> {
+    ) -> Result<bool, AdminError> {
         let admin = wire_id(caller.identity_id.unwrap());
         let api = session.knocks();
+        let id = row.id.to_string();
+        decision.check(&self.resource, self.now_seconds())?;
         match decision {
-            AdminRequestDecision::Accept { role, .. } => {
+            AdminRequestDecision::Accept { role, expires_at } => {
                 if role == Role::Admin {
                     let operation = [
                         json!("request"),
                         json!("accept"),
                         json!(row.id),
                         json!(role),
+                        json!(expires_at),
                     ];
                     self.strong(session, caller, &operation, proof).await?;
+                }
+                if self.resource.kind == AdminResourceKind::App {
+                    let host = session.resource_host().ok_or(AdminError::NotImplemented)?;
+                    let identity = row
+                        .metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata["identity"].as_str())
+                        .and_then(|text| PeerKey::parse(text).ok())
+                        .ok_or(AdminError::NotFound)?;
+                    host.admit_as_admin(
+                        &Resource::app(&self.resource.id),
+                        &identity,
+                        role,
+                        expires_at.map(|at| at.div_euclid(1000)),
+                        AdmissionReceipt {
+                            knock_id: row.id,
+                            by_node_id: caller.node_id.clone(),
+                            at: self.now_seconds(),
+                        },
+                        caller.identity_id.ok_or(AdminError::NotAdmin)?,
+                    )
+                    .await
+                    .map_err(request_store_error)?;
+                    return Ok(true);
                 }
                 let request = ProcessKnockRequest {
                     username: None,
                     role: role.to_string(),
                     user_id: None,
                 };
-                knock_result(api.accept(&row.id, request, &admin).await)?;
+                knock_result(api.accept(&id, request, &admin).await)?;
             }
             AdminRequestDecision::Deny => {
-                knock_result(api.reject(&row.id, &admin).await)?;
+                if self.resource.kind == AdminResourceKind::Hub {
+                    knock_result(api.reject(&id, &admin).await)?;
+                } else {
+                    api.knocks
+                        .reject_decision(
+                            row.id,
+                            KnockDecision {
+                                by_node_id: caller.node_id.clone(),
+                                outcome: crate::knock::KnockStatus::Denied,
+                                granted_role: None,
+                                at: self.now_seconds(),
+                            },
+                        )
+                        .await
+                        .map_err(request_store_error)?
+                        .ok_or(AdminError::NotFound)?;
+                    return Ok(true);
+                }
             }
-            AdminRequestDecision::Ignore => return Err(AdminError::NotImplemented),
+            AdminRequestDecision::Ignore => {
+                let access = self.access.as_ref().ok_or(AdminError::NotImplemented)?;
+                access
+                    .respond_to_scoped_knock(
+                        row.id,
+                        KnockAnswer::Ignore,
+                        Default::default(),
+                        |row| self.resource.matches_knock(row),
+                    )
+                    .await
+                    .map_err(|error| match error.reason {
+                        KnockErrorCode::NotFound => AdminError::NotFound,
+                        KnockErrorCode::Unavailable => AdminError::NotImplemented,
+                        _ => {
+                            tracing::warn!(%error, "could not ignore resource request");
+                            AdminError::Failed
+                        }
+                    })?;
+            }
         }
-        Ok(())
+        Ok(false)
+    }
+
+    async fn publish_app_decision(&self, id: Uuid) {
+        if let Some(access) = &self.access {
+            if let Err(error) = access.publish_knock_decision(id).await {
+                tracing::warn!(%error, %id, "could not publish committed request decision");
+            }
+        }
+    }
+}
+
+fn request_store_error(error: StoreError) -> AdminError {
+    match error {
+        StoreError::NotFound => AdminError::NotFound,
+        error => {
+            tracing::warn!(%error, "could not decide resource request");
+            AdminError::Failed
+        }
     }
 }

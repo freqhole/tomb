@@ -10,6 +10,21 @@ use haruspex::{
 };
 use serde_json::{json, Value};
 
+#[cfg(feature = "backup")]
+#[tokio::test]
+async fn backup_usage_is_exposed_by_the_rust_bridge() {
+    let scenario =
+        parse_scenario(r#"{"name":"backup-usage-bridge","cast":["nancy"],"steps":[]}"#).unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let response = nancy
+        .bridge(json!({"method": "backup_usage", "params": {}}))
+        .await
+        .unwrap();
+    assert_eq!(response["ok"], true, "{response}");
+    assert!(response["value"]["hubs"].is_array(), "{response}");
+}
+
 #[cfg(all(feature = "iroh", feature = "seal"))]
 #[tokio::test]
 async fn bridge_reports_waiting_when_the_friend_is_offline() {
@@ -111,6 +126,60 @@ async fn access_commands_expose_consent_but_no_app_principal_on_the_bridge() {
         .await
         .unwrap()["value"]["reason"],
         "unreachable",
+    );
+}
+
+#[tokio::test]
+async fn app_status_bridge_requires_consent_and_projects_attribution() {
+    let scenario =
+        parse_scenario(r#"{"name":"app-status-bridge","cast":["nancy"],"steps":[]}"#).unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let call = |method, params| nancy.bridge(json!({ "method": method, "params": params }));
+    let status = json!({"text":"painting","clearAt":1700000300000_i64});
+
+    assert_eq!(
+        call("app_set_status", json!({"app":"wall","status":status}))
+            .await
+            .unwrap()["value"]["decision"],
+        "needs_prompt",
+    );
+    let request = call(
+        "consent_request",
+        json!({
+            "app":"wall", "reason":"show status",
+            "scopes":{"read":[],"write":[{"kind":"action","name":"status:write"}]}
+        }),
+    )
+    .await
+    .unwrap();
+    let id = request["value"]["value"]["id"].as_str().unwrap();
+    call("consent_grant", json!({"id":id,"access":"full"}))
+        .await
+        .unwrap();
+    call("app_set_activity", json!({"app":"wall","enabled":true}))
+        .await
+        .unwrap();
+    assert_eq!(
+        call("app_get_activity", json!({"app":"wall"}))
+            .await
+            .unwrap()["value"]["value"],
+        true,
+    );
+    assert_eq!(
+        call("app_set_status", json!({"app":"wall","status":status}))
+            .await
+            .unwrap()["value"]["ok"],
+        true,
+    );
+    assert_eq!(
+        call("profileGet", json!({})).await.unwrap()["value"]["status"]["via"],
+        "wall",
+    );
+    call("consent_revoke", json!({"app":"wall"})).await.unwrap();
+    assert_eq!(
+        call("profileGet", json!({})).await.unwrap()["value"]["status"],
+        Value::Null,
     );
 }
 
@@ -538,6 +607,20 @@ async fn notification_bridge_pages_projects_and_forwards_shared_wire_values() {
             .await
             .unwrap(),
         json!({}),
+    );
+    assert_eq!(
+        bridge
+            .call(
+                "notifications_mark_all_read",
+                json!({"filter": {"kind": "device-link"}})
+            )
+            .await
+            .unwrap(),
+        json!({}),
+    );
+    assert_eq!(
+        bridge.snapshot().await.unwrap()["inbox"]["byKind"]["device-link"]["unread"],
+        0
     );
     assert_eq!(
         bridge

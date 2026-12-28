@@ -87,8 +87,8 @@ pub use access::{
 pub use apps::{AppError, AppRegistration, PeerApps};
 #[cfg(feature = "backup")]
 pub use backup::{
-    BackupEnabled, BackupReason, BackupRestored, BackupState, BackupStatus, PeerBackup,
-    PeerBackupError, PrfUnavailable,
+    BackupDatasetUsage, BackupEnabled, BackupHubUsage, BackupReason, BackupRestored, BackupState,
+    BackupStatus, BackupUsage, PeerBackup, PeerBackupError, PrfUnavailable,
 };
 #[cfg(feature = "test-utils")]
 pub(crate) use chat::chat_id;
@@ -198,6 +198,8 @@ pub struct PeerRelayOptions {
     pub policy: RelayPolicy,
     pub relays: Vec<PeerKey>,
     pub hub: crate::relay::RelayHub,
+    /// app ids this relay advertises, or `None` for the existing unrestricted reply.
+    pub hosted_apps: Option<Vec<String>>,
 }
 
 impl PeerRelayOptions {
@@ -207,6 +209,7 @@ impl PeerRelayOptions {
             policy: RelayPolicy::default(),
             relays: Vec::new(),
             hub: crate::relay::RelayHub::default(),
+            hosted_apps: None,
         }
     }
 }
@@ -411,10 +414,28 @@ struct State {
 }
 
 impl PeerCore {
+    pub async fn administered_resources(
+        &self,
+    ) -> Result<Vec<crate::peer::admin::AdminResource>, crate::peer::admin::AdminError> {
+        use crate::peer::admin::AdminError;
+        let Some(authority) = &self.inner.options.admin_authority else {
+            return Ok(Vec::new());
+        };
+        let mut resources = Vec::new();
+        for resource in authority.resources() {
+            match self.admin(resource.clone()).await {
+                Ok(_) if !resources.contains(resource) => resources.push(resource.clone()),
+                Ok(_) | Err(AdminError::NotAdmin) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(resources)
+    }
+
     pub async fn admin(
         &self,
         resource: crate::peer::admin::AdminResource,
-    ) -> Result<crate::peer::admin::PeerAdmin, crate::peer::admin::AdminError> {
+    ) -> Result<crate::peer::admin::PeerAdmin<'_>, crate::peer::admin::AdminError> {
         use crate::peer::admin::{AdminError, PeerAdmin};
         let options = &self.inner.options;
         PeerAdmin::open(
@@ -425,6 +446,7 @@ impl PeerCore {
             options.signer.key().clone(),
             options.clock.clone(),
             resource,
+            Some(self.access()),
         )
         .await
     }
@@ -432,6 +454,14 @@ impl PeerCore {
     pub fn open(options: PeerOptions) -> Result<Self, PeerError> {
         if options.signer.key() != options.transport.self_key() {
             return Err(PeerError::Invalid("signer and transport keys do not match"));
+        }
+        if options
+            .relay
+            .as_ref()
+            .and_then(|relay| relay.hosted_apps.as_ref())
+            .is_some_and(|apps| !crate::protocol::RelayApps::Only(apps.clone()).within_bounds())
+        {
+            return Err(PeerError::Invalid("invalid hosted relay apps"));
         }
         let runtime = Handle::try_current()
             .map_err(|_| PeerError::Invalid("peer requires a Tokio runtime"))?;

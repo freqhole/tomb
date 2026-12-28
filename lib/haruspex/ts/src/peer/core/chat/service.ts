@@ -14,6 +14,7 @@ import type { CoreContext } from "../context.js";
 import { createReceive } from "./receive.js";
 import { CHAT_OUTBOX, cursorOf, listThreads, loadThread, pageMessages, textLength } from "./records.js";
 import { carrierOf, carry, detail, failed, friendCheck, reading, sendText, threadWith } from "./send.js";
+import { sendReaction } from "./reaction.js";
 
 const noThread = chatFailure("not_found", "no such chat thread");
 
@@ -134,7 +135,8 @@ export function createChat(ctx: () => Promise<CoreContext>) {
         return chatFailure("failed", detail(error));
       }
     },
-    send: (thread, { text }) => withThread(thread, async (current) => {
+    send: (thread, input) => withThread(thread, async (current) => {
+      const { text } = input;
       const length = textLength(text);
       if (text.trim() === "") return chatFailure("invalid_text", "a chat message needs text");
       const max = current.limits.chatText;
@@ -142,8 +144,10 @@ export function createChat(ctx: () => Promise<CoreContext>) {
         return { ok: false, reason: "limit_reached", limit: "chatText", max, current: length,
           detail: `chatText limit reached (${length} of ${max})` };
       }
-      return current.options.chat ? sendText(current, emit, thread, text) : CHAT_UNAVAILABLE;
+      return current.options.chat ? sendText(current, emit, thread, input) : CHAT_UNAVAILABLE;
     }),
+    react: (thread, message, key, on) => withThread(thread, (current) =>
+      current.options.chat ? sendReaction(current, emit, thread, message, key, on) : Promise.resolve(CHAT_UNAVAILABLE)),
     async receive(sealed) {
       try {
         const received = await receiver.receive(await ctx(), sealed);

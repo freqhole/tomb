@@ -36,4 +36,12 @@ describe("requester knock v1 adapter", () => {
     expect(encodeRequesterKnockOutcomeV1.bind(null, { knockId: "", status: "declined" })).toThrow();
     expect(encodeRequesterKnockOutcomeV1.bind(null, { knockId: "k", status: "denied" })).toThrow();
   });
+
+  it("preserves app qualification on the status wire", () => {
+    const outcome = encodeRequesterKnockOutcomeV1({ knockId: "k", status: "accepted", app: "wall" });
+    expect(outcome).toMatchObject({ app: "wall" });
+    expect(decodeRequesterKnockOutcomeV1(outcome)).toEqual({ knockId: "k", status: "accepted", app: "wall" });
+    expect(decodeRequesterKnockOutcomeV1({ ...outcome, app: "" })).toBeUndefined();
+    expect(() => encodeRequesterKnockOutcomeV1({ knockId: "k", status: "accepted", app: "" })).toThrow();
+  });
 });

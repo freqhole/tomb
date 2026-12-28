@@ -19,6 +19,7 @@ import { ciphertextFromSealed, type Ciphertext } from "../../chat.js";
 const FRAME_V1 = 1;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
+const SUPPORTED_SUITES = new Set(["mls-1", "mls-pq-1", "mls-pq-2"]);
 
 export interface ManagedSealOptions {
   readonly store: SealStore;
@@ -172,14 +173,22 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
     const busy = view.orphans + view.held_commits + view.intents > 0;
     // assumption (CHAT): without a configured current suite, no thread counts as downgraded.
     const current = options?.current_suite;
-    return Object.entries(allowed).flatMap(([identity, devices]) => {
+    const identities = new Set([
+      ...Object.keys(allowed),
+      ...view.threads.filter((thread) => thread.archived).map((thread) => thread.peer),
+    ]);
+    return [...identities].sort().flatMap((identity) => {
       if (identity === view.me.identity) return [];
       const peer = parsePeerKey(identity);
       if (!peer.ok) return [];
       const thread = view.threads.find((each) => each.peer === identity && each.primary && !each.archived);
+      const archived = view.threads.find((each) => each.peer === identity && each.archived);
+      const devices = allowed[identity] ?? [];
       const ticketed = devices.some((each) => (view.tickets[each] ?? 0) > 0);
-      const suite = thread?.suite ?? current ?? "";
-      const state: SealedState = thread ? busy ? "catching_up" : "ready" : ticketed ? "ready" : "waiting_for_device";
+      const suite = thread?.suite ?? archived?.suite ?? current ?? "";
+      const state: SealedState = thread
+        ? !SUPPORTED_SUITES.has(thread.suite) ? "unsupported_suite" : busy ? "catching_up" : "ready"
+        : archived ? "removed" : ticketed ? "ready" : "waiting_for_device";
       return [{
         peer: peer.peer_key, state, suite, classicalOnly: current !== undefined && suite !== current,
         devices: thread ? thread.members.filter((member) => member.identity === identity).map((member) => member.device) : [],

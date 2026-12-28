@@ -204,6 +204,7 @@ export function createRemoteNotifications(channel: Channel,
         if (value.type === "notification" && (!filter || filter(value.notification))) listener(value.notification);
       }),
       markRead: (entryId) => command("notifications_mark_read", { entryId }),
+      markAllRead: (filter = {}) => command("notifications_mark_all_read", { filter }),
       policy: async () => notificationPolicy.parse(await read("notifications_policy")),
       setPolicy: (policy) => command("notifications_set_policy", { policy }),
       setContext: (context) => command("notifications_set_context", { context }),

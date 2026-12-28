@@ -61,8 +61,8 @@ export async function requestWall(peer: WallPeer, authority: PeerKey, introducti
   // request friendship with the selected wall authority.
   const friend = await peer.addFriend(authority, introduction);
   if (!friend.ok && friend.reason !== "refused") return { ok: false, reason: "friend", detail: "detail" in friend ? friend.detail : friend.reason };
-  // request viewer access to the wall resource.
-  const knock = await peer.access.knock(authority, { kind: "resource", resourceId: "wall", requestedRole: "viewer" }, introduction);
+  // request viewer access to the wall resource as an app-qualified knock.
+  const knock = await peer.access.knockForApp("wall", authority, { kind: "resource", resourceId: "wall", requestedRole: "viewer" }, introduction);
   if (!knock.ok && knock.reason !== "already_pending") return { ok: false, reason: "knock", detail: knock.detail };
   return { ok: true };
 }

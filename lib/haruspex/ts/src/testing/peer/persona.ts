@@ -32,7 +32,7 @@ type PersonaPeer = Pick<LocalPeer, "key" | "subscribe" | "respondToRequest" | "a
     readonly outgoing: readonly { readonly status: string }[];
     readonly pendingCount: number;
   } }>;
-  readonly chat: Pick<LocalPeer["chat"], "subscribe" | "messages" | "send">;
+  readonly chat: Pick<LocalPeer["chat"], "subscribe" | "messages" | "send" | "react">;
   readonly profile: Pick<LocalPeer["profile"], "update">;
 };
 
@@ -179,9 +179,9 @@ export function start(
     hostResumeWork.set(workId, cancel);
   }
 
-  // needs: peer.reactions
-  async function reactOrSend(thread: string, emoji: string): Promise<void> {
-    await send(thread, emoji);
+  async function react(thread: string, message: string, emoji: string): Promise<void> {
+    const result = await peer.chat.react(thread, message, emoji, true);
+    if (!result.ok) throw new Error(`persona chat reaction failed: ${result.reason}: ${result.detail}`);
   }
 
   function commandReply(text: string): string {
@@ -450,7 +450,7 @@ export function start(
       const trigger = persona.chat?.triggers?.find((configured) => matchesTrigger(message.text, configured));
       if (trigger) {
         if ("reply" in trigger) await send(event.thread, trigger.reply);
-        else await reactOrSend(event.thread, trigger.reaction);
+        else await react(event.thread, event.message, trigger.reaction);
         return;
       }
       if (matchesWords(message.text, "help")) {
@@ -461,7 +461,7 @@ export function start(
       if (!current || current.behavior === "noReply") return;
       if (current.behavior === "emoji") {
         const emoji = current.reactions?.[0];
-        if (emoji) await reactOrSend(event.thread, emoji);
+        if (emoji) await react(event.thread, event.message, emoji);
         return;
       }
       if (current.behavior === "reply") {
@@ -477,7 +477,7 @@ export function start(
       counters.set(current.behavior, count + 1);
       const result = values[count % values.length];
       if (result.kind === "reply") await send(event.thread, result.text);
-      else await reactOrSend(event.thread, result.text);
+      else await react(event.thread, event.message, result.text);
     });
   }
 

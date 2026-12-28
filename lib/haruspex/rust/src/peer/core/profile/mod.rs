@@ -16,11 +16,13 @@ use crate::{
     identity::PeerKey,
     peer::Stream,
     protocol::{messages::ProfileStatusWire, Capabilities, CoreMessage},
-    record::{canonical_json, Ext, RecordLimits},
+    record::{canonical_json, Enveloped, Ext, ExtRegistry, RecordLimits},
     social::{
-        evaluate_profile_disclosure, validate_status, Admission, ContactCardEvent, ContactProfile,
-        ProfileAudience, ProfileAudienceFacts, ProfileField, ProfileStatus, Reachability, RecordId,
-        SocialSnapshot, SocialTransaction, PROFILE_PRESENTATION_NAMESPACE,
+        authorize, evaluate_profile_disclosure, grants_from_records_with_policy, validate_status,
+        Admission, AppGrantBody, AuthorizationDecision, AuthorizationPolicy, Caller,
+        ContactCardEvent, ContactProfile, ProfileAudience, ProfileAudienceFacts, ProfileField,
+        ProfileStatus, Reachability, RecordId, Scope, SocialSnapshot, SocialTransaction, Verb,
+        PROFILE_PRESENTATION_NAMESPACE,
     },
 };
 
@@ -229,7 +231,10 @@ impl Context {
     pub(super) async fn own_profile(&self) -> Result<PeerProfile, PeerError> {
         let mut tx = self.options.store.begin().await?;
         let profile = async {
-            let own = self.read_own(tx.as_mut()).await?;
+            let mut own = self.read_own(tx.as_mut()).await?;
+            let social = tx.load(&self.scope([])).await?;
+            let values = settings::load_values(tx.as_mut()).await?;
+            own.status = self.project_app_status(own.status, &social.app_grants, &values)?;
             Ok(PeerProfile {
                 card: own.card,
                 ext: load_record(tx.as_mut(), OWN_EXT).await?.unwrap_or_default(),
@@ -239,6 +244,89 @@ impl Context {
         .await;
         tx.rollback().await;
         profile
+    }
+
+    fn project_app_status(
+        &self,
+        manual: Option<ProfileStatus>,
+        records: &[Enveloped<AppGrantBody>],
+        settings: &serde_json::Map<String, Value>,
+    ) -> Result<Option<ProfileStatus>, PeerError> {
+        let now = self.options.clock.now().get();
+        if let Some(manual) = current(manual, now) {
+            return Ok(Some(manual));
+        }
+        let empty_registry = ExtRegistry::new();
+        let registry = self
+            .options
+            .app_extensions
+            .as_ref()
+            .map_or(&empty_registry, |extensions| extensions.registry());
+        let grants = grants_from_records_with_policy(records, RecordLimits::DEFAULT, registry)
+            .map_err(|_| PeerError::Invalid("invalid app grant"))?;
+        let policy = AuthorizationPolicy {
+            unlisted: self.options.unlisted_apps,
+            ..Default::default()
+        };
+        let activity = settings.get("app_activity").and_then(Value::as_object);
+        let statuses = settings.get("app_statuses").and_then(Value::as_object);
+        // newest HLC wins; ties use descending app id for stable projection.
+        let mut selected: Option<(String, String, ProfileStatus)> = None;
+        if let (Some(activity), Some(statuses)) = (activity, statuses) {
+            for (app, value) in statuses {
+                if activity.get(app).and_then(Value::as_bool) != Some(true) {
+                    continue;
+                }
+                let Some(row) = value.as_object() else {
+                    continue;
+                };
+                let Some(hlc) = row.get("hlc").and_then(Value::as_str) else {
+                    continue;
+                };
+                if crate::sync::hlc::parse_hlc(hlc).is_none() {
+                    continue;
+                }
+                let Some(status) = row.get("status").filter(|value| !value.is_null()) else {
+                    continue;
+                };
+                let status: ProfileStatus = match serde_json::from_value(status.clone()) {
+                    Ok(status) => status,
+                    Err(_) => continue,
+                };
+                let Ok(status) = validate_status(&serde_json::to_value(status)?, Some(now)) else {
+                    continue;
+                };
+                if authorize(
+                    &policy,
+                    &grants,
+                    registry,
+                    &Caller::new(app.clone()),
+                    &Scope::Action {
+                        name: "status:write".to_owned(),
+                    },
+                    Verb::Write,
+                    now,
+                ) != AuthorizationDecision::Allow
+                {
+                    continue;
+                }
+                let candidate = (
+                    hlc.to_owned(),
+                    app.clone(),
+                    ProfileStatus {
+                        via: Some(app.clone()),
+                        ..status
+                    },
+                );
+                if selected
+                    .as_ref()
+                    .is_none_or(|(clock, owner, _)| (&candidate.0, &candidate.1) > (clock, owner))
+                {
+                    selected = Some(candidate);
+                }
+            }
+        }
+        Ok(selected.map(|(_, _, status)| status))
     }
 
     pub(super) async fn write_profile_record(
@@ -312,7 +400,13 @@ impl Context {
             .await?
             .into_iter()
             .filter_map(|(peer, value)| {
-                Some((peer, current(validate_status(&value, None).ok(), now)?))
+                let mut status = validate_status(&value, None).ok()?;
+                status.via = value
+                    .get("via")
+                    .and_then(Value::as_str)
+                    .filter(|via| !via.is_empty())
+                    .map(str::to_owned);
+                Some((peer, current(Some(status), now)?))
             })
             .collect())
     }
@@ -411,6 +505,7 @@ impl Context {
                     text: status.text,
                     emoji: status.emoji,
                     clear_at: status.clear_at,
+                    via: status.via,
                 }),
         })
     }
@@ -627,7 +722,17 @@ impl Context {
         let status = status
             .map(serde_json::to_value)
             .transpose()?
-            .and_then(|value| validate_status(&value, None).ok());
+            .and_then(|value| {
+                let via = value
+                    .get("via")
+                    .and_then(Value::as_str)
+                    .filter(|via| !via.is_empty())
+                    .map(str::to_owned);
+                validate_status(&value, None).ok().map(|mut status| {
+                    status.via = via;
+                    status
+                })
+            });
         self.write_profile_record(tx.as_mut(), FRIEND_STATUS, &id, &status)
             .await?;
         tx.commit().await?;

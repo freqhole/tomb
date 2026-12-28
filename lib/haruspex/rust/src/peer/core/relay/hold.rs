@@ -521,7 +521,12 @@ pub(in crate::peer::core) async fn serve(
                     RelayClass::Friend
                 },
                 relay_version: RELAY_ITEMS_VERSION,
-                apps: RelayApps::Any(RelayAppsAny::Any),
+                apps: options
+                    .hosted_apps
+                    .as_ref()
+                    .map_or(RelayApps::Any(RelayAppsAny::Any), |apps| {
+                        RelayApps::Only(apps.clone())
+                    }),
                 kinds: RELAY_KINDS
                     .iter()
                     .map(|row| {

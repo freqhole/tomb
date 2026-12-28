@@ -20,7 +20,7 @@ import { parseSemver } from "../version/semver.js";
 import { GroupCardSchema } from "../protocol/codegen/schema.js";
 import { settingsFields } from "../sync/records.js";
 import type { InboxCounts } from "../inbox/read-model/contracts.js";
-import type { AppConsent, AppDataPeer, AppResult } from "./apps.js";
+import type { AppConsent, AppDataPeer, AppResult, ScopedResult } from "./apps.js";
 import type { CoreSnapshot } from "./core/core.js";
 import type { GroupResult } from "./groups.js";
 import type { OutboxCounts, OutboxResult } from "./outbox.js";
@@ -34,6 +34,8 @@ import { createRemoteChat, wireChatThread } from "./chat-remote.js";
 import { createRemoteNotifications, wireInboxCounts, wireShareCounts } from "./notifications-remote.js";
 import { createRemoteAccess, wireAccess } from "./access-remote.js";
 import { createRemoteAppData } from "./app-data-remote.js";
+import { createRemoteAdmin } from "./admin-remote.js";
+import { createRemoteBackup } from "./backup-remote.js";
 import type { SettingsPatch } from "./core/settings/rules.js";
 
 export type { BridgeEvent, BridgeReply, BridgeRequest, Channel } from "./ports.js";
@@ -41,12 +43,13 @@ export type { BridgeEvent, BridgeReply, BridgeRequest, Channel } from "./ports.j
 export type RemotePeer = Pick<Peer,
   "subscribe" | "addFriend" | "respondToRequest" | "manageFriend" | "unblock" |
   "setReachability" | "setPresenceAudience" | "profile" | "devices" | "groups" | "chat" | "capabilities"> &
-  Pick<LocalPeer, "outbox" | "inbox" | "shares" | "notifications" | "subscribeEvents" | "access"> & {
+  Pick<LocalPeer, "outbox" | "inbox" | "shares" | "backup" | "notifications" | "subscribeEvents" | "access" | "admin" | "administeredResources"> & {
     readonly apps: Peer["apps"] & AppConsent;
     readonly settings: Peer["settings"] & { update(patch: Omit<SettingsPatch, "knocks"> & { knocks?: "friends" | "off" }): Promise<PeerResult> };
     snapshot(): Promise<PeerSnapshot & { readonly outbox: OutboxCounts; readonly inbox: InboxCounts; readonly shares: ShareCounts }>;
     /** direct app data for `app`; scoped reads are not on the bridge. */
-    as(app: string): AppDataPeer;
+    /** host-bound app identity; consent is checked for this id and the root peer stays host-only. */
+    as(app: string): AppDataPeer & { setStatus(status: ProfileStatus | null): Promise<ScopedResult> };
   };
 
 const wireOutboxItem = z.object({
@@ -250,7 +253,7 @@ const baseSnapshot = z.object({
   sealStatus: z.enum(["ready", "loading", "unavailable"]).optional(),
   sealed: z.array(z.object({
     peer: z.string().transform(peerKey),
-    state: z.enum(["ready", "waiting_for_device", "catching_up"]),
+    state: z.enum(["ready", "waiting_for_device", "catching_up", "removed", "unsupported_suite"]),
     devices: z.array(z.string()), suite: z.string(), classicalOnly: z.boolean(),
   })).optional(),
   /** group pictures by hash; absent from bridges that do not serve them yet. */
@@ -259,6 +262,7 @@ const baseSnapshot = z.object({
   ])).optional(),
   appVisibility: z.boolean().optional(),
   relaySettings: z.boolean().optional(),
+  reactions: z.boolean().optional(),
   deviceOps: z.boolean().optional(),
   deviceLink: z.boolean().optional(),
   wipe: z.boolean().optional(),
@@ -392,11 +396,12 @@ function remoteLink(channel: Channel, initial: unknown): PeerDeviceLink {
 }
 
 export function createRemotePeer(channel: Channel): RemotePeer {
-  const { access, consent } = createRemoteAccess(channel);
+  const { access, consent, setStatus } = createRemoteAccess(channel);
   let supportsProfiles: boolean | undefined;
   let supportsOutbox = false;
   let supportsAppVisibility: boolean | undefined;
   let supportsRelaySettings = false;
+  let supportsReactions = false;
   let supportsDeviceOps = false;
   let supportsDeviceLink = false;
   let supportsWipe = false;
@@ -512,6 +517,8 @@ export function createRemotePeer(channel: Channel): RemotePeer {
 
   const remote: RemotePeer = {
     ...createRemoteNotifications(channel, limitReached),
+    ...createRemoteAdmin(channel),
+    backup: createRemoteBackup(channel),
     access,
     async snapshot() {
       const parsed = wireSnapshot.safeParse(await read("snapshot"));
@@ -519,6 +526,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       const wire = parsed.data;
       supportsAppVisibility = wire.appVisibility === true;
       supportsRelaySettings = wire.relaySettings === true;
+      supportsReactions = wire.reactions === true;
       supportsDeviceOps = wire.deviceOps === true;
       supportsDeviceLink = wire.deviceLink === true;
       supportsWipe = wire.wipe === true;
@@ -614,7 +622,10 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     },
     setReachability: (reachability) => command("setReachability", { reachability }),
     chat: createRemoteChat(channel, limitReached),
-    as: createRemoteAppData(channel),
+    as: (app) => ({
+      ...createRemoteAppData(channel)(app),
+      setStatus: (status) => setStatus(app, status),
+    }),
     setPresenceAudience: (audience) => command("setPresenceAudience", { audience }),
     settings: {
       get: async () => wireSettings.parse(await read("settings_get")),
@@ -668,6 +679,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       ...(supportsWipe ? ["wipe"] as const : []),
       ...(supportsAppAccess ? ["appConsent", "accessRequests"] as const : []),
       ...(supportsRelaySettings ? ["relayList", "relayPolicy"] as const : []),
+      ...(supportsReactions ? ["reactions"] as const : []),
       ...(supportsOutbox ? ["retry"] as const : []),
       ...(supportsProfiles ? ["avatarBlob", "setProfile", "versionPolicy"] as const : []),
     ]),

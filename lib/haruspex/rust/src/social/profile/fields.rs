@@ -25,6 +25,8 @@ pub struct ProfileStatus {
     pub emoji: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clear_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -246,7 +248,13 @@ pub fn validate_status(
     };
     if map
         .keys()
-        .any(|key| !matches!(key.as_str(), "text" | "emoji" | "clearAt"))
+        .any(|key| !matches!(key.as_str(), "text" | "emoji" | "clearAt" | "via"))
+    {
+        return Err(ProfileRulesError::StatusInvalid);
+    }
+    if map
+        .get("via")
+        .is_some_and(|value| !matches!(value, Value::String(_)))
     {
         return Err(ProfileRulesError::StatusInvalid);
     }
@@ -290,6 +298,7 @@ pub fn validate_status(
         text: normalized.to_owned(),
         emoji,
         clear_at,
+        via: None,
     })
 }
 

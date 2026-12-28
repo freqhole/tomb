@@ -5,6 +5,7 @@ use crate::{
     knock::KnockRecord,
     peer::{ConsentAccess, ConsentScopes, KnockAnswer, KnockAnswerOptions, KnockError, PeerCore},
     protocol::kinds::knock::WireKnockScope,
+    social::ProfileStatus,
 };
 
 use super::{app_done, app_result, params, person, BridgeError};
@@ -142,4 +143,47 @@ pub(super) async fn revoke(core: &PeerCore, input: Value) -> Result<Value, Bridg
     }
     let Input { app } = params(input)?;
     Ok(app_done(core.consent().revoke(&app).await))
+}
+
+pub(super) async fn set_activity(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        app: String,
+        enabled: bool,
+    }
+    let Input { app, enabled } = params(input)?;
+    Ok(app_done(core.consent().set_activity(&app, enabled).await))
+}
+
+pub(super) async fn get_activity(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        app: String,
+    }
+    let Input { app } = params(input)?;
+    Ok(app_result(
+        core.consent().get_activity(&app).await,
+        |value| json!({ "ok": true, "value": value }),
+    ))
+}
+
+/// host-only call: the host binds `app` to its app principal; peer consent is checked for that id.
+pub(super) async fn set_status(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        app: String,
+        status: Option<ProfileStatus>,
+    }
+    let Input { app, status } = params(input)?;
+    Ok(match core.for_app(app).set_status(status).await {
+        Ok(()) => json!({ "ok": true }),
+        Err(error) => {
+            let mut value = json!(error);
+            value["ok"] = json!(false);
+            value
+        }
+    })
 }

@@ -82,6 +82,12 @@ async function signedRequest(world: ReturnType<typeof buildWorld>, signer: CastN
 }
 
 describe("holding items for friends", () => {
+  it("rejects hosted app lists that exceed the relay wire limits", () => {
+    for (const hostedRelayApps of [[""], ["x".repeat(65)], Array(65).fill("a")]) {
+      expect(() => buildWorld(["rollo"], undefined, { rollo: { hostedRelayApps } })).toThrow();
+    }
+  });
+
   it("omits the inline avatar and the unsigned apps hint from the relayed payload", async () => {
     const prefix = "data:abc;base64,";
     const avatar = prefix + "AAAA".repeat((PROFILE_AVATAR_MAX_BYTES - prefix.length) / 4);

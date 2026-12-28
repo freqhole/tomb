@@ -39,6 +39,7 @@ export const ProfileStatusSchema = z.preprocess(
     text: z.string(),
     emoji: z.string().optional(),
     clearAt: z.int().optional(),
+    via: z.string().optional(),
   }).optional().catch(undefined),
 );
 

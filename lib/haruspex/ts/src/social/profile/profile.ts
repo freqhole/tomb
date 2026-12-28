@@ -135,10 +135,11 @@ export class ProfileRules {
  */
 export function validateStatus(value: unknown, now?: number): ProfileRulesResult<ProfileStatus> {
   if (value === null || typeof value !== "object" || Array.isArray(value) ||
-      Object.keys(value).some((key) => !["text", "emoji", "clearAt"].includes(key))) {
+      Object.keys(value).some((key) => !["text", "emoji", "clearAt", "via"].includes(key))) {
     return { ok: false, error: "status_invalid" };
   }
-  const { text, emoji, clearAt } = value as Record<string, unknown>;
+  const { text, emoji, clearAt, via } = value as Record<string, unknown>;
+  if (via !== undefined && typeof via !== "string") return { ok: false, error: "status_invalid" };
   if (typeof text !== "string") return { ok: false, error: "status_invalid" };
   if ([...text].some(forbiddenTextCharacter)) return { ok: false, error: "status_forbidden_character" };
   const normalized = trimProfileText(text);

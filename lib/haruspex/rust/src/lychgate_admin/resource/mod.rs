@@ -22,7 +22,7 @@ mod invites;
 mod members;
 mod requests;
 pub use invites::{AdminInvite, AdminInviteOptions};
-pub use members::{AdminMember, AdminMemberListOptions, AdminMemberStatus};
+pub use members::{AdminMember, AdminMemberEdit, AdminMemberListOptions, AdminMemberStatus};
 pub use requests::{AdminRequest, AdminRequestDecision, AdminRequestFilter, AdminRequestOutcome};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +39,15 @@ pub struct AdminResource {
     pub id: String,
 }
 
+impl AdminResource {
+    pub(crate) fn matches_knock(&self, row: &crate::knock::KnockRecord) -> bool {
+        match self.kind {
+            AdminResourceKind::Hub => row.account_request(),
+            AdminResourceKind::App => row.app_request(&self.id),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -49,7 +58,7 @@ pub enum AdminError {
     NotImplemented,
     #[error("resource entry not found")]
     NotFound,
-    #[error("root cannot be granted")]
+    #[error("role cannot be granted by this operation")]
     InvalidRole,
     #[error("invalid administration options")]
     InvalidOptions,
@@ -61,6 +70,22 @@ pub enum AdminError {
     StrongRequired,
     #[error("administration operation failed")]
     Failed,
+}
+
+impl AdminError {
+    pub(crate) const fn code(self) -> &'static str {
+        match self {
+            Self::NotAdmin => "not_admin",
+            Self::NotImplemented => "not_implemented",
+            Self::NotFound => "not_found",
+            Self::InvalidRole => "invalid_role",
+            Self::InvalidOptions => "invalid_options",
+            Self::RootProtected => "root_protected",
+            Self::LastAdmin => "last_admin",
+            Self::StrongRequired => "strong_required",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 pub trait AdminKnockStore: KnockStore + ManagedKnockStore {}
@@ -75,9 +100,57 @@ impl<T: KnockStore + ManagedKnockStore> AdminKnockStore for T {}
 #[async_trait]
 pub trait LocalAdminSession: Send + Sync {
     fn identity(&self) -> &PeerKey;
+    fn resource_kind(&self) -> AdminResourceKind {
+        AdminResourceKind::Hub
+    }
     fn account_id(&self) -> Uuid;
     async fn role_of(&self, identity: &PeerKey) -> Result<Option<Role>, AdminError>;
     fn accounts(&self) -> &dyn ManagedAccountStore;
+    async fn members(
+        &self,
+        query: &crate::account::AccountQuery,
+    ) -> Result<Vec<crate::account::Account>, AdminError> {
+        if self.resource_kind() != AdminResourceKind::Hub {
+            return Err(AdminError::NotImplemented);
+        }
+        self.accounts()
+            .list_as(self.account_id(), query)
+            .await
+            .map_err(account_error)
+    }
+    async fn member(&self, id: Uuid) -> Result<Option<crate::account::Account>, AdminError> {
+        if self.resource_kind() != AdminResourceKind::Hub {
+            return Err(AdminError::NotImplemented);
+        }
+        self.accounts()
+            .get(id)
+            .await
+            .map_err(|_| AdminError::Failed)
+    }
+    async fn edit_member(
+        &self,
+        target: &crate::account::Account,
+        edit: AdminMemberEdit,
+        now: i64,
+    ) -> Result<(), AdminError> {
+        if self.resource_kind() != AdminResourceKind::Hub {
+            return Err(AdminError::NotImplemented);
+        }
+        let actor = self.account_id();
+        let accounts = self.accounts();
+        match edit {
+            AdminMemberEdit::ChangeRole(role) => {
+                accounts.set_member_role_as(actor, target.id, role).await
+            }
+            AdminMemberEdit::Remove => accounts.delete_as(actor, target.id, now).await,
+            AdminMemberEdit::Restore => accounts.restore_as(actor, target.id).await,
+        }
+        .map_err(account_error)?;
+        Ok(())
+    }
+    fn resource_host(&self) -> Option<&dyn crate::acl::ResourceHost> {
+        None
+    }
     fn knocks(&self) -> KnockApi<'_, dyn AdminKnockStore + '_>;
     fn invites(&self) -> &dyn ManagedInviteStore;
     fn new_invite_codes(&self, word_count: usize, count: u32) -> Result<Vec<String>, AdminError>;
@@ -86,11 +159,15 @@ pub trait LocalAdminSession: Send + Sync {
     }
 }
 
-/// trusted native host composition only. never look up authority in app
+/// trusted host composition only. never look up authority in app
 /// registration metadata or forward to a remote peer. return `None` for
 /// an unowned resource or a peer without an active authenticated identity.
 #[async_trait]
 pub trait LocalAdminAuthority: Send + Sync {
+    fn resources(&self) -> &[AdminResource] {
+        &[]
+    }
+
     async fn acquire(
         &self,
         resource: &AdminResource,
@@ -98,25 +175,28 @@ pub trait LocalAdminAuthority: Send + Sync {
     ) -> Result<Option<Box<dyn LocalAdminSession + '_>>, AdminError>;
 }
 
-pub struct PeerAdmin {
+pub struct PeerAdmin<'a> {
     authority: Arc<dyn LocalAdminAuthority>,
     actor: PeerKey,
     clock: Arc<dyn Clock>,
     resource: AdminResource,
+    access: Option<crate::peer::PeerAccess<'a>>,
 }
 
-impl PeerAdmin {
+impl<'a> PeerAdmin<'a> {
     pub(crate) async fn open(
         authority: Arc<dyn LocalAdminAuthority>,
         actor: PeerKey,
         clock: Arc<dyn Clock>,
         resource: AdminResource,
+        access: Option<crate::peer::PeerAccess<'a>>,
     ) -> Result<Self, AdminError> {
         let handle = Self {
             authority,
             actor,
             clock,
             resource,
+            access,
         };
         drop(handle.authorize().await?);
         Ok(handle)
@@ -131,7 +211,12 @@ impl PeerAdmin {
             .acquire(&self.resource, &self.actor)
             .await?
             .ok_or(AdminError::NotAdmin)?;
-        if session.identity() != &self.actor {
+        let caller = self.check_session(session.as_ref()).await?;
+        Ok((session, caller))
+    }
+
+    async fn check_session(&self, session: &dyn LocalAdminSession) -> Result<Caller, AdminError> {
+        if session.identity() != &self.actor || session.resource_kind() != self.resource.kind {
             return Err(AdminError::NotAdmin);
         }
         let role = session
@@ -140,19 +225,15 @@ impl PeerAdmin {
             .filter(|role| role.is_admin())
             .ok_or(AdminError::NotAdmin)?;
         let account_id = session.account_id();
-        let account = session
-            .accounts()
-            .get(account_id)
-            .await
-            .map_err(|_| AdminError::Failed)?;
-        if !account.is_some_and(|row| row.deleted_at.is_none() && row.role == role) {
+        let member = session.member(account_id).await?;
+        if !member.is_some_and(|row| row.deleted_at.is_none() && row.role == role) {
             return Err(AdminError::NotAdmin);
         }
         let node = self
             .actor
             .canonical_text()
             .map_err(|_| AdminError::NotAdmin)?;
-        Ok((session, Caller::new(node, role).with_identity(account_id)))
+        Ok(Caller::new(node, role).with_identity(account_id))
     }
 
     async fn strong(
@@ -198,11 +279,12 @@ fn check_role(role: Role) -> Result<(), AdminError> {
     }
 }
 
-fn account_error(error: AccountManagementError) -> AdminError {
+pub(crate) fn account_error(error: AccountManagementError) -> AdminError {
     match error {
         AccountManagementError::NotAuthorized => AdminError::NotAdmin,
         AccountManagementError::NotFound => AdminError::NotFound,
         AccountManagementError::RootProtected => AdminError::RootProtected,
+        AccountManagementError::LastAdmin => AdminError::LastAdmin,
         AccountManagementError::RootNotGrantable => AdminError::InvalidRole,
         _ => AdminError::Failed,
     }

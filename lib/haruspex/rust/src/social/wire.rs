@@ -28,7 +28,11 @@ impl ZodSchema for Scope {
                 ("namespace", zod_string()),
             ])
         );
-        format!("z.union([{dataset}, {namespace}])")
+        let action = format!(
+            "{}.strict()",
+            zod_object(&[("kind", "z.literal('action')"), ("name", zod_string())])
+        );
+        format!("z.union([{dataset}, {namespace}, {action}])")
     }
 }
 

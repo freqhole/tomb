@@ -196,6 +196,96 @@ async fn shared_notification_projection_pages_actions_undo_and_no_restart_realer
 }
 
 #[tokio::test]
+async fn bulk_mark_read_only_changes_matching_unread_rows() {
+    let signer = Arc::new(Ed25519Signer::from_seed(&[21; 32]));
+    let key = signer.key().clone();
+    let clock = ManualClock::default();
+    let network = LoopbackNetwork::default();
+    let options = PeerOptions::new(
+        SenderProfile {
+            name: "nancy".into(),
+            bio: None,
+            avatar: None,
+            accent: None,
+        },
+        Arc::new(MemorySocialStore::new(key.clone()).unwrap()),
+        Arc::new(network.transport_for(key)),
+        signer,
+        Arc::new(clock.clone()),
+        Arc::new(SeqIds::new("bulk-mark-read")),
+    );
+    let peer = PeerCore::open(options).unwrap();
+    peer.idle().await.unwrap();
+    peer.inner.ensure_hydrated().await.unwrap();
+    let at = clock.now().get();
+    peer.inner.add_inbox_entry(entry(
+        "group-invite",
+        "invite",
+        at,
+        None,
+        "inbox-summary-group",
+    ));
+    peer.inner.add_inbox_entry(entry(
+        "friend-request",
+        "request",
+        at + 1,
+        None,
+        "inbox-summary-friend",
+    ));
+
+    peer.notifications()
+        .mark_all_read(InboxFilter {
+            kind: Some(InboxSelection::One("group-invite".into())),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let read = peer
+        .inbox()
+        .list(InboxListOptions {
+            filter: InboxFilter {
+                state: Some(InboxSelection::One(InboxEntryState::Read)),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        read.items
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["group-invite:invite"],
+    );
+    let unread = peer
+        .inbox()
+        .list(InboxListOptions {
+            filter: InboxFilter {
+                state: Some(InboxSelection::One(InboxEntryState::Unread)),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        unread
+            .items
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["friend-request:request"],
+    );
+    peer.notifications()
+        .mark_all_read(InboxFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(peer.snapshot().await.unwrap().inbox.unread, 0,);
+    peer.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn shared_notification_policy_and_read_reach_sibling_without_realert() {
     use crate::{
         devices::{create_add_key, create_genesis, DeviceOpStore, MemoryDeviceOpStore, NewDevice},

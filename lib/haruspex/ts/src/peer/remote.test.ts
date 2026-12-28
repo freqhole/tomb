@@ -27,6 +27,8 @@ it("projects seal state from bridge snapshots and rejects unknown states", async
     { peer: KEYS.sluggo, state: "ready", devices: ["phone"], suite: "suite", classicalOnly: false },
     { peer: KEYS.fritzi, state: "waiting_for_device", devices: [], suite: "suite", classicalOnly: false },
     { peer: KEYS.butch, state: "catching_up", devices: ["laptop"], suite: "older", classicalOnly: true },
+    { peer: KEYS.irma, state: "removed", devices: [], suite: "older", classicalOnly: true },
+    { peer: KEYS.nancy, state: "unsupported_suite", devices: ["retired"], suite: "retired-suite", classicalOnly: true },
   ];
   let wire = { ...base, sealStatus: "ready", sealed };
   const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: wire })));
@@ -47,6 +49,26 @@ it("reports relay settings and backup export unavailable on an older bridge", as
   for (const result of await Promise.all([settings.connections(), settings.addRelay(KEYS.sluggo as PeerKey), settings.exportBackup()])) {
     expect(result).toMatchObject({ ok: false, reason: "not_available" });
   }
+});
+
+it("binds remote admin calls to the opened resource without an actor argument", async () => {
+  const resource = { kind: "app", id: "wall" } as const;
+  const call = vi.fn(({ method, params }: BridgeRequest): BridgeReply => {
+    if (method === "administeredResources") return { ok: true, value: [resource] };
+    expect(params.resource).toEqual(resource);
+    switch ((params.request as { kind: string }).kind) {
+      case "open": return { ok: true, value: null };
+      case "list_members": return { ok: true, value: [{ id: "member", name: "member", role: "blocked", status: "active" }] };
+      case "remove": return { ok: false, error: { code: "last_admin", message: "cannot remove the last admin" } };
+      default: throw new Error("unexpected admin call");
+    }
+  });
+  const peer = createRemotePeer(createLoopbackChannel(call));
+  expect(await peer.administeredResources()).toEqual([resource]);
+  const admin = await peer.admin(resource);
+  expect(await admin.members.list()).toEqual([{ id: "member", name: "member", role: "blocked", status: "active" }]);
+  await expect(admin.members.remove("member")).rejects.toMatchObject({ reason: "last_admin" });
+  expect(call).toHaveBeenLastCalledWith({ method: "admin", params: { resource, request: { kind: "remove", id: "member" } } });
 });
 
 it("decodes backup bytes and calls the advertised lifecycle bridge methods", async () => {
@@ -191,6 +213,12 @@ it("projects access state and preserves a privileged knock refusal over the brid
       case "access_answer":
         expect(params).toEqual({ id: "request", decision: "accept" });
         return { ok: true, value: { ok: false, reason: "strong_required", detail: "strong authorization required" } };
+      case "access_knock":
+        expect(params).toEqual({
+          app: "wall", to: KEYS.sluggo,
+          scope: { kind: "resource", resourceId: "wall", requestedRole: "viewer" }, message: "painting",
+        });
+        return { ok: true, value: { ok: true, value: "knock" } };
       case "consent_grant":
         expect(params).toEqual({ id: "consent", access: "read-only", expiresAt: 100 });
         return { ok: true, value: { ok: true } };
@@ -204,7 +232,69 @@ it("projects access state and preserves a privileged knock refusal over the brid
   await expect(remote.access.respondToKnock("request", "accept")).resolves.toMatchObject({
     ok: false, reason: "strong_required",
   });
+  const bare = ` ${KEYS.sluggo.split(":")[1].toUpperCase()} `;
+  await expect(remote.access.knockForApp("wall", bare,
+    { kind: "resource", resourceId: "wall", requestedRole: "viewer" }, "painting"))
+    .resolves.toEqual({ ok: true, value: "knock" });
+  await expect(remote.access.knockForApp("wall", KEYS.sluggo,
+    { kind: "resource", resourceId: "other", requestedRole: "viewer" }))
+    .resolves.toMatchObject({ ok: false, reason: "refused" });
   await expect(remote.apps.grant("consent", { access: "read-only", expiresAt: 100 })).resolves.toEqual({ ok: true });
+});
+
+it("maps app-qualified calls from the shared resource-admission fixture to the Rust authority", async () => {
+  const scenario = JSON.parse(readFileSync(
+    new URL("../../../rust/fixtures/scenarios/access/resource-admission.json", import.meta.url), "utf8",
+  )) as {
+    steps: Array<{
+      peer?: string; do?: string; args?: Record<string, unknown>;
+      expect?: { probe?: { replies: number } };
+    }>;
+  };
+  const probeReplies = scenario.steps.flatMap((step, index) => {
+    if (step.do !== "probeKnock" || typeof step.args?.app !== "string") return [];
+    return [scenario.steps[index + 1]?.expect?.probe?.replies ?? 0];
+  });
+  let knockIndex = 0;
+  const call = vi.fn(({ method }: BridgeRequest): BridgeReply => {
+    if (method === "access_knock") {
+      const permitted = knockIndex >= probeReplies.length || probeReplies[knockIndex] > 0;
+      knockIndex++;
+      return { ok: true, value: permitted
+        ? { ok: true, value: "fixture-knock" }
+        : { ok: false, reason: "refused", detail: "resource authority refused the knock" } };
+    }
+    return method === "access_answer" ? { ok: true, value: { ok: true } }
+      : { ok: false, error: { code: "unknown_method", message: method } };
+  });
+  const remote = createRemotePeer(createLoopbackChannel(call));
+  const appKnocks = scenario.steps.filter(({ do: action, args }) =>
+    (action === "probeKnock" || action === "knock") && typeof args?.app === "string");
+
+  for (const step of appKnocks) {
+    const args = step.args!;
+    const result = await remote.access.knockForApp(
+      args.app as string, KEYS.nancy, args.scope as Parameters<typeof remote.access.knockForApp>[2],
+    );
+    const expected = step.do === "probeKnock"
+      ? (scenario.steps[scenario.steps.indexOf(step) + 1]?.expect?.probe?.replies ?? 0) > 0 : true;
+    expect(result.ok).toBe(expected);
+  }
+  await remote.access.respondToKnock("fixture-knock", "accept", { role: "member", expiresAt: 1_700_000_500 });
+
+  expect(call).toHaveBeenCalledTimes(appKnocks.length + 1);
+  expect(call.mock.calls.slice(0, appKnocks.length).map(([request]) => request)).toEqual(
+    appKnocks.map(({ args }) => ({
+      method: "access_knock",
+      params: {
+        app: args!.app, to: KEYS.nancy, scope: args!.scope,
+      },
+    })),
+  );
+  expect(call).toHaveBeenLastCalledWith({
+    method: "access_answer",
+    params: { id: "fixture-knock", decision: "accept", options: { role: "member", expiresAt: 1_700_000_500 } },
+  });
 });
 
 it("lists and mutates shares on the bridge without treating a send as delivered", async () => {
@@ -366,6 +456,9 @@ it("sends app data over the bridge and shares one bridge subscription per app", 
   const call = vi.fn(({ method, params }: BridgeRequest): BridgeReply => {
     switch (method) {
       case "app_send": return { ok: true, value: params?.body === "big" ? "refused" : "delivered" };
+      case "app_set_status": return { ok: true, value: { ok: false, decision: "needs_prompt" } };
+      case "app_set_activity": return { ok: true, value: { ok: true } };
+      case "app_get_activity": return { ok: true, value: { ok: true, value: false } };
       case "app_subscribe": return params?.app === "haruspex"
         ? { ok: false, error: { code: "refused", message: "app operation invalid_app" } } : { ok: true, value: null };
       case "app_unsubscribe": return { ok: true, value: null };
@@ -376,6 +469,9 @@ it("sends app data over the bridge and shares one bridge subscription per app", 
   const wall = createRemotePeer(channel).as("wall");
   await expect(wall.send(to, { x: 1 })).resolves.toBe("delivered");
   await expect(wall.send(to, "big")).resolves.toBe("refused");
+  await expect(wall.setStatus({ text: "painting" })).resolves.toEqual({ ok: false, decision: "needs_prompt" });
+  await expect(createRemotePeer(channel).apps.setActivity("wall", true)).resolves.toEqual({ ok: true });
+  await expect(createRemotePeer(channel).apps.getActivity("wall")).resolves.toEqual({ ok: true, value: false });
   await expect(createRemotePeer(channel).as("haruspex").subscribe(() => undefined))
     .resolves.toEqual({ ok: false, reason: "invalid_app" });
 
@@ -398,6 +494,9 @@ it("sends app data over the bridge and shares one bridge subscription per app", 
   expect(call.mock.calls.map(([request]) => request)).toEqual([
     { method: "app_send", params: { app: "wall", to, body: { x: 1 } } },
     { method: "app_send", params: { app: "wall", to, body: "big" } },
+    { method: "app_set_status", params: { app: "wall", status: { text: "painting" } } },
+    { method: "app_set_activity", params: { app: "wall", enabled: true } },
+    { method: "app_get_activity", params: { app: "wall" } },
     { method: "app_subscribe", params: { app: "haruspex" } },
     { method: "app_subscribe", params: { app: "wall" } },
     { method: "app_unsubscribe", params: { app: "wall" } },
@@ -440,6 +539,7 @@ it("mirrors shared notification entries, caller-side filtering, and one-shot und
       }
       case "notifications_list": return { ok: true, value: [notification] };
       case "notifications_mark_read": return { ok: true, value: {} };
+      case "notifications_mark_all_read": return { ok: true, value: {} };
       case "notifications_policy": return { ok: true, value: policy };
       case "notifications_set_policy": return { ok: true, value: {} };
       case "notifications_set_context": return { ok: true, value: {} };
@@ -461,6 +561,7 @@ it("mirrors shared notification entries, caller-side filtering, and one-shot und
   await expect(remote.notifications.list((item) => item.app === "radio")).resolves.toEqual([notification]);
   await expect(remote.notifications.list((item) => item.urgency === "alert")).resolves.toEqual([]);
   await expect(remote.notifications.markRead(entry.id)).resolves.toEqual({ ok: true });
+  await expect(remote.notifications.markAllRead({ kind: "group-invite" })).resolves.toEqual({ ok: true });
   await expect(remote.notifications.policy()).resolves.toEqual(policy);
   await expect(remote.notifications.setPolicy(policy)).resolves.toEqual({ ok: true });
   await expect(remote.notifications.setContext({ focused: true, thread: "thread" })).resolves.toEqual({ ok: true });
@@ -475,6 +576,7 @@ it("mirrors shared notification entries, caller-side filtering, and one-shot und
     { method: "notifications_list", params: {} },
     { method: "notifications_list", params: {} },
     { method: "notifications_mark_read", params: { entryId: entry.id } },
+    { method: "notifications_mark_all_read", params: { filter: { kind: "group-invite" } } },
     { method: "notifications_policy", params: {} },
     { method: "notifications_set_policy", params: { policy } },
     { method: "notifications_set_context", params: { context: { focused: true, thread: "thread" } } },

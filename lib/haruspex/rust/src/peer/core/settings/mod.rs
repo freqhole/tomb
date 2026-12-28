@@ -11,6 +11,7 @@ use crate::{
         Reachability, RecordId, RequestMode, SocialDelta, SocialRecord, SocialSnapshot,
         SocialStore, SocialTransaction, UnixMillis,
     },
+    sync::hlc::{encode_hlc, parse_hlc, tick, Hlc},
 };
 
 use super::{Context, PeerError, State};
@@ -434,6 +435,125 @@ pub(super) async fn put_values(
 ) -> Result<(), PeerError> {
     let id = RecordId::new(SETTINGS_ID).map_err(PeerError::Invalid)?;
     put(tx, SETTINGS_KIND, &id, now, Value::Object(values)).await
+}
+
+pub(super) async fn set_app_activity(
+    ctx: &Context,
+    app: &str,
+    enabled: bool,
+) -> Result<(), PeerError> {
+    let now = ctx.options.clock.now();
+    let mut tx = ctx.options.store.begin().await?;
+    let result = async {
+        let mut values = load_values(tx.as_mut()).await?;
+        let mut activity = values
+            .get("app_activity")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        activity.insert(app.to_owned(), Value::Bool(enabled));
+        values.insert("app_activity".to_owned(), Value::Object(activity));
+        if !enabled {
+            update_app_statuses(&mut values, ctx, app, None, now.get())?;
+        }
+        put_values(tx.as_mut(), now, values).await
+    }
+    .await;
+    if let Err(error) = result {
+        tx.rollback().await;
+        return Err(error);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(super) async fn app_activity(ctx: &Context, app: &str) -> Result<bool, PeerError> {
+    let mut tx = ctx.options.store.begin().await?;
+    let values = load_values(tx.as_mut()).await?;
+    tx.rollback().await;
+    Ok(values
+        .get("app_activity")
+        .and_then(Value::as_object)
+        .and_then(|activity| activity.get(app))
+        .and_then(Value::as_bool)
+        .unwrap_or(false))
+}
+
+pub(super) async fn set_app_status(
+    ctx: &Context,
+    app: &str,
+    status: Option<crate::social::ProfileStatus>,
+) -> Result<(), PeerError> {
+    let now = ctx.options.clock.now();
+    let mut tx = ctx.options.store.begin().await?;
+    let result = async {
+        let mut values = load_values(tx.as_mut()).await?;
+        let enabled = values
+            .get("app_activity")
+            .and_then(Value::as_object)
+            .and_then(|activity| activity.get(app))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if !enabled {
+            return Err(PeerError::Invalid("app status activity is disabled"));
+        }
+        update_app_statuses(&mut values, ctx, app, status, now.get())?;
+        put_values(tx.as_mut(), now, values).await
+    }
+    .await;
+    if let Err(error) = result {
+        tx.rollback().await;
+        return Err(error);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(super) async fn clear_app_status(ctx: &Context, app: &str) -> Result<(), PeerError> {
+    let now = ctx.options.clock.now();
+    let mut tx = ctx.options.store.begin().await?;
+    let result = async {
+        let mut values = load_values(tx.as_mut()).await?;
+        update_app_statuses(&mut values, ctx, app, None, now.get())?;
+        put_values(tx.as_mut(), now, values).await
+    }
+    .await;
+    if let Err(error) = result {
+        tx.rollback().await;
+        return Err(error);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+fn update_app_statuses(
+    values: &mut serde_json::Map<String, Value>,
+    ctx: &Context,
+    app: &str,
+    status: Option<crate::social::ProfileStatus>,
+    now: i64,
+) -> Result<(), PeerError> {
+    let mut statuses = values
+        .get("app_statuses")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let mut latest: Option<Hlc> = statuses
+        .values()
+        .filter_map(|row| row.get("hlc")?.as_str().and_then(parse_hlc))
+        .max_by(|left, right| encode_hlc(left).cmp(&encode_hlc(right)));
+    let origin = ctx
+        .key()
+        .canonical_text()
+        .map_err(|_| PeerError::Invalid("invalid app status origin"))?;
+    let local = latest.take().unwrap_or((0, 0, origin.clone()));
+    let mut clock =
+        tick(&local, now as u64).ok_or(PeerError::Invalid("app status clock overflow"))?;
+    clock.2 = origin;
+    let hlc = encode_hlc(&clock).ok_or(PeerError::Invalid("invalid app status clock"))?;
+    statuses.insert(app.to_owned(), json!({ "status": status, "hlc": hlc }));
+    values.insert("app_statuses".to_owned(), Value::Object(statuses));
+    Ok(())
 }
 
 async fn save(

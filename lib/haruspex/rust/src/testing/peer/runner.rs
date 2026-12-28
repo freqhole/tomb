@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, future::poll_fn, io, task::Poll};
+use std::{collections::BTreeMap, future::poll_fn, io, sync::Arc, task::Poll};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -9,7 +9,7 @@ use super::{
 
 /// the host-built world; the runner does not interpret declared peer setup.
 pub struct ScenarioEnv<P> {
-    peers: BTreeMap<CastName, P>,
+    peers: BTreeMap<CastName, Arc<P>>,
     pub clock: ManualClock,
     pub network: LoopbackNetwork,
 }
@@ -21,7 +21,10 @@ impl<P: ScenarioPeer> ScenarioEnv<P> {
         network: LoopbackNetwork,
     ) -> Self {
         Self {
-            peers: peers.into_iter().map(|peer| (peer.name(), peer)).collect(),
+            peers: peers
+                .into_iter()
+                .map(|peer| (peer.name(), Arc::new(peer)))
+                .collect(),
             clock,
             network,
         }
@@ -30,13 +33,21 @@ impl<P: ScenarioPeer> ScenarioEnv<P> {
     pub fn peer(&self, name: CastName) -> Result<&P, ScenarioError> {
         self.peers
             .get(&name)
+            .map(Arc::as_ref)
+            .ok_or(ScenarioError::MissingPeer(name.as_str()))
+    }
+
+    pub fn shared_peer(&self, name: CastName) -> Result<Arc<P>, ScenarioError> {
+        self.peers
+            .get(&name)
+            .cloned()
             .ok_or(ScenarioError::MissingPeer(name.as_str()))
     }
 
     pub async fn settle(&self) -> Result<(), ScenarioError> {
         self.network.settle().await?;
         for _ in 0..3 {
-            let mut waiting: Vec<_> = self.peers.values().map(ScenarioPeer::idle).collect();
+            let mut waiting: Vec<_> = self.peers.values().map(|peer| peer.idle()).collect();
             let mut failure = None;
             poll_fn(|cx| {
                 waiting.retain_mut(|idle| match idle.as_mut().poll(cx) {

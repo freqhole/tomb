@@ -320,6 +320,11 @@
       }
     },
     {
+      "name": "a relay offering no apps",
+      "input": { "type": "haruspex:relay-limits", "v": 2, "class": "hub", "relay_version": 2, "apps": [], "kinds": {} },
+      "expect": { "type": "haruspex:relay-limits", "v": 2, "class": "hub", "relay_version": 2, "apps": [], "kinds": {} }
+    },
+    {
       "name": "a hub relay's limits for a known asker",
       "input": {
         "type": "haruspex:relay-limits",
@@ -346,6 +351,10 @@
     }
   ],
   "invalid": [
+    {
+      "name": "a relay app id cannot be empty",
+      "input": { "type": "haruspex:relay-limits", "v": 2, "class": "hub", "relay_version": 2, "apps": [""], "kinds": {} }
+    },
     {
       "name": "a version 2 payload over 1 MiB",
       "payload_repeat_a": 1398104,

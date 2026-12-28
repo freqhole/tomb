@@ -121,6 +121,30 @@ pub struct KnockRecord {
     pub metadata: Option<serde_json::Value>,
 }
 
+impl KnockRecord {
+    pub(crate) fn app_qualified(&self) -> bool {
+        self.metadata
+            .as_ref()
+            .is_some_and(|metadata| !metadata["app"].is_null())
+    }
+
+    pub(crate) fn account_request(&self) -> bool {
+        self.direction == KnockDirection::Inbound
+            && matches!(self.scope, KnockScope::Account { .. })
+            && !self.app_qualified()
+    }
+
+    pub(crate) fn app_request(&self, app: &str) -> bool {
+        self.direction == KnockDirection::Inbound
+            && matches!(&self.scope, KnockScope::Resource { resource_id, .. } if resource_id == app)
+            && self
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata["app"].as_str())
+                == Some(app)
+    }
+}
+
 #[async_trait]
 pub trait KnockStore: Send + Sync {
     /// imports an authenticated inbound pending knock without changing an

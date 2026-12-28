@@ -324,6 +324,10 @@ mod tests {
             Err(AuthFailure::Unauthenticated)
         ));
         w.accounts
+            .create_account("bob", Role::Admin, 3)
+            .await
+            .unwrap();
+        w.accounts
             .delete_as(w.root.id, w.alice.id, 9)
             .await
             .unwrap();

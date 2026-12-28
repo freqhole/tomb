@@ -18,6 +18,9 @@ export const AppGrantSchema = z.intersection(z.intersection(z.object({
 }).strict(), z.object({
   kind: z.literal('ext_namespace'),
   namespace: z.string()
+}).strict(), z.object({
+  kind: z.literal('action'),
+  name: z.string()
 }).strict()]),
   verb: z.union([z.literal('read'), z.literal('write')])
 }).strict()),
@@ -35,6 +38,9 @@ export const AppGrantBodySchema = z.object({
 }).strict(), z.object({
   kind: z.literal('ext_namespace'),
   namespace: z.string()
+}).strict(), z.object({
+  kind: z.literal('action'),
+  name: z.string()
 }).strict()]),
   verb: z.union([z.literal('read'), z.literal('write')])
 }).strict()),

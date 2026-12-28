@@ -16,6 +16,7 @@ function makePeer() {
   const decisions: { id: string; decision: string }[] = [];
   const addFriendCalls: string[] = [];
   const sent: string[] = [];
+  const reactions: { thread: string; message: string; key: string; on: boolean }[] = [];
   const profileUpdates: Parameters<NonNullable<Parameters<typeof start>[0]["profile"]["update"]>>[0][] = [];
   let historyReads = 0;
   let snapshotCount = 0;
@@ -53,6 +54,10 @@ function makePeer() {
         sent.push(text);
         return { ok: true, value: `sent-${sent.length}` };
       },
+      async react(thread, message, key, on) {
+        reactions.push({ thread, message, key, on });
+        return { ok: true };
+      },
     },
     async respondToRequest(id, decision) {
       decisions.push({ id, decision });
@@ -78,6 +83,7 @@ function makePeer() {
     decisions,
     addFriendCalls,
     sent,
+    reactions,
     profileUpdates,
     get snapshotCount() { return snapshotCount; },
     get historyReads() { return historyReads; },
@@ -199,13 +205,15 @@ it("cycles through configured replies identically across runs", async () => {
     const handle = start(fake.peer, persona({
       chat: { behavior: "cycle", replies: ["first", "second"], reactions: ["💛"] },
     }), createManualClock(), createSeqIds("persona-cycle"));
-    for (const [index, expected] of ["first", "second", "💛"].entries()) {
+    for (const [index, expected] of ["first", "second"].entries()) {
       fake.message("hello");
       await vi.waitFor(() => expect(fake.sent).toHaveLength(index + 1));
       await vi.waitFor(() => expect(fake.sent.at(-1)).toBe(expected));
     }
+    fake.message("hello");
+    await vi.waitFor(() => expect(fake.reactions).toEqual([{ thread: "thread", message: "message-3", key: "💛", on: true }]));
     await handle.close();
-    return fake.sent;
+    return [...fake.sent, ...fake.reactions.map(({ key }) => key)];
   }
 
   expect(await runCycle()).toEqual(["first", "second", "💛"]);
@@ -256,7 +264,7 @@ it("treats help as a default whole-word trigger for every persona", async () => 
   await handle.close();
 });
 
-it("sends configured emoji and reaction-trigger values as plain chat text", async () => {
+it("reacts to the triggering message with configured emoji", async () => {
   const fake = makePeer();
   const handle = start(fake.peer, persona({
     chat: {
@@ -266,9 +274,13 @@ it("sends configured emoji and reaction-trigger values as plain chat text", asyn
     },
   }), createManualClock(), createSeqIds("persona-reaction"));
   fake.message("exact trigger");
-  await vi.waitFor(() => expect(fake.sent).toEqual(["💚"]));
+  await vi.waitFor(() => expect(fake.reactions).toEqual([{ thread: "thread", message: "message-1", key: "💚", on: true }]));
   fake.message("ordinary message");
-  await vi.waitFor(() => expect(fake.sent).toEqual(["💚", "💛"]));
+  await vi.waitFor(() => expect(fake.reactions).toEqual([
+    { thread: "thread", message: "message-1", key: "💚", on: true },
+    { thread: "thread", message: "message-2", key: "💛", on: true },
+  ]));
+  expect(fake.sent).toEqual([]);
   await handle.close();
 });
 

@@ -306,7 +306,7 @@ export async function serve(
         v: 2,
         class: onHub ? "hub" : "friend",
         relay_version: RELAY_ITEMS_VERSION,
-        apps: "any",
+        apps: config.hostedApps === undefined ? "any" : [...config.hostedApps],
         kinds: Object.fromEntries(RELAY_KINDS.map((row) => {
           let allowed = friend;
           let policy: RelayPolicy;

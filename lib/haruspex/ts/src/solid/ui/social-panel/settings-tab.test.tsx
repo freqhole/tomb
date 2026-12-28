@@ -161,6 +161,12 @@ it("shows consent requests and revokes actual connected app grants", async () =>
         return found!;
       });
       app.click();
+      await vi.waitFor(() => expect(host.textContent).toContain("show this app's profile status"));
+      const activity = host.querySelector<HTMLButtonElement>('[role="switch"]');
+      expect(activity?.getAttribute("aria-checked")).toBe("false");
+      activity?.click();
+      await vi.waitFor(async () => expect(await nancy.apps.getActivity("studio")).toEqual({ ok: true, value: true }));
+      await vi.waitFor(() => expect(host.querySelector('[role="switch"]')?.getAttribute("aria-checked")).toBe("true"));
       vi.spyOn(nancy.apps, "revoke").mockResolvedValueOnce({ ok: false, reason: "failed", detail: "store failed" });
       button(host, "revoke").click();
       await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("could not apply the change"));

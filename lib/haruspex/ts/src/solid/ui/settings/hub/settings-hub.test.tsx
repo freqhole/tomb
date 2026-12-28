@@ -49,6 +49,7 @@ describe("settings hub", () => {
       rotate: vi.fn(async () => ({ ok: true, value: { recoveryCode: "new-sample", status: on } } as const)),
       disable: vi.fn(async () => ({ ok: true, value: { ...off, state: "opted_out" } } as const)),
       restore: vi.fn(async () => ({ ok: true, value: { identityId: "nancy", generation: 1, friends: 2, createdAt: 0, datasets: {} } } as const)),
+      usage: async () => ({ ok: true, value: { hubs: [] } } as const),
     } satisfies PeerBackup;
     const { host, dispose } = mount(() => <SettingsHub {...settingsProps({ screen: "backup", backup })} />);
     const click = (label: string) => {

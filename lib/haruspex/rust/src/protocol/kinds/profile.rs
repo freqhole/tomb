@@ -12,8 +12,7 @@ pub(crate) const PROFILE_RESPONSE: KindEntry =
 pub(crate) const IDENTITY_UPDATE: KindEntry =
     KindEntry::new("identity-update", false, 1, decode_core, encode_core);
 
-/// a status on a profile-response: a short line, an optional emoji and when its owner clears it.
-/// the owner's profile rules validate it; this type only carries its shape.
+/// a profile status, including the app attribution label when it is app-authored.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProfileStatusWire {
@@ -22,6 +21,8 @@ pub struct ProfileStatusWire {
     pub emoji: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clear_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 /// an optional additive field: a status this release cannot read is dropped, not the message.

@@ -272,6 +272,8 @@ pub(super) fn is_command(command: &str) -> bool {
             | "readDataset"
             | "readExt"
             | "writeExt"
+            | "setAppActivity"
+            | "setAppStatus"
     )
 }
 
@@ -409,6 +411,43 @@ impl CoreScenarioPeer {
                 .revoke(string("app")?)
                 .await
                 .map_err(display)?,
+            "setAppActivity" => core
+                .consent()
+                .set_activity(
+                    string("app")?,
+                    args.get("enabled")
+                        .and_then(Value::as_bool)
+                        .ok_or("missing enabled")?,
+                )
+                .await
+                .map_err(display)?,
+            "setAppStatus" => {
+                let app = string("app")?;
+                let status = args.get("status").cloned().unwrap_or(Value::Null);
+                let status = if status.is_null() {
+                    None
+                } else {
+                    Some(serde_json::from_value(status).map_err(display)?)
+                };
+                let result = core.for_app(app).set_status(status).await;
+                let actual = match result {
+                    Ok(()) => "allow".to_owned(),
+                    Err(error) => {
+                        let error = json!(error);
+                        error["decision"]
+                            .as_str()
+                            .or_else(|| error["reason"].as_str())
+                            .unwrap_or("failed")
+                            .to_owned()
+                    }
+                };
+                if actual != string("decision")? {
+                    return Err(format!(
+                        "expected decision {}, got {actual}",
+                        string("decision")?
+                    ));
+                }
+            }
             _ => {
                 let scoped = core.for_app(string("app")?);
                 let result = match command {
