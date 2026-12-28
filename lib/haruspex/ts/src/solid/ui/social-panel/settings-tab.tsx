@@ -5,7 +5,7 @@ import { deviceViews } from "../../../panel/view-models/devices.js";
 import { privacySettingsView } from "../../../panel/view-models/settings.js";
 import { AppConsent, ConnectedApps } from "../consent/app-consent.jsx";
 import { DeviceLink } from "../devices/device-link.jsx";
-import { DeviceList } from "../devices/device-list.jsx";
+import { SecurityDevicesSection } from "../devices/security-devices.jsx";
 import { useNow, useT } from "../i18n/context.jsx";
 import { BackButton } from "../primitives/index.js";
 import { Loading } from "../primitives/loading/index.jsx";
@@ -120,8 +120,9 @@ export function SettingsTab(props: {
   const { step, registry } = createHostBack();
   const sections = [
     { id: "profile", label: "profile-view-title", content: () => props.profile({ statusRequest }), enabled: () => true },
-    { id: "devices", label: "devices-my-devices", content: () => props.panel.devices ?? <PeerDevices view={props.view.devices} peer={peer} run={props.run} />,
-      enabled: () => !!props.panel.devices || !!props.view.devices?.entries.length && peer.capabilities().has("deviceOps") && peer.capabilities().has("deviceLink") },
+    // a host's own security section takes the hub's row instead of this one.
+    { id: "devices", label: "settings-hub-security", content: () => props.panel.devices ?? <PeerDevices view={props.view.devices} peer={peer} run={props.run} />,
+      enabled: () => !props.panel.security && (!!props.panel.devices || !!props.view.devices?.entries.length && peer.capabilities().has("deviceOps") && peer.capabilities().has("deviceLink")) },
     { id: "apps", label: "consent-connected-apps", content: () => props.panel.apps ? <ConnectedApps {...props.panel.apps} /> : <>
       <Show when={registrations()?.ok === false}><p role="alert">{t("panel-load-failed")}</p></Show>
       <Show when={registrations.loading}><Loading variant="skeleton" /></Show>
@@ -197,11 +198,16 @@ export function SettingsTab(props: {
     </Show>
     <Show when={active()} keyed>{item => <WorkspaceDetail><div data-back-layout="host">
       <BackButton ref={element => { backButton = element; }} label={step()?.label ?? t("settings-hub-back")} onClick={back} />
-      <HostBackProvider value={registry}>{item.content()}</HostBackProvider>
+      <HostBackProvider value={registry}>
+        {/* the devices section has no heading of its own, so it sits beside the back button like a hub screen's. */}
+        <Show when={item.id === "devices"} fallback={item.content()}><div class="hx-flow"><h2>{t(item.label)}</h2>{item.content()}</div></Show>
+      </HostBackProvider>
     </div></WorkspaceDetail>}</Show>
     </>
   );
 }
+
+const platformIcons = { web: "laptop", desktop: "desktop", android: "phone", ios: "phone", server: "desktop", other: undefined } as const;
 
 function PeerDevices(props: {
   view: PeerSnapshot["devices"];
@@ -209,7 +215,6 @@ function PeerDevices(props: {
   run: (command: () => Promise<PeerResult>) => Promise<boolean>;
 }) {
   const t = useT();
-  const [removingId, setRemovingId] = createSignal<string>();
   const [linking, setLinking] = createSignal(false);
   const [offer, setOffer] = createSignal("");
   const [link, setLink] = createSignal<PeerDeviceLink>();
@@ -246,14 +251,16 @@ function PeerDevices(props: {
       return { ok: true };
     }).finally(() => { if (currentAttempt === attempt) setStarting(false); });
   };
-  const model = () => ({ ...deviceViews(props.view).list, removingId: removingId() });
-  return <Show when={linking()} fallback={<DeviceList model={model()} onLink={() => setLinking(true)}
-    onRemove={(action, id) => {
-      if (action !== "confirm") { setRemovingId(action === "ask" ? id : undefined); return; }
+  const list = () => deviceViews(props.view).list;
+  const item = (device: ReturnType<typeof list>["devices"][number]) => ({
+    ...device, current: device.id === list().currentId, icon: device.platform ? platformIcons[device.platform] : undefined,
+  });
+  return <Show when={linking()} fallback={<SecurityDevicesSection devices={list().devices.map(item)} removed={list().removedDevices?.map(item)}
+    onLinkDevice={() => setLinking(true)}
+    onRemove={id => {
       const device = props.view.entries.find(entry => entry.key === id);
       void props.run(() => device ? props.peer.devices.removeDevice(device.key)
-        : Promise.resolve({ ok: false, reason: "failed", detail: "device no longer exists" }))
-        .then(ok => { if (ok) setRemovingId(undefined); });
+        : Promise.resolve({ ok: false, reason: "failed", detail: "device no longer exists" }));
     }} />}>
     <Show when={link()} fallback={<form class="hx-flow" onSubmit={event => { event.preventDefault(); start(); }}>
       <label>{t("devices-link-offer")} <input required value={offer()} onInput={event => setOffer(event.currentTarget.value)} /></label>

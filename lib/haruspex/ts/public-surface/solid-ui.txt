@@ -133,7 +133,6 @@ DeviceApproval
 DeviceApprovalView
 DeviceLink
 DeviceLinkView
-DeviceList
 DeviceListView
 DeviceNameStep
 DeviceNameStepProps
@@ -339,6 +338,7 @@ Screen
 ScreenProps
 SearchField
 SearchFieldProps
+SecurityDeviceIcon
 SecurityDeviceItem
 SecurityDeviceKind
 SecurityDevicesSection

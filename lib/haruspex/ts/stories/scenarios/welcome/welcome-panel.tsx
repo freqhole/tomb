@@ -1,14 +1,13 @@
 import { SocialPanel, Workspace, UiI18nProvider, useT } from "@freqhole/haruspex/solid/ui";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { shareItems } from "../../components/inbox/fixtures";
-import { richDevices } from "../../components/devices/fixtures";
 import { buildWorld, cast, castKey, castWorld, startPersona, type SeededWorld } from "@freqhole/haruspex/testing";
 import { createManagedSeal, createMemorySealStore, type ManagedSeal } from "@freqhole/haruspex/seal";
 import { sha256 } from "@noble/hashes/sha256.js";
 import { castNames, people, setNancyAvatar } from "../../_data/cast";
 import { createSampleAppDirectory } from "../../_data/apps/sample-apps";
 import { connectedApps } from "../../_stage/app-consent-example";
-import { DeviceManagementScenario } from "../devices/device-management-scenario";
+import { SecurityDevicesScenario } from "../devices/security-devices-scenario";
 import { startStoryPersonas } from "../friends/scenario-world";
 import { withSampleChatEvents } from "./sample-chat-events";
 import "./welcome.css";
@@ -79,16 +78,16 @@ function WelcomeDemo(props: { world: Awaited<ReturnType<typeof createWelcomeDemo
   const appDirectory = createSampleAppDirectory(person, castNames);
   const [shares, setShares] = createSignal(shareItems);
   const [deviceStatus, setDeviceStatus] = createSignal("");
-  const devices = <>
-    <DeviceManagementScenario bare initialModel={richDevices} onStatus={setDeviceStatus} />
-    <Show when={deviceStatus()}><p role="status" class="sb-welcome__status">{deviceStatus()}</p></Show>
-  </>;
   // the sample world runs on its own clock, so dates like "today" read from it.
   const translate = useT();
   const Panel = props.workspace ? Workspace : SocialPanel;
   const peer = withSampleChatEvents(props.world.peers.nancy, key => props.world.network.isOnline(key));
   return <UiI18nProvider translate={translate} now={() => props.world.env.clock.now()}>
-    <Panel peer={peer} chat="tab" devices={devices}
+    {/* inline, so the devices view is built inside the settings tab and hands it its back step. */}
+    <Panel peer={peer} chat="tab" devices={<>
+      <SecurityDevicesScenario onStatus={setDeviceStatus} />
+      <Show when={deviceStatus()}><p role="status" class="sb-welcome__status">{deviceStatus()}</p></Show>
+    </>}
     appDirectory={appDirectory}
     apps={{ apps: apps(), onRevoke: id => setApps(current => current.filter(app => app.id !== id)) }}
     shares={{ shares: shares(), onAction: (id, action) => {

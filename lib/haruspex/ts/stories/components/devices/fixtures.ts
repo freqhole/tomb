@@ -1,4 +1,4 @@
-import type { DeviceApprovalView, DeviceLinkView, DeviceListView, IdentityFrozenView, IdentityMoveView } from "@freqhole/haruspex/solid/ui";
+import type { DeviceApprovalView, DeviceLinkView, IdentityFrozenView, IdentityMoveView, SecurityDeviceItem } from "@freqhole/haruspex/solid/ui";
 import { people } from "../../_data/cast";
 
 export const laptopPane = `${people.nancy.name} (laptop)`;
@@ -10,45 +10,30 @@ const qr = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAK4AAACuAQMAAACVwqStAA
 export const linkCode = { status: "code", ...linkChallenge, qr } satisfies DeviceLinkView;
 export const approval = { device: "phone", status: "pending", ...linkChallenge } satisfies DeviceApprovalView;
 
-export const devices = {
-  currentId: "laptop",
-  devices: [
-    { id: "laptop", name: "laptop", lastSeen: null },
-    { id: "phone", name: "phone", lastSeen: { label: "today at 2:14 pm", dateTime: "2026-12-21T14:14:00-05:00" } },
-  ],
-} satisfies DeviceListView;
+// a rich sample: activity, apps, relay sightings, a conflict, and a removed key seen again.
+export const securityDevices: SecurityDeviceItem[] = [
+  {
+    id: "laptop", name: "nancy laptop", kind: "this-device", current: true,
+    lastActive: { label: "just now", dateTime: "2026-12-22T11:59:00-05:00" }, app: { name: "freqhole", version: "0.3.32" },
+  },
+  {
+    id: "phone", name: "nancy phone", kind: "phone",
+    lastActive: { label: "today at 11:50 am", dateTime: "2026-12-22T11:50:00-05:00" }, app: { name: "skein", version: "0.2.0" },
+    seenBy: [
+      { label: "record club relay", dateTime: "2026-12-22T11:51:00-05:00" },
+      { label: "home relay", dateTime: "2026-12-22T11:50:00-05:00" },
+      { label: "studio relay", dateTime: "2026-12-22T11:49:00-05:00" },
+      { label: "garden relay", dateTime: "2026-12-22T11:48:00-05:00" },
+    ],
+  },
+  { id: "tablet", name: "nancy tablet", icon: "tablet", conflict: true, lastSeen: { label: "yesterday", dateTime: "2026-12-21T14:14:00-05:00" } },
+  { id: "key", name: "security key", kind: "security-key", active: true },
+];
 
-export const conflictDevices = {
-  ...devices,
-  devices: devices.devices.map(device => ({ ...device, conflict: device.id === "phone" })),
-} satisfies DeviceListView;
-
-export const richDevices = {
-  ...devices,
-  devices: [
-    { ...devices.devices[0], lastActive: { label: "just now", dateTime: "2026-12-22T11:59:00-05:00" }, app: { name: "freqhole", version: "0.3.32" } },
-    {
-      ...devices.devices[1],
-      lastActive: { label: "today at 11:50 am", dateTime: "2026-12-22T11:50:00-05:00" },
-      app: { name: "skein", version: "0.2.0" },
-      seenBy: [
-        { label: "record club relay", dateTime: "2026-12-22T11:51:00-05:00" },
-        { label: "home relay", dateTime: "2026-12-22T11:50:00-05:00" },
-        { label: "studio relay", dateTime: "2026-12-22T11:49:00-05:00" },
-        { label: "garden relay", dateTime: "2026-12-22T11:48:00-05:00" },
-      ],
-    },
-    { id: "tablet", name: "tablet", lastSeen: null, lastActive: null, app: null, seenBy: [] },
-  ],
-} satisfies DeviceListView;
-
-export const removedDevices = {
-  ...devices,
-  removedDevices: [{
-    id: "tablet", name: "tablet", lastSeen: null, afterRemoval: true,
-    seenBy: [{ label: "home relay", dateTime: "2026-12-22T11:55:00-05:00" }],
-  }],
-} satisfies DeviceListView;
+export const removedSecurityDevices: SecurityDeviceItem[] = [{
+  id: "old-phone", name: "old phone", afterRemoval: true,
+  seenBy: [{ label: "home relay", dateTime: "2026-12-22T11:55:00-05:00" }],
+}];
 
 export const frozenIdentity = {
   removals: [

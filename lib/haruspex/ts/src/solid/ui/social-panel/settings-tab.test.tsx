@@ -105,6 +105,8 @@ it("lists devices, confirms removal, and accepts a link offer", async () => {
     Array.from(host.querySelectorAll<HTMLButtonElement>("[data-row-trigger]"))
       .find(element => element.closest("li")?.textContent?.includes(phone))!.click();
     button(host, "remove").click();
+    button(host, "continue").click();
+    host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
     button(host, "confirm removal").click();
     await vi.waitFor(async () => expect((await world.peers.nancy.snapshot()).devices.entries.find(entry => entry.key === phone)?.status).toBe("removed"));
     await vi.waitFor(() => expect(button(host, "link a device")).not.toBeNull());

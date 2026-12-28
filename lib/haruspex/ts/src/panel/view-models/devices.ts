@@ -43,6 +43,7 @@ export interface DeviceListView {
     afterRemoval?: boolean; // needs: peer.deviceSightings
     /** the key is suspended by a dispute over removals: it shares nothing until another device resolves it. */
     conflict?: boolean;
+    platform?: DevicePlatform | null;
   }[];
   removingId?: string; // needs: peer.devices
   removedDevices?: DeviceListView["devices"]; // needs: peer.devices
@@ -60,12 +61,13 @@ export function deviceListEntries(
 }
 
 function deviceListEntry(
-  { key, label, status, lastActive, app }: DeviceEntry & Partial<DeviceActivityEntry>,
+  { key, label, status, lastActive, app, platform }: DeviceEntry & Partial<DeviceActivityEntry>,
 ): DeviceListView["devices"][number] {
   return {
     id: key, name: label ?? key, lastSeen: null,
     ...(typeof lastActive === "number" && { lastActive: { label: new Date(lastActive).toJSON(), dateTime: new Date(lastActive).toJSON() } }),
     ...(app && { app: { ...app } }),
+    ...(platform && { platform }),
     ...(status === "suspended" && { conflict: true }),
   };
 }

@@ -12,7 +12,6 @@ import {
   SecurityDevicesSection,
   useT,
   type RotationInterval,
-  type SecurityDeviceIcon,
   type SecurityDeviceItem,
 } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
@@ -20,39 +19,7 @@ import { expect, userEvent, within } from "storybook/test";
 import { Pane, Stage } from "../../_stage/stage";
 import { autoplay } from "../../_support/autoplay";
 import { storyTranslator } from "../../_support/pseudo";
-import { DeviceManagementScenario } from "./device-management-scenario";
-
-const sampleDevices: SecurityDeviceItem[] = [
-  { id: "laptop", name: "nancy laptop", kind: "this-device", active: true, current: true },
-  { id: "phone", name: "nancy phone", kind: "phone", active: true, lastSeen: "today" },
-  { id: "key", name: "security key", kind: "security-key", active: true },
-];
-
-function SecurityPanelStory() {
-  const t = useT();
-  const [devices, setDevices] = createSignal<SecurityDeviceItem[]>(sampleDevices);
-  const [hasSecurityKey, setHasSecurityKey] = createSignal(true);
-  const security = () => ({
-    devices: devices(),
-    protection: { hasSecondDevice: devices().length > 1, hasSecurityKey: hasSecurityKey() },
-    onLinkDevice: () => undefined,
-    onEdit: (id: string, change: { name?: string; icon?: SecurityDeviceIcon }) => setDevices(current => current.map(device => device.id !== id ? device : {
-      ...device, icon: change.icon ?? device.icon,
-      name: change.name === undefined ? device.name : change.name || sampleDevices.find(sample => sample.id === id)!.name,
-    })),
-    onReplaceKey: () => undefined,
-    onRemove: (id: string) => setDevices(current => current.filter(device => device.id !== id)),
-    onLostOrStolen: () => undefined,
-    onAddSecurityKey: () => setHasSecurityKey(true),
-  });
-  return (
-    <Stage ariaLabel={t("settings-title")}>
-      <Pane cast="nancy" device="laptop">
-        <SecurityDevicesSection {...security()} />
-      </Pane>
-    </Stage>
-  );
-}
+import { SecurityDevicesScenario } from "./security-devices-scenario";
 
 function LinkNewDeviceStory() {
   const t = useT();
@@ -233,34 +200,19 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const DeviceManagement: Story = {
-  parameters: { haruspex: { flow: "F16" } },
+export const SettingsSection: Story = {
+  parameters: { haruspex: { flow: "F1", needs: ["peer.deviceRename", "peer.keyRotation", "peer.securityKeys", "peer.emergencyRemoval"] } },
   render: () => {
-    const [status, setStatus] = createSignal("the sample is ready.");
+    const [status, setStatus] = createSignal("");
     return (
-      <Stage ariaLabel="device management preview">
-        <Pane cast="nancy">
-          <DeviceManagementScenario onStatus={setStatus} />
+      <Stage ariaLabel={useT()("settings-title")}>
+        <Pane cast="nancy" device="laptop">
+          <SecurityDevicesScenario onStatus={setStatus} />
           <p role="status">{status()}</p>
         </Pane>
       </Stage>
     );
   },
-  play: autoplay(async ({ canvasElement, userEvent }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button", { name: "link a device" }));
-    await userEvent.click(canvas.getByRole("button", { name: "the words match" }));
-    await expect(canvas.getByRole("status")).toHaveTextContent("sample linking words match");
-    await userEvent.click(canvas.getByRole("button", { name: /open .*phone/i }));
-    await userEvent.click(canvas.getByRole("button", { name: /remove .*phone/i }));
-    await userEvent.click(canvas.getByRole("button", { name: "confirm removal" }));
-    await expect(canvas.getByRole("status")).toHaveTextContent("sample device was removed");
-  }),
-};
-
-export const SettingsSection: Story = {
-  parameters: { haruspex: { flow: "F1", needs: ["peer.deviceRename", "peer.keyRotation", "peer.securityKeys", "peer.emergencyRemoval"] } },
-  render: () => <SecurityPanelStory />,
   play: autoplay(async context => {
     const t = storyTranslator(context.globals.locale);
     const canvas = within(context.canvasElement);
@@ -283,6 +235,32 @@ export const SettingsSection: Story = {
     await expect(within(security).getByText(t("devices-security-key-capability"))).toBeVisible();
     await back();
     await expect(within(security).getByRole("button", { name: /phone for travel/ })).toBeVisible();
+    // activity, the app and the relays that saw a device.
+    await open("phone for travel");
+    await expect(within(security).getByText(/app .*skein/)).toBeVisible();
+    await userEvent.click(within(security).getByText(/seen by .*4.* relays, most recently/));
+    await expect(within(security).getByText(/garden relay/)).toBeVisible();
+    await back();
+    await expect(within(security).getByRole("button", { name: /phone for travel/ })).toHaveFocus();
+    // a conflict is explained, and removal still asks first.
+    await expect(within(security).getByText(t("devices-conflict-badge"))).toBeVisible();
+    await open("nancy tablet");
+    await expect(within(security).getByRole("note")).toHaveTextContent(t("devices-conflict-badge"));
+    await userEvent.click(within(security).getByRole("button", { name: t("devices-remove") }));
+    await userEvent.click(within(security).getByRole("button", { name: t("devices-remove-continue") }));
+    const confirm = within(security).getByRole("button", { name: t("devices-confirm-removal") });
+    await expect(confirm).toBeDisabled();
+    await userEvent.click(within(security).getByRole("checkbox", { name: t("devices-confirm-understood") }));
+    await userEvent.click(confirm);
+    await expect(canvas.getByRole("status")).toHaveTextContent("sample device was removed");
+    await expect(within(security).queryByRole("button", { name: t("devices-open-device", { name: "nancy tablet" }) })).not.toBeInTheDocument();
+    // a removed key seen again warns, tucked under removed devices.
+    await expect(within(security).getByRole("alert", { hidden: true })).not.toBeVisible();
+    await userEvent.click(within(security).getByText(t("devices-activity-removed")));
+    await expect(within(security).getByRole("alert")).toHaveTextContent(/this removed device was seen again/);
+    await userEvent.click(within(security).getByRole("button", { name: t("devices-link-device") }));
+    await userEvent.click(canvas.getByRole("button", { name: t("devices-link-words-match") }));
+    await expect(canvas.getByRole("status")).toHaveTextContent("sample linking words match");
   }),
 };
 

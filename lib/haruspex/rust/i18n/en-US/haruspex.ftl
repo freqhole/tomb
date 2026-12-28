@@ -1117,7 +1117,6 @@ network-event-presence = { $online ->
 network-event-unknown = { $actor } reported an unknown network event
 
 # devices, linking, sync and backup
-devices-my-devices = my devices
 devices-this-device = this device
 devices-not-seen = not seen yet
 devices-last-seen = last seen { $when }
@@ -1129,7 +1128,6 @@ devices-icon-tablet = tablet
 devices-icon-key = security key
 devices-security-key-capability = can approve, cannot sync
 devices-status-active = active
-devices-status-last-seen = last seen { $when }
 devices-row-actions = actions for { $name }
 devices-replace-key = replace key
 devices-lost-or-stolen = lost or stolen
@@ -1198,7 +1196,6 @@ devices-sightings-summary =
        *[other] seen by { $n } relays, most recently { $when }
     }
 devices-sightings-seen = seen by { $who } { $when }
-devices-sightings-more = and { $n } more
 devices-sightings-after-removal = this removed device was seen again { $when } by { $who }. it may be in someone else's hands. if you did not expect this, change your passwords and review what this device could access.
 devices-frozen-title = your identity is frozen
 devices-frozen-conflict = device conflict: every device is suspended
@@ -1211,12 +1208,9 @@ devices-rules-detail = this identity uses newer device rules than this app under
 devices-rules-update = check for updates
 devices-remove = remove
 devices-open-device = open { $name }
-devices-detail = device details
 devices-back = back to devices
-devices-remove-device = remove { $name }
 devices-confirm-removal-of = confirm removal of { $name }
 devices-remove-question = remove { $name }?
-devices-remove-detail = this device will no longer be able to use this identity.
 devices-confirm-removal = confirm removal
 devices-keep = keep device
 devices-link-device = link a device

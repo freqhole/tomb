@@ -13,7 +13,7 @@ import { GroupScenario } from "../groups/group-scenario";
 import { PanelSetup } from "../first-run/panel-setup";
 import { LinkTourScenario } from "../first-run/link-scenario";
 import { AppConnectionsScenario } from "../apps/app-connections-scenario";
-import { DeviceManagementScenario } from "../devices/device-management-scenario";
+import { SecurityDevicesScenario } from "../devices/security-devices-scenario";
 import {
   closeSocialScenarioWorld,
   createSocialScenarioWorld,
@@ -400,7 +400,7 @@ function GuidedTour() {
                       ) : slides[index()].id === "apps" ? (
                         <AppConnectionsScenario onStatus={setStatus} />
                       ) : slides[index()].id === "devices" ? (
-                        <DeviceManagementScenario onStatus={setStatus} />
+                        <SecurityDevicesScenario onStatus={setStatus} />
                       ) : (
                         <SocialPanel
                           peer={current.peers.nancy}
@@ -704,7 +704,9 @@ export const Guided: Story = {
     await context.userEvent.click(canvas.getByRole("button", { name: "the words match" }));
     await expect(guide.getByRole("status")).toHaveTextContent("sample linking words match");
     await context.userEvent.click(canvas.getByRole("button", { name: /open .*phone/i }));
-    await context.userEvent.click(canvas.getByRole("button", { name: /remove .*phone/i }));
+    await context.userEvent.click(canvas.getByRole("button", { name: "remove" }));
+    await context.userEvent.click(canvas.getByRole("button", { name: "continue" }));
+    await context.userEvent.click(canvas.getByRole("checkbox", { name: "yes, i understand this" }));
     await context.userEvent.click(canvas.getByRole("button", { name: "confirm removal" }));
     await expect(guide.getByRole("status")).toHaveTextContent("sample device was removed");
 

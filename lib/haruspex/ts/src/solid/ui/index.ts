@@ -23,7 +23,6 @@ export type { AppAccess, AppAddedView, AppDetailsPatch, AppDirectory, AppKnockDe
 export { AppKnockCard } from "./apps/app-knock-card.jsx";
 export { AppRow, AppRows, type AppRowView } from "./apps/app-row.jsx";
 export { BackupRecovery } from "./devices/backup-recovery.jsx";
-export { DeviceList } from "./devices/device-list.jsx";
 export { DeviceApproval, DeviceLink } from "./devices/device-link.jsx";
 export {
   SecurityDevicesSection,

@@ -1,22 +1,25 @@
 import { createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
-import { useT } from "../i18n/context.jsx";
+import type { DeviceListView } from "../../../panel/view-models/devices.js";
+import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { Menu } from "../patterns/menu/index.jsx";
 import { Row } from "../patterns/row/index.jsx";
-import { BackButton, Icon } from "../primitives/index.js";
+import { BackButton, Badge, Icon, Inline } from "../primitives/index.js";
 import { useHostBack } from "../shared/host-back.jsx";
+import { DeviceRemovalFlow } from "./security-flows.jsx";
 
 export type SecurityDeviceKind = "this-device" | "laptop" | "phone" | "security-key";
 export const SECURITY_DEVICE_ICONS = ["laptop", "desktop", "phone", "tablet", "key"] as const;
 export type SecurityDeviceIcon = typeof SECURITY_DEVICE_ICONS[number];
 
-export interface SecurityDeviceItem {
-  id: string;
-  name: string;
-  kind: SecurityDeviceKind;
+type DeviceView = DeviceListView["devices"][number];
+
+/** a device as the peer lists it (activity, sightings, conflict), plus what the person picked for it. */
+export interface SecurityDeviceItem extends Omit<DeviceView, "lastSeen"> {
+  lastSeen?: DeviceView["lastSeen"];
+  kind?: SecurityDeviceKind;
   icon?: SecurityDeviceIcon;
-  active: boolean;
+  active?: boolean;
   current?: boolean;
-  lastSeen?: string;
 }
 
 export interface AccountProtectionView {
@@ -60,28 +63,36 @@ export function ProtectAccountChecklist(props: ProtectAccountChecklistProps) {
 
 export interface SecurityDevicesSectionProps {
   devices: readonly SecurityDeviceItem[];
+  /** removed keys, collapsed under the list; one seen again raises an alert. */
+  removed?: readonly SecurityDeviceItem[];
   protection?: AccountProtectionView;
   onLinkDevice: () => void;
+  /** asked only after the person confirms in the removal steps. */
+  onRemove: (id: string) => void;
+  // the actions below are hidden until a host wires them.
   // a blank name clears the person's label so the default name shows again.
-  onEdit: (id: string, change: { name?: string; icon?: SecurityDeviceIcon }) => void; // needs: peer.deviceRename
-  onReplaceKey: (id: string) => void; // needs: peer.keyRotation
-  onRemove: (id: string) => void; // needs: peer.emergencyRemoval
-  onLostOrStolen: (id: string) => void; // needs: peer.emergencyRemoval
-  onAddSecurityKey: () => void; // needs: peer.securityKeys
+  onEdit?: (id: string, change: { name?: string; icon?: SecurityDeviceIcon }) => void; // needs: peer.deviceRename
+  onReplaceKey?: (id: string) => void; // needs: peer.keyRotation
+  onLostOrStolen?: (id: string) => void; // needs: peer.emergencyRemoval
+  onAddSecurityKey?: () => void; // needs: peer.securityKeys
 }
 
 const iconOf = (device: SecurityDeviceItem): SecurityDeviceIcon =>
   device.icon ?? (device.kind === "security-key" ? "key" : device.kind === "phone" ? "phone" : "laptop");
 
-/** devices as rows; a row opens the device, where its label, icon, key and removal live. */
+/** devices as rows; a row opens the device, where its activity, label, icon, key and removal live. */
 export function SecurityDevicesSection(props: SecurityDevicesSectionProps) {
   const t = useT();
+  const date = useDateFormatter();
   const [openId, setOpenId] = createSignal<string>();
   const [lastOpened, setLastOpened] = createSignal<string>();
+  let root: HTMLElement | undefined;
   const [nameDraft, setNameDraft] = createSignal("");
+  const [removing, setRemoving] = createSignal<"explain" | "confirm">();
   const opened = () => props.devices.find(device => device.id === openId());
   const open = (device: SecurityDeviceItem) => {
     setNameDraft(device.name);
+    setRemoving(undefined);
     setLastOpened(device.id);
     setOpenId(device.id);
   };
@@ -90,37 +101,61 @@ export function SecurityDevicesSection(props: SecurityDevicesSectionProps) {
   const saveName = () => {
     clearTimeout(pending);
     const id = openId();
-    if (pending && id) props.onEdit(id, { name: nameDraft().trim().slice(0, 64) });
+    if (pending && id) props.onEdit?.(id, { name: nameDraft().trim().slice(0, 64) });
     pending = undefined;
   };
   onCleanup(saveName);
   const back = () => {
     saveName();
+    setRemoving(undefined);
     setOpenId(undefined);
+    queueMicrotask(() => root?.querySelector<HTMLElement>('[aria-current="true"]')?.focus());
   };
   const hosted = useHostBack(() => !!opened(), () => ({ label: t("devices-back"), run: back }));
-  const status = (device: SecurityDeviceItem) => device.current ? t("devices-this-device")
-    : device.active ? t("devices-status-active")
-      : device.lastSeen ? t("devices-status-last-seen", { when: device.lastSeen }) : t("devices-not-seen");
+  const when = (at: { label: string; dateTime: string }) => date(at.dateTime) || at.label;
+  const status = (device: SecurityDeviceItem) => device.lastActive ? t("devices-activity-last-active", { when: when(device.lastActive) })
+    : device.current ? t("devices-this-device")
+      : device.active ? t("devices-status-active")
+        : device.lastSeen ? t("devices-last-seen", { when: when(device.lastSeen) }) : t("devices-not-seen");
   const tile = (device: SecurityDeviceItem) => <span class="hx-security-device__icon"><Icon name={iconOf(device)} /></span>;
+  const sightings = (device: SecurityDeviceItem) => device.seenBy ?? [];
   return (
-    <section class="hx-flow hx-security-devices" data-section="security" data-back-layout aria-label={t("settings-section-security")}>
+    <section ref={el => { root = el; }} class="hx-flow hx-security-devices" data-section="security" data-back-layout aria-label={t("settings-section-security")}>
       <Show when={opened()} fallback={
         <>
           <Show when={props.protection}>{protection => (
-            <ProtectAccountChecklist {...protection()} context="settings" onLinkDevice={props.onLinkDevice} onAddSecurityKey={props.onAddSecurityKey} />
+            <ProtectAccountChecklist {...protection()} context="settings" onLinkDevice={props.onLinkDevice} onAddSecurityKey={() => props.onAddSecurityKey?.()} />
           )}</Show>
           <ul class="hx-flow__list">
             <For each={props.devices}>{device => (
               <li>
                 <Row title={device.name} label={t("devices-open-device", { name: device.name })} leading={tile(device)}
-                  subtitle={status(device)} trailing={<Icon name="chevron-right" />} selected={lastOpened() === device.id}
-                  actions={{ primary: () => open(device) }} />
+                  subtitle={status(device)} meta={device.current && device.lastActive ? t("devices-this-device") : undefined}
+                  trailing={<Inline><Show when={device.conflict}><Badge tone="warning">{t("devices-conflict-badge")}</Badge></Show><Icon name="chevron-right" /></Inline>}
+                  selected={lastOpened() === device.id} actions={{ primary: () => open(device) }} />
               </li>
             )}</For>
           </ul>
+          <Show when={props.removed?.length}>
+            <details class="hx-device-removed">
+              <summary>{t("devices-activity-removed")}</summary>
+              <ul class="hx-flow__list">
+                <For each={props.removed}>{device => (
+                  <li class="hx-flow__row">
+                    <strong>{device.name}</strong>
+                    <p class="hx-flow__detail">{status(device)}</p>
+                    <Show when={device.afterRemoval && sightings(device)[0]}>{sighting => (
+                      <p class="hx-flow-notice hx-device-alert" role="alert">{t("devices-sightings-after-removal", { who: sighting().label, when: when(sighting()) })}</p>
+                    )}</Show>
+                  </li>
+                )}</For>
+              </ul>
+            </details>
+          </Show>
           <div class="hx-actions hx-security-devices__footer">
-            <button type="button" class="hx-button hx-button--secondary" onClick={props.onAddSecurityKey}>{t("devices-add-security-key")}</button>
+            <Show when={props.onAddSecurityKey}>
+              <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onAddSecurityKey?.()}>{t("devices-add-security-key")}</button>
+            </Show>
             <button type="button" class="hx-button hx-button--primary" onClick={props.onLinkDevice}>{t("devices-link-device")}</button>
           </div>
         </>
@@ -128,29 +163,59 @@ export function SecurityDevicesSection(props: SecurityDevicesSectionProps) {
         <>
           <Show when={!hosted}><BackButton label={t("devices-back")} onClick={back} /></Show>
           <div class="hx-security-device">
-            <Menu icon={iconOf(device())} variant="secondary" label={t("devices-icon-pick", { icon: t(`devices-icon-${iconOf(device())}`) })}
-              items={SECURITY_DEVICE_ICONS.map(icon => ({ id: icon, icon, label: t(`devices-icon-${icon}`), onSelect: () => props.onEdit(device().id, { icon }) }))} />
+            <Show when={props.onEdit} fallback={tile(device())}>
+              <Menu icon={iconOf(device())} variant="secondary" label={t("devices-icon-pick", { icon: t(`devices-icon-${iconOf(device())}`) })}
+                items={SECURITY_DEVICE_ICONS.map(icon => ({ id: icon, icon, label: t(`devices-icon-${icon}`), onSelect: () => props.onEdit?.(device().id, { icon }) }))} />
+            </Show>
             <div>
               <h3>{device().name}</h3>
-              <p class="hx-flow__detail">{status(device())}</p>
+              <p class="hx-flow__detail"><time dateTime={(device().lastActive ?? device().lastSeen)?.dateTime}>{status(device())}</time></p>
+              <Show when={device().current && device().lastActive}><p class="hx-flow__detail">{t("devices-this-device")}</p></Show>
+              <Show when={device().app}>{app => <p class="hx-flow__detail">{t("devices-activity-app", app())}</p>}</Show>
               <Show when={device().kind === "security-key"}><p class="hx-flow__detail">{t("devices-security-key-capability")}</p></Show>
             </div>
           </div>
-          <label class="hx-security-device__name">
-            {t("devices-name-label")}
-            <input value={nameDraft()} maxlength="64" placeholder={t("devices-name-placeholder")} onBlur={saveName} onInput={event => {
-              setNameDraft(event.currentTarget.value);
-              clearTimeout(pending);
-              pending = setTimeout(saveName, 400);
-            }} />
-          </label>
-          <div class="hx-actions">
-            <Show when={!device().current}>
-              <button type="button" class="hx-button hx-button--danger" onClick={() => props.onRemove(device().id)}>{t("devices-remove")}</button>
-              <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onLostOrStolen(device().id)}>{t("devices-lost-or-stolen")}</button>
-            </Show>
-            <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onReplaceKey(device().id)}>{t("devices-replace-key")}</button>
-          </div>
+          <Show when={device().conflict}>
+            <p class="hx-flow-notice" role="note"><strong>{t("devices-conflict-badge")}</strong> {t("devices-conflict-detail")}</p>
+          </Show>
+          <Show when={sightings(device()).length}>
+            <details>
+              <summary>{t("devices-sightings-summary", {
+                n: sightings(device()).length,
+                when: when(sightings(device()).reduce((best, item) => (Date.parse(item.dateTime) || 0) > (Date.parse(best.dateTime) || 0) ? item : best)),
+              })}</summary>
+              <For each={sightings(device())}>{sighting => (
+                <p class="hx-flow__detail">{t("devices-sightings-seen", { who: sighting.label, when: when(sighting) })}</p>
+              )}</For>
+            </details>
+          </Show>
+          <Show when={props.onEdit}>
+            <label class="hx-security-device__name">
+              {t("devices-name-label")}
+              <input value={nameDraft()} maxlength="64" placeholder={t("devices-name-placeholder")} onBlur={saveName} onInput={event => {
+                setNameDraft(event.currentTarget.value);
+                clearTimeout(pending);
+                pending = setTimeout(saveName, 400);
+              }} />
+            </label>
+          </Show>
+          <Show when={removing()} fallback={
+            <div class="hx-actions">
+              <Show when={!device().current}>
+                <button type="button" class="hx-button hx-button--danger" onClick={() => setRemoving("explain")}>{t("devices-remove")}</button>
+                <Show when={props.onLostOrStolen}>
+                  <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onLostOrStolen?.(device().id)}>{t("devices-lost-or-stolen")}</button>
+                </Show>
+              </Show>
+              <Show when={props.onReplaceKey}>
+                <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onReplaceKey?.(device().id)}>{t("devices-replace-key")}</button>
+              </Show>
+            </div>
+          }>{step => (
+            <DeviceRemovalFlow deviceName={device().name} step={step()} hasSecurityKey={false}
+              onContinue={() => setRemoving("confirm")} onCancel={() => setRemoving(undefined)} onRequestSecurityKey={() => undefined}
+              onConfirm={() => { setRemoving(undefined); props.onRemove(device().id); }} />
+          )}</Show>
         </>
       )}</Show>
     </section>

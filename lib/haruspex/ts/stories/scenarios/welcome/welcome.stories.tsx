@@ -201,12 +201,11 @@ export const LocalProfile: Story = {
     await context.userEvent.click(reopened.getByRole("button", { name: new RegExp(`^${t("settings-hub-backup")}`) }));
     await expect(await reopened.findByText(t("backup-state-no-hub"))).toBeVisible();
     await context.userEvent.click(reopened.getByRole("button", { name: t("settings-hub-back") }));
-    await context.userEvent.click(reopened.getByRole("button", { name: t("devices-my-devices") }));
-    await expect(reopened.getByText("laptop")).toBeVisible();
-    await expect(reopened.getByText("phone")).toBeVisible();
-    await expect(reopened.getByText("tablet")).toBeVisible();
-    await context.userEvent.click(reopened.getByRole("button", { name: /open .*phone/i }));
-    await expect(reopened.getByRole("button", { name: /remove .*phone/i })).toBeVisible();
+    await context.userEvent.click(reopened.getByRole("button", { name: new RegExp(`^${t("settings-hub-security")}`) }));
+    await expect(reopened.getByText("nancy laptop")).toBeVisible();
+    await expect(reopened.getByText("nancy tablet")).toBeVisible();
+    await context.userEvent.click(reopened.getByRole("button", { name: /open .*nancy phone/i }));
+    await expect(reopened.getByRole("button", { name: t("devices-remove") })).toBeVisible();
     await context.userEvent.click(reopened.getByRole("button", { name: storyTranslator(context.globals.locale)("devices-back") }));
     await context.userEvent.click(reopened.getByRole("button", { name: t("settings-hub-back") }));
     await context.userEvent.click(reopened.getByRole("button", { name: t("consent-connected-apps") }));
