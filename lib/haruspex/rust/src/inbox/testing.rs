@@ -217,6 +217,7 @@ pub async fn run_inbox_store_suite(store: &dyn InboxStore) -> Result<(), InboxTe
         web_url_template: None,
         kinds: vec!["share".into()],
         version: 1,
+        relay: None,
     };
     store
         .register_app(&entry)

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::identity::PeerKey;
 use crate::record::Extra;
+use crate::social::UnixMillis;
 
 mod app_display;
 mod app_write;
@@ -108,6 +109,29 @@ pub struct AppEntry {
     pub web_url_template: Option<String>,
     pub kinds: Vec<String>,
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<AppRelay>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct AppRelay {
+    pub key: PeerKey,
+    #[serde(default)]
+    pub provides: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<UnixMillis>,
+}
+
+impl AppRelay {
+    pub fn new(key: PeerKey) -> Self {
+        Self {
+            key,
+            provides: false,
+            checked_at: None,
+        }
+    }
 }
 
 impl AppEntry {
@@ -123,6 +147,7 @@ impl AppEntry {
             web_url_template: None,
             kinds: Vec::new(),
             version,
+            relay: None,
         }
     }
 

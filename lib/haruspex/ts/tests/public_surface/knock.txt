@@ -33,6 +33,7 @@ checkKnockStatus
 checkPendingApprovals
 checkPendingKnocks
 createIdbKnockStore
+createMemoryKnockStore
 denyKnock
 groupGrantRequiresStrong
 ignoreKnock

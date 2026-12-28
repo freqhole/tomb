@@ -81,6 +81,29 @@ async fn bridge_reports_waiting_when_the_friend_is_offline() {
 }
 
 #[tokio::test]
+async fn app_relay_registration_round_trips_over_bridge() {
+    let scenario =
+        parse_scenario(r#"{"name":"app-relay-bridge","cast":["nancy"],"steps":[]}"#).unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let call = |method, params| nancy.bridge(json!({ "method": method, "params": params }));
+    let relay = json!({"key":cast_key(CastName::Sluggo),"provides":true,"checkedAt":100});
+    assert_eq!(
+        call(
+            "registerApp",
+            json!({"app":{"id":"garden","name":"garden","relay":relay}})
+        )
+        .await
+        .unwrap()["value"]["ok"],
+        true
+    );
+    assert_eq!(
+        call("listApps", json!({})).await.unwrap()["value"]["value"][0]["relay"],
+        json!({"key":cast_key(CastName::Sluggo),"provides":false})
+    );
+}
+
+#[tokio::test]
 async fn access_commands_expose_consent_but_no_app_principal_on_the_bridge() {
     let scenario =
         parse_scenario(r#"{"name":"access-bridge","cast":["nancy","sluggo"],"steps":[]}"#).unwrap();

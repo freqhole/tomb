@@ -65,6 +65,15 @@ level = "warn"
     .await
     .data
     .unwrap();
+    assert!(
+        grimoire::users::provision::register_user(&CreateUserRequest {
+            username: "otheradmin".to_string(),
+            role: Some(UserRole::Admin),
+            invite_code: None,
+        })
+        .await
+        .success
+    );
     let caller = Caller::new(&root.id, &root.username, UserRole::Root);
     let first = "a".repeat(64);
     let second = "b".repeat(64);
@@ -365,11 +374,8 @@ level = "warn"
         .remove_owned_device(device.identity_id, &previously_removed, 1)
         .await
         .unwrap();
-    assert!(
-        Box::pin(run(&caller, "users_delete", json!({ "user_id": alice.id })))
-            .await
-            .success
-    );
+    let deletion = Box::pin(run(&caller, "users_delete", json!({ "user_id": alice.id }))).await;
+    assert!(deletion.success, "{:?}", deletion.errors);
     let deleted_nodes = run(
         &caller,
         "peers_list_for_user",

@@ -28,7 +28,7 @@ pub enum AppWrite {
 
 pub(crate) enum AppChange {
     Unchanged,
-    Save(AppEntry),
+    Save(Box<AppEntry>),
     Remove,
 }
 
@@ -63,7 +63,7 @@ impl AppWrite {
                         });
                     }
                 }
-                Ok(AppChange::Save(entry))
+                Ok(AppChange::Save(Box::new(entry)))
             }
             Self::Update { patch, .. } => {
                 let mut entry = previous.ok_or(RegistryError::NotFound)?;
@@ -84,7 +84,7 @@ impl AppWrite {
                     .checked_add(1)
                     .ok_or(RegistryError::InvalidEntry)?;
                 normalize_app_entry(&mut entry)?;
-                Ok(AppChange::Save(entry))
+                Ok(AppChange::Save(Box::new(entry)))
             }
             Self::Remove { .. } => Ok(if previous.is_some() {
                 AppChange::Remove

@@ -78,7 +78,10 @@ export interface AppDataPeer {
   subscribe(listener: AppDataListener): Promise<AppSubscription>;
 }
 
-export type AppRegistration = { id: string } & Pick<AppEntry, "name" | "description" | "icon" | "visibility">;
+export type AppRegistration = { id: string } & Pick<AppEntry, "name" | "description" | "icon" | "visibility" | "relay">;
+type AppRegistrationInput = Omit<AppRegistration, "relay"> & {
+  relay?: { key: PeerKey };
+};
 
 export type AppResult<T = void> =
   | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })
@@ -90,7 +93,7 @@ type AppFailure =
 
 export interface PeerApps {
   /** registers defaults at startup without replacing metadata already stored for this id. */
-  register(app: AppRegistration): Promise<AppResult>;
+  register(app: AppRegistrationInput): Promise<AppResult>;
   /** all locally registered apps, by id; registration does not grant access. */
   list(): Promise<AppResult<readonly AppRegistration[]>>;
   /** omitted fields are kept; a blank description or null icon clears that field. */
@@ -122,13 +125,17 @@ export function createPeerApps(inbox: () => Promise<InboxStore>): PeerApps {
     });
   }
   return {
-    register: ({ id, ...display }) => write(store => store.registerApp({ ...display, app: id, kinds: [], version: 1 }, { ifAbsent: true })),
+    register: ({ id, relay, ...display }) => write(store => store.registerApp({
+      ...display, app: id, kinds: [], version: 1,
+      ...(relay === undefined ? {} : { relay: { key: relay.key, provides: false } }),
+    }, { ifAbsent: true })),
     list: () => run<readonly AppRegistration[]>(async store => {
       const result = await store.listApps();
       if (!result.ok) return failure({ kind: "store", error: result.error });
-      return { ok: true, value: result.value.map(({ app, name, description, icon, visibility }) => ({
+      return { ok: true, value: result.value.map(({ app, name, description, icon, visibility, relay }) => ({
         id: app, name, ...(description === undefined ? {} : { description }), ...(icon === undefined ? {} : { icon }),
         ...(visibility === undefined ? {} : { visibility }),
+        ...(relay === undefined ? {} : { relay }),
       })).sort((left, right) => compareInboxIds(left.id, right.id)) };
     }),
     update: (id, patch) => write(store => store.updateApp(id, patch)),

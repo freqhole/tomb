@@ -18,7 +18,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const LocalProfile: Story = {
-  tags: ["!dev"],
+  tags: ["!dev", "long-play"],
   render: () => <WelcomePanel />,
   play: autoplay(async context => {
     const canvas = within(context.canvasElement);

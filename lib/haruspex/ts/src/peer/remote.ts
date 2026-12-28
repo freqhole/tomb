@@ -83,6 +83,7 @@ const wireAppList = z.union([
   z.object({ ok: z.literal(true), value: z.array(z.object({
     id: z.string(), name: z.string(), description: z.string().optional(), icon: z.string().optional(),
     visibility: wireAppVisibility,
+    relay: z.object({ key: z.string().transform(peerKey), provides: z.boolean(), checkedAt: z.int().nonnegative().optional() }).optional(),
   })) }),
   wireAppFailure,
 ]);

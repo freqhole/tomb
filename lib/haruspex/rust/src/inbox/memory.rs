@@ -177,7 +177,7 @@ impl InboxStore for MemoryInboxStore {
         match write.decide(apps.get(&id).cloned())? {
             AppChange::Unchanged => return Ok(false),
             AppChange::Save(entry) => {
-                apps.insert(id, entry);
+                apps.insert(id, *entry);
             }
             AppChange::Remove => {
                 apps.remove(&id);

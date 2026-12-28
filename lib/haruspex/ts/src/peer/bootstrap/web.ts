@@ -27,6 +27,8 @@ import { createMemorySealStore } from "../../seal/memory.js";
 import { createManagedSeal, type ManagedSeal } from "../core/chat/seal.js";
 import type { Ciphertext, SealPort, SealedThread } from "../chat.js";
 import type { PeerKey } from "../../identity/index.js";
+import { createIdbKnockStore } from "../../knock/idb.js";
+import { createMemoryKnockStore } from "../../knock/memory.js";
 
 export interface MiddenNodeLike {
   node_id(): string;
@@ -333,6 +335,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
   const memoryDevices = new Map<string, ReturnType<typeof createMemoryDeviceOpStore>>();
   const memoryAvatars = new Map<string, ReturnType<typeof createMemoryAvatarStore>>();
   const memorySeals = new Map<string, ReturnType<typeof createMemorySealStore>>();
+  const memoryKnocks = new Map<string, ReturnType<typeof createMemoryKnockStore>>();
   const presence = options.policy?.presence;
   const presenceAudience = typeof presence === "string" ? presence : presence?.audience;
   const reachability = options.policy?.reachability;
@@ -362,6 +365,18 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
       rngSeed: material.key.secret_key,
     });
     return { seal: lazy };
+  };
+
+  const knocks = (identity: PeerKey) => {
+    if (!memory) return createIdbKnockStore({
+      databaseName: `${appName}-knocks-v1-${identity}`,
+      storeName: "knocks",
+    });
+    const existing = memoryKnocks.get(identity);
+    if (existing) return existing;
+    const created = createMemoryKnockStore();
+    memoryKnocks.set(identity, created);
+    return created;
   };
 
   if (!factory) throw new Error("a midden factory is required");
@@ -410,6 +425,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
       signer,
       clock,
       ids,
+      knockStore: knocks(material.identity),
       devices: { identity: material.identity, ops },
       ...(options.seed ? {} : {
         sync: {},

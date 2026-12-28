@@ -84,13 +84,17 @@ fn signed_history(steps: &[AbstractOp], signers: &[Ed25519Signer; 4], salt: i64)
     ops
 }
 
-#[test]
-fn shared_authority_v1_oracle_and_id_independence() {
+const ORACLE_SHARDS: usize = 8;
+
+fn shared_authority_v1_oracle_and_id_independence(shard: usize) {
     let cases: Vec<Case> =
         serde_json::from_str(include_str!("../../fixtures/devices/authority-v1.json")).unwrap();
     let signers = std::array::from_fn(|i| Ed25519Signer::from_seed(&[i as u8 + 1; 32]));
     let root = signers[0].key();
-    for case in cases {
+    for (index, case) in cases.into_iter().enumerate() {
+        if index % ORACLE_SHARDS != shard {
+            continue;
+        }
         let initial = signed_history(&case.ops, &signers, 0);
         let renamed = signed_history(&case.ops, &signers, 913);
         assert!(initial.iter().zip(&renamed).all(|(a, b)| a.id != b.id));
@@ -189,3 +193,21 @@ fn shared_authority_v1_oracle_and_id_independence() {
         }
     }
 }
+
+macro_rules! oracle_shard {
+    ($name:ident, $index:expr) => {
+        #[test]
+        fn $name() {
+            shared_authority_v1_oracle_and_id_independence($index);
+        }
+    };
+}
+
+oracle_shard!(authority_v1_oracle_shard_0, 0);
+oracle_shard!(authority_v1_oracle_shard_1, 1);
+oracle_shard!(authority_v1_oracle_shard_2, 2);
+oracle_shard!(authority_v1_oracle_shard_3, 3);
+oracle_shard!(authority_v1_oracle_shard_4, 4);
+oracle_shard!(authority_v1_oracle_shard_5, 5);
+oracle_shard!(authority_v1_oracle_shard_6, 6);
+oracle_shard!(authority_v1_oracle_shard_7, 7);

@@ -127,6 +127,14 @@ enabled = true
     .await
     .data
     .unwrap();
+    grimoire::users::provision::register_user(&CreateUserRequest {
+        username: "other-admin".to_string(),
+        role: Some(UserRole::Admin),
+        invite_code: None,
+    })
+    .await
+    .data
+    .unwrap();
 
     let server = Endpoint::builder(presets::Minimal)
         .relay_mode(RelayMode::Disabled)
@@ -206,11 +214,8 @@ enabled = true
     })
     .unwrap();
     pending_send.write_all(&pending).await.unwrap();
-    assert!(
-        run(&root, "users_delete", json!({ "user_id": admin.id }))
-            .await
-            .success
-    );
+    let deleted = run(&root, "users_delete", json!({ "user_id": admin.id })).await;
+    assert!(deleted.success, "{:?}", deleted.errors);
     pending_send.finish().unwrap();
     let bytes = tokio::time::timeout(
         Duration::from_secs(10),

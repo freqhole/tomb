@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::inbox::{
-    AppDisplayError, AppEntry, AppPatch, AppVisibility, AppWrite, InboxStore, InboxStoreError,
-    RegistryError, SocialInboxStore,
+    AppDisplayError, AppEntry, AppPatch, AppRelay, AppVisibility, AppWrite, InboxStore,
+    InboxStoreError, RegistryError, SocialInboxStore,
 };
 
 use super::{Context, PeerCore};
@@ -22,6 +22,8 @@ pub struct AppRegistration {
         skip_serializing_if = "Option::is_none"
     )]
     pub visibility: Option<AppVisibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<AppRelay>,
 }
 
 impl AppRegistration {
@@ -32,6 +34,7 @@ impl AppRegistration {
             description: None,
             icon: None,
             visibility: None,
+            relay: None,
         }
     }
 }
@@ -115,6 +118,11 @@ impl PeerApps<'_> {
         entry.description = app.description;
         entry.icon = app.icon;
         entry.visibility = app.visibility;
+        entry.relay = app.relay.map(|relay| AppRelay {
+            key: relay.key,
+            provides: false,
+            checked_at: None,
+        });
         self.write(AppWrite::Register {
             entry,
             if_absent: true,
@@ -136,6 +144,7 @@ impl PeerApps<'_> {
                 description: app.description,
                 icon: app.icon,
                 visibility: app.visibility,
+                relay: app.relay,
             })
             .collect();
         apps.sort_by(|left, right| left.id.cmp(&right.id));

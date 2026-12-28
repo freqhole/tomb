@@ -13,6 +13,7 @@ it("opens and creates through the shared bootstrap bridge calls", async () => {
   const channel = createLoopbackChannel((request) => {
     if (request.method === "bootstrap_state") return state;
     if (request.method === "snapshot") return { ok: true, value: fixture("snapshot.json") };
+    if (request.method === "outboxList") return { ok: true, value: { items: [], next: null } };
     const recorded = calls.find(({ request: expected }) =>
       expected.method === request.method && JSON.stringify(expected.params) === JSON.stringify(request.params));
     if (!recorded) throw new Error(`unexpected call: ${JSON.stringify(request)}`);

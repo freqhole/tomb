@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { parsePeerKey } from "../identity/index.js";
 import type { RecordLimits } from "../record/extra.js";
 import {
   SocialStoreError,
@@ -27,6 +28,16 @@ const APP = "inbox_app";
 const MUTE = "inbox_mute";
 const MAX_ATTEMPTS = 16;
 const envelopeKeys = ["id", "rev", "updated_at", "deleted_at", "v"] as const;
+const relaySchema = z.object({
+  key: z.string().transform((value, ctx) => {
+    const parsed = parsePeerKey(value);
+    if (parsed.ok) return parsed.peer_key;
+    ctx.addIssue({ code: "custom", message: "invalid relay key" });
+    return z.NEVER;
+  }),
+  provides: z.boolean(),
+  checkedAt: z.number().int().nonnegative().safe().optional(),
+}).strict();
 const appFields = {
   app: z.string().min(1),
   name: z.string().min(1),
@@ -34,6 +45,7 @@ const appFields = {
   visibility: z.enum(["public", "invite_only"]).optional(),
   kinds: z.array(z.string()),
   version: z.number().int().positive().safe(),
+  relay: relaySchema.optional(),
 };
 const appSchema = z.object({
   ...appFields,
@@ -137,6 +149,7 @@ function appToWire(entry: AppEntry): JsonValue {
     name: entry.name,
     ...(entry.description === undefined ? {} : { description: entry.description }),
     ...(entry.visibility === undefined ? {} : { visibility: entry.visibility }),
+    ...(entry.relay === undefined ? {} : { relay: entry.relay }),
     icon: entry.icon ?? null,
     scheme: entry.scheme ?? null,
     web_url_template: entry.webUrlTemplate ?? null,

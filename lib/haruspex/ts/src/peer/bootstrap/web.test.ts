@@ -6,6 +6,7 @@ import { avatarHash } from "../../avatar/value.js";
 import { createGenesis } from "../../devices/statement.js";
 import { ed25519Signer } from "../../identity/ed25519.js";
 import type { P2PIdentity } from "../../identity/types.js";
+import type { LocalPeer } from "../api.js";
 import { createMemoryRelayStore } from "../../relay/memory.js";
 import { castSeed } from "../../testing/world/seed.js";
 import type { BootstrapMaterial } from "./bootstrap.js";
@@ -64,6 +65,54 @@ it("reopens relay settings through a fresh browser bootstrap with the same ident
     expect(await reopened.peer.settings.exportBackup()).toMatchObject({ ok: false, reason: "not_available" });
   } finally {
     await reopened.peer.close();
+  }
+});
+
+it("stores an app-qualified knock and reopens it through a fresh browser bootstrap", async () => {
+  const target = ed25519Signer(new Uint8Array(32).fill(46)).key;
+  const bootstrap = () => openWebBootstrap({
+    appName: "knock-persistence",
+    middenFactory: (secret) => fakeNode(secret ?? new Uint8Array(32).fill(47)),
+  });
+  const first = bootstrap();
+  await first.open();
+  await first.createIdentity({ name: "knock requester" });
+  const active = first.state();
+  if (active.phase !== "ready") throw new Error("not ready");
+  try {
+    const result = await (active.peer as LocalPeer).access.knockForApp(
+      "wall", target, { kind: "resource", resourceId: "wall", requestedRole: "viewer" }, "hello",
+    );
+    expect(result).toMatchObject({ ok: false, reason: "unreachable" });
+    expect((await active.peer.snapshot()).access?.knocksOut).toEqual([
+      expect.objectContaining({
+        nodeId: target,
+        scope: { kind: "resource", resourceId: "wall", requestedRole: "viewer" },
+        message: "hello",
+        status: "pending",
+        metadata: { app: "wall" },
+      }),
+    ]);
+  } finally {
+    await active.peer.close();
+  }
+
+  const reopened = bootstrap();
+  await reopened.open();
+  const state = reopened.state();
+  if (state.phase !== "ready") throw new Error("not reopened");
+  try {
+    expect((await state.peer.snapshot()).access?.knocksOut).toEqual([
+      expect.objectContaining({
+        nodeId: target,
+        scope: { kind: "resource", resourceId: "wall", requestedRole: "viewer" },
+        message: "hello",
+        status: "pending",
+        metadata: { app: "wall" },
+      }),
+    ]);
+  } finally {
+    await state.peer.close();
   }
 });
 
@@ -166,7 +215,15 @@ it("uses memory stores without touching IndexedDB", async () => {
   expect(await bootstrap.createIdentity({ name: "memory-user" })).toEqual({ ok: true });
 
   const state = bootstrap.state();
-  if (state.phase === "ready") await state.peer.close();
+  if (state.phase !== "ready") throw new Error("not ready");
+  const target = ed25519Signer(new Uint8Array(32).fill(48)).key;
+  expect(await (state.peer as LocalPeer).access.knockForApp(
+    "wall", target, { kind: "resource", resourceId: "wall" },
+  )).toMatchObject({ ok: false, reason: "unreachable" });
+  expect((await state.peer.snapshot()).access?.knocksOut).toEqual([
+    expect.objectContaining({ nodeId: target, metadata: { app: "wall" }, status: "pending" }),
+  ]);
+  await state.peer.close();
 });
 
 it("keeps memory identity for reopen within one bootstrap", async () => {

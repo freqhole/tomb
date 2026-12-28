@@ -35,6 +35,7 @@ export interface AppEntry extends AppDisplay {
   webUrlTemplate?: string;
   kinds: string[];
   version: number;
+  relay?: { key: PeerKey; provides: boolean; checkedAt?: number };
 }
 
 export type AppPatch = Partial<Pick<AppEntry, "name" | "description" | "visibility">> & { icon?: string | null };

@@ -84,7 +84,7 @@ impl InboxRegistry {
         write.validate()?;
         let previous = self.apps.get(write.id()).cloned();
         if let AppChange::Save(entry) = write.decide(previous)? {
-            self.apps.insert(entry.app.clone(), entry);
+            self.apps.insert(entry.app.clone(), *entry);
         }
         Ok(())
     }

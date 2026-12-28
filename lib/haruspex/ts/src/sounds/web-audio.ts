@@ -13,6 +13,7 @@ export function createWebAudioSoundPort(options: {
 } = {}): SoundPort & { unlock(): Promise<void>; dispose(): Promise<void> } {
   let context: AudioContext | undefined;
   let disposed = false;
+  let closing: Promise<void> | undefined;
   const report = options.onError ?? ((error: unknown) => console.error("notification audio failed", error));
   return {
     async unlock() {
@@ -21,7 +22,10 @@ export function createWebAudioSoundPort(options: {
         context ??= options.createContext ? options.createContext()
           : typeof AudioContext === "undefined" ? undefined : new AudioContext();
         if (context?.state === "suspended") await context.resume();
-      } catch (error) { report(error); }
+      } catch (error) {
+        // closing a panel can reject its pending resume; other failures still surface.
+        if (!(disposed && context?.state === "closed" && error instanceof DOMException && error.name === "InvalidStateError")) report(error);
+      }
     },
     play(sound) {
       if (disposed || context?.state !== "running") return;
@@ -46,10 +50,14 @@ export function createWebAudioSoundPort(options: {
       } catch (error) { report(error); }
     },
     async dispose() {
+      if (closing) return closing;
       disposed = true;
-      if (context && context.state !== "closed") {
-        try { await context.close(); } catch (error) { report(error); }
-      }
+      closing = (async () => {
+        if (context && context.state !== "closed") {
+          try { await context.close(); } catch (error) { report(error); }
+        }
+      })();
+      return closing;
     },
   };
 }

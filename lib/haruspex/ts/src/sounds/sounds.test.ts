@@ -182,6 +182,25 @@ describe("web audio port", () => {
     expect(createContext).toHaveBeenCalledOnce();
   });
 
+  it("closes during an in-flight unlock without reporting its cancellation", async () => {
+    let cancelResume!: (error: Error) => void;
+    let state = "suspended";
+    const resume = vi.fn(() => new Promise<void>((_, reject) => { cancelResume = reject; }));
+    const close = vi.fn(async () => {
+      state = "closed";
+      cancelResume(new DOMException("audio context is closed", "InvalidStateError"));
+    });
+    const onError = vi.fn();
+    vi.stubGlobal("AudioContext", vi.fn(function () { return { get state() { return state; }, resume, close }; }));
+    try {
+      const port = createWebAudioSoundPort({ onError });
+      const unlocking = port.unlock();
+      await Promise.all([unlocking, port.dispose(), port.dispose()]);
+      expect(close).toHaveBeenCalledOnce();
+      expect(onError).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("reports unlock errors without affecting the event source", async () => {
     const onError = vi.fn(), error = new Error("audio refused");
     const port = createWebAudioSoundPort({ createContext: () => { throw error; }, onError });

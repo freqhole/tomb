@@ -12,6 +12,11 @@ import {
 const fixture = (name: string): unknown =>
   JSON.parse(readFileSync(new URL(`../../../rust/fixtures/peer/${name}`, import.meta.url), "utf8"));
 
+const snapshotChannel = (call: (request: BridgeRequest) => BridgeReply) =>
+  createLoopbackChannel(request => request.method === "outboxList"
+    ? { ok: true, value: { items: [], next: null } }
+    : call(request));
+
 const calls = fixture("calls.json") as { request: BridgeRequest; reply: BridgeReply }[];
 const KEYS = {
   nancy: "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
@@ -31,7 +36,7 @@ it("projects seal state from bridge snapshots and rejects unknown states", async
     { peer: KEYS.nancy, state: "unsupported_suite", devices: ["retired"], suite: "retired-suite", classicalOnly: true },
   ];
   let wire = { ...base, sealStatus: "ready", sealed };
-  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: wire })));
+  const peer = createRemotePeer(snapshotChannel(() => ({ ok: true, value: wire })));
   expect((await peer.snapshot()).chat).toMatchObject({ sealStatus: "ready", sealed });
   wire = { ...wire, sealStatus: "unavailable", sealed: [] };
   expect((await peer.snapshot()).chat).toMatchObject({ sealStatus: "unavailable", sealed: [] });
@@ -118,7 +123,7 @@ it("advertises bridge relay support and projects settings results", async () => 
       default: throw new Error(`unexpected method: ${method}`);
     }
   });
-  const peer = createRemotePeer(createLoopbackChannel(call));
+  const peer = createRemotePeer(snapshotChannel(call));
   expect(peer.capabilities().has("relayList")).toBe(false);
   await peer.snapshot();
   expect(peer.capabilities().has("relayList")).toBe(true);
@@ -169,7 +174,7 @@ it("projects bridge device state and exposes empty apps/access support", async (
     access: { knocksIn: [], knocksOut: [], consent: [], appGrants: [] },
     registeredApps: [],
   };
-  const peer = createRemotePeer(createLoopbackChannel(({ method }) => {
+  const peer = createRemotePeer(snapshotChannel(({ method }) => {
     if (method === "snapshot") return { ok: true, value: wire };
     throw new Error(method);
   }));
@@ -396,7 +401,7 @@ it("carries app visibility through supported bridge writes, lists and request sn
     if (method === "listApps") return { ok: true, value: { ok: true, value: [app] } };
     return { ok: true, value: { ok: true } };
   });
-  const peer = createRemotePeer(createLoopbackChannel(call));
+  const peer = createRemotePeer(snapshotChannel(call));
   const patch = { visibility: "invite_only" } as const;
   await expect(peer.apps.register(app)).resolves.toEqual({ ok: true });
   await expect(peer.apps.update(app.id, patch)).resolves.toEqual({ ok: true });
@@ -408,6 +413,23 @@ it("carries app visibility through supported bridge writes, lists and request sn
   await expect(peer.apps.list()).resolves.toEqual({ ok: true, value: [app] });
   const { requests } = await peer.snapshot();
   expect(requests.incoming.find(({ person }) => person.name === "rollo")?.sharedApps).toBeUndefined();
+});
+
+it("carries and validates relay state through the app bridge", async () => {
+  const key = KEYS.sluggo as PeerKey;
+  const app = { id: "garden", name: "garden", relay: { key } };
+  let relay: unknown = { key, provides: true, checkedAt: 100 };
+  const call = vi.fn(({ method }: BridgeRequest): BridgeReply => method === "listApps"
+    ? { ok: true, value: { ok: true, value: [{ ...app, relay }] } }
+    : { ok: true, value: { ok: true } });
+  const { apps } = createRemotePeer(createLoopbackChannel(call));
+  await expect(apps.register(app)).resolves.toEqual({ ok: true });
+  expect(call.mock.lastCall?.[0]).toEqual({ method: "registerApp", params: { app } });
+  await expect(apps.list()).resolves.toEqual({
+    ok: true, value: [{ ...app, relay: { key, provides: true, checkedAt: 100 } }],
+  });
+  relay = { key, provides: true, checkedAt: -1 };
+  await expect(apps.list()).resolves.toMatchObject({ ok: false, reason: "failed" });
 });
 
 it("mirrors outbox pages, typed errors, events and queued group invites", async () => {
@@ -646,7 +668,7 @@ it("pages an inbox by cursor and refreshes the loaded range on changed", async (
 describe("createRemotePeer over the shared bridge fixtures", () => {
   it("parses configured and unconfigured Rust bridge snapshots", async () => {
     for (const [file, configured] of [["device-snapshot.json", true], ["snapshot.json", false]] as const) {
-      const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: fixture(file) })));
+      const peer = createRemotePeer(snapshotChannel(() => ({ ok: true, value: fixture(file) })));
       const snapshot = await peer.snapshot();
       expect(peer.capabilities().has("devices")).toBe(configured);
       expect(snapshot.devices.rulesTooNew).toBe(false);
@@ -795,7 +817,7 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
     const wire = fixture("snapshot.json") as { pendingRequests: { relayed_by: string | null; extra: Record<string, unknown> }[] };
     const request = wire.pendingRequests.find(({ extra }) => "haruspex.request_apps" in extra)!;
     request.relayed_by = KEYS.sluggo;
-    const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: wire })));
+    const peer = createRemotePeer(snapshotChannel(() => ({ ok: true, value: wire })));
     const snapshot = await peer.snapshot();
     const view = snapshot.requests.incoming.find(({ person }) => person.name === "rollo");
     expect(view?.relayed).toBe(true);
@@ -805,7 +827,7 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
   it("advertises ignore and preserves the suppression finding", async () => {
     const finding = { code: "requests_suppressed", count: 2, detail: "2 requests suppressed" };
     const wire = { ...(fixture("snapshot.json") as Record<string, unknown>), findings: [finding] };
-    const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: wire })));
+    const peer = createRemotePeer(snapshotChannel(() => ({ ok: true, value: wire })));
     expect(peer.capabilities().has("ignoreRequest")).toBe(true);
     expect((await peer.snapshot()).findings).toEqual([finding]);
   });
@@ -824,7 +846,7 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
       invites: [],
     };
     wire.groupAvatars = { [`blake3:${"ab".repeat(32)}`]: { avatar: "data:image/png;base64,AA==" } };
-    const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: wire })));
+    const peer = createRemotePeer(snapshotChannel(() => ({ ok: true, value: wire })));
 
     expect((await peer.snapshot()).groups.owned).toMatchObject([{
       id: "group-1", name: "garden", owner: { id: KEYS.nancy, name: "nancy" },
@@ -849,7 +871,7 @@ describe("createRemotePeer", () => {
     } = fixture("snapshot.json") as Record<string, unknown>;
     let snapshot: unknown = base;
     const call = vi.fn((_request: BridgeRequest): BridgeReply => ({ ok: true, value: snapshot }));
-    const peer = createRemotePeer(createLoopbackChannel(call));
+    const peer = createRemotePeer(snapshotChannel(call));
 
     const view = await peer.snapshot();
     expect(view.self.name).toBe("nancy");
@@ -881,6 +903,7 @@ describe("createRemotePeer", () => {
     let snapshotReads = 0;
     const channel: Channel = {
       async call({ method, params }) {
+        if (method === "outboxList") return { ok: true, value: { items: [], next: null } };
         if (method === "snapshot") {
           snapshotReads++;
           return { ok: true, value: wire };
@@ -919,7 +942,7 @@ describe("createRemotePeer", () => {
       locks: { requests: { value: "not_allowed", reason: "a school account" } },
     };
     const snapshot = { ...(fixture("snapshot.json") as Record<string, unknown>), settings };
-    const peer = createRemotePeer(createLoopbackChannel(({ method, params }) => {
+    const peer = createRemotePeer(snapshotChannel(({ method, params }) => {
       if (method === "settings_get") return { ok: true, value: settings };
       if (method === "snapshot") return { ok: true, value: snapshot };
       if (method === "settings_update") {
@@ -947,7 +970,7 @@ describe("createRemotePeer", () => {
   it("maps typed limit_reached replies and the bridge limits, clamped, into the snapshot", async () => {
     const snapshot = { ...(fixture("snapshot.json") as Record<string, unknown>), limits: { friends: 2, groups: 0 } };
     const limited = { code: "limit_reached", message: "friends limit reached (2 of 2)", limit: "friends", max: 2, current: 2 };
-    const peer = createRemotePeer(createLoopbackChannel(({ method }) => {
+    const peer = createRemotePeer(snapshotChannel(({ method }) => {
       if (method === "snapshot") return { ok: true, value: snapshot };
       if (method === "groupCreate") return { ok: false, error: { ...limited, limit: "groups", max: 1, current: 1 } };
       if (method === "unblock") return { ok: false, error: { code: "limit_reached", message: "no fields" } };

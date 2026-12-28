@@ -506,7 +506,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Guided: Story = {
-  tags: ["!dev"],
+  tags: ["!dev", "long-play"],
   play: autoplay(async (context) => {
     const canvas = within(context.canvasElement);
     const t = storyTranslator(context.globals.locale);
