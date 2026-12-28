@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use crate::peer::{BackupReason, PeerBackupError, PeerCore};
 
-use super::{json_value, params, BridgeError};
+use super::{json_value, params, wire::backup::BridgeBackupRestored, BridgeError};
 
 fn backup_error(error: PeerBackupError) -> BridgeError {
     let code = error.reason().map(BackupReason::code).unwrap_or("failed");
@@ -51,7 +51,9 @@ pub(super) async fn restore(core: &PeerCore, input: Value) -> Result<Value, Brid
         code: String,
     }
     let Input { code } = params(input)?;
-    json_value(core.backup().restore(&code).await.map_err(backup_error)?)
+    json_value(BridgeBackupRestored::from(
+        core.backup().restore(&code).await.map_err(backup_error)?,
+    ))
 }
 
 pub(super) async fn usage(core: &PeerCore) -> Result<Value, BridgeError> {

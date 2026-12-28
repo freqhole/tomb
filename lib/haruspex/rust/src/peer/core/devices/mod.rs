@@ -61,20 +61,20 @@ pub(super) enum Sender {
     Unknown,
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(serde::Serialize, zod_gen_derive::ZodSchema)]
 pub(in crate::peer) struct BridgeDeviceSnapshot {
+    #[serde(rename = "currentKey")]
     current_key: PeerKey,
     now: UnixMillis,
     history: BridgeDeviceHistory,
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(serde::Serialize, zod_gen_derive::ZodSchema)]
 struct BridgeDeviceHistory {
     set: Option<DeviceSet>,
     ops: Vec<DeviceOp>,
     frozen: bool,
+    #[serde(rename = "rulesTooNew")]
     rules_too_new: bool,
 }
 

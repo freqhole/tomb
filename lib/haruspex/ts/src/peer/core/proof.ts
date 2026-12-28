@@ -3,7 +3,7 @@
 // can rebuild the statement the sender signed.
 
 import type { DeviceOp } from "../../devices/ops.js";
-import type { FriendSignature } from "../../devices/wire.js";
+import type { FriendSignature } from "../../devices/schema.js";
 import type { PeerKey } from "../../identity/index.js";
 import type { Signer } from "../../identity/signing.js";
 import type { CoreMessage, FriendAcceptMessage, FriendRejectMessage, FriendRequestMessage } from "../../protocol/messages.js";

@@ -1,79 +1,22 @@
-import { z } from "zod";
+import type { z } from "zod";
 import { canonicalJson, CanonicalJsonError } from "../record/canonical.js";
 import { DEFAULT_RECORD_LIMITS, measureJson } from "../record/extra.js";
 import { socialRecordSchema, type SocialRecord } from "../social/core/contracts.js";
-import { validateBio, validateDisplayName, validateStatus, type ProfileStatus } from "../social/profile/profile.js";
 import { normalizeAlias } from "../social/friend/labels.js";
-import { isAgentName } from "../version/agent.js";
-import { parseSemver } from "../version/semver.js";
-import { peerKeyText } from "../devices/wire.js";
+import { peerKeyText } from "../devices/schema.js";
 import { parseHlc } from "./hlc.js";
-import { SYNC_KINDS, type SyncRecord } from "./merge.js";
-import { inboxEntryId, inboxEntryStatus, notificationPolicy } from "../inbox/read-model/schema.js";
+import type { SyncRecord } from "./merge.js";
+import {
+  activityBody, chatMuteBody, chatReadBody, inboxEntryBody, profileBody, rawRecord, settingsBody,
+  type activityFields, type DEVICE_PLATFORMS,
+} from "./schema.js";
 
-const envelope = {
-  id: z.string().min(1).max(256),
-  v: z.literal(1),
-  rev: z.int().nonnegative(),
-  updated_at: z.int().nonnegative(),
-  deleted_at: z.int().nonnegative().nullable(),
-  hlc: z.string().max(290),
-  origin: peerKeyText.nullable(),
-};
-const fieldHlc = z.record(z.string(), z.string().max(290));
-const cap = z.int().nonnegative();
-export const profileFields = z.strictObject({
-  name: z.string().refine((value) => validateDisplayName(value).ok),
-  bio: z.string().refine((value) => validateBio(value).ok).nullable(),
-  accent: z.int().nullable(),
-  avatar: z.string().regex(/^blake3:[a-f0-9]{64}$/i).nullable(),
-  // added after the first release: an older reader keeps it as sent and does not read it.
-  status: z.custom<ProfileStatus>((value) => {
-    const valid = validateStatus(value);
-    return valid.ok && valid.value.text === (value as ProfileStatus).text;
-  }).nullable(),
-}).partial();
-// reachability is per device and no longer synced: a record from an older release that still carries
-// it keeps the field as sent, and it is never read.
-export const settingsFields = z.strictObject({
-  audience: z.enum(["nobody", "friends", "everyone"]),
-  relay_policy: z.strictObject({
-    holdFor: z.enum(["friends", "nobody"]),
-    maxItems: cap, maxPerPeer: cap, maxPerTarget: cap, maxPayloadBytes: cap, maxTtlMs: cap,
-  }),
-  requests: z.enum(["allowed", "not_allowed"]),
-  knocks: z.enum(["friends", "anyone", "off"]),
-  notification_policy: notificationPolicy,
-}).partial();
-// a field added by a later release is kept as sent and not read; the known fields still merge.
-const profileBody = z.object({ ...profileFields.shape, ...envelope, field_hlc: fieldHlc }).passthrough();
-// an unsupported policy shape must not stop unrelated settings from syncing.
-const settingsBody = z.object({ ...settingsFields.shape, knocks: z.unknown().optional(), notification_policy: z.unknown().optional(),
-  ...envelope, field_hlc: fieldHlc }).passthrough();
-const inboxEntryBody = inboxEntryStatus.extend({ ...envelope, id: inboxEntryId });
-export const DEVICE_PLATFORMS = ["web", "desktop", "android", "ios", "server", "other"] as const;
+export {
+  activityFields, chatMuteFields, chatReadFields, DEVICE_PLATFORMS, profileFields, settingsFields,
+} from "./schema.js";
 export type DevicePlatform = typeof DEVICE_PLATFORMS[number];
-/** what a device says about its own use; only the device itself writes it, so it merges as one value. */
-export const activityFields = z.strictObject({
-  lastActiveAt: z.int().nonnegative(),
-  app: z.strictObject({
-    name: z.string().refine(isAgentName),
-    version: z.string().max(64).refine((value) => parseSemver(value).ok),
-  }).nullable(),
-  platform: z.enum(DEVICE_PLATFORMS),
-});
 export type DeviceActivity = z.output<typeof activityFields>;
-const activityBody = activityFields.extend({ ...envelope, id: peerKeyText });
-/** how far this identity has read one chat thread; the record id is the thread id. */
-export const chatReadFields = z.strictObject({
-  upTo: z.strictObject({ at: z.int().nonnegative(), id: z.string().min(1).max(128) }),
-});
-const chatReadBody = chatReadFields.extend(envelope);
-export const chatMuteFields = z.strictObject({ muted: z.boolean() });
-const chatMuteBody = chatMuteFields.extend({
-  ...envelope, id: z.string().min(1).max(128), deleted_at: z.null(), field_hlc: fieldHlc,
-});
-const rawRecord = z.strictObject({ kind: z.enum(SYNC_KINDS), record: z.object(envelope).passthrough() });
+
 const social = socialRecordSchema();
 
 type SocialSyncRecord = Extract<SocialRecord, { kind: "friend_edge" | "pending_request" | "outbound_request" }>;

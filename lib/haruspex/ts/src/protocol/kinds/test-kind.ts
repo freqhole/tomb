@@ -1,11 +1,6 @@
-import { z } from "zod";
+import type { z } from "zod";
 import type { KindEntry } from "../messages.js";
-
-const ProbeSchema = z.object({
-  type: z.literal("registry-probe"),
-  v: z.number().int().nonnegative().max(1).default(1),
-  text: z.string(),
-}).passthrough();
+import { ProbeSchema } from "./schema.js";
 
 export type Probe = z.infer<typeof ProbeSchema>;
 export const handledProbes: Array<{ message: Probe; fromNodeId: string }> = [];

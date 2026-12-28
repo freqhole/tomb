@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PeerKey } from "../../../identity/index.js";
-import type { Capabilities } from "../../../protocol/shared.js";
+import type { Capabilities } from "../../../protocol/schema.js";
 import type { WireAgent } from "../../../version/agent.js";
 import { parseVersionPolicy, type VersionPolicy } from "../../../version/policy.js";
 import { createVersionGate } from "./gate.js";

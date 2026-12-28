@@ -1,11 +1,6 @@
-import { z } from "zod";
+import type { z } from "zod";
 import type { KindEntry } from "../messages.js";
-
-const OtherSchema = z.object({
-  type: z.literal("registry-other"),
-  v: z.number().int().nonnegative().max(1),
-  count: z.number().int().nonnegative(),
-});
+import { OtherSchema } from "./schema.js";
 
 export type Other = z.infer<typeof OtherSchema>;
 export const OTHER: KindEntry<Other> = {

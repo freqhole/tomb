@@ -3,7 +3,9 @@
 
 import { z } from "zod";
 import {
+  AdminAccountLinkResponseSchema,
   AdminInviteInfoSchema,
+  AdminInvitesRevokeAllResponseSchema,
   AdminPeerSummarySchema,
   AdminUserSummarySchema,
   KnockRequestSchema,
@@ -14,6 +16,7 @@ import {
 import type { UserAdminClient } from "../solid/admin/user-admin.js";
 import type { AdminDispatch } from "./dispatch.js";
 import type { KnockRow } from "./knocks.js";
+import { adminGeneratedCodesSchema, adminPeerAllowedSchema } from "./schema.js";
 
 export type AdminUserSummary = ApiAdminUserSummary;
 export type AdminPeerSummary = ApiAdminPeerSummary;
@@ -80,7 +83,7 @@ export function adminUserOps(dispatch: AdminDispatch, members: "users" | "resour
     /** a 24-hour code that lets the account add a passkey on a new device. */
     async generateAccountLink(userId: string): Promise<string> {
       const data = await call("users_generate_account_link", { user_id: userId });
-      return parse(z.object({ code: z.string() }), data).code;
+      return parse(AdminAccountLinkResponseSchema, data).code;
     },
     /** generated invite codes; omitted options use the server's defaults. */
     async generateInvites(options: AdminGenerateInvites = {}): Promise<string[]> {
@@ -90,7 +93,7 @@ export function adminUserOps(dispatch: AdminDispatch, members: "users" | "resour
         role: options.role,
         expires_hours: options.expiresHours ?? undefined,
       });
-      const { codes } = parse(z.object({ codes: z.array(z.object({ code: z.string() })) }), data);
+      const { codes } = parse(adminGeneratedCodesSchema, data);
       return codes.map((entry) => entry.code);
     },
     async revokeInvite(code: string): Promise<void> {
@@ -98,7 +101,7 @@ export function adminUserOps(dispatch: AdminDispatch, members: "users" | "resour
     },
     async revokeAllInvites(): Promise<number> {
       const data = await call("invites_revoke_all");
-      return parse(z.object({ revoked: z.number() }).catch({ revoked: 0 }), data).revoked;
+      return parse(AdminInvitesRevokeAllResponseSchema.catch({ revoked: 0 }), data).revoked;
     },
     async updateInviteRole(code: string, role: string): Promise<void> {
       await call("invites_update_role", { code, role });
@@ -127,10 +130,7 @@ export function adminUserOps(dispatch: AdminDispatch, members: "users" | "resour
         username: request.username ?? undefined,
         role: request.role ?? undefined,
       });
-      const allowed = parse(
-        z.object({ user_id: z.string(), username: z.string(), created_user: z.boolean() }),
-        data,
-      );
+      const allowed = parse(adminPeerAllowedSchema, data);
       return {
         userId: allowed.user_id,
         username: allowed.username,

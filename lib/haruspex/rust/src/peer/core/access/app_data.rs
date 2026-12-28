@@ -20,6 +20,8 @@ use std::{
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use zod_gen_derive::ZodSchema;
+
 use crate::{identity::PeerKey, inbox::read_model::PeerEvent, peer::CancelOnDrop};
 
 use super::{
@@ -39,7 +41,7 @@ const VERSION: u64 = 1;
 const APP_ID_MAX_CHARS: usize = 64;
 
 /// one app data frame as its subscribers see it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub struct AppData {
     pub app: String,
@@ -51,11 +53,13 @@ pub struct AppData {
 /// how a direct send ended: handed to a live stream of the recipient, no device of the recipient
 /// could be reached, or refused here before anything was sent (an invalid app, an oversize or
 /// unencodable body, or this peer itself as the recipient).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ZodSchema)]
 pub enum AppSend {
+    #[serde(rename = "delivered")]
     Delivered,
+    #[serde(rename = "unreachable")]
     Unreachable,
+    #[serde(rename = "refused")]
     Refused,
 }
 

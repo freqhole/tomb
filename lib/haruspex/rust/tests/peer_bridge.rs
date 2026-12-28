@@ -224,6 +224,60 @@ async fn empty_access_and_app_snapshots_still_signal_bridge_support() {
     assert_eq!(value["deviceOps"], false);
     assert_eq!(value["deviceLink"], false);
     assert!(value.get("devices").is_none());
+
+    // the whole key set; `groupAvatars` and `devices` are absent here.
+    let mut keys: Vec<_> = value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    let mut expected = vec![
+        "key",
+        "deviceKey",
+        "name",
+        "connection",
+        "edges",
+        "pendingRequests",
+        "outboundRequests",
+        "online",
+        "profile",
+        "avatars",
+        "friendProfileExt",
+        "friendStatus",
+        "versionNotices",
+        "groups",
+        "chat",
+        "reactions",
+        "sealStatus",
+        "sealed",
+        "limits",
+        "outbox",
+        "inbox",
+        "shares",
+        "deviceOps",
+        "deviceLink",
+        "wipe",
+        "settings",
+        "appVisibility",
+        "relaySettings",
+        "audience",
+        "reachability",
+        "findings",
+        "access",
+        "registeredApps",
+    ];
+    expected.sort_unstable();
+    assert_eq!(keys, expected);
+    assert_eq!(value["audience"], "friends");
+    assert_eq!(value["reachability"], "open");
+    assert_eq!(value["edges"], json!([]));
+    assert_eq!(value["online"], json!([]));
+    assert_eq!(
+        value["limits"].as_object().unwrap().len(),
+        haruspex::social::SocialLimitName::ALL.len()
+    );
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-// no-plaintext-chat-path: the ts twin of rust's `no_plaintext_chat_path` (tests/architecture.rs).
+// no-plaintext-chat-path: the ts twin of rust's `no_plaintext_chat_path` (rust/tests/architecture/plaintext.rs).
 // a chat body reaches a carrier, the outbox or a relay only as ciphertext the seal port produced:
 // only the seal and the sealed-item records may wrap bytes as `Ciphertext`, anything serialized
 // in a function that hands items to a carrier is serialized inside a `.seal(` call, chat's core

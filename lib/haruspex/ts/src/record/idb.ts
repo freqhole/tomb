@@ -1,6 +1,7 @@
-import { z } from "zod";
+import type { z } from "zod";
 import type { Envelope } from "./envelope.js";
 import { ENVELOPE_INDEX_PEER, ENVELOPE_INDEX_UPDATED_AT } from "./envelope.js";
+import { envelopeVersionHeader as versionHeader } from "./schema.js";
 
 export interface EnvelopeIdbOptions<T extends Envelope> {
   databaseName: string;
@@ -226,7 +227,6 @@ export function createEnvelopeIdbStore<T extends Envelope>(
   options: EnvelopeIdbOptions<T>,
 ): EnvelopeStore<T> {
   const { databaseName, storeName, schema, peerKeyPath, checkVersion } = options;
-  const versionHeader = z.object({ id: z.string(), v: z.number() });
   function checkStoredVersion(value: unknown): void {
     if (checkVersion) checkVersion(versionHeader.parse(value));
   }

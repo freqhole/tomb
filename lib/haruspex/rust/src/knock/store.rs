@@ -6,16 +6,18 @@
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zod_gen_derive::ZodSchema;
 
 use crate::acl::Role;
 use crate::error::StoreError;
 
 /// who initiated the knock: a peer knocking on us (`Inbound`) or us knocking
 /// on a peer (`Outbound`).
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, ZodSchema)]
 pub enum KnockDirection {
+    #[serde(rename = "inbound")]
     Inbound,
+    #[serde(rename = "outbound")]
     Outbound,
 }
 
@@ -53,11 +55,13 @@ pub enum KnockScope {
     },
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, ZodSchema)]
 pub enum KnockStatus {
+    #[serde(rename = "pending")]
     Pending,
+    #[serde(rename = "accepted")]
     Accepted,
+    #[serde(rename = "denied")]
     Denied,
 }
 

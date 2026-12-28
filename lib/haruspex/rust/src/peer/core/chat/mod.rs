@@ -58,6 +58,7 @@ use std::{
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use zod_gen_derive::ZodSchema;
 
 use crate::{
     identity::PeerKey,
@@ -92,25 +93,31 @@ pub const CHAT_UNREAD_SCAN: usize = 100;
 /// a position in a thread's history: a message's `sentAt` and id.
 pub type ChatCursor = OrderedCursor;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub enum ChatMessageStatus {
+    #[serde(rename = "pending")]
     Pending,
+    #[serde(rename = "sent")]
     Sent,
+    #[serde(rename = "delivered")]
     Delivered,
+    #[serde(rename = "failed")]
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct StoredChatMessage {
     pub id: String,
+    #[serde(rename = "threadId")]
     pub thread_id: String,
     pub author: PeerKey,
+    #[serde(rename = "sentAt")]
     pub sent_at: i64,
     pub text: String,
+    #[serde(rename = "contentType")]
     pub content_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<ChatReply>,
@@ -169,7 +176,7 @@ pub struct ThreadSummary {
 }
 
 /// a page of history, newest first; `next` continues in the same direction and is absent at the end.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ZodSchema)]
 #[non_exhaustive]
 pub struct ChatPage {
     pub items: Vec<StoredChatMessage>,
@@ -188,13 +195,15 @@ pub struct PeerChatSnapshot {
     pub sealed: Vec<SealedThread>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, ZodSchema)]
 #[non_exhaustive]
 pub enum SealStatus {
     #[default]
+    #[serde(rename = "ready")]
     Ready,
+    #[serde(rename = "loading")]
     Loading,
+    #[serde(rename = "unavailable")]
     Unavailable,
 }
 
@@ -375,25 +384,28 @@ pub struct OpenedItem {
 }
 
 /// how a sealed thread with a friend stands, for the chat snapshot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ZodSchema)]
 #[non_exhaustive]
 pub enum SealedState {
     /// messages seal and leave.
+    #[serde(rename = "ready")]
     Ready,
     /// no device of the friend has handed out tickets yet: messages wait.
+    #[serde(rename = "waiting_for_device")]
     WaitingForDevice,
     /// a commit was missed or a device is being added again: items wait until it catches up.
+    #[serde(rename = "catching_up")]
     CatchingUp,
     /// the thread was archived after its peer removed this identity or its devices.
+    #[serde(rename = "removed")]
     Removed,
     /// the thread uses a suite this build no longer supports.
+    #[serde(rename = "unsupported_suite")]
     UnsupportedSuite,
 }
 
 /// the sealed thread with one friend.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
 #[non_exhaustive]
 pub struct SealedThread {
     pub peer: PeerKey,
@@ -402,6 +414,7 @@ pub struct SealedThread {
     pub devices: Vec<String>,
     pub suite: String,
     /// the thread runs on a suite older than this device's current one (a downgrade).
+    #[serde(rename = "classicalOnly")]
     pub classical_only: bool,
 }
 

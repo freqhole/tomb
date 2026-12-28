@@ -2,7 +2,7 @@
 
 import { z } from "zod";
 import type { PeerKey } from "../../../identity/index.js";
-import { peerKeyText } from "../../../devices/wire.js";
+import { peerKeyText } from "../../../devices/schema.js";
 import { DEFAULT_RECORD_LIMITS } from "../../../record/extra.js";
 import type { OpaqueSocialRecord, SocialTransaction } from "../../../social/core/contracts.js";
 import { SOCIAL_LIMIT_BOUNDS } from "../../../social/core/limits.js";

@@ -14,6 +14,7 @@ use std::{
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{oneshot, Mutex as AsyncMutex, Notify};
+use zod_gen_derive::ZodSchema;
 
 use crate::{
     identity::PeerKey,
@@ -31,29 +32,37 @@ const DAY: i64 = 86_400_000;
 const SCHEDULE: &[i64] = &[60_000, 300_000, 1_800_000, 7_200_000, 43_200_000];
 const MAX_WRITE_ATTEMPTS: usize = 16;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum OutboxStatus {
+    #[serde(rename = "pending")]
     Pending,
+    #[serde(rename = "waiting")]
     Waiting,
+    #[serde(rename = "delivered")]
     Delivered,
+    #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "cancelled")]
     Cancelled,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub struct OutboxItem {
     pub id: String,
     pub kind: String,
     pub target: PeerKey,
+    #[serde(rename = "payloadRef")]
     pub payload_ref: String,
+    #[serde(rename = "firstSentAt")]
     pub first_sent_at: UnixMillis,
     pub attempts: u64,
+    #[serde(rename = "maxAttempts")]
     pub max_attempts: u64,
+    #[serde(rename = "nextAttemptAt")]
     pub next_attempt_at: Option<UnixMillis>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "lastError", skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    #[serde(rename = "expiresAt")]
     pub expires_at: UnixMillis,
     pub status: OutboxStatus,
 }
@@ -83,7 +92,7 @@ pub struct OutboxFilter {
     pub after: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, ZodSchema)]
 pub struct OutboxPage {
     pub items: Vec<OutboxItem>,
     pub next: Option<String>,

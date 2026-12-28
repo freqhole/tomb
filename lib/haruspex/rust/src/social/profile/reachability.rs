@@ -1,15 +1,18 @@
 //! admission policy over authenticated sender status, independent of presence.
 
 use serde::{Deserialize, Serialize};
+use zod_gen_derive::ZodSchema;
 
 use crate::friend::FriendStatus;
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize, ZodSchema)]
 pub enum Reachability {
+    #[serde(rename = "open")]
     Open,
     #[default]
+    #[serde(rename = "friends")]
     Friends,
+    #[serde(rename = "nobody")]
     Nobody,
 }
 

@@ -2,6 +2,7 @@ use super::super::registry::{decode_core, encode_core, KindEntry};
 use crate::acl::Role;
 use crate::knock::KnockScope;
 use serde::{Deserialize, Serialize};
+use zod_gen_derive::ZodSchema;
 
 pub(crate) const KNOCK_REQUEST: KindEntry =
     KindEntry::new("knock-request", true, 1, decode_core, encode_core);
@@ -10,20 +11,22 @@ pub(crate) const KNOCK_ACK: KindEntry =
 pub(crate) const KNOCK_OUTCOME: KindEntry =
     KindEntry::new("knock-outcome", false, 1, decode_core, encode_core);
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ZodSchema)]
+#[serde(tag = "kind")]
 #[non_exhaustive]
 pub enum WireKnockScope {
-    #[serde(rename_all = "camelCase")]
+    #[serde(rename = "account")]
     Account {
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(rename = "requestedUsername", skip_serializing_if = "Option::is_none")]
         requested_username: Option<String>,
     },
+    #[serde(rename = "browse")]
     Browse,
-    #[serde(rename_all = "camelCase")]
+    #[serde(rename = "resource")]
     Resource {
+        #[serde(rename = "resourceId")]
         resource_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(rename = "requestedRole", skip_serializing_if = "Option::is_none")]
         requested_role: Option<Role>,
     },
 }

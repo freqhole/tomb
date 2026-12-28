@@ -1,6 +1,6 @@
 // group records are owner-bound opaque social records, not sibling-sync or relay records.
 import { z } from "zod";
-import { peerKeyText } from "../../devices/wire.js";
+import { peerKeyText } from "../../devices/schema.js";
 import { GroupCardSchema, GroupInviteSchema } from "../../protocol/codegen/schema.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../core/contracts.js";

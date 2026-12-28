@@ -18,38 +18,42 @@ use super::{GroupError, PeerError};
 pub(super) const OWNED_KIND: &str = "peer_group";
 pub(super) const MEMBERSHIP_KIND: &str = "peer_group_membership";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct OwnedGroup {
+#[derive(Debug, Clone, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct OwnedGroup {
+    #[serde(rename = "groupId")]
     pub group_id: String,
     pub card: GroupCard,
     pub members: Vec<PeerKey>,
     pub pending: Vec<PendingInvite>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct PendingInvite {
+#[derive(Debug, Clone, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PendingInvite {
     pub id: String,
     pub peer: PeerKey,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum MembershipStatus {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
+pub(crate) enum MembershipStatus {
+    #[serde(rename = "pending")]
     Pending,
+    #[serde(rename = "member")]
     Member,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Membership {
+#[derive(Debug, Clone, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Membership {
+    #[serde(rename = "groupId")]
     pub group_id: String,
+    #[serde(rename = "inviteId")]
     pub invite_id: String,
     pub owner: PeerKey,
     pub card: GroupCard,
     pub status: MembershipStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "expiresAt", default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<UnixMillis>,
 }
 
@@ -67,27 +71,29 @@ pub(super) struct GroupRecords {
     pub all_memberships: Vec<Entry<Membership>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize, zod_gen_derive::ZodSchema)]
 pub struct PeerGroupsSnapshot {
     pub owned: Vec<GroupSnapshotEntry>,
+    #[serde(rename = "memberOf")]
     pub member_of: Vec<GroupSnapshotEntry>,
     pub invites: Vec<GroupSnapshotEntry>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, zod_gen_derive::ZodSchema)]
 pub struct GroupSnapshotEntry {
     pub row: GroupSnapshotRow,
     pub body: Value,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize, zod_gen_derive::ZodSchema)]
 pub struct GroupSnapshotRow {
+    #[serde(rename = "recordKind")]
     pub record_kind: String,
     pub id: String,
     pub revision: u64,
+    #[serde(rename = "updatedAt")]
     pub updated_at: i64,
+    #[serde(rename = "deletedAt")]
     pub deleted_at: Option<i64>,
     pub version: u32,
     pub value: Value,

@@ -1,14 +1,16 @@
 import { z } from "zod";
-import { AuthenticationChallengeSchema, RegistrationChallengeSchema } from "../webauthn/types.js";
 import type { WebauthnTransport } from "../webauthn/transport.js";
+import { parseLychgateTarget, type LychgateClient } from "./client.js";
 import {
   GroupMemberSchema,
   GroupSchema,
   GroupSummarySchema,
   LychgateAccountSchema,
-  parseLychgateTarget,
-  type LychgateClient,
-} from "./client.js";
+  lychgateFailureSchema,
+  lychgateLoginStartSchema,
+  lychgateRegisterStartSchema,
+  lychgateSuccessSchema,
+} from "./schema.js";
 
 export class LychgateHttpError extends Error {
   constructor(
@@ -20,11 +22,6 @@ export class LychgateHttpError extends Error {
     this.name = "LychgateHttpError";
   }
 }
-const failureSchema = z.object({
-  success: z.literal(false),
-  error: z.string(),
-  retryable: z.boolean(),
-});
 
 /** binds the reference lychgate HTTP contract; other adapters implement LychgateClient. */
 export function createHttpLychgateClient(baseUrl: string, fetcher: typeof fetch = fetch): LychgateClient {
@@ -41,21 +38,17 @@ export function createHttpLychgateClient(baseUrl: string, fetcher: typeof fetch 
     });
     const json: unknown = await response.json();
     if (!response.ok) {
-      const failure = failureSchema.parse(json);
+      const failure = lychgateFailureSchema.parse(json);
       throw new LychgateHttpError(failure.error, response.status, failure.retryable);
     }
-    const envelope = z.object({ success: z.literal(true), data: z.unknown() }).parse(json);
+    const envelope = lychgateSuccessSchema.parse(json);
     return schema.parse(envelope.data);
   }
   const transport: WebauthnTransport = {
     async registerStart(req) {
       return {
         success: true,
-        data: await request(
-          "register/start",
-          z.object({ nonce: z.string(), challenge: RegistrationChallengeSchema }),
-          req,
-        ),
+        data: await request("register/start", lychgateRegisterStartSchema, req),
       };
     },
     async registerFinish(req) {
@@ -69,11 +62,7 @@ export function createHttpLychgateClient(baseUrl: string, fetcher: typeof fetch 
     async loginStart(req) {
       return {
         success: true,
-        data: await request(
-          "login/start",
-          z.object({ nonce: z.string(), challenge: AuthenticationChallengeSchema }),
-          req,
-        ),
+        data: await request("login/start", lychgateLoginStartSchema, req),
       };
     },
     async loginFinish(req) {

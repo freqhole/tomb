@@ -3,18 +3,21 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use zod_gen_derive::ZodSchema;
 
 use crate::friend::{FriendEdge, FriendStatus};
 use crate::identity::PeerKey;
 
 /// who a person shares their presence with. `network` (friends of friends and relays) is
 /// reserved and not implemented: it reads as `nobody`, as does every unknown or malformed value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, ZodSchema)]
 pub enum PresenceAudience {
     #[default]
+    #[serde(rename = "friends")]
     Friends,
+    #[serde(rename = "everyone")]
     Everyone,
+    #[serde(rename = "nobody")]
     Nobody,
 }
 

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::super::core::decision::{safe_accent, serialize_accent};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ContactProfile {
     pub name: String,

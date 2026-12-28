@@ -134,6 +134,9 @@ mod backup;
 mod chat;
 mod notifications;
 mod shares;
+pub(super) mod wire;
+
+use wire::snapshot as snapshot_wire;
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -143,8 +146,8 @@ use crate::{
     inbox::AppPatch,
     protocol::GroupAnswer,
     social::{
-        parse_presence_audience, FriendRequestStatus, LimitReached, PresenceAudience, Reachability,
-        RequestId, SocialError, SocialLimitName,
+        parse_presence_audience, FriendRequestStatus, LimitReached, Reachability, RequestId,
+        SocialError, SocialLimitName,
     },
 };
 
@@ -316,12 +319,7 @@ const METHODS: &[(&str, Method)] = &[
         Box::pin(register_app(core, params))
     }),
     ("listApps", |core, _| {
-        Box::pin(async move {
-            Ok(app_result(
-                core.apps().list().await,
-                |value| json!({ "ok": true, "value": value }),
-            ))
-        })
+        Box::pin(async move { app_result(core.apps().list().await, wire::Success::new) })
     }),
     ("updateApp", |core, params| {
         Box::pin(update_app(core, params))
@@ -368,7 +366,7 @@ const METHODS: &[(&str, Method)] = &[
         Box::pin(link_new_device(core, params))
     }),
     ("deviceLinkRead", |core, params| {
-        Box::pin(async move { Ok(read_link(&current_link(core, params)?)) })
+        Box::pin(async move { read_link(&current_link(core, params)?) })
     }),
     ("deviceLinkConfirm", |core, params| {
         Box::pin(async move { confirm_link(core, params) })
@@ -601,16 +599,10 @@ fn bootstrap_error(error: BootstrapError) -> BridgeError {
 }
 
 fn bootstrap_state(bootstrap: &Bootstrap) -> Result<Value, BridgeError> {
-    let mut state = match bootstrap.state() {
-        BootstrapState::Checking => json!({ "phase": "checking" }),
-        BootstrapState::Empty => json!({ "phase": "empty" }),
-        BootstrapState::Creating => json!({ "phase": "creating" }),
-        BootstrapState::Linking { offer } => json!({ "phase": "linking", "offer": offer }),
-        BootstrapState::Ready { .. } => json!({ "phase": "ready" }),
-        BootstrapState::Failed { error } => json!({ "phase": "failed", "error": error }),
-    };
-    state["capabilities"] = json!({ "connectExisting": bootstrap.can_connect(), "restore": false });
-    Ok(state)
+    json_value(wire::backup::BridgeBootstrapState::new(
+        bootstrap.state(),
+        bootstrap.can_connect(),
+    ))
 }
 
 impl PeerBridge {
@@ -828,87 +820,71 @@ fn done(result: Result<(), PeerError>) -> Result<Value, BridgeError> {
 
 async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
     let snapshot = core.snapshot().await?;
-    let social = &snapshot.social;
-    let mut online: Vec<_> = snapshot.online.iter().collect();
+    let social = snapshot.social;
+    let mut online: Vec<_> = snapshot.online.into_iter().collect();
     online.sort_by_key(|key| key.canonical_text().ok());
     let device_snapshot = core.bridge_device_snapshot().await?;
-    let mut value = json!({
-        "key": social.local_peer,
-        "deviceKey": snapshot.device_key,
-        "name": snapshot.name,
-        "connection": snapshot.connection,
-        "edges": social.edges,
-        "pendingRequests": social.pending_requests,
-        "outboundRequests": social.outbound_requests,
-        "online": online,
-        "profile": snapshot.profile,
-        "avatars": snapshot.avatars,
-        "friendProfileExt": snapshot.friend_profile_ext,
-        "friendStatus": snapshot.friend_status,
-        "versionNotices": snapshot.version_notices,
-        "groups": snapshot.groups,
-        "chat": snapshot.chat.threads,
-        "reactions": snapshot.chat.seal_status != super::SealStatus::Unavailable,
-        "sealStatus": snapshot.chat.seal_status,
-        "sealed": snapshot.chat.sealed,
-        "limits": snapshot.limits.effective,
-        "outbox": snapshot.outbox,
-        "inbox": snapshot.inbox,
-        "shares": snapshot.shares,
-        "deviceOps": core.devices_configured(),
-        "deviceLink": core.devices_configured(),
-        "wipe": core.wipe_configured(),
-        "settings": snapshot.settings,
-        "appVisibility": true,
-        "relaySettings": core.has_relay_settings(),
-        "audience": match snapshot.audience {
-            PresenceAudience::Friends => "friends",
-            PresenceAudience::Everyone => "everyone",
-            PresenceAudience::Nobody => "nobody",
-        },
-        "reachability": match snapshot.reachability {
-            Reachability::Open => "open",
-            Reachability::Friends => "friends",
-            Reachability::Nobody => "nobody",
-        },
-        "findings": snapshot.findings,
-    });
-    // group pictures by hash; absent while this peer holds no group with a picture.
-    if !snapshot.group_avatars.is_empty() {
-        value["groupAvatars"] = json!(snapshot.group_avatars);
-    }
     let mut grants: Vec<_> = social
         .app_grants
-        .iter()
+        .into_iter()
         .filter(|row| row.body.app != super::PEER_CORE_APP && !row.envelope.is_deleted())
         .collect();
-    grants
-        .sort_unstable_by_key(|row| (std::cmp::Reverse(row.envelope.updated_at), &row.envelope.id));
-    grants.truncate(256);
-    value["access"] = json!({
-        "knocksIn": snapshot.knocks_in.iter().map(access::knock_record).collect::<Vec<_>>(),
-        "knocksOut": snapshot.knocks_out.iter().map(access::knock_record).collect::<Vec<_>>(),
-        "consent": snapshot.consent,
-        "appGrants": grants,
+    grants.sort_unstable_by(|a, b| {
+        (std::cmp::Reverse(a.envelope.updated_at), &a.envelope.id)
+            .cmp(&(std::cmp::Reverse(b.envelope.updated_at), &b.envelope.id))
     });
-    if let Some(device_snapshot) = device_snapshot {
-        value["devices"] = json!(device_snapshot);
-    }
-    value["registeredApps"] = json!(snapshot
-        .registered_apps
-        .iter()
-        .map(|entry| {
-            let mut display = json!({ "app": entry.app, "name": entry.name });
-            if let Some(icon) = &entry.icon {
-                display["icon"] = json!(icon);
-            }
-            if let Some(visibility) = entry.visibility {
-                display["visibility"] = json!(visibility);
-            }
-            display
-        })
-        .collect::<Vec<_>>());
-    Ok(value)
+    grants.truncate(256);
+    json_value(snapshot_wire::BridgeSnapshot {
+        key: social.local_peer,
+        device_key: snapshot.device_key,
+        connection: snapshot.connection,
+        name: snapshot.name,
+        edges: snapshot_wire::SocialRecords(social.edges),
+        pending_requests: snapshot_wire::SocialRecords(social.pending_requests),
+        outbound_requests: snapshot_wire::SocialRecords(social.outbound_requests),
+        online,
+        audience: snapshot.audience,
+        reachability: snapshot.reachability,
+        settings: snapshot.settings,
+        access: wire::BridgeAccess {
+            knocks_in: snapshot.knocks_in.iter().map(Into::into).collect(),
+            knocks_out: snapshot.knocks_out.iter().map(Into::into).collect(),
+            consent: snapshot.consent.into_iter().map(Into::into).collect(),
+            app_grants: grants,
+        },
+        limits: snapshot.limits.effective,
+        outbox: snapshot.outbox,
+        inbox: snapshot.inbox,
+        shares: snapshot.shares,
+        findings: snapshot.findings,
+        groups: snapshot.groups,
+        chat: snapshot
+            .chat
+            .threads
+            .into_iter()
+            .map(wire::chat::BridgeChatThread::from)
+            .collect(),
+        seal_status: snapshot.chat.seal_status,
+        sealed: snapshot.chat.sealed,
+        group_avatars: snapshot.group_avatars,
+        app_visibility: true,
+        relay_settings: core.has_relay_settings(),
+        reactions: snapshot.chat.seal_status != super::SealStatus::Unavailable,
+        device_ops: core.devices_configured(),
+        device_link: core.devices_configured(),
+        wipe: core.wipe_configured(),
+        devices: device_snapshot,
+        registered_apps: snapshot
+            .registered_apps
+            .iter()
+            .map(wire::BridgeRegisteredApp::from)
+            .collect(),
+        profile: snapshot.profile,
+        avatars: snapshot_wire::PeerMap(snapshot.avatars),
+        friend_profile_ext: snapshot_wire::FriendProfileExt(snapshot.friend_profile_ext),
+        friend_status: snapshot_wire::PeerMap(snapshot.friend_status),
+        version_notices: snapshot_wire::PeerMap(snapshot.version_notices),
+    })
 }
 
 async fn change_device(core: &PeerCore, value: Value, restore: bool) -> Result<Value, BridgeError> {
@@ -963,7 +939,7 @@ async fn link_new_device(core: &PeerCore, value: Value) -> Result<Value, BridgeE
             };
             BridgeError::new(code, error)
         })?;
-    Ok(read_link(&link))
+    read_link(&link)
 }
 
 fn current_link(core: &PeerCore, value: Value) -> Result<PeerDeviceLink, BridgeError> {
@@ -987,9 +963,14 @@ fn confirm_link(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
         .ok_or_else(|| BridgeError::new("refused", "device link does not accept confirmation"))
 }
 
-fn read_link(link: &PeerDeviceLink) -> Value {
+fn read_link(link: &PeerDeviceLink) -> Result<Value, BridgeError> {
     let state = link.state();
-    json!({ "id": link.id(), "state": state, "words": link_words(&state) })
+    let words = link_words(&state);
+    json_value(wire::snapshot::BridgeDeviceLink::new(
+        link.id(),
+        state,
+        words,
+    ))
 }
 
 async fn profile_get(core: &PeerCore) -> Result<Value, BridgeError> {
@@ -1174,18 +1155,17 @@ async fn relay_holding(core: &PeerCore, value: Value) -> Result<Value, BridgeErr
     Ok(Value::Null)
 }
 
-fn app_result<T>(result: Result<T, AppError>, success: impl FnOnce(T) -> Value) -> Value {
+fn app_result<T, S: Serialize>(
+    result: Result<T, AppError>,
+    success: impl FnOnce(T) -> S,
+) -> Result<Value, BridgeError> {
     match result {
-        Ok(value) => success(value),
-        Err(error) => {
-            let mut result = json!(error);
-            result["ok"] = json!(false);
-            result
-        }
+        Ok(value) => json_value(success(value)),
+        Err(error) => json_value(wire::Failure::new(error)),
     }
 }
 
-fn app_done(result: Result<(), AppError>) -> Value {
+fn app_done(result: Result<(), AppError>) -> Result<Value, BridgeError> {
     app_result(result, |()| json!({ "ok": true }))
 }
 
@@ -1195,7 +1175,7 @@ async fn register_app(core: &PeerCore, value: Value) -> Result<Value, BridgeErro
         app: AppRegistration,
     }
     let Params { app } = params(value)?;
-    Ok(app_done(core.apps().register(app).await))
+    app_done(core.apps().register(app).await)
 }
 
 async fn update_app(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
@@ -1205,7 +1185,7 @@ async fn update_app(core: &PeerCore, value: Value) -> Result<Value, BridgeError>
         patch: AppPatch,
     }
     let Params { id, patch } = params(value)?;
-    Ok(app_done(core.apps().update(id, patch).await))
+    app_done(core.apps().update(id, patch).await)
 }
 
 async fn remove_app(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
@@ -1214,7 +1194,7 @@ async fn remove_app(core: &PeerCore, value: Value) -> Result<Value, BridgeError>
         id: String,
     }
     let Params { id } = params(value)?;
-    Ok(app_done(core.apps().remove(id).await))
+    app_done(core.apps().remove(id).await)
 }
 
 async fn group_create(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
@@ -1263,14 +1243,14 @@ async fn group_invite(core: &PeerCore, value: Value) -> Result<Value, BridgeErro
     let Params { group_id, friend } = params(value)?;
     core.invite_to_group_with_delivery(&group_id, person(&friend)?)
         .await
-        .map(|result| {
+        .map_err(group_error)
+        .and_then(|result| {
             if result.queued {
-                json!({ "value": result.id, "queued": true })
+                json_value(wire::snapshot::BridgeQueuedInvite::new(result.id))
             } else {
-                Value::String(result.id)
+                Ok(Value::String(result.id))
             }
         })
-        .map_err(group_error)
 }
 
 fn json_value(value: impl Serialize) -> Result<Value, BridgeError> {

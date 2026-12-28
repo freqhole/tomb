@@ -1,7 +1,7 @@
 import { DEVICE_OPS_KINDS, DEVICE_OPS_VERSION, type DeviceOpsMessage } from "../../../devices/messages.js";
 import type { DeviceOptions } from "../../../devices/ops.js";
 import type { SenderResolution } from "../../../devices/resolve.js";
-import { MAX_DEVICE_OPS } from "../../../devices/wire.js";
+import { MAX_DEVICE_OPS } from "../../../devices/schema.js";
 import type { PeerKey } from "../../../identity/index.js";
 import { encodeMessageWithRegistry } from "../../../protocol/codec.js";
 import type { SocialSnapshot } from "../../../social/core/contracts.js";

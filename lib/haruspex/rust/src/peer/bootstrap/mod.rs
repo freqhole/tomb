@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{watch, OwnedMutexGuard};
+use zod_gen_derive::ZodSchema;
 
 use crate::{
     devices::{create_genesis, link::LinkBundle, DeviceOp},
@@ -107,34 +108,45 @@ pub struct BootstrapSettings {
     pub requests: Option<RequestsAnswer>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ZodSchema)]
 pub enum ProfileField {
+    #[serde(rename = "name")]
     Name,
+    #[serde(rename = "bio")]
     Bio,
+    #[serde(rename = "avatar")]
     Avatar,
+    #[serde(rename = "accent")]
     Accent,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
-#[serde(tag = "reason", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema, thiserror::Error)]
+#[serde(tag = "reason")]
 #[non_exhaustive]
 pub enum BootstrapError {
     #[error("an identity already exists")]
+    #[serde(rename = "identity_exists")]
     IdentityExists,
     #[error("bootstrap is busy")]
+    #[serde(rename = "busy")]
     Busy,
     #[error("device linking is unavailable")]
+    #[serde(rename = "link_unavailable")]
     LinkUnavailable,
     #[error("a cast seed requires memory storage")]
+    #[serde(rename = "seed_requires_memory")]
     SeedRequiresMemory,
     #[error("a cast seed cannot replace bootstrap ports")]
+    #[serde(rename = "seed_ports_override")]
     SeedPortsOverride,
     #[error("unknown cast name {name}; available: {available}")]
+    #[serde(rename = "unknown_cast_name")]
     UnknownCastName { name: String, available: String },
     #[error("{detail}")]
+    #[serde(rename = "failed")]
     Failed { detail: String },
     #[error("invalid {field:?}: {error}")]
+    #[serde(rename = "invalid_profile")]
     InvalidProfile { field: ProfileField, error: String },
 }
 

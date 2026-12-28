@@ -21,13 +21,12 @@ use super::{
     friends,
 };
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Serialize, zod_gen_derive::ZodSchema)]
 #[non_exhaustive]
 pub struct AvatarView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avatar: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(rename = "avatarPending", skip_serializing_if = "std::ops::Not::not")]
     pub avatar_pending: bool,
 }
 

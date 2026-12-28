@@ -5,7 +5,7 @@
 import type { PeerKey } from "../../../identity/index.js";
 import { versionNotice, type VersionNoticeViewModel } from "../../../panel/view-models/version-notice.js";
 import { negotiate, type FeatureMap } from "../../../protocol/features.js";
-import type { Capabilities } from "../../../protocol/shared.js";
+import type { Capabilities } from "../../../protocol/schema.js";
 import { agentToWire, parseAgent, type WireAgent } from "../../../version/agent.js";
 import { evaluatePeer, type Verdict, type VersionPolicy } from "../../../version/policy.js";
 

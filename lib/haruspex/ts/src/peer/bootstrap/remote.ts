@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { createRemotePeer, type BridgeReply, type Channel, type RemotePeer } from "../remote.js";
-import type { Bootstrap, BootstrapError, BootstrapOffer, BootstrapResult, BootstrapState } from "./bootstrap.js";
+import type { Bootstrap, BootstrapError, BootstrapResult, BootstrapState } from "./bootstrap.js";
+import { bootstrapErrorSchema, bootstrapStateSchema } from "./schema.js";
 
 type RemoteBootstrapState = Exclude<BootstrapState, { phase: "ready" }> |
   { readonly phase: "ready"; readonly peer: RemotePeer };
@@ -10,39 +11,11 @@ export interface RemoteBootstrap extends Omit<Bootstrap, "state" | "subscribe"> 
   subscribe(listener: (state: RemoteBootstrapState) => void): () => void;
 }
 
-const invalidProfile = z.object({
-  field: z.enum(["name", "bio", "avatar", "accent"]),
-  error: z.enum([
-    "display_name_required", "display_name_too_long", "display_name_forbidden_character",
-    "bio_too_long", "bio_too_many_lines", "bio_forbidden_character", "avatar_too_large", "avatar_invalid", "handle_invalid",
-    "accent_invalid",
-  ]),
-});
-const refusal = z.enum(["busy", "identity_exists", "link_unavailable"]);
-const errorSchema = z.union([
-  z.object({ reason: refusal }),
-  z.object({ reason: z.literal("failed"), detail: z.string() }),
-  invalidProfile.extend({ reason: z.literal("invalid_profile") }),
-]);
-const capabilitiesSchema = z.object({ connectExisting: z.boolean(), restore: z.literal(false) });
-const offerSchema = z.object({
-  text: z.string().min(1),
-  phase: z.enum({
-    showing_offer: "showing_offer", awaiting_request: "awaiting_request", comparing_code: "comparing_code",
-    awaiting_add: "awaiting_add", accepting: "accepting", receiving: "receiving", done: "done", failed: "failed",
-  } satisfies { [Phase in BootstrapOffer["phase"]]: Phase }),
-  words: z.array(z.string()).length(4).optional(),
-});
-const stateSchema = z.discriminatedUnion("phase", [
-  z.object({ phase: z.enum(["checking", "empty", "creating", "ready"]) }),
-  z.object({ phase: z.literal("linking"), offer: offerSchema.nullish() }),
-  z.object({ phase: z.literal("failed"), error: errorSchema }),
-]);
 const failed = (cause: unknown): BootstrapError =>
   ({ ok: false, reason: "failed", detail: cause instanceof Error ? cause.message : String(cause) });
 
 function bridgeError({ error }: Extract<BridgeReply, { ok: false }>): BootstrapError {
-  const parsed = errorSchema.safeParse({ reason: error.code, detail: error.message, field: error.field, error: error.message });
+  const parsed = bootstrapErrorSchema.safeParse({ reason: error.code, detail: error.message, field: error.field, error: error.message });
   return parsed.success ? { ok: false, ...parsed.data } : failed(`${error.code}: ${error.message}`);
 }
 
@@ -79,12 +52,11 @@ export function createRemoteBootstrap(call: Channel | Channel["call"]): RemoteBo
       try {
         const reply = await channel.call({ method: "bootstrap_state", params: {} });
         if (!reply.ok) return bridgeError(reply);
-        const wire = stateSchema.parse(reply.value);
-        const nextCapabilities = z.object({ capabilities: capabilitiesSchema }).parse(reply.value).capabilities;
-        const fingerprint = JSON.stringify([wire, nextCapabilities]);
+        const wire = bootstrapStateSchema.parse(reply.value);
+        const fingerprint = JSON.stringify(wire);
         if (last !== fingerprint) {
           last = fingerprint;
-          capabilities = nextCapabilities;
+          capabilities = wire.capabilities;
           switch (wire.phase) {
             case "ready": publish({ phase: "ready", peer }); break;
             case "failed": publish({ phase: "failed", error: { ok: false, ...wire.error } }); break;

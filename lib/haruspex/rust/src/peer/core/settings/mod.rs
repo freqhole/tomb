@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use zod_gen_derive::ZodSchema;
 
 use crate::{
     identity::PeerKey,
@@ -29,11 +30,12 @@ const INDEX_ID: &str = "peers";
 const SETTINGS_KIND: &str = "peer_core_setting";
 const SETTINGS_ID: &str = "presence_audience";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub enum RequestsAnswer {
+    #[serde(rename = "allowed")]
     Allowed,
+    #[serde(rename = "not_allowed")]
     NotAllowed,
 }
 
@@ -60,13 +62,16 @@ impl RequestsAnswer {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub enum SettingName {
+    #[serde(rename = "presence")]
     Presence,
+    #[serde(rename = "requests")]
     Requests,
+    #[serde(rename = "reachability")]
     Reachability,
+    #[serde(rename = "knocks")]
     Knocks,
 }
 
@@ -95,8 +100,9 @@ pub struct SettingLock<T> {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+// every field is one lowercase word, so the names need no rename.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[serde(default, deny_unknown_fields)]
 #[non_exhaustive]
 pub struct SettingLocks {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -109,16 +115,17 @@ pub struct SettingLocks {
     pub knocks: Option<SettingLock<KnockAudience>>,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum KnockAudience {
     #[default]
+    #[serde(rename = "friends")]
     Friends,
+    #[serde(rename = "off")]
     Off,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+// every field is one lowercase word, so the names need no rename.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub struct PeerSettings {
     pub presence: PresenceAudience,

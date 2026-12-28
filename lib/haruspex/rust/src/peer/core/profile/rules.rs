@@ -22,6 +22,18 @@ pub struct PeerProfile {
     pub status: Option<ProfileStatus>,
 }
 
+/// written by hand: the derive cannot flatten `card` or describe the `BTreeMap` ext.
+impl zod_gen::ZodSchema for PeerProfile {
+    fn zod_schema() -> String {
+        format!(
+            "{}.extend({{ ext: {}, status: {} }})",
+            ContactProfile::zod_schema(),
+            zod_gen::zod_record(&Value::zod_schema()),
+            Option::<ProfileStatus>::zod_schema()
+        )
+    }
+}
+
 /// absent fields stay as they are; explicit null clears a field or an ext namespace.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]

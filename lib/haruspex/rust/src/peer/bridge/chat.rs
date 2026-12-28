@@ -2,14 +2,14 @@
 //! `unavailable` until a seal port is configured. remove with the `chat` lines in `bridge.rs`.
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::{
     peer::{ChatCursor, ChatError, ChatSendInput, PeerCore},
     social::OrderedPage,
 };
 
-use super::{params, person, BridgeError};
+use super::{json_value, params, person, wire::chat::BridgeChatThread, BridgeError};
 
 fn chat_error(error: ChatError) -> BridgeError {
     match error.limit {
@@ -19,7 +19,13 @@ fn chat_error(error: ChatError) -> BridgeError {
 }
 
 pub(super) async fn threads(core: &PeerCore) -> Result<Value, BridgeError> {
-    Ok(json!(core.chat().threads().await.map_err(chat_error)?))
+    let threads = core.chat().threads().await.map_err(chat_error)?;
+    json_value(
+        threads
+            .into_iter()
+            .map(BridgeChatThread::from)
+            .collect::<Vec<_>>(),
+    )
 }
 
 pub(super) async fn messages(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
@@ -44,7 +50,7 @@ pub(super) async fn messages(core: &PeerCore, value: Value) -> Result<Value, Bri
         },
     };
     let page = core.chat().messages(&thread, page).await;
-    Ok(json!(page.map_err(chat_error)?))
+    json_value(page.map_err(chat_error)?)
 }
 
 pub(super) async fn mark_read(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
@@ -80,11 +86,7 @@ pub(super) async fn open(core: &PeerCore, value: Value) -> Result<Value, BridgeE
     }
     let Params { friend } = params(value)?;
     let friend = person(&friend)?;
-    Ok(json!(core
-        .chat()
-        .open(&friend)
-        .await
-        .map_err(chat_error)?))
+    json_value(core.chat().open(&friend).await.map_err(chat_error)?)
 }
 
 pub(super) async fn send(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
@@ -105,11 +107,7 @@ pub(super) async fn send(core: &PeerCore, value: Value) -> Result<Value, BridgeE
     if let Some(reply_to) = &reply_to {
         input = input.with_reply_to(reply_to);
     }
-    Ok(json!(core
-        .chat()
-        .send(&thread, input)
-        .await
-        .map_err(chat_error)?))
+    json_value(core.chat().send(&thread, input).await.map_err(chat_error)?)
 }
 
 pub(super) async fn react(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {

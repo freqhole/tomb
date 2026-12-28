@@ -4,16 +4,24 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use zod_gen::{
+    zod_array, zod_enum, zod_nullable, zod_number, zod_object, zod_record, zod_string, ZodSchema,
+};
+use zod_gen_derive::ZodSchema;
 
 use super::OpenLink;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum InboxEntryState {
+    #[serde(rename = "unread")]
     Unread,
+    #[serde(rename = "read")]
     Read,
+    #[serde(rename = "resolved")]
     Resolved,
+    #[serde(rename = "ignored")]
     Ignored,
+    #[serde(rename = "dismissed")]
     Dismissed,
 }
 
@@ -23,7 +31,7 @@ impl InboxEntryState {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub struct InboxResolution {
     pub how: String,
     pub at: i64,
@@ -47,7 +55,7 @@ impl EntryStatus {
 /// kind names are strings so hosts can carry future and `app:<id>/<kind>` kinds.
 pub type InboxKind = String;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub struct InboxPerson {
     pub id: crate::identity::PeerKey,
     pub name: String,
@@ -63,6 +71,17 @@ pub struct InboxMessage {
     pub values: BTreeMap<String, Value>,
 }
 
+// `values` is a `BTreeMap`, which zod_gen has no schema for.
+impl ZodSchema for InboxMessage {
+    fn zod_schema() -> String {
+        let values = format!(
+            "{}.optional()",
+            <std::collections::HashMap<String, Value>>::zod_schema()
+        );
+        zod_object(&[("key", zod_string()), ("values", &values)])
+    }
+}
+
 impl InboxMessage {
     pub(crate) fn key(key: &str) -> Self {
         Self {
@@ -72,29 +91,30 @@ impl InboxMessage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum InboxActionRole {
+    #[serde(rename = "primary")]
     Primary,
+    #[serde(rename = "secondary")]
     Secondary,
+    #[serde(rename = "destructive")]
     Destructive,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub struct InboxEntryAction {
     pub id: String,
     pub label: String,
     pub role: InboxActionRole,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub struct InboxTarget {
     pub kind: InboxKind,
     pub id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub struct InboxEntry {
     pub id: String,
     pub kind: InboxKind,
@@ -103,6 +123,7 @@ pub struct InboxEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<InboxPerson>,
     pub summary: InboxMessage,
+    #[serde(rename = "createdAt")]
     pub created_at: i64,
     pub state: InboxEntryState,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,6 +192,24 @@ pub struct InboxPage {
     pub next: Option<crate::social::OrderedCursor>,
 }
 
+// `usize` has no zod_gen impl; counts and totals are nonnegative integers on the wire.
+fn zod_count() -> String {
+    format!("{}.int().nonnegative()", zod_number())
+}
+
+impl ZodSchema for InboxPage {
+    fn zod_schema() -> String {
+        zod_object(&[
+            ("items", &zod_array(&InboxEntry::zod_schema())),
+            ("total", &zod_count()),
+            (
+                "next",
+                &zod_nullable(&crate::social::OrderedCursor::zod_schema()),
+            ),
+        ])
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct InboxKindCounts {
     pub unread: usize,
@@ -185,7 +224,33 @@ pub struct InboxCounts {
     pub by_kind: BTreeMap<InboxKind, InboxKindCounts>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+impl ZodSchema for InboxKindCounts {
+    fn zod_schema() -> String {
+        zod_object(&[("unread", &zod_count()), ("actionable", &zod_count())])
+    }
+}
+
+impl ZodSchema for InboxCounts {
+    fn zod_schema() -> String {
+        zod_object(&[
+            ("unread", &zod_count()),
+            ("actionable", &zod_count()),
+            ("byKind", &zod_record(&InboxKindCounts::zod_schema())),
+        ])
+    }
+}
+
+// the derive would list the flattened `unknown_fields` as a key; readers strip unknown link fields.
+impl ZodSchema for OpenLink {
+    fn zod_schema() -> String {
+        zod_object(&[
+            ("target", &zod_enum(&["app", "web"])),
+            ("url", zod_string()),
+        ])
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ZodSchema)]
 pub struct InboxActionResult {
     /// sender-provided links are data; hosts validate them before navigation.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -256,18 +321,20 @@ impl NotificationPolicy {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum NotificationUrgency {
+    #[serde(rename = "info")]
     Info,
+    #[serde(rename = "normal")]
     Normal,
+    #[serde(rename = "alert")]
     Alert,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub struct Notification {
     pub id: String,
+    #[serde(rename = "entryId")]
     pub entry_id: String,
     pub kind: InboxKind,
     pub urgency: NotificationUrgency,
@@ -277,7 +344,9 @@ pub struct Notification {
     pub actor: Option<InboxPerson>,
     pub title: InboxMessage,
     pub body: InboxMessage,
+    #[serde(rename = "groupKey")]
     pub group_key: String,
+    #[serde(rename = "createdAt")]
     pub created_at: i64,
     pub target: InboxTarget,
 }
@@ -293,7 +362,7 @@ pub struct NotificationContext {
     pub thread: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[serde(tag = "type")]
 pub enum PeerEvent {
     #[serde(rename = "inbox.entry")]

@@ -9,7 +9,7 @@ import { replayAuthority } from "../../devices/authority.js";
 import type { DeviceOp, DeviceOptions } from "../../devices/ops.js";
 import { DeviceHistoryTooLong, DeviceRulesTooNew } from "../../devices/replay/index.js";
 import { DeviceOpsOverQuota } from "../../devices/store.js";
-import { FriendAuthorityWireSchema, FriendSignatureWireSchema } from "../../devices/wire.js";
+import { FriendAuthorityWireSchema, FriendSignatureWireSchema } from "../../devices/schema.js";
 import type { PeerKey } from "../../identity/foundation/index.js";
 import type { Signature } from "../../identity/signing.js";
 import { verifySignature } from "../../identity/verify-signature.js";

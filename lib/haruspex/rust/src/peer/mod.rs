@@ -12,6 +12,7 @@ mod iroh_key_map;
 #[cfg(feature = "iroh")]
 mod iroh_transport;
 mod ports;
+pub mod wire;
 
 pub use crate::inbox::read_model::{
     InboxActionResult, InboxActionRole, InboxCommandError, InboxCounts, InboxEntry,

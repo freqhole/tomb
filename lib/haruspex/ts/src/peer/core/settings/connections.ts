@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { peerKeyText } from "../../../devices/wire.js";
+import { peerKeyText } from "../../../devices/schema.js";
 import { parsePeerKey } from "../../../identity/index.js";
 import type { PeerResult } from "../../api.js";
 import type { CoreContext } from "../context.js";

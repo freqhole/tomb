@@ -6,13 +6,14 @@ use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use zod_gen_derive::ZodSchema;
 
 use super::contract::SocialStoreError;
 use super::primitives::MAX_UNIX_MILLIS;
 
 pub const ORDERED_PAGE_MAX: usize = 500;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OrderedCursor {
     pub at: i64,

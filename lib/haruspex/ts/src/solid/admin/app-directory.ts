@@ -2,7 +2,7 @@
 // administers (details, members, access requests) and the knock requester for the rest.
 
 import { createSignal, type Accessor } from "solid-js";
-import { z } from "zod";
+import type { z } from "zod";
 import { adminErrorMessage, type AdminDispatch } from "../../admin/dispatch.js";
 import type { KnockRow } from "../../admin/knocks.js";
 import { adminUserOps, type AdminUserSummary } from "../../admin/users.js";
@@ -10,6 +10,7 @@ import { sendKnock } from "../../knock/requester.js";
 import type { KnockScope, KnockStore, KnockTransport } from "../../knock/types.js";
 import type { PersonView } from "../../panel/view-models/add-friend.js";
 import { accentToneFor } from "../../state/accent-color.js";
+import { imageSchema, serverInfoSchema } from "./schema.js";
 import type {
   AppAccess, AppDetailsPatch, AppDirectory, AppKnockDecision, AppKnockView, AppMemberView, AppRole, AppView,
 } from "../ui/apps/app-directory.js";
@@ -64,14 +65,6 @@ interface AppState {
   ignored?: ReadonlySet<string>;
   error?: string;
 }
-
-const serverInfoSchema = z.object({
-  name: z.string().nullish(),
-  description: z.string().nullish(),
-  image_url: z.string().nullish(),
-  image_blob_id: z.string().nullish(),
-}).passthrough();
-const imageSchema = z.object({ data: z.string() });
 
 /** a person for an app account or requester, with a tone that stays put for the same id. */
 export function appAccountPerson(id: string, username: string): PersonView {

@@ -3,11 +3,11 @@
 //! `app_subscribe` turns on `app.data` events for one app until `app_unsubscribe`.
 
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::peer::{PeerCore, ScopedError};
 
-use super::{params, person, BridgeError};
+use super::{json_value, params, person, BridgeError};
 
 pub(super) async fn send(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
     #[derive(Deserialize)]
@@ -17,7 +17,7 @@ pub(super) async fn send(core: &PeerCore, value: Value) -> Result<Value, BridgeE
         body: Value,
     }
     let Params { app, to, body } = params(value)?;
-    Ok(json!(core.for_app(app).send(&person(&to)?, body).await))
+    json_value(core.for_app(app).send(&person(&to)?, body).await)
 }
 
 pub(super) async fn subscribe(

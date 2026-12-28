@@ -1,26 +1,24 @@
-import { z } from "zod";
+import type { z } from "zod";
 import { parsePeerAddress, extractNodeIdStrict } from "../share/peer-addr.js";
 import type { WebauthnTransport } from "../webauthn/transport.js";
+import {
+  GroupMemberSchema,
+  GroupSchema,
+  GroupSummarySchema,
+  LychgateAccountSchema,
+  LychgateTargetSchema,
+} from "./schema.js";
 
-export const LychgateTargetSchema = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("http"),
-    url: z.url().refine((value) => {
-      const url = new URL(value);
-      return (
-        !url.username &&
-        !url.password &&
-        !url.search &&
-        !url.hash &&
-        (url.protocol === "https:" ||
-          (url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
-      );
-    }, "use HTTPS, or HTTP on localhost; do not include credentials, queries or fragments"),
-  }),
-  z.object({ type: z.literal("p2p"), peerAddr: z.string().regex(/^[a-f0-9]{64}$/) }),
-]);
+export {
+  GroupMemberSchema,
+  GroupSchema,
+  GroupSummarySchema,
+  LychgateAccountSchema,
+  LychgateTargetSchema,
+  LychgateTargetsSchema,
+} from "./schema.js";
+
 export type LychgateTarget = z.infer<typeof LychgateTargetSchema>;
-export const LychgateTargetsSchema = z.array(LychgateTargetSchema);
 
 export function parseLychgateTarget(input: string): LychgateTarget {
   const parsed = parsePeerAddress(input);
@@ -42,25 +40,8 @@ export function lychgateKey(target: LychgateTarget): string {
   return `${target.type}:${lychgateAddress(target)}`;
 }
 
-export const LychgateAccountSchema = z.object({
-  authenticated: z.literal(true),
-  userId: z.uuid(),
-  username: z.string().min(1),
-});
 export type LychgateAccount = z.infer<typeof LychgateAccountSchema>;
-export const GroupSchema = z.object({
-  id: z.uuid(),
-  name: z.string(),
-  color: z.string().nullable(),
-  created_at: z.number(),
-});
-export const GroupSummarySchema = GroupSchema.extend({ is_admin: z.boolean() });
 export type GroupSummary = z.infer<typeof GroupSummarySchema>;
-export const GroupMemberSchema = z.object({
-  identity_id: z.uuid(),
-  username: z.string().nullable(),
-  is_admin: z.boolean(),
-});
 export type GroupMember = z.infer<typeof GroupMemberSchema>;
 export type MemberAction = "add" | "remove" | "promote" | "demote";
 

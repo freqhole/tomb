@@ -1,7 +1,7 @@
 // the own profile's pure rules: what a patch may change and which fields a profile reply discloses.
 
 import { isAvatarData } from "../../../avatar/value.js";
-import { ProfileExtSchema } from "../../../protocol/shared.js";
+import { ProfileExtSchema } from "../../../protocol/schema.js";
 import { EXTRA_MAX_BYTES, EXTRA_MAX_DEPTH, measureJson } from "../../../record/extra.js";
 import type { SocialSnapshot } from "../../../social/core/contracts.js";
 import type { JsonValue } from "../../../social/policy/types.js";

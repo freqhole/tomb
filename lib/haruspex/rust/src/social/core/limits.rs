@@ -25,6 +25,7 @@
 //! | outboxPerTarget      | 50      | 1     | 50      | local requests waiting on one target identity                 |
 
 use serde::Serialize;
+use zod_gen_derive::ZodSchema;
 
 /// one row of the table: (name, default, floor, ceiling).
 const TABLE: [(SocialLimitName, usize, usize, usize); 17] = [
@@ -52,26 +53,42 @@ pub(crate) const MAX_GROUP_MEMBERS: usize = TABLE[2].3;
 pub(crate) const MAX_PENDING_INVITES: usize = TABLE[3].3;
 pub(crate) const MAX_TAGS_PER_FRIEND: usize = TABLE[5].3;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, ZodSchema)]
 #[non_exhaustive]
 pub enum SocialLimitName {
+    #[serde(rename = "friends")]
     Friends,
+    #[serde(rename = "groups")]
     Groups,
+    #[serde(rename = "groupMembers")]
     GroupMembers,
+    #[serde(rename = "pendingInvites")]
     PendingInvites,
+    #[serde(rename = "pendingRequests")]
     PendingRequests,
+    #[serde(rename = "tagsPerFriend")]
     TagsPerFriend,
+    #[serde(rename = "tags")]
     Tags,
+    #[serde(rename = "inboxItems")]
     InboxItems,
+    #[serde(rename = "shares")]
     Shares,
+    #[serde(rename = "notificationDisplay")]
     NotificationDisplay,
+    #[serde(rename = "chatText")]
     ChatText,
+    #[serde(rename = "chatPending")]
     ChatPending,
+    #[serde(rename = "chatThreads")]
     ChatThreads,
+    #[serde(rename = "resolvedRequestRetentionDays")]
     ResolvedRequestRetentionDays,
+    #[serde(rename = "ignoredIdentityRetentionDays")]
     IgnoredIdentityRetentionDays,
+    #[serde(rename = "outboxPending")]
     OutboxPending,
+    #[serde(rename = "outboxPerTarget")]
     OutboxPerTarget,
 }
 

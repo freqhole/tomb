@@ -1,7 +1,7 @@
 // the knock admin commands (`knocks_*`) bound to the headless knock inbox.
 
 import { z } from "zod";
-import { KnockRequestSchema, type KnockRequest } from "../api/index.js";
+import { KnockRequestSchema, KnocksRejectAllResponseSchema, type KnockRequest } from "../api/index.js";
 import type { KnockAcceptDecision, KnockInboxDeps, KnockRowError } from "../solid/knock/knock-inbox.js";
 import { adminErrorDetails, adminErrorMessage, type AdminDispatch } from "./dispatch.js";
 
@@ -15,8 +15,6 @@ export function latestKnocksByNodeId(knocks: readonly KnockRow[]): Map<string, K
   }
   return latest;
 }
-
-const rejectedSchema = z.object({ rejected: z.number() });
 
 /** the row errors a failed knock action reports: the command's structured
  *  errors when it sent any, otherwise the thrown message. */
@@ -66,7 +64,7 @@ export function adminKnockInboxDeps(
     },
     async rejectAllKnocks() {
       const result = await dispatch.dispatchOrThrow("knocks_reject_all");
-      return rejectedSchema.catch({ rejected: 0 }).parse(result);
+      return KnocksRejectAllResponseSchema.catch({ rejected: 0 }).parse(result);
     },
     getId: (knock) => knock.id,
     mapError: knockRowErrors,

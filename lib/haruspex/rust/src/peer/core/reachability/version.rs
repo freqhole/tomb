@@ -13,11 +13,13 @@ use crate::{
 
 use crate::peer::core::{frame, relay::local_capabilities, Context};
 
-#[derive(Debug, Serialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[derive(Debug, Serialize, zod_gen_derive::ZodSchema)]
+#[serde(tag = "kind")]
 #[non_exhaustive]
 pub enum VersionNotice {
+    #[serde(rename = "deprecated")]
     Deprecated,
+    #[serde(rename = "update-required")]
     UpdateRequired { min: Semver },
 }
 

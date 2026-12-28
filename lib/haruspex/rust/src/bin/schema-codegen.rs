@@ -19,7 +19,7 @@ fn schema(generator: ZodGenerator, owner: &str) -> String {
     if owner == "protocol" {
         output.replacen(
             "import * as z from 'zod';",
-            "import * as z from 'zod';\nimport { ProfileExtSchema, ProfileStatusSchema, CapabilitiesSchema, WireKnockScopeSchema, GossipDigestPendingKnockSchema } from '../shared.js';\nimport { FriendAuthorityWireSchema, FriendSignatureWireSchema, SignatureWireSchema } from '../../devices/wire.js';",
+            "import * as z from 'zod';\nimport { ProfileExtSchema, ProfileStatusSchema, CapabilitiesSchema, WireKnockScopeSchema, GossipDigestPendingKnockSchema } from '../schema.js';\nimport { FriendAuthorityWireSchema, FriendSignatureWireSchema, SignatureWireSchema } from '../../devices/schema.js';",
             1,
         )
     } else {
@@ -39,6 +39,8 @@ fn outputs() -> Vec<(&'static str, String)> {
     haruspex::protocol::register_schema_types(&mut protocol);
     let mut inbox = ZodGenerator::new();
     haruspex::inbox::wire::register_types(&mut inbox);
+    let mut peer = ZodGenerator::new();
+    haruspex::peer::wire::register_types(&mut peer);
 
     vec![
         ("api/codegen/schema.ts", schema(api, "api")),
@@ -46,6 +48,7 @@ fn outputs() -> Vec<(&'static str, String)> {
         ("social/codegen/schema.ts", schema(social, "social")),
         ("protocol/codegen/schema.ts", schema(protocol, "protocol")),
         ("inbox/codegen/schema.ts", schema(inbox, "inbox")),
+        ("peer/codegen/schema.ts", schema(peer, "peer")),
     ]
 }
 
@@ -174,7 +177,7 @@ mod tests {
             assert!(!record.contains(&declaration));
             assert!(!social.contains(&declaration));
         }
-        assert!(protocol.contains("from '../shared.js'"));
+        assert!(protocol.contains("from '../schema.js'"));
         for symbol in ["InboxItem", "InboxItemBody", "InboxItemDelivery"] {
             let declaration = format!("export const {symbol}Schema");
             assert!(inbox.contains(&declaration));

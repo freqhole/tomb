@@ -2,6 +2,12 @@ import { z } from "zod";
 import { peerKeyInput } from "../identity/foundation/schema.js";
 import type { PeerKey } from "../identity/foundation/types.js";
 import { appRelaySchema } from "../inbox/schema.js";
+import { WireKnockScopeSchema } from "../protocol/schema.js";
+import { appGrantRecordFromWire } from "../social/access/grant.js";
+import {
+  AppRegistrationSchema, BridgeAccessSchema, BridgeConsentPendingSchema, BridgeConsentRequestSchema,
+  BridgeKnockDecisionSchema, BridgeKnockRecordSchema, BridgeRegisteredAppSchema, KnockErrorCodeSchema,
+} from "./codegen/schema.js";
 
 export function bridgePeerKey(text: string): PeerKey {
   const parsed = peerKeyInput.safeParse(text);
@@ -12,3 +18,500 @@ export function bridgePeerKey(text: string): PeerKey {
 export const bridgeAppRelaySchema = appRelaySchema.extend({
   key: z.string().transform(bridgePeerKey),
 });
+
+/** a rust `skip_serializing_if` field: generated as `.nullish()`, the bridge omits it rather than sending null. */
+function omitted<T extends z.ZodType>(field: z.ZodOptional<z.ZodNullable<T>>): z.ZodOptional<T> {
+  return field.unwrap().unwrap().optional();
+}
+
+const nullToUndefined = <T>(value: T | null | undefined): T | undefined => value ?? undefined;
+
+/** `{ok: true, value}` from the bridge. */
+export const bridgeSuccess = <T extends z.ZodType>(value: T) => z.object({ ok: z.literal(true), value });
+
+/** `{ok: false, detail, reason}` from the bridge; `reason` is the failure's code. */
+export const bridgeFailure = <T extends z.ZodType>(reason: T) => z.object({ ok: z.literal(false), detail: z.string(), reason });
+
+export const bridgeDone = z.object({ ok: z.literal(true) });
+
+export const knockFailureSchema = bridgeFailure(KnockErrorCodeSchema);
+// rust `AppError` and `ScopedError` carry `&'static str` fields, so their shapes are written here.
+export const consentFailureSchema = bridgeFailure(z.enum(["not_found", "failed"]));
+export const appFailureSchema = z.union([
+  bridgeFailure(z.literal("invalid_app")).extend({ error: z.enum([
+    "invalid-entry", "description-too-long", "description-control-character",
+    "icon-not-data-url", "icon-mime-not-allowed", "icon-too-large",
+  ]) }),
+  consentFailureSchema,
+]);
+export const scopedStatusSchema = z.union([
+  bridgeDone,
+  z.object({ ok: z.literal(false), decision: z.enum(["needs_prompt", "deny"]) }),
+  z.object({ ok: z.literal(false), reason: z.enum(["unavailable", "failed"]) }),
+]);
+
+export const consentPendingSchema = BridgeConsentPendingSchema.extend({ status: z.literal("pending") });
+
+// the bridge sends decisions with a final outcome only.
+export const knockDecisionSchema = BridgeKnockDecisionSchema.extend({
+  outcome: z.enum(["accepted", "denied"]),
+  grantedRole: BridgeKnockDecisionSchema.shape.grantedRole.transform(nullToUndefined),
+});
+
+export const knockRecordSchema = BridgeKnockRecordSchema.extend({
+  scope: WireKnockScopeSchema,
+  processedAt: BridgeKnockRecordSchema.shape.processedAt.transform(nullToUndefined),
+  processedBy: BridgeKnockRecordSchema.shape.processedBy.transform(nullToUndefined),
+  decisions: z.array(knockDecisionSchema),
+});
+
+export const bridgeAccessSchema = BridgeAccessSchema.extend({
+  knocksIn: z.array(knockRecordSchema),
+  knocksOut: z.array(knockRecordSchema),
+  consent: z.array(BridgeConsentRequestSchema.extend({ status: z.literal("pending") })),
+  appGrants: z.array(z.unknown().transform((row, ctx) => {
+    try {
+      return appGrantRecordFromWire(row);
+    } catch {
+      ctx.addIssue({ code: "custom", message: "invalid app grant" });
+      return z.NEVER;
+    }
+  })),
+});
+
+export const bridgeAppSchema = AppRegistrationSchema.extend({
+  description: omitted(AppRegistrationSchema.shape.description),
+  icon: omitted(AppRegistrationSchema.shape.icon),
+  visibility: omitted(AppRegistrationSchema.shape.visibility),
+  relay: bridgeAppRelaySchema.optional(),
+});
+
+export const registeredAppSchema = BridgeRegisteredAppSchema.extend({
+  icon: omitted(BridgeRegisteredAppSchema.shape.icon),
+  visibility: omitted(BridgeRegisteredAppSchema.shape.visibility),
+});
+
+// area: notifications (notifications-remote.ts)
+// imports for this area sit here so concurrent area edits do not touch the shared import block.
+import { MESSAGE_KEYS, type MessageKey } from "../i18n/generated.js";
+import type { InboxKind, InboxMessage } from "../inbox/read-model/contracts.js";
+import { ACCENT_TONES } from "../state/accent-color.js";
+import {
+  BridgeUndoTokenSchema, InboxActionResultSchema, InboxCountsSchema, InboxEntrySchema, InboxPageSchema, NotificationSchema,
+  PeerEventSchema,
+} from "./codegen/schema.js";
+
+const inboxKind = z.union([
+  z.enum([
+    "friend-request", "request-outcome", "request-failed", "group-invite", "share", "knock",
+    "knock-outcome", "app-consent", "admin-event", "security", "device-link", "system", "chat-message",
+  ]),
+  z.custom<Extract<InboxKind, `app:${string}/${string}`>>((value) => typeof value === "string" && /^app:[^/]+\/.+$/.test(value)),
+]);
+const messageKeys: ReadonlySet<unknown> = new Set(MESSAGE_KEYS);
+const inboxMessageBase = NotificationSchema.shape.title;
+const inboxMessage = z.union([
+  inboxMessageBase.extend({ key: z.literal("inbox-summary-share"), values: z.object({ title: z.union([z.string(), z.number()]) }) }),
+  inboxMessageBase.extend({ key: z.literal("inbox-notification-chat-preview"), values: z.object({ text: z.union([z.string(), z.number()]) }) }),
+  inboxMessageBase.extend({ key: z.literal("policy-update-required-detail"), values: z.object({ version: z.union([z.string(), z.number()]) }) }),
+  inboxMessageBase.pick({ key: true }).extend({
+    key: z.custom<Exclude<InboxMessage["key"], "inbox-summary-share" | "inbox-notification-chat-preview" | "policy-update-required-detail">>((value) =>
+      typeof value === "string" && value !== "inbox-summary-share" && value !== "inbox-notification-chat-preview" && messageKeys.has(value) &&
+      /^inbox-(summary|notification)-/.test(value)),
+  }).transform(({ key }) => ({ key }) as InboxMessage),
+]);
+// the person id keeps the lenient policy and the bridge's own error text.
+const inboxPerson = InboxEntrySchema.shape.from.unwrap().unwrap().extend({
+  id: z.string().transform((id, ctx) => {
+    const parsed = peerKeyInput.safeParse(id);
+    if (parsed.success) return parsed.data;
+    ctx.addIssue({ code: "custom", message: "invalid peer key" });
+    return z.NEVER;
+  }),
+  tone: z.enum(ACCENT_TONES),
+});
+const inboxTarget = InboxEntrySchema.shape.target.extend({ kind: inboxKind });
+const inboxTimestamp = z.int().nonnegative();
+
+export const inboxEntrySchema = InboxEntrySchema.extend({
+  kind: inboxKind,
+  app: omitted(InboxEntrySchema.shape.app),
+  from: inboxPerson.optional(),
+  summary: inboxMessage,
+  createdAt: inboxTimestamp,
+  resolution: InboxEntrySchema.shape.resolution.unwrap().unwrap().extend({ at: inboxTimestamp }).optional(),
+  actions: z.array(InboxEntrySchema.shape.actions.element.extend({ label: z.custom<MessageKey>((value) => messageKeys.has(value)) })),
+  target: inboxTarget,
+});
+
+export const notificationSchema = NotificationSchema.extend({
+  kind: inboxKind,
+  app: omitted(NotificationSchema.shape.app),
+  actor: inboxPerson.optional(),
+  title: inboxMessage,
+  body: inboxMessage,
+  createdAt: inboxTimestamp,
+  target: inboxTarget,
+});
+
+// rust `PeerEvent` also carries `app.data`, which this reader drops.
+const [entryEvent, notificationEvent, chatSoundEvent, appDataEvent] = PeerEventSchema.options;
+export const peerEventSchema = z.discriminatedUnion("type", [
+  entryEvent.extend({ entry: inboxEntrySchema }),
+  notificationEvent.extend({ notification: notificationSchema }),
+  chatSoundEvent.extend({ notification: notificationSchema }),
+]);
+
+// the generated `next` is `.nullish()`; the bridge always sends it, so null or a cursor.
+export const inboxCursorSchema = InboxPageSchema.shape.next.unwrap().unwrap().extend({ at: inboxTimestamp });
+export const inboxPageSchema = InboxPageSchema.extend({
+  items: z.array(inboxEntrySchema), next: inboxCursorSchema.nullable(),
+});
+export const inboxCountsSchema = InboxCountsSchema;
+
+export const inboxActionResultSchema = InboxActionResultSchema.extend({ open: omitted(InboxActionResultSchema.shape.open) });
+export const undoTokenSchema = BridgeUndoTokenSchema.extend({ token: z.string().min(1), undoMs: z.int().nonnegative() });
+
+// area: backup (backup-remote.ts)
+// imports for this area sit here so concurrent area edits do not touch the shared import block.
+import {
+  BackupDatasetUsageSchema, BackupEnabledSchema, BackupHubUsageSchema, BackupStatusSchema, BackupUsageSchema,
+  BridgeBackupRestoredSchema,
+} from "./codegen/schema.js";
+
+const backupCount = z.number().int().nonnegative();
+// backup hub keys stay lenient, with their own error text.
+const backupHubKey = z.string().transform((text, ctx) => {
+  const parsed = peerKeyInput.safeParse(text);
+  if (parsed.success) return parsed.data;
+  ctx.addIssue({ code: "custom", message: "invalid backup hub peer key" });
+  return z.NEVER;
+});
+
+// rust sends `hub`, `lastOkAt` and `reason` as null rather than omitting them.
+export const backupStatusSchema = BackupStatusSchema.extend({
+  hub: backupHubKey.nullable(),
+  lastOkAt: backupCount.nullable(),
+  seq: backupCount,
+  generation: backupCount,
+  reason: BackupStatusSchema.shape.reason.unwrap().unwrap().nullable(),
+});
+export const backupEnabledSchema = BackupEnabledSchema.extend({
+  recoveryCode: z.string().nullable(),
+  status: backupStatusSchema,
+});
+export const backupRestoredSchema = BridgeBackupRestoredSchema.extend({
+  createdAt: backupCount,
+  generation: backupCount,
+  friends: backupCount,
+  datasets: z.record(z.string(), z.unknown()),
+});
+export const backupDatasetUsageSchema = BackupDatasetUsageSchema.extend({ bytes: backupCount });
+export const backupHubUsageSchema = BackupHubUsageSchema.extend({
+  hub: backupHubKey,
+  used: backupCount,
+  allowed: backupCount.optional(),
+  bundleCap: backupCount.optional(),
+  datasets: z.array(backupDatasetUsageSchema),
+});
+export const backupUsageSchema = BackupUsageSchema.extend({ hubs: z.array(backupHubUsageSchema) });
+
+// area: chat and app data (chat-remote.ts, app-data-remote.ts)
+// imports for this area sit here so concurrent area edits do not touch the shared import block.
+import { peerKeyText } from "../devices/schema.js";
+import { OrderedCursorSchema } from "../social/core/ordered.js";
+import type { ChatPage, StoredChatMessage, ThreadSummary } from "./chat.js";
+import { chatMessageSchema } from "./core/chat/records.js";
+import {
+  AppDataSchema, AppSendSchema, BridgeChatThreadSchema, ChatMessageStatusSchema, ChatPageSchema,
+} from "./codegen/schema.js";
+
+/** one ts-owned bridge item event: `{ type, item }`; `app.data` is the generated `PeerEvent` variant. */
+function bridgeItemEvent<T extends string, I extends z.ZodType>(type: T, item: I) {
+  return z.object({ type: z.literal(type), item });
+}
+
+export const appSendSchema = AppSendSchema;
+
+// `from` keeps the canonical, bounded device peer key; the body is any json value.
+export const appDataItemSchema = AppDataSchema.extend({ from: peerKeyText, body: z.json() });
+export const appDataEventSchema = appDataEvent.extend({ item: appDataItemSchema });
+
+export const chatMessageStatusSchema = ChatMessageStatusSchema;
+
+// the bridge documents these events but no rust type builds them, so the item shape is typescript-owned.
+const chatEventItem = z.object({ thread: z.string(), message: z.string() });
+export const chatEventSchema = z.discriminatedUnion("type", [
+  bridgeItemEvent("chat.message", chatEventItem),
+  bridgeItemEvent("chat.changed", chatEventItem),
+  bridgeItemEvent("chat.status", chatEventItem.extend({ status: chatMessageStatusSchema })),
+]);
+
+const chatMessage = chatMessageSchema.transform((value) => value as StoredChatMessage);
+const counter = z.int().nonnegative();
+
+// the cursor keeps the strict, bounded social cursor schema; absent optionals are dropped.
+export const chatThreadSchema = BridgeChatThreadSchema.extend({
+  members: z.array(peerKeyText),
+  createdAt: counter,
+  lastMessage: chatMessage.optional(),
+  lastActivityAt: counter,
+  readUpTo: OrderedCursorSchema.optional(),
+  unread: counter,
+}).transform(({ lastMessage, readUpTo, ...thread }): ThreadSummary =>
+  ({ ...thread, ...(lastMessage && { lastMessage }), ...(readUpTo && { readUpTo }) }));
+
+export const chatPageSchema = ChatPageSchema.extend({ items: z.array(chatMessage), next: OrderedCursorSchema.optional() })
+  .transform(({ items, next }): ChatPage => ({ items, ...(next && { next }) }));
+
+// area: snapshot social (remote.ts)
+// imports for this area sit here so concurrent area edits do not touch the shared import block.
+import { isAvatarData, isAvatarHash } from "../avatar/value.js";
+import { ProfileExtSchema } from "../protocol/schema.js";
+import { ContactProfileSchema } from "../social/profile/contact-profile.js";
+import { validateStatus, type ProfileStatus } from "../social/profile/profile.js";
+import { parseSemver } from "../version/semver.js";
+import type { ProfileUpdateError } from "./core/profile/rules.js";
+import {
+  AvatarViewSchema, GroupErrorCodeSchema, GroupMembershipSchema, GroupPendingInviteSchema, GroupSnapshotEntrySchema,
+  OwnedGroupSchema, PeerGroupsSnapshotSchema, PeerProfileSchema, TransportStatusSchema, VersionNoticeSchema,
+} from "./codegen/schema.js";
+
+export const transportStatusSchema = TransportStatusSchema;
+
+export const profileExtVersion = z.number().int().positive();
+// the status keeps `validateStatus` (strict and bounded); the generated object strips and is unbounded.
+export const profileStatusSchema = z.custom<ProfileStatus>((value) => validateStatus(value).ok);
+// strict like the contact profile, whose card fields (and null defaults) it keeps.
+export const peerProfileSchema = PeerProfileSchema.extend({
+  ...ContactProfileSchema.shape,
+  avatar: z.string().refine(isAvatarHash).nullable(),
+  ext: ProfileExtSchema.pipe(z.record(z.string(), z.object({ v: profileExtVersion }).catchall(z.json()))),
+  // a bridge from before the status sends none.
+  status: profileStatusSchema.nullable().default(null),
+}).strict();
+
+// rust `BridgeError.profileError` is a `&'static str`, so the codes are written here.
+export const profileErrorSchema = z.enum({
+  display_name_too_long: "display_name_too_long",
+  display_name_forbidden_character: "display_name_forbidden_character",
+  bio_too_long: "bio_too_long",
+  bio_too_many_lines: "bio_too_many_lines",
+  bio_forbidden_character: "bio_forbidden_character",
+  avatar_too_large: "avatar_too_large",
+  avatar_invalid: "avatar_invalid",
+  handle_invalid: "handle_invalid",
+  accent_invalid: "accent_invalid",
+  ext_invalid: "ext_invalid",
+  ext_too_large: "ext_too_large",
+  status_too_long: "status_too_long",
+  status_forbidden_character: "status_forbidden_character",
+  status_emoji_invalid: "status_emoji_invalid",
+  status_clear_at_invalid: "status_clear_at_invalid",
+  status_invalid: "status_invalid",
+} satisfies { [Code in ProfileUpdateError]: Code });
+
+// the generated view is one object with both fields; the bridge sends exactly one of them.
+const avatarImage = AvatarViewSchema.pick({ avatar: true });
+const avatarPending = AvatarViewSchema.pick({ avatarPending: true }).extend({ avatarPending: z.literal(true) });
+export const avatarViewSchema = z.union([avatarImage.extend({ avatar: z.string().refine(isAvatarData) }), avatarPending]);
+export const groupAvatarSchema = z.union([avatarImage.extend({ avatar: z.string() }).strict(), avatarPending.strict()]);
+
+const [deprecatedNotice, updateRequiredNotice] = VersionNoticeSchema.options;
+export const versionNoticeSchema = z.discriminatedUnion("kind", [
+  deprecatedNotice,
+  updateRequiredNotice.extend({ min: z.string().refine((value) => parseSemver(value).ok) }),
+]);
+
+/** the snapshot fields a bridge with profiles sends together. */
+export const snapshotProfileShape = {
+  profile: peerProfileSchema,
+  avatars: z.record(z.string(), avatarViewSchema),
+  friendProfileExt: z.record(z.string(), z.record(z.string(), profileExtVersion)),
+  friendStatus: z.record(z.string(), profileStatusSchema).optional(),
+  versionNotices: z.record(z.string(), versionNoticeSchema),
+};
+
+// group bodies keep plain-string peer keys and an unbounded `expiresAt`; rows stay unchecked.
+const groupKey = z.string();
+const groupEntry = <T extends z.ZodType>(body: T) => GroupSnapshotEntrySchema.extend({ row: z.unknown(), body });
+const ownedGroupSchema = OwnedGroupSchema.extend({
+  members: z.array(groupKey),
+  pending: z.array(GroupPendingInviteSchema.extend({ peer: groupKey })),
+});
+const groupMembershipSchema = GroupMembershipSchema.extend({ owner: groupKey, expiresAt: z.number().optional() });
+export const peerGroupsSnapshotSchema = PeerGroupsSnapshotSchema.extend({
+  owned: z.array(groupEntry(ownedGroupSchema)),
+  memberOf: z.array(groupEntry(groupMembershipSchema)),
+  invites: z.array(groupEntry(groupMembershipSchema)),
+});
+
+// `limit_reached` is read as the typed limit failure first, so it is not a group failure code.
+type GroupFailureCode = Exclude<z.infer<typeof GroupErrorCodeSchema>, "limit_reached">;
+export const groupErrorSchema = z.enum(GroupErrorCodeSchema.options
+  .map((option) => option.value)
+  .filter((code): code is GroupFailureCode => code !== "limit_reached"));
+
+// area: snapshot rest (remote.ts)
+// imports for this area sit here so concurrent area edits do not touch the shared import block.
+import { DeviceOpWireSchema } from "../devices/schema.js";
+import type { ExistingDeviceState } from "../devices/link/machine.js";
+import { UnixMillisSchema } from "../social/core/primitives.js";
+import { settingsFields } from "../sync/records.js";
+import type { PeerFinding } from "./api.js";
+import {
+  BridgeDeviceLinkSchema, BridgeDeviceSnapshotSchema, BridgeQueuedInviteSchema, DeviceSetSchema, EraseReportSchema,
+  KnockAudienceSchema, LimitReachedSchema, OutboxCountsSchema, OutboxItemSchema, OutboxPageSchema, PeerFindingSchema,
+  PeerSettingsSchema, RelayConnectionsSchema, SealedThreadSchema, SealStatusSchema, SettingNameSchema, ShareCountsSchema,
+} from "./codegen/schema.js";
+
+const bridgeKey = z.string().transform(bridgePeerKey);
+const bridgeCount = z.int().nonnegative();
+
+// an outbox target keeps its own message rather than the bridge peer-key error.
+const outboxTarget = z.string().transform((text, ctx) => {
+  const parsed = peerKeyInput.safeParse(text);
+  if (parsed.success) return parsed.data;
+  ctx.addIssue({ code: "custom", message: "invalid outbox target" });
+  return z.NEVER;
+});
+export const outboxItemSchema = OutboxItemSchema.extend({
+  target: outboxTarget,
+  attempts: bridgeCount,
+  maxAttempts: z.int().positive(),
+  nextAttemptAt: OutboxItemSchema.shape.nextAttemptAt.unwrap(),
+  lastError: omitted(OutboxItemSchema.shape.lastError),
+});
+export const outboxPageSchema = OutboxPageSchema.extend({
+  items: z.array(outboxItemSchema), next: OutboxPageSchema.shape.next.unwrap(),
+});
+export const outboxCountsSchema = OutboxCountsSchema;
+export const shareCountsSchema = ShareCountsSchema;
+// rust `BridgeError.code` is a `&'static str`, so the outbox and device codes are written here.
+export const outboxFailureSchema = z.enum(["not_found", "invalid", "expired", "failed"]);
+export const deviceFailureSchema = z.enum(["refused", "busy", "bad_offer", "expired", "not_active", "would_leave_no_devices"]);
+export const queuedInviteSchema = BridgeQueuedInviteSchema.extend({ queued: z.literal(true) });
+export const limitReachedSchema = LimitReachedSchema;
+
+export const settingNameSchema = SettingNameSchema;
+const settingLocks = PeerSettingsSchema.shape.locks.shape;
+// a bridge from before knocks sends no `knocks`; every lock is omitted when unset.
+export const peerSettingsSchema = PeerSettingsSchema.extend({
+  knocks: KnockAudienceSchema.optional(),
+  locks: PeerSettingsSchema.shape.locks.extend({
+    presence: omitted(settingLocks.presence),
+    requests: omitted(settingLocks.requests),
+    reachability: omitted(settingLocks.reachability),
+    knocks: omitted(settingLocks.knocks),
+  }),
+});
+
+// the holding policy is the synced settings record's strict policy plus the optional byte caps.
+const relayHolding = RelayConnectionsSchema.shape.holding;
+export const relayConnectionsSchema = RelayConnectionsSchema.extend({
+  relays: z.array(RelayConnectionsSchema.shape.relays.element.extend({ key: bridgeKey })),
+  holding: relayHolding.extend({
+    ...settingsFields.shape.relay_policy.unwrap().shape,
+    maxBytes: bridgeCount.optional(),
+    maxBytesPerPeer: bridgeCount.optional(),
+    maxBytesPerTarget: bridgeCount.optional(),
+    slotFloorMs: bridgeCount.optional(),
+  }).strict(),
+});
+
+// rust answers the backup as `Vec<u8>`, which has no generated schema.
+export const backupBytesSchema = z.array(z.int().min(0).max(255)).transform(bytes => Uint8Array.from(bytes));
+
+export const eraseReportSchema = EraseReportSchema.extend({
+  notified: z.array(EraseReportSchema.shape.notified.element.extend({ peer: bridgeKey })),
+  backup: z.array(EraseReportSchema.shape.backup.element.extend({ hub: bridgeKey })),
+});
+
+const deviceEntry = DeviceSetSchema.shape.devices.element;
+export const deviceSetSchema = DeviceSetSchema.extend({
+  identity: bridgeKey,
+  devices: z.array(deviceEntry.extend({
+    key: bridgeKey,
+    label: deviceEntry.shape.label.unwrap(),
+    addedBy: bridgeKey.nullable(),
+    // the ts device entry keeps branded `UnixMillis`.
+    addedAt: UnixMillisSchema,
+    removedBy: bridgeKey.nullable(),
+    removedAt: UnixMillisSchema.nullable(),
+    conflict: deviceEntry.shape.conflict.optional(),
+    reason: omitted(deviceEntry.shape.reason),
+  })),
+});
+const deviceHistorySchema = BridgeDeviceSnapshotSchema.shape.history.extend({
+  set: deviceSetSchema.nullish(),
+  ops: z.array(DeviceOpWireSchema),
+}).transform(({ set, ...history }) => ({ ...history, set: set ?? undefined }));
+// a bridge without device history sends none.
+export const devicesSchema = BridgeDeviceSnapshotSchema.extend({
+  currentKey: bridgeKey,
+  history: deviceHistorySchema.optional(),
+});
+
+// the link state is passed through as sent once its phase and offer nonce look right.
+const linkState = BridgeDeviceLinkSchema.shape.state;
+const linkStateCheck = linkState.pick({ phase: true, offer: true }).extend({
+  phase: z.string(),
+  offer: linkState.shape.offer.pick({ nonce: true }).extend({ nonce: z.string().length(22) }),
+});
+export const deviceLinkViewSchema = BridgeDeviceLinkSchema.extend({
+  id: z.string().min(1),
+  state: z.custom<ExistingDeviceState>((state) => linkStateCheck.safeParse(state).success),
+  words: z.array(z.string()).length(4).nullable(),
+});
+
+export const sealStatusSchema = SealStatusSchema;
+export const sealedThreadSchema = SealedThreadSchema.extend({ peer: bridgeKey });
+// only `requests_suppressed` keeps its count.
+export const peerFindingSchema = PeerFindingSchema.extend({ count: z.int().positive().optional() })
+  .transform(({ code, detail, count }): PeerFinding =>
+    code === "requests_suppressed" && count !== undefined ? { code, detail, count } : { code, detail });
+
+// area: snapshot (remote.ts)
+// imports for this area sit here so concurrent area edits do not touch the shared import block.
+import { BridgeSnapshotSchema } from "./codegen/schema.js";
+
+// the generated reply with each field's existing layer. peer keys stay plain strings here and are
+// checked by the projection; `audience` and `reachability` stay unknown because the projection
+// reads them fail-closed; `limits` stays a loose record that `resolveLimits` fills in.
+export const snapshotBaseSchema = BridgeSnapshotSchema.omit({
+  profile: true, avatars: true, friendProfileExt: true, friendStatus: true, versionNotices: true,
+}).extend({
+  key: z.string(),
+  deviceKey: z.string(),
+  online: z.array(z.string()),
+  audience: z.unknown(),
+  reachability: z.unknown(),
+  settings: peerSettingsSchema,
+  access: bridgeAccessSchema,
+  limits: z.record(z.string(), z.number()),
+  findings: z.array(peerFindingSchema),
+  groups: peerGroupsSnapshotSchema,
+  chat: z.array(chatThreadSchema),
+  sealed: z.array(sealedThreadSchema),
+  groupAvatars: z.record(z.string(), groupAvatarSchema),
+  devices: devicesSchema,
+  registeredApps: z.array(registeredAppSchema),
+}).partial({
+  // a bridge from before each feature omits its fields.
+  deviceKey: true, connection: true, settings: true, access: true, limits: true, outbox: true, inbox: true,
+  shares: true, groups: true, chat: true, sealStatus: true, sealed: true, groupAvatars: true,
+  appVisibility: true, relaySettings: true, reactions: true, deviceOps: true, deviceLink: true, wipe: true,
+  devices: true, registeredApps: true,
+});
+
+// the profile fields arrive together, or not at all from a bridge without profiles.
+export const snapshotSchema = z.union([
+  snapshotBaseSchema.extend(snapshotProfileShape),
+  snapshotBaseSchema.extend({
+    profile: z.never().optional(),
+    avatars: z.never().optional(),
+    friendProfileExt: z.never().optional(),
+    friendStatus: z.never().optional(),
+    versionNotices: z.never().optional(),
+  }),
+]);

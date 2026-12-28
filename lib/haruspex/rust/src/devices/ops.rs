@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use zod_gen_derive::ZodSchema;
 
 use crate::identity::{PeerKey, Signature};
 use crate::social::UnixMillis;
@@ -7,14 +8,18 @@ use crate::social::UnixMillis;
 /// the first device's peer key, even after that device is removed.
 pub type IdentityRef = PeerKey;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub enum DeviceOpKind {
+    #[serde(rename = "genesis")]
     Genesis,
+    #[serde(rename = "add_key")]
     AddKey,
+    #[serde(rename = "remove_key")]
     RemoveKey,
+    #[serde(rename = "restore_key")]
     RestoreKey,
+    #[serde(rename = "identity_retired")]
     IdentityRetired,
 }
 
@@ -64,33 +69,39 @@ pub struct DeviceOp {
     pub accepted: Option<Signature>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub enum DeviceStatus {
+    #[serde(rename = "active")]
     Active,
+    #[serde(rename = "suspended")]
     Suspended,
+    #[serde(rename = "removed")]
     Removed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub enum DeviceSuspensionReason {
+    #[serde(rename = "dispute")]
     Dispute,
+    #[serde(rename = "unvouched_add")]
     UnvouchedAdd,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub struct DeviceEntry {
     pub key: PeerKey,
     pub status: DeviceStatus,
     pub label: Option<String>,
+    #[serde(rename = "addedBy")]
     pub added_by: Option<PeerKey>,
+    #[serde(rename = "addedAt")]
     pub added_at: UnixMillis,
+    #[serde(rename = "removedBy")]
     pub removed_by: Option<PeerKey>,
+    #[serde(rename = "removedAt")]
     pub removed_at: Option<UnixMillis>,
     #[serde(default)]
     pub conflict: bool,
@@ -98,21 +109,28 @@ pub struct DeviceEntry {
     pub reason: Option<DeviceSuspensionReason>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub enum OpRejection {
+    #[serde(rename = "bad_signature")]
     BadSignature,
+    #[serde(rename = "bad_acceptance")]
     BadAcceptance,
+    #[serde(rename = "unknown_dependency")]
     UnknownDependency,
+    #[serde(rename = "signer_not_active")]
     SignerNotActive,
+    #[serde(rename = "wrong_identity")]
     WrongIdentity,
+    #[serde(rename = "key_already_known")]
     KeyAlreadyKnown,
+    #[serde(rename = "would_leave_no_devices")]
     WouldLeaveNoDevices,
+    #[serde(rename = "malformed")]
     Malformed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub struct RejectedDeviceOp {
     pub id: String,

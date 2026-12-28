@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 
 import { decodeWithRegistry, encodeWithRegistry } from "../protocol/codec.js";
 import { DEVICE_OPS_KINDS } from "./messages.js";
-import { peerKeyText } from "./wire.js";
+import { peerKeyText } from "./schema.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../../../rust/fixtures/protocol/devices/wire.json", import.meta.url), "utf8"));
 const { identity, signature, op, extra, friendTypes, authorityMax, deviceOpsMax } = fixture;

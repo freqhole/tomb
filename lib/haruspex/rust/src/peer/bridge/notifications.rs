@@ -20,7 +20,7 @@ use crate::{
     },
 };
 
-use super::{json_value, params, BridgeError};
+use super::{json_value, params, wire::notifications::BridgeUndoToken, BridgeError};
 
 pub(super) fn follow_bootstrap(
     bootstrap: &Bootstrap,
@@ -208,7 +208,7 @@ impl UndoTokens {
             token: token.clone(),
             undo,
         });
-        Ok(json!({ "token": token, "undoMs": undo_ms }))
+        json_value(BridgeUndoToken::new(token, undo_ms))
     }
 
     pub(super) async fn undo(&self, core: &PeerCore, input: Value) -> Result<Value, BridgeError> {

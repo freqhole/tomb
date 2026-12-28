@@ -13,7 +13,7 @@ import type { DeviceEntry, DeviceOp, DeviceOpStatement, DeviceOpStore, IdentityR
 import { DEVICE_RULES, DeviceRulesTooNew, deriveDeviceSet } from "./replay/index.js";
 import { acceptAddKey, createAddKey, createGenesis, createIdentityRetired, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "./statement.js";
 import { DEFAULT_DEVICE_LIMITS } from "./store.js";
-import { DeviceOpWireSchema, MAX_DEVICE_OP_DEPS } from "./wire.js";
+import { DeviceOpWireSchema, MAX_DEVICE_OP_DEPS } from "./schema.js";
 
 const readFixture = (name: string): unknown => JSON.parse(
   readFileSync(new URL(`../../../rust/fixtures/devices/${name}.json`, import.meta.url), "utf8"),

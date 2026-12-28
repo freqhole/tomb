@@ -16,14 +16,14 @@ pub const PROFILE_STATUS_EMOJI_MAX_CODE_POINTS: usize = 16;
 
 /// a short line shown next to a name; `clear_at` (unix milliseconds) is when the owner's clock
 /// removes it. `validate_status` is the only way to build one from untrusted input.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
+#[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct ProfileStatus {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub emoji: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "clearAt", default, skip_serializing_if = "Option::is_none")]
     pub clear_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use zod_gen_derive::ZodSchema;
 
 use crate::{
     identity::PeerKey,
@@ -7,21 +8,22 @@ use crate::{
 
 use super::super::{settings, Context, PeerCore, PeerError, PeerRelayOptions};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, ZodSchema)]
 pub enum RelayUse {
+    #[serde(rename = "use")]
     Use,
+    #[serde(rename = "off")]
     Off,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, ZodSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RelayConnection {
     pub key: PeerKey,
     pub policy: RelayUse,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, ZodSchema)]
 pub struct RelayConnections {
     pub relays: Vec<RelayConnection>,
     pub holding: RelayPolicy,

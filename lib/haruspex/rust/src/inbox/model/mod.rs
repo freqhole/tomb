@@ -73,12 +73,13 @@ impl InboxSummary {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub enum AppVisibility {
     #[default]
+    #[serde(rename = "public")]
     Public,
+    #[serde(rename = "invite_only")]
     InviteOnly,
 }
 
@@ -115,7 +116,6 @@ pub struct AppEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
-#[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct AppRelay {
     pub key: PeerKey,

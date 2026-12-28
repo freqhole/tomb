@@ -3,20 +3,30 @@ import { sha256 } from "@noble/hashes/sha256.js";
 
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { hexEncode } from "../../identity/foundation/hex.js";
-import { peerKeyCanonical as peerKeySchema } from "../../identity/foundation/schema.js";
 import { canonicalJson } from "../../record/canonical.js";
-import { FriendOutcomeSchema, type FriendOutcome } from "./model.js";
-import { RecordIdSchema, RequestIdSchema, UnixMillisSchema } from "./primitives.js";
+import type { FriendOutcome } from "./model.js";
+import { RequestIdSchema } from "./primitives.js";
+import {
+  DecisionClaimSchema,
+  DecisionIdsSchema,
+  FriendRequestOutcomeEventSchema,
+  IncomingFriendRequestSchema,
+  requestSources as sources,
+  type IntroductionSchema,
+  type RateWindowSchema,
+} from "./schema.js";
 
-const optionalMillis = UnixMillisSchema.nullish().transform((value) => value ?? null);
-const optionalPeer = peerKeySchema.nullish().transform((value) => value ?? null);
-const optionalString = z.string().nullish().transform((value) => value ?? null);
+export {
+  DecisionClaimSchema,
+  DecisionIdsSchema,
+  FriendRequestOutcomeEventSchema,
+  IncomingFriendRequestSchema,
+  IntroductionSchema,
+  RateWindowSchema,
+  RequestSourceSchema,
+} from "./schema.js";
+export type { RequestSource } from "./schema.js";
 
-/** values are checked for a nonempty id only when the corresponding entry is required. */
-export const DecisionIdsSchema = z.object({
-  event_key: z.string().min(1),
-  values: z.record(z.string(), z.string()),
-}).transform(({ event_key, values }) => ({ eventKey: event_key, values }));
 export type DecisionIds = z.output<typeof DecisionIdsSchema>;
 
 export function lockTargetFor(
@@ -57,22 +67,10 @@ export function recordIdLookupKey(eventKey: string, recordKind: string, peer: Pe
   return `record:${eventKey}:${recordKind}:${peer}`;
 }
 
-export const DecisionClaimSchema = z.object({
-  id: RecordIdSchema,
-  target: z.string(),
-  decision: z.string(),
-  decided_at: UnixMillisSchema,
-}).transform(({ decided_at, ...rest }) => ({ ...rest, decidedAt: decided_at }));
 export type DecisionClaim = z.output<typeof DecisionClaimSchema>;
 
-export const RateWindowSchema = z.object({
-  peer: peerKeySchema,
-  attempts: z.array(UnixMillisSchema),
-});
 export type RateWindow = z.output<typeof RateWindowSchema>;
 
-/** unknown sources are preserved but cannot relax an authorization gate. */
-export type RequestSource = "direct" | "relayed" | "gossip" | { unknown: string };
 export type SocialRecordKind =
   | "friend_edge"
   | "pending_request"
@@ -84,15 +82,11 @@ export type SocialRecordKind =
   | "app_grant"
   | { unknown: string };
 
-const sources = new Set(["direct", "relayed", "gossip"]);
 const recordKinds = new Set([
   "friend_edge", "pending_request", "outbound_request", "relayed_request",
   "relayed_outcome", "relay_queue_item", "social_policy",
   "app_grant",
 ]);
-export const RequestSourceSchema = z.string().transform((value): RequestSource =>
-  sources.has(value) ? value as "direct" | "relayed" | "gossip" : { unknown: value },
-);
 export const SocialRecordKindSchema = z.string().transform((value): SocialRecordKind =>
   recordKinds.has(value) ? value as Exclude<SocialRecordKind, { unknown: string }> : { unknown: value },
 );
@@ -114,56 +108,10 @@ function informationalToWire(
 export const socialRecordKindToWire = (value: SocialRecordKind) =>
   informationalToWire(value, recordKinds);
 
-export const IntroductionSchema = z.object({
-  name: z.string(),
-  bio: optionalString,
-  avatar: optionalString,
-  accent: z.number().int().safe().nullish().transform((value) => value ?? null),
-  message: optionalString,
-  via: optionalString,
-  vouched_by: z.array(peerKeySchema).nullish().transform((value) => value ?? null),
-}).transform(({ vouched_by, ...rest }) => ({ ...rest, vouchedBy: vouched_by }));
 export type Introduction = z.output<typeof IntroductionSchema>;
 
-const outcomeProfileSchema = z.object({
-  name: z.string(),
-  bio: optionalString,
-  accent: z.number().int().safe().nullish().transform((value) => value ?? null),
-}).nullish();
-
-export const IncomingFriendRequestSchema = z.object({
-  request_id: RequestIdSchema,
-  from: peerKeySchema,
-  introduction: IntroductionSchema,
-  sent_at: optionalMillis,
-  expires_at: optionalMillis,
-  relayed_by: optionalPeer,
-  source: RequestSourceSchema,
-}).transform(({ request_id, sent_at, expires_at, relayed_by, ...rest }) => ({
-  ...rest,
-  requestId: request_id,
-  sentAt: sent_at,
-  expiresAt: expires_at,
-  relayedBy: relayed_by,
-}));
 export type IncomingFriendRequest = z.output<typeof IncomingFriendRequestSchema>;
 
-export const FriendRequestOutcomeEventSchema = z.object({
-  request_id: RequestIdSchema,
-  from: peerKeySchema,
-  resolved_by: peerKeySchema,
-  outcome: FriendOutcomeSchema,
-  resolved_at: UnixMillisSchema,
-  request_deadline: optionalMillis,
-  /** the card the resolver sent with a direct outcome; relayed outcomes never carry one. */
-  profile: outcomeProfileSchema,
-}).transform(({ request_id, resolved_by, resolved_at, request_deadline, ...rest }) => ({
-  ...rest,
-  requestId: request_id,
-  resolvedBy: resolved_by,
-  resolvedAt: resolved_at,
-  requestDeadline: request_deadline,
-}));
 export type FriendRequestOutcomeEvent =
   Omit<z.output<typeof FriendRequestOutcomeEventSchema>, "outcome"> & { outcome: FriendOutcome };
 

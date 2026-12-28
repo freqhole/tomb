@@ -2,7 +2,6 @@
 
 import { blake3 } from "@noble/hashes/blake3.js";
 import { sha256 } from "@noble/hashes/sha256.js";
-import { z } from "zod";
 
 import { HARUSPEX_VERSION } from "../../../index.js";
 import type { PeerKey } from "../../../identity/index.js";
@@ -18,6 +17,7 @@ import type { DeclaredScenario } from "../declared.js";
 import { buildDeviceWorld } from "../device-world.js";
 import type { CastAddress } from "../types.js";
 import type { SealedChatWorld } from "./adapter.js";
+import { waitingTargetSchema } from "./schema.js";
 
 const encoder = new TextEncoder();
 
@@ -74,7 +74,7 @@ export async function buildSealedChatWorld(scenario: DeclaredScenario<CastAddres
         const targets: Record<string, number> = {};
         for (const row of await tx.listOpaque("chat_waiting", DEFAULT_RECORD_LIMITS)) {
           if (row.deletedAt !== null) continue;
-          const { target } = z.object({ target: z.string() }).parse(row.value);
+          const { target } = waitingTargetSchema.parse(row.value);
           targets[target] = (targets[target] ?? 0) + 1;
         }
         return { unknown, targets };

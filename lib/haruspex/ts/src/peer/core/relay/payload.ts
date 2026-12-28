@@ -2,10 +2,8 @@
 // signature, as utf-8 json. a reader rebuilds the engine event from the statement's own fields only
 // (no avatar, no via, no vouchers), so nothing a relay adds can reach the engine.
 
-import { z } from "zod";
-
 import type { DeviceOp } from "../../../devices/ops.js";
-import type { FriendSignature } from "../../../devices/wire.js";
+import type { FriendSignature } from "../../../devices/schema.js";
 import type { PeerKey } from "../../../identity/index.js";
 import { canonicalJson } from "../../../record/canonical.js";
 import {
@@ -18,6 +16,7 @@ import { statement, statementBytes, type SocialOriginBinding } from "../../../so
 import { inlineTickets } from "../../../social/request/tickets.js";
 import { MAX_RELAY_PAYLOAD_BYTES } from "../../../relay/messages.js";
 import type { SocialService } from "../../../social/service/service.js";
+import { friendPayloadSchema, statementFieldsSchema } from "./schema.js";
 
 export const FRIEND_REQUEST_KIND = "haruspex:friend-request";
 export const FRIEND_OUTCOME_KIND = "haruspex:friend-outcome";
@@ -30,11 +29,6 @@ export interface FriendItem {
   /** the unsigned seal ticket bundles riding outside the statement, unchecked: the carrier check reads them. */
   readonly tickets?: unknown;
 }
-
-const fields = z.record(z.string(), z.unknown());
-const PayloadSchema = z.object({
-  statement: fields, signature: z.unknown(), authority: z.unknown().optional(), tickets: z.unknown().optional(),
-});
 
 export function friendKind(binding: SocialOriginBinding): string {
   return binding.kind === "incoming_friend_request" ? FRIEND_REQUEST_KIND : FRIEND_OUTCOME_KIND;
@@ -71,7 +65,7 @@ function itemFrom(
 ): Omit<FriendItem, "signature"> | undefined {
   const relayed = signed.from !== sender;
   if (kind === FRIEND_REQUEST_KIND) {
-    const intro = fields.parse(signed.introduction);
+    const intro = statementFieldsSchema.parse(signed.introduction);
     const event = IncomingFriendRequestSchema.parse({
       request_id: signed.request_id,
       from: signed.from,
@@ -116,7 +110,7 @@ export function readFriendPayload(
   target: PeerKey,
 ): FriendItem | undefined {
   try {
-    const parsed = PayloadSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload)));
+    const parsed = friendPayloadSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(payload)));
     const item = itemFrom(kind, parsed.statement, sender, target);
     if (item === undefined || !sameBytes(statementBytes(item.binding), canonicalJson(parsed.statement))) {
       return undefined;

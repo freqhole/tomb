@@ -1,4 +1,4 @@
-import { z } from "zod";
+import type { z } from "zod";
 import type { IdentityRef } from "../devices/ops.js";
 import type { PeerKey } from "../identity/index.js";
 import type { Clock } from "../peer/ports.js";
@@ -7,10 +7,10 @@ import type { DeltaOperation, SocialDelta, SocialSnapshot, SocialStore, SocialTr
 import { RecordIdSchema } from "../social/core/primitives.js";
 import { isJsonValue } from "../social/policy/json.js";
 import { encodeHlc, parseHlc, receive, tick, type Hlc } from "./hlc.js";
-import { SYNC_KINDS, mergeRecord, stampLabels, type SyncKind, type SyncRecord } from "./merge.js";
+import { mergeRecord, stampLabels, type SyncKind, type SyncRecord } from "./merge.js";
 import { decideNotices, retainNotices, type SyncNotice } from "./notices.js";
-import { activityFields, chatMuteFields, chatReadFields, equalValue, isSocialSyncRecord, parseSyncRecord, profileFields, projectSocialRecord,
-  settingsFields, toSocialSyncRecord, type DeviceActivity } from "./records.js";
+import { equalValue, isSocialSyncRecord, parseSyncRecord, projectSocialRecord, toSocialSyncRecord, type DeviceActivity } from "./records.js";
+import { activityEntry, activityFields, chatMuteFields, chatReadFields, noticeSchema, profileFields, settingsFields } from "./schema.js";
 import { itemKey } from "./summary.js";
 import type { SyncItem } from "./messages.js";
 import type { InboxEntryStatus } from "../inbox/read-model/contracts.js";
@@ -25,12 +25,6 @@ const FIELDS_KINDS = ["own_profile", "peer_settings"] as const;
 const SOCIAL_KINDS = ["friend_edge", "pending_request", "outbound_request"] as const;
 const OPAQUE_KINDS = ["device_activity", "chat_read", "chat_mute", "ignored_identity", "inbox_entry_state"] as const;
 const noticeLimits = { ...DEFAULT_RECORD_LIMITS, maxBytes: 512 * 1024 };
-const noticeSchema = z.array(z.strictObject({
-  id: z.string(), kind: z.enum(SYNC_KINDS), recordId: z.string(), field: z.string(),
-  previous: z.custom<SyncNotice["previous"]>((v) => isJsonValue(v)),
-  next: z.custom<SyncNotice["next"]>((v) => isJsonValue(v)),
-  origin: z.string(), at: z.int().nonnegative(),
-})).max(50);
 
 function socialRows({ edges, pendingRequests, outboundRequests }: SocialSnapshot): SocialSyncRecord[] {
   return [
@@ -287,7 +281,7 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
     }, true),
     /** every device's activity entry, by device key. */
     activity: () => transact(async (tx) => new Map((await opaqueRows(tx, "device_activity")).map(({ record }) =>
-      [record.id, z.object(activityFields.shape).parse(record)]))),
+      [record.id, activityEntry.parse(record)]))),
     notices: () => transact(notices),
     inboxStates: () => transact(async (tx) => new Map((await opaqueRows(tx, "inbox_entry_state")).map(({ record }) =>
       [record.id, { ...inboxEntryStatus.strip().parse(record), stamp: record.hlc }]))),

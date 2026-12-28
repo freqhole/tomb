@@ -6,6 +6,7 @@
 use std::sync::{atomic::Ordering, Arc};
 
 use serde::Serialize;
+use zod_gen_derive::ZodSchema;
 
 use crate::{
     devices::{
@@ -28,28 +29,33 @@ pub trait WipePort: Send + Sync {
     async fn wipe(&self) -> std::io::Result<()>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ZodSchema)]
 #[non_exhaustive]
 pub enum EraseRecipient {
+    #[serde(rename = "device")]
     Device,
+    #[serde(rename = "relay")]
     Relay,
+    #[serde(rename = "friend")]
     Friend,
 }
 
 /// `sent` means the frame left this device (device-ops carries no acknowledgement) and, for a
 /// relay, that it answered the relay-forget.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ZodSchema)]
 #[non_exhaustive]
 pub enum EraseOutcome {
+    #[serde(rename = "sent")]
     Sent,
+    #[serde(rename = "unreachable")]
     Unreachable,
+    #[serde(rename = "timed_out")]
     TimedOut,
+    #[serde(rename = "failed")]
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
 #[non_exhaustive]
 pub struct EraseNotice {
     pub peer: PeerKey,
@@ -65,7 +71,7 @@ pub struct EraseRetract {
     pub outcome: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
 #[non_exhaustive]
 pub struct EraseReport {
     pub notified: Vec<EraseNotice>,

@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
+use zod_gen_derive::ZodSchema;
 
 use crate::devices::{DeviceOp, DeviceOpKind, DeviceOpStatement};
 use crate::identity::signing::base64url_decode;
@@ -17,17 +18,25 @@ pub const MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub const MAX_BUNDLE_EDGES: usize = 5_000;
 pub const MAX_LINK_OPS: usize = 1_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum LinkFailure {
+    #[serde(rename = "expired")]
     Expired,
+    #[serde(rename = "wrong_code")]
     WrongCode,
+    #[serde(rename = "refused")]
     Refused,
+    #[serde(rename = "unreachable")]
     Unreachable,
+    #[serde(rename = "timeout")]
     Timeout,
+    #[serde(rename = "bad_offer")]
     BadOffer,
+    #[serde(rename = "unsupported")]
     Unsupported,
+    #[serde(rename = "unauthorized")]
     Unauthorized,
+    #[serde(rename = "too_large")]
     TooLarge,
 }
 

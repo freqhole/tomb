@@ -25,7 +25,10 @@ use super::{
     profile::{avatar_reference, is_avatar_data, AvatarExchange},
     Context, PeerCore, PeerError,
 };
-use store::{GroupRecords, Membership, MembershipStatus, OwnedGroup, PendingInvite};
+use store::GroupRecords;
+pub(crate) use store::{
+    GroupSnapshotEntry, GroupSnapshotRow, Membership, MembershipStatus, OwnedGroup, PendingInvite,
+};
 
 pub(super) use store::put as put_record;
 pub use store::PeerGroupsSnapshot;
@@ -33,20 +36,30 @@ pub use store::PeerGroupsSnapshot;
 pub(super) const GROUP_OUTBOX: &str = "group-invite";
 pub(super) struct GroupOutbox;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
 #[non_exhaustive]
 pub enum GroupErrorCode {
+    #[serde(rename = "already_invited")]
     AlreadyInvited,
+    #[serde(rename = "already_member")]
     AlreadyMember,
+    #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "invalid_answer")]
     InvalidAnswer,
+    #[serde(rename = "invalid_card")]
     InvalidCard,
+    #[serde(rename = "limit_reached")]
     LimitReached,
+    #[serde(rename = "not_a_friend")]
     NotAFriend,
+    #[serde(rename = "not_active")]
     NotActive,
+    #[serde(rename = "not_found")]
     NotFound,
+    #[serde(rename = "unreachable")]
     Unreachable,
+    #[serde(rename = "unsupported")]
     Unsupported,
 }
 

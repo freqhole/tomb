@@ -75,11 +75,13 @@ pub type StreamHandler = Arc<
 pub type ReachableHandler = Arc<dyn Fn(Option<PeerKey>) + Send + Sync>;
 pub type StatusHandler = Arc<dyn Fn(TransportStatus) + Send + Sync>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, zod_gen_derive::ZodSchema)]
 pub enum TransportStatus {
+    #[serde(rename = "online")]
     Online,
+    #[serde(rename = "connecting")]
     Connecting,
+    #[serde(rename = "offline")]
     Offline,
 }
 

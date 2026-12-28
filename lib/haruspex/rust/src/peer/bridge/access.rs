@@ -1,37 +1,25 @@
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
-    knock::KnockRecord,
     peer::{ConsentAccess, ConsentScopes, KnockAnswer, KnockAnswerOptions, KnockError, PeerCore},
     protocol::kinds::knock::WireKnockScope,
     social::ProfileStatus,
 };
 
-use super::{app_done, app_result, params, person, BridgeError};
+use super::{
+    app_done, app_result, json_value, params, person,
+    wire::{BridgeConsentPending, Failure, Success},
+    BridgeError,
+};
 
-pub(super) fn knock_record(row: &KnockRecord) -> Value {
-    json!({
-        "id": row.id, "nodeId": row.node_id, "direction": row.direction,
-        "scope": WireKnockScope::from_store(row.scope.clone()), "message": row.message,
-        "status": row.status, "createdAt": row.created_at.saturating_mul(1000),
-        "processedAt": row.processed_at.map(|at| at.saturating_mul(1000)),
-        "processedBy": row.processed_by,
-        "decisions": row.decisions.iter().map(|decision| json!({
-            "byNodeId": decision.by_node_id, "outcome": decision.outcome,
-            "grantedRole": decision.granted_role, "at": decision.at.saturating_mul(1000),
-        })).collect::<Vec<_>>(),
-    })
-}
-
-fn knock_result<T>(result: Result<T, KnockError>, success: impl FnOnce(T) -> Value) -> Value {
+fn knock_result<T, S: Serialize>(
+    result: Result<T, KnockError>,
+    success: impl FnOnce(T) -> S,
+) -> Result<Value, BridgeError> {
     match result {
-        Ok(value) => success(value),
-        Err(error) => {
-            let mut failure = json!(error);
-            failure["ok"] = json!(false);
-            failure
-        }
+        Ok(value) => json_value(success(value)),
+        Err(error) => json_value(Failure::new(error)),
     }
 }
 
@@ -62,10 +50,7 @@ pub(super) async fn knock(core: &PeerCore, input: Value) -> Result<Value, Bridge
         }
         None => core.access().knock(&target, scope, message).await,
     };
-    Ok(knock_result(
-        result,
-        |value| json!({ "ok": true, "value": value }),
-    ))
+    knock_result(result, Success::new)
 }
 
 pub(super) async fn answer(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
@@ -82,10 +67,10 @@ pub(super) async fn answer(core: &PeerCore, input: Value) -> Result<Value, Bridg
         decision,
         options,
     } = params(input)?;
-    Ok(knock_result(
+    knock_result(
         core.access().respond_to_knock(id, decision, options).await,
         |()| json!({"ok": true}),
-    ))
+    )
 }
 
 pub(super) async fn request(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
@@ -101,10 +86,9 @@ pub(super) async fn request(core: &PeerCore, input: Value) -> Result<Value, Brid
         scopes,
         reason,
     } = params(input)?;
-    Ok(app_result(
-        core.consent().request(app, scopes, reason).await,
-        |id| json!({ "ok": true, "value": { "id": id, "status": "pending" } }),
-    ))
+    app_result(core.consent().request(app, scopes, reason).await, |id| {
+        Success::new(BridgeConsentPending::new(id))
+    })
 }
 
 pub(super) async fn grant(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
@@ -120,9 +104,7 @@ pub(super) async fn grant(core: &PeerCore, input: Value) -> Result<Value, Bridge
         access,
         expires_at,
     } = params(input)?;
-    Ok(app_done(
-        core.consent().grant(&id, access, expires_at).await,
-    ))
+    app_done(core.consent().grant(&id, access, expires_at).await)
 }
 
 pub(super) async fn decline(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
@@ -132,7 +114,7 @@ pub(super) async fn decline(core: &PeerCore, input: Value) -> Result<Value, Brid
         id: String,
     }
     let Input { id } = params(input)?;
-    Ok(app_done(core.consent().decline(&id).await))
+    app_done(core.consent().decline(&id).await)
 }
 
 pub(super) async fn revoke(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
@@ -142,7 +124,7 @@ pub(super) async fn revoke(core: &PeerCore, input: Value) -> Result<Value, Bridg
         app: String,
     }
     let Input { app } = params(input)?;
-    Ok(app_done(core.consent().revoke(&app).await))
+    app_done(core.consent().revoke(&app).await)
 }
 
 pub(super) async fn set_activity(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
@@ -153,7 +135,7 @@ pub(super) async fn set_activity(core: &PeerCore, input: Value) -> Result<Value,
         enabled: bool,
     }
     let Input { app, enabled } = params(input)?;
-    Ok(app_done(core.consent().set_activity(&app, enabled).await))
+    app_done(core.consent().set_activity(&app, enabled).await)
 }
 
 pub(super) async fn get_activity(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
@@ -163,10 +145,7 @@ pub(super) async fn get_activity(core: &PeerCore, input: Value) -> Result<Value,
         app: String,
     }
     let Input { app } = params(input)?;
-    Ok(app_result(
-        core.consent().get_activity(&app).await,
-        |value| json!({ "ok": true, "value": value }),
-    ))
+    app_result(core.consent().get_activity(&app).await, Success::new)
 }
 
 /// host-only call: the host binds `app` to its app principal; peer consent is checked for that id.
@@ -178,12 +157,8 @@ pub(super) async fn set_status(core: &PeerCore, input: Value) -> Result<Value, B
         status: Option<ProfileStatus>,
     }
     let Input { app, status } = params(input)?;
-    Ok(match core.for_app(app).set_status(status).await {
-        Ok(()) => json!({ "ok": true }),
-        Err(error) => {
-            let mut value = json!(error);
-            value["ok"] = json!(false);
-            value
-        }
-    })
+    match core.for_app(app).set_status(status).await {
+        Ok(()) => Ok(json!({ "ok": true })),
+        Err(error) => json_value(Failure::new(error)),
+    }
 }

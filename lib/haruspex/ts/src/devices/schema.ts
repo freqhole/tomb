@@ -42,3 +42,12 @@ export const DeviceOpWireSchema = z.object({
   accepted: SignatureWireSchema.optional(),
 }) satisfies z.ZodType<DeviceOp, unknown>;
 export const FriendAuthorityWireSchema = z.array(DeviceOpWireSchema).max(MAX_FRIEND_AUTHORITY).readonly();
+
+export const DEVICE_OPS_TYPE = "haruspex:device-ops";
+export const DEVICE_OPS_VERSION = 1;
+export const DeviceOpsMessageSchema = z.object({
+  type: z.literal(DEVICE_OPS_TYPE),
+  v: z.literal(DEVICE_OPS_VERSION).default(DEVICE_OPS_VERSION),
+  identity: peerKeyText,
+  ops: z.array(DeviceOpWireSchema).max(MAX_DEVICE_OPS).readonly(),
+});

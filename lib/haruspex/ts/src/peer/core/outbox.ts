@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { peerKeyText } from "../../devices/wire.js";
+import { peerKeyText } from "../../devices/schema.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../../social/core/contracts.js";

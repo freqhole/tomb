@@ -2,16 +2,9 @@
 // subscription per app turns on the bridge's `app.data` events with `app_subscribe`, and the last
 // cancel turns them off with `app_unsubscribe`.
 
-import { z } from "zod";
-import { peerKeyText } from "../devices/wire.js";
 import { APP_DATA_SUBSCRIBERS_PER_APP, type AppDataListener, type AppDataPeer, type AppSubscription } from "./apps.js";
 import type { Cancel, Channel } from "./ports.js";
-
-const wireSend = z.enum(["delivered", "unreachable", "refused"]);
-const wireEvent = z.object({
-  type: z.literal("app.data"),
-  item: z.object({ app: z.string(), from: peerKeyText, body: z.json() }),
-});
+import { appDataEventSchema as wireEvent, appSendSchema as wireSend } from "./schema.js";
 
 type Opened = "ok" | Extract<AppSubscription, { ok: false }>["reason"];
 interface Forwarding {

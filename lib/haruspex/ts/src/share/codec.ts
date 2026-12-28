@@ -15,9 +15,15 @@
 // node keys accept bare iroh ids and prefixed keys; encoded and decoded
 // payloads use canonical prefixed keys.
 
-import { z } from "zod";
+import type { z } from "zod";
 import { assertUnreachable } from "../exhaustive.js";
-import { peerKeyInput } from "../identity/foundation/schema.js";
+import {
+  CURRENT_WIRE_VERSION,
+  DocBareLegacySchema,
+  DocLegacyV1Schema,
+  EntityLegacyV1Schema,
+  WireSchema,
+} from "./schema.js";
 
 /** a bare node reference: "come dial this peer", nothing else. */
 export interface NodeSharePayload {
@@ -74,72 +80,7 @@ export interface EntitySharePayload {
 
 export type ShareTokenPayload = NodeSharePayload | DocSharePayload | EntitySharePayload;
 
-const CURRENT_WIRE_VERSION = 2;
-
-const nodeKey = peerKeyInput;
-
-// wire schema (short keys - these end up in url bars).
-const NodeWireSchema = z.object({
-  v: z.literal(CURRENT_WIRE_VERSION),
-  k: z.literal("node"),
-  n: nodeKey,
-  t: z.string().optional(),
-});
-
-const DocWireSchema = z.object({
-  v: z.literal(CURRENT_WIRE_VERSION),
-  k: z.literal("doc"),
-  n: nodeKey,
-  d: z.string().min(1),
-  t: z.string().optional(),
-  m: z.enum(["public", "knock"]).optional(),
-});
-
-const EntityWireSchema = z.object({
-  v: z.literal(CURRENT_WIRE_VERSION),
-  k: z.literal("entity"),
-  sn: nodeKey.optional(),
-  sh: z.string().optional(),
-  ek: z.string().min(1),
-  i: z.string().min(1),
-  p: z.string().optional(),
-  t: z.string().optional(),
-  a: z.string().optional(),
-  al: z.string().optional(),
-  rn: z.string().optional(),
-  ct: z.string().optional(),
-  st: z.string().optional(),
-});
-
-const WireSchema = z.discriminatedUnion("k", [NodeWireSchema, DocWireSchema, EntityWireSchema]);
 type Wire = z.infer<typeof WireSchema>;
-
-// legacy shapes this codec still decodes, so links handed out before the
-// unified codec existed keep working.
-const DocLegacyV1Schema = z.object({
-  v: z.literal(1),
-  n: nodeKey,
-  d: z.string().min(1),
-  t: z.string().optional(),
-  m: z.enum(["public", "knock"]).optional(),
-});
-
-const EntityLegacyV1Schema = z.object({
-  v: z.literal(1),
-  s: z.object({ n: nodeKey.optional(), h: z.string().optional() }),
-  k: z.string().min(1),
-  i: z.string().min(1),
-  p: z.string().optional(),
-  t: z.string().optional(),
-  a: z.string().optional(),
-  al: z.string().optional(),
-});
-
-// bare node id + doc id, no version marker at all.
-const DocBareLegacySchema = z.object({
-  n: nodeKey,
-  d: z.string().min(1),
-});
 
 function toWire(payload: ShareTokenPayload): z.input<typeof WireSchema> {
   switch (payload.kind) {

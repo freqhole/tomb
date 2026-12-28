@@ -7,7 +7,7 @@ use crate::inbox::{
 
 use super::{Context, PeerCore};
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, zod_gen_derive::ZodSchema)]
 #[non_exhaustive]
 pub struct AppRegistration {
     pub id: String,

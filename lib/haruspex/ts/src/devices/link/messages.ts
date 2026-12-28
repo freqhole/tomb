@@ -2,52 +2,21 @@
 // advertised DEVICE_LINK_FEATURE. every message names the offer's nonce. bounds match the rust codec
 // through the shared link protocol fixture.
 
-import { z } from "zod";
+import type { z } from "zod";
 
 import type { KindEntry } from "../../protocol/messages.js";
-import { ProfileStatusSchema } from "../../protocol/shared.js";
 import { reserveHaruspexKinds } from "../../protocol/registry.js";
 import {
-  DeviceOpDepIds, DeviceOpStatementWireSchema, DeviceOpWireSchema, peerKeyText, SignatureWireSchema,
-} from "../wire.js";
-import { nonceText } from "./offer.js";
+  LINK_FAILURES, LinkAcceptedSchema, LinkAddSchema, LinkBundleSchema, LinkConfirmSchema, LinkDoneSchema, LinkRequestSchema,
+  LinkResultSchema,
+} from "./schema.js";
 
+export { LINK_FAILURES, LinkBundleSchema, MAX_BUNDLE_BYTES, MAX_BUNDLE_EDGES, MAX_LINK_OPS } from "./schema.js";
 export const DEVICE_LINK_FEATURE = "device-link";
 export const DEVICE_LINK_VERSION = 1;
-export const MAX_BUNDLE_BYTES = 1024 * 1024;
-export const MAX_BUNDLE_EDGES = 5_000;
-export const MAX_LINK_OPS = 1_000;
 
-export const LINK_FAILURES = [
-  "expired", "wrong_code", "refused", "unreachable", "timeout", "bad_offer", "unsupported", "unauthorized",
-  "too_large",
-] as const;
 export type LinkFailure = typeof LINK_FAILURES[number];
-
-const version = z.number().int().nonnegative().max(1).default(1);
-const bytes = (text: string) => new TextEncoder().encode(text).length;
-const json = z.record(z.string(), z.unknown());
-
-/** what rides with the operations; each record is validated again on import. */
-export const LinkBundleSchema = z.object({
-  profile: json.nullable(),
-  profileStatus: ProfileStatusSchema,
-  friendEdges: z.array(json).max(MAX_BUNDLE_EDGES),
-  settings: json.nullable(),
-}).refine((bundle) => bytes(JSON.stringify(bundle)) <= MAX_BUNDLE_BYTES, { message: "bundle is larger than 1 MiB" });
 export type LinkBundle = z.infer<typeof LinkBundleSchema>;
-
-const message = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
-  z.object({ type: z.literal(type), v: version, nonce: nonceText, ...shape });
-
-const LinkRequestSchema = message("haruspex:link-request", { identity: peerKeyText, existingKey: peerKeyText });
-const LinkConfirmSchema = message("haruspex:link-confirm", { ok: z.boolean() });
-const LinkAddSchema = message("haruspex:link-add", {
-  statement: DeviceOpStatementWireSchema.extend({ kind: z.literal("add_key"), deps: DeviceOpDepIds.min(1).readonly() }),
-});
-const LinkAcceptedSchema = message("haruspex:link-accepted", { accepted: SignatureWireSchema });
-const LinkDoneSchema = message("haruspex:link-done", { ops: z.array(DeviceOpWireSchema).max(MAX_LINK_OPS), bundle: LinkBundleSchema });
-const LinkResultSchema = message("haruspex:link-result", { ok: z.boolean(), reason: z.enum(LINK_FAILURES).optional() });
 
 export type LinkRequest = z.infer<typeof LinkRequestSchema>;
 export type LinkConfirm = z.infer<typeof LinkConfirmSchema>;

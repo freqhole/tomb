@@ -6,7 +6,7 @@
 // message id.
 
 import { z } from "zod";
-import { peerKeyText } from "../../../devices/wire.js";
+import { peerKeyText } from "../../../devices/schema.js";
 import { DEFAULT_RECORD_LIMITS, measureJson } from "../../../record/extra.js";
 import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../../../social/core/contracts.js";
 import type { JsonValue } from "../../../social/policy/validate.js";
@@ -19,6 +19,9 @@ import {
   CHAT_CONTENT_TYPE, ciphertextFromSealed, type ChatCarrierEnvelope, type ChatCursor, type ChatMessageStatus,
   type StoredChatMessage,
 } from "../../chat.js";
+import {
+  ChatMessageStatusSchema, ChatReactionSchema, ChatReplySchema, ChatReplyStateSchema, StoredChatMessageSchema,
+} from "../../codegen/schema.js";
 import { CHAT_EXT_MAX, parse, type ChatContent, type Reply } from "./content.js";
 import { projectReactions, reaction, type ReactionRegister } from "./apply.js";
 
@@ -52,18 +55,19 @@ const extBody = z.record(z.string(), z.unknown()).refine((ext) => {
   return size.bytes <= CHAT_EXT_MAX && size.depth <= DEFAULT_RECORD_LIMITS.maxDepth;
 });
 
-export const chatMessageSchema = z.strictObject({
+// rust's `StoredChatMessage` with this store's bounds; every optional field is omitted, never null.
+export const chatMessageSchema = StoredChatMessageSchema.extend({
   id: chatId,
   threadId: chatId,
   author: peerKeyText,
   sentAt: at,
   text: z.string().refine((text) => textLength(text) <= SOCIAL_LIMIT_BOUNDS.chatText.max),
   contentType: z.literal(CHAT_CONTENT_TYPE),
+  reply: ChatReplySchema.extend({ to: chatId, quote: z.string().optional(), state: ChatReplyStateSchema.optional() }).strict().optional(),
+  reactions: z.array(ChatReactionSchema.extend({ by: z.array(peerKeyText) }).strict()).optional(),
   ext: extBody.optional(),
-  status: z.enum(["pending", "sent", "delivered", "failed"]).optional(),
-  reply: z.strictObject({ to: chatId, state: z.enum(["held", "missing", "deleted"]).optional(), quote: z.string().optional() }).optional(),
-  reactions: z.array(z.strictObject({ key: z.string(), by: z.array(peerKeyText) })).optional(),
-});
+  status: ChatMessageStatusSchema.optional(),
+}).strict();
 
 export async function listThreads(tx: SocialTransaction): Promise<{ row: OpaqueSocialRecord; body: ThreadRecord }[]> {
   return (await tx.listOpaque(THREAD_KIND, DEFAULT_RECORD_LIMITS)).flatMap((row) => {

@@ -143,8 +143,8 @@
     "scripts": {
         "generate:i18n": "node scripts/generate-i18n.mjs",
         "generate:world": "node scripts/generate-world.mjs",
-        "generate:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- generate",
-        "check:schemas": "cargo run --manifest-path ../rust/Cargo.toml --bin schema-codegen -- check",
+        "generate:schemas": "cargo run --manifest-path ../rust/Cargo.toml --features backup --bin schema-codegen -- generate",
+        "check:schemas": "cargo run --manifest-path ../rust/Cargo.toml --features backup --bin schema-codegen -- check",
         "build:seal-wasm": "wasm-pack build ../seal-wasm --target web --release --no-pack --out-name seal --out-dir ../ts/src/seal/wasm/pkg && node -e \"require('node:fs').rmSync('src/seal/wasm/pkg/.gitignore', { force: true })\"",
         "build": "npm run generate:i18n && node -e \"require('fs').copyFileSync('../README.md','README.md'); require('fs').rmSync('dist', { recursive: true, force: true })\" && node node_modules/typescript/bin/tsc -p tsconfig.build.json && node scripts/build-panel.mjs && node scripts/build-ui.mjs",
         "lint": "eslint .",

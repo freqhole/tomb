@@ -2,6 +2,7 @@
 //! and effects a driver exchanges with them.
 
 use serde::{Deserialize, Serialize};
+use zod_gen_derive::ZodSchema;
 
 use super::messages::{LinkBundle, LinkFailure, LinkMessage};
 use crate::devices::{DeviceOp, DeviceOpStatement, IdentityRef};
@@ -20,28 +21,41 @@ pub struct LinkOffer {
     pub dial: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum NewDevicePhase {
+    #[serde(rename = "showing_offer")]
     ShowingOffer,
+    #[serde(rename = "awaiting_request")]
     AwaitingRequest,
+    #[serde(rename = "comparing_code")]
     ComparingCode,
+    #[serde(rename = "awaiting_add")]
     AwaitingAdd,
+    #[serde(rename = "accepting")]
     Accepting,
+    #[serde(rename = "receiving")]
     Receiving,
+    #[serde(rename = "done")]
     Done,
+    #[serde(rename = "failed")]
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum ExistingDevicePhase {
+    #[serde(rename = "scanning")]
     Scanning,
+    #[serde(rename = "dialing")]
     Dialing,
+    #[serde(rename = "comparing_code")]
     ComparingCode,
+    #[serde(rename = "approving")]
     Approving,
+    #[serde(rename = "sending")]
     Sending,
+    #[serde(rename = "done")]
     Done,
+    #[serde(rename = "failed")]
     Failed,
 }
 
@@ -65,12 +79,15 @@ impl LinkPhase for ExistingDevicePhase {
 }
 
 /// what a side waits for inside a phase that spans a driver round trip.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum LinkStage {
+    #[serde(rename = "accepted")]
     Accepted,
+    #[serde(rename = "verify")]
     Verify,
+    #[serde(rename = "result")]
     Result,
+    #[serde(rename = "install")]
     Install,
 }
 

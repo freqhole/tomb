@@ -2,15 +2,10 @@
 // `chat_send` answer whatever the bridge answers, which is `unavailable` until a seal exists.
 
 import { z } from "zod";
-import { peerKeyText } from "../devices/wire.js";
 import type { LimitReached } from "../social/core/limits.js";
-import { OrderedCursorSchema } from "../social/core/ordered.js";
-import {
-  CHAT_EVENTS, CHAT_UNAVAILABLE, type ChatEvent, type ChatFailureReason, type ChatMessageStatus, type ChatPage, type ChatResult, type PeerChat,
-  type StoredChatMessage, type ThreadSummary,
-} from "./chat.js";
-import { chatMessageSchema } from "./core/chat/records.js";
+import { CHAT_EVENTS, CHAT_UNAVAILABLE, type ChatEvent, type ChatFailureReason, type ChatResult, type PeerChat } from "./chat.js";
 import type { Cancel } from "./ports.js";
+import { chatEventSchema as wireEvent, chatPageSchema as wirePage, chatThreadSchema } from "./schema.js";
 
 type ChatReply<E> = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly error: E };
 
@@ -18,30 +13,6 @@ export interface ChatChannel<E extends { readonly code: string; readonly message
   call(request: { readonly method: string; readonly params: Readonly<Record<string, unknown>> }): Promise<ChatReply<E>>;
   onEvent(listener: (event: { readonly type: string; readonly item?: unknown }) => void): Cancel;
 }
-
-const message = chatMessageSchema.transform((value) => value as StoredChatMessage);
-const status = z.enum(["pending", "sent", "delivered", "failed"] satisfies ChatMessageStatus[]);
-
-export const wireChatThread = z.object({
-  id: z.string(),
-  members: z.array(peerKeyText),
-  createdAt: z.int().nonnegative(),
-  lastMessage: message.optional(),
-  lastActivityAt: z.int().nonnegative(),
-  readUpTo: OrderedCursorSchema.optional(),
-  unread: z.int().nonnegative(),
-  muted: z.boolean(),
-}).transform(({ lastMessage, readUpTo, ...thread }): ThreadSummary =>
-  ({ ...thread, ...(lastMessage && { lastMessage }), ...(readUpTo && { readUpTo }) }));
-
-const wirePage = z.object({ items: z.array(message), next: OrderedCursorSchema.optional() })
-  .transform(({ items, next }): ChatPage => ({ items, ...(next && { next }) }));
-
-const wireEvent = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("chat.message"), item: z.object({ thread: z.string(), message: z.string() }) }),
-  z.object({ type: z.literal("chat.changed"), item: z.object({ thread: z.string(), message: z.string() }) }),
-  z.object({ type: z.literal("chat.status"), item: z.object({ thread: z.string(), message: z.string(), status }) }),
-]);
 
 const reasons = z.enum(["unavailable", "not_found", "not_a_friend", "blocked", "invalid_text", "invalid_reaction", "failed"] satisfies ChatFailureReason[]);
 
@@ -68,7 +39,7 @@ export function createRemoteChat<E extends { readonly code: string; readonly mes
   }
 
   return {
-    threads: async () => z.array(wireChatThread).parse(await read("chat_threads", {})),
+    threads: async () => z.array(chatThreadSchema).parse(await read("chat_threads", {})),
     messages: (thread) => ({
       before: async (before, limit) => wirePage.parse(await read("chat_messages", { thread, ...(before && { before }), limit })),
       after: async (after, limit) => wirePage.parse(await read("chat_messages", { thread, after, limit })),

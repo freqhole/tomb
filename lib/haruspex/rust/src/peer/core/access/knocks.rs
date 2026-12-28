@@ -37,15 +37,21 @@ pub struct KnockError {
     pub detail: &'static str,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, zod_gen_derive::ZodSchema)]
 pub enum KnockErrorCode {
+    #[serde(rename = "refused")]
     Refused,
+    #[serde(rename = "unreachable")]
     Unreachable,
+    #[serde(rename = "not_found")]
     NotFound,
+    #[serde(rename = "already_pending")]
     AlreadyPending,
+    #[serde(rename = "unavailable")]
     Unavailable,
+    #[serde(rename = "strong_required")]
     StrongRequired,
+    #[serde(rename = "failed")]
     Failed,
 }
 

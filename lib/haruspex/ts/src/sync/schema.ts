@@ -1,0 +1,140 @@
+import { z } from "zod";
+import { MAX_LINK_OPS } from "../devices/link/schema.js";
+import { DeviceOpWireSchema, peerKeyText } from "../devices/schema.js";
+import { inboxEntryId, inboxEntryStatus, notificationPolicy } from "../inbox/read-model/schema.js";
+import { isJsonValue } from "../social/policy/json.js";
+import { validateBio, validateDisplayName, validateStatus, type ProfileStatus } from "../social/profile/profile.js";
+import { isAgentName } from "../version/agent.js";
+import { parseSemver } from "../version/semver.js";
+import { MAX_CLOCK_SKEW_MS, parseHlc } from "./hlc.js";
+import { SYNC_KINDS, type SyncKind } from "./merge.js";
+import type { SyncNotice } from "./notices.js";
+
+const envelope = {
+  id: z.string().min(1).max(256),
+  v: z.literal(1),
+  rev: z.int().nonnegative(),
+  updated_at: z.int().nonnegative(),
+  deleted_at: z.int().nonnegative().nullable(),
+  hlc: z.string().max(290),
+  origin: peerKeyText.nullable(),
+};
+const fieldHlc = z.record(z.string(), z.string().max(290));
+const cap = z.int().nonnegative();
+export const profileFields = z.strictObject({
+  name: z.string().refine((value) => validateDisplayName(value).ok),
+  bio: z.string().refine((value) => validateBio(value).ok).nullable(),
+  accent: z.int().nullable(),
+  avatar: z.string().regex(/^blake3:[a-f0-9]{64}$/i).nullable(),
+  // added after the first release: an older reader keeps it as sent and does not read it.
+  status: z.custom<ProfileStatus>((value) => {
+    const valid = validateStatus(value);
+    return valid.ok && valid.value.text === (value as ProfileStatus).text;
+  }).nullable(),
+}).partial();
+// reachability is per device and no longer synced: a record from an older release that still carries
+// it keeps the field as sent, and it is never read.
+export const settingsFields = z.strictObject({
+  audience: z.enum(["nobody", "friends", "everyone"]),
+  relay_policy: z.strictObject({
+    holdFor: z.enum(["friends", "nobody"]),
+    maxItems: cap, maxPerPeer: cap, maxPerTarget: cap, maxPayloadBytes: cap, maxTtlMs: cap,
+  }),
+  requests: z.enum(["allowed", "not_allowed"]),
+  knocks: z.enum(["friends", "anyone", "off"]),
+  notification_policy: notificationPolicy,
+}).partial();
+// a field added by a later release is kept as sent and not read; the known fields still merge.
+export const profileBody = z.object({ ...profileFields.shape, ...envelope, field_hlc: fieldHlc }).passthrough();
+// an unsupported policy shape must not stop unrelated settings from syncing.
+export const settingsBody = z.object({ ...settingsFields.shape, knocks: z.unknown().optional(), notification_policy: z.unknown().optional(),
+  ...envelope, field_hlc: fieldHlc }).passthrough();
+export const inboxEntryBody = inboxEntryStatus.extend({ ...envelope, id: inboxEntryId });
+export const DEVICE_PLATFORMS = ["web", "desktop", "android", "ios", "server", "other"] as const;
+/** what a device says about its own use; only the device itself writes it, so it merges as one value. */
+export const activityFields = z.strictObject({
+  lastActiveAt: z.int().nonnegative(),
+  app: z.strictObject({
+    name: z.string().refine(isAgentName),
+    version: z.string().max(64).refine((value) => parseSemver(value).ok),
+  }).nullable(),
+  platform: z.enum(DEVICE_PLATFORMS),
+});
+export const activityBody = activityFields.extend({ ...envelope, id: peerKeyText });
+/** a stored activity entry read back without its envelope fields. */
+export const activityEntry = z.object(activityFields.shape);
+/** how far this identity has read one chat thread; the record id is the thread id. */
+export const chatReadFields = z.strictObject({
+  upTo: z.strictObject({ at: z.int().nonnegative(), id: z.string().min(1).max(128) }),
+});
+export const chatReadBody = chatReadFields.extend(envelope);
+export const chatMuteFields = z.strictObject({ muted: z.boolean() });
+export const chatMuteBody = chatMuteFields.extend({
+  ...envelope, id: z.string().min(1).max(128), deleted_at: z.null(), field_hlc: fieldHlc,
+});
+export const rawRecord = z.strictObject({ kind: z.enum(SYNC_KINDS), record: z.object(envelope).passthrough() });
+
+export const noticeSchema = z.array(z.strictObject({
+  id: z.string(), kind: z.enum(SYNC_KINDS), recordId: z.string(), field: z.string(),
+  previous: z.custom<SyncNotice["previous"]>((v) => isJsonValue(v)),
+  next: z.custom<SyncNotice["next"]>((v) => isJsonValue(v)),
+  origin: z.string(), at: z.int().nonnegative(),
+})).max(50);
+
+export const MAX_SUMMARY_ITEMS = 500;
+export const MAX_SYNC_RECORDS = 200;
+export const MAX_SYNC_BYTES = 256 * 1024;
+
+export const itemOf = (kinds: readonly SyncKind[]) =>
+  z.object({ kind: z.enum(SYNC_KINDS).refine((kind) => kinds.includes(kind)), id: z.string().min(1).max(256) });
+export const summaryItemOf = (kinds: readonly SyncKind[]) =>
+  itemOf(kinds).extend({ hlc: z.string().refine((text) => text === "" || parseHlc(text) !== undefined) });
+
+const message = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =>
+  z.object({ type: z.literal(type), v: z.literal(1).default(1), ...shape });
+
+export function syncByteLength(value: unknown): number {
+  try {
+    return utf8.encode(JSON.stringify(value)).length;
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    // a malformed record can be deeply nested without exceeding the frame's byte limit.
+    let bytes = 0;
+    const pending: unknown[] = [value];
+    while (pending.length && bytes <= MAX_SYNC_BYTES) {
+      const next = pending.pop();
+      if (Array.isArray(next)) {
+        bytes += 2 + Math.max(0, next.length - 1);
+        for (const child of next) pending.push(child ?? null);
+      } else if (next !== null && typeof next === "object") {
+        const entries = Object.entries(next).filter(([, child]) => child !== undefined);
+        bytes += 2 + Math.max(0, entries.length - 1);
+        for (const [key, child] of entries) {
+          bytes += utf8.encode(JSON.stringify(key)).length + 1;
+          pending.push(child);
+        }
+      } else bytes += utf8.encode(JSON.stringify(next)).length;
+    }
+    return bytes;
+  }
+}
+
+const utf8 = new TextEncoder();
+
+export function syncMessageSchemas(kinds: readonly SyncKind[]) {
+  const item = itemOf(kinds);
+  const Summary = message("haruspex:sync-summary", {
+    identity: peerKeyText, items: z.array(summaryItemOf(kinds)).max(MAX_SUMMARY_ITEMS),
+    more: z.boolean().optional(), page: z.int().nonnegative(),
+  });
+  const Want = message("haruspex:sync-want", { items: z.array(item).max(MAX_SUMMARY_ITEMS) });
+  const Records = message("haruspex:sync-records", {
+    records: z.array(z.unknown()).max(MAX_SYNC_RECORDS), more: z.boolean().optional(),
+  }).refine((value) => syncByteLength(value) <= MAX_SYNC_BYTES, { message: "sync record batch exceeds 256 KiB" });
+  const Ops = message("haruspex:sync-ops", { ops: z.array(DeviceOpWireSchema).max(MAX_LINK_OPS) })
+    .refine((value) => syncByteLength(value) <= MAX_SYNC_BYTES, { message: "sync operations exceed 256 KiB" });
+  const Skew = message("haruspex:sync-skew", {
+    items: z.array(item.extend({ ahead: z.int().min(MAX_CLOCK_SKEW_MS + 1) })).max(MAX_SYNC_RECORDS),
+  });
+  return { Summary, Want, Records, Ops, Skew };
+}

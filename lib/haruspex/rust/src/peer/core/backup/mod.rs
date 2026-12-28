@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use zod_gen_derive::ZodSchema;
 
 use crate::{
     backup::{
@@ -36,40 +37,54 @@ const REFRESH_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const TTL_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 
 /// why a backup step did not happen (plan 3.7); `code()` is stable and names a catalog key.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
-#[serde(tag = "code", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema, thiserror::Error)]
+#[serde(tag = "code")]
 #[non_exhaustive]
 pub enum BackupReason {
     #[error("passkey prf unavailable: {}", .reason.code())]
+    #[serde(rename = "prf_unavailable")]
     PrfUnavailable { reason: PrfUnavailable },
     #[error("no backup found")]
+    #[serde(rename = "backup_not_found")]
     BackupNotFound,
     #[error("backup bundle invalid")]
+    #[serde(rename = "bundle_invalid")]
     BundleInvalid,
     #[error("authorizer not registered")]
+    #[serde(rename = "authorizer_not_registered")]
     AuthorizerNotRegistered,
     #[error("rules too new")]
+    #[serde(rename = "rules_too_new")]
     RulesTooNew,
     #[error("backup hub unreachable")]
+    #[serde(rename = "hub_unreachable")]
     HubUnreachable,
     #[error("recovery code invalid")]
+    #[serde(rename = "recovery_code_invalid")]
     RecoveryCodeInvalid,
     #[error("backup bundle too large")]
+    #[serde(rename = "bundle_too_large")]
     BundleTooLarge,
     #[error("no backup hub configured")]
+    #[serde(rename = "no_hub")]
     NoHub,
     #[error("backup failed")]
+    #[serde(rename = "failed")]
     Failed,
 }
 
 /// why a passkey gave no PRF result (plan 3.5); the passkey port (BACKUP-1b) reports these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum PrfUnavailable {
+    #[serde(rename = "no_prf_extension")]
     NoPrfExtension,
+    #[serde(rename = "unsupported_authenticator")]
     UnsupportedAuthenticator,
+    #[serde(rename = "salt_rejected")]
     SaltRejected,
+    #[serde(rename = "ceremony_denied")]
     CeremonyDenied,
+    #[serde(rename = "unknown")]
     Unknown,
 }
 
@@ -142,22 +157,25 @@ impl PeerBackupError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum BackupState {
     /// not set up yet: `enable` shows the recovery code once.
+    #[serde(rename = "off")]
     Off,
+    #[serde(rename = "on")]
     On,
+    #[serde(rename = "opted_out")]
     OptedOut,
     /// no relay is configured to hold a bundle.
+    #[serde(rename = "no_hub")]
     NoHub,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
 pub struct BackupStatus {
     pub state: BackupState,
     pub hub: Option<PeerKey>,
+    #[serde(rename = "lastOkAt")]
     pub last_ok_at: Option<u64>,
     pub seq: u64,
     pub generation: u64,
@@ -166,10 +184,10 @@ pub struct BackupStatus {
     pub reason: Option<BackupReason>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
 pub struct BackupEnabled {
     /// shown once; `None` when backup was already on.
+    #[serde(rename = "recoveryCode")]
     pub recovery_code: Option<String>,
     pub status: BackupStatus,
 }
@@ -185,28 +203,25 @@ pub struct BackupRestored {
     pub datasets: Datasets,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
 pub struct BackupDatasetUsage {
     pub name: String,
     pub bytes: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
 pub struct BackupHubUsage {
     pub hub: PeerKey,
     pub used: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub allowed: Option<u64>,
     /// the relay's per-put cap for `haruspex:backup`, not its storage quota.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "bundleCap", skip_serializing_if = "Option::is_none")]
     pub bundle_cap: Option<u64>,
     pub datasets: Vec<BackupDatasetUsage>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
 pub struct BackupUsage {
     pub hubs: Vec<BackupHubUsage>,
 }

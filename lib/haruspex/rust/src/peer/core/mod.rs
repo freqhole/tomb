@@ -113,6 +113,7 @@ pub use devices::link::host::{
 pub(super) use devices::link::words as link_words;
 pub use devices::link::{DeviceLinkApproval, DeviceLinkError, PeerDeviceLink};
 pub use devices::sync::{DevicePlatform, PeerSyncOptions};
+pub(super) use devices::BridgeDeviceSnapshot;
 pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};
 pub use groups::{GroupCreateOptions, GroupError, GroupErrorCode, PeerGroupsSnapshot};
 pub use notifications::{InboxUndo, PeerInbox, PeerNotifications};

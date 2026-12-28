@@ -1,4 +1,4 @@
-import { MAX_FRIEND_AUTHORITY } from "../../devices/wire.js";
+import { MAX_FRIEND_AUTHORITY } from "../../devices/schema.js";
 import type { PeerKey } from "../../identity/index.js";
 import { isDiscoverableApp } from "../../inbox/app-display.js";
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";

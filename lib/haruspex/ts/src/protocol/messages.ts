@@ -61,7 +61,7 @@ export {
   WireKnockScopeSchema,
   WireKnockStatusSchema,
   WireRoleSchema,
-} from "./shared.js";
+} from "./schema.js";
 export type {
   BrowseCapability,
   Capabilities,
@@ -69,7 +69,7 @@ export type {
   WireKnockScope,
   WireKnockStatus,
   WireRole,
-} from "./shared.js";
+} from "./schema.js";
 
 /** a profile-doc pointer entry in a gossip digest. */
 export type GossipDigestProfileEntry = z.infer<typeof GossipDigestProfileEntrySchema>;

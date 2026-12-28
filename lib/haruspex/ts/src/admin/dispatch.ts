@@ -4,6 +4,9 @@
 // operations back.
 
 import { z } from "zod";
+import { adminErrorDetailSchema } from "./schema.js";
+
+export { adminErrorDetailSchema, adminRequestSchema } from "./schema.js";
 
 /** anything that can run an admin command and return its data, throwing on a
  *  failed response. an app's own admin client satisfies this structurally. */
@@ -11,17 +14,6 @@ export interface AdminDispatch {
   dispatchOrThrow(command: string, args?: unknown): Promise<unknown>;
 }
 
-export const adminRequestSchema = z.strictObject({
-  id: z.string(), name: z.string(), message: z.string(),
-  status: z.enum(["pending", "accepted", "rejected"]), createdAt: z.int(),
-});
-
-/** one structured error from a failed admin command. */
-export const adminErrorDetailSchema = z.object({
-  error_type: z.string().optional(),
-  title: z.string().optional(),
-  detail: z.string(),
-});
 export type AdminErrorDetail = z.infer<typeof adminErrorDetailSchema>;
 
 /** the `errors` of a failed command response carried by a thrown error

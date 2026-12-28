@@ -4,7 +4,7 @@ import { acceptKnock, denyKnock, ignoreKnock } from "../../knock/responder.js";
 import { scopeEqual } from "../../knock/rows.js";
 import { KnockConflictError, type KnockRecord, type KnockScope, type KnockTransport } from "../../knock/types.js";
 import { decodeRequesterKnockOutcomeV1, encodeRequesterKnockOutcomeV1 } from "../../protocol/client/requester-knock.js";
-import { WireKnockScopeSchema } from "../../protocol/shared.js";
+import { WireKnockScopeSchema } from "../../protocol/schema.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import { liveEdge } from "../../social/friend/edge.js";
 import type { KnockFailure, KnockService, PeerAccess } from "../access.js";

@@ -181,6 +181,13 @@ impl Serialize for Semver {
     }
 }
 
+/// a semver string on the wire; the parser, not the schema, checks its shape.
+impl zod_gen::ZodSchema for Semver {
+    fn zod_schema() -> String {
+        zod_gen::zod_string().to_string()
+    }
+}
+
 impl<'de> Deserialize<'de> for Semver {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where

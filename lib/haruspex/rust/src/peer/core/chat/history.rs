@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
+use zod_gen_derive::ZodSchema;
 
 use crate::social::{
     OrderedCursor, OrderedPage, SocialLimitName, SocialTransaction, ORDERED_PAGE_MAX,
@@ -14,7 +15,7 @@ use super::{
     SealStatus, StoredChatMessage, ThreadSummary, CHAT_UNREAD_SCAN,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct ChatReply {
@@ -25,7 +26,7 @@ pub struct ChatReply {
     pub state: Option<ChatReplyState>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct ChatReaction {
@@ -33,12 +34,14 @@ pub struct ChatReaction {
     pub by: Vec<crate::identity::PeerKey>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[non_exhaustive]
 pub enum ChatReplyState {
+    #[serde(rename = "held")]
     Held,
+    #[serde(rename = "missing")]
     Missing,
+    #[serde(rename = "deleted")]
     Deleted,
 }
 

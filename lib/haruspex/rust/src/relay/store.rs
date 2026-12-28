@@ -3,6 +3,7 @@
 
 use async_trait::async_trait;
 use serde::Deserialize;
+use zod_gen_derive::ZodSchema;
 
 use super::target::RelayTarget;
 use crate::error::StoreError;
@@ -149,37 +150,44 @@ pub enum RelayPutResult {
 }
 
 /// who may hand this peer items to hold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize, ZodSchema)]
 #[non_exhaustive]
 pub enum RelayHoldFor {
+    #[serde(rename = "friends")]
     Friends,
     /// turns holding off.
+    #[serde(rename = "nobody")]
     Nobody,
 }
 
 /// local policy, owned by the user or the app; none of these are protocol constants.
 /// change a field on [`RelayPolicy::default`] to adjust one cap.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize, ZodSchema)]
+#[serde(default)]
 #[non_exhaustive]
 pub struct RelayPolicy {
+    #[serde(rename = "holdFor")]
     pub hold_for: RelayHoldFor,
+    #[serde(rename = "maxItems")]
     pub max_items: u64,
+    #[serde(rename = "maxPerPeer")]
     pub max_per_peer: u64,
+    #[serde(rename = "maxPerTarget")]
     pub max_per_target: u64,
+    #[serde(rename = "maxPayloadBytes")]
     pub max_payload_bytes: u64,
     /// a held item never outlives this, whatever its signed deadline says.
+    #[serde(rename = "maxTtlMs")]
     pub max_ttl_ms: u64,
     /// byte caps over `payload.len()`; `None` leaves only the item caps.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "maxBytes", skip_serializing_if = "Option::is_none")]
     pub max_bytes: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "maxBytesPerPeer", skip_serializing_if = "Option::is_none")]
     pub max_bytes_per_peer: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "maxBytesPerTarget", skip_serializing_if = "Option::is_none")]
     pub max_bytes_per_target: Option<u64>,
     /// the least time between two accepted puts to one bound slot; `None` sets no floor.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "slotFloorMs", skip_serializing_if = "Option::is_none")]
     pub slot_floor_ms: Option<u64>,
 }
 
