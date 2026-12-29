@@ -60,9 +60,10 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use zod_gen_derive::ZodSchema;
 
+use crate::peer::core::outbox::{OutboxDraft, OutboxItem};
 use crate::{
     identity::PeerKey,
-    social::{LimitReached, OrderedCursor, UnixMillis},
+    social::{LimitReached, OrderedCursor, SocialLimitName, UnixMillis},
 };
 
 use super::{
@@ -106,6 +107,31 @@ pub enum ChatMessageStatus {
     Failed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[non_exhaustive]
+pub enum ChatDeleteScope {
+    #[serde(rename = "everyone")]
+    Everyone,
+    #[serde(rename = "me")]
+    Me,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ChatDeletion {
+    pub at: i64,
+    pub scope: ChatDeleteScope,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ChatEdited {
+    pub at: i64,
+    pub count: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
@@ -125,6 +151,10 @@ pub struct StoredChatMessage {
     pub reactions: Vec<ChatReaction>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ext: Option<crate::record::Ext>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<ChatEdited>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<ChatDeletion>,
     /// for a message this identity wrote: how far it got. absent on a message received.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<ChatMessageStatus>,
@@ -142,6 +172,8 @@ impl StoredChatMessage {
             reply: None,
             reactions: Vec::new(),
             ext: None,
+            edited: None,
+            deleted: None,
             status: None,
         }
     }
@@ -587,4 +619,281 @@ async fn friend_check(ctx: &Context, friend: &PeerKey) -> Result<(), ChatError> 
             "chat opens only with a friend",
         )),
     }
+}
+
+impl PeerChat<'_> {
+    /// edits this identity's message, up to ten revisions.
+    pub async fn edit(&self, thread: &str, message: &str, text: &str) -> Result<(), ChatError> {
+        mutate(self.0, thread, message, Mutation::Edit(text.to_owned())).await
+    }
+
+    /// deletes this identity's message for everyone.
+    pub async fn remove(&self, thread: &str, message: &str) -> Result<(), ChatError> {
+        mutate(self.0, thread, message, Mutation::Remove).await
+    }
+
+    /// hides a message on this device only; this never enters the outbox.
+    pub async fn hide(&self, thread: &str, message: &str) -> Result<(), ChatError> {
+        let ctx = self.0;
+        history::known_thread(ctx, thread).await?;
+        if !content::hex_id(message) {
+            return Err(ChatError::new(
+                ChatErrorCode::NotFound,
+                "no such chat message",
+            ));
+        }
+        let now = ctx.options.clock.now();
+        let _guard = ctx.chat.mutation.lock().await;
+        let changed = in_tx!(ctx, |tx| {
+            let Some(mut record) = records::find_record(tx, thread, message).await? else {
+                return Err(ChatError::new(
+                    ChatErrorCode::NotFound,
+                    "no such chat message",
+                ));
+            };
+            if !apply::hide(&mut record.message, now.get()) {
+                return Ok(false);
+            }
+            record.edit = None;
+            let _ = records::clear_marks(tx, message, now).await?;
+            let _ = backlog::discard_target(tx, thread, message, now).await?;
+            if !records::replace_message(tx, &record).await? {
+                return Err(PeerError::Invalid("chat message disappeared while hiding").into());
+            }
+            Ok(true)
+        })?;
+        if changed {
+            ctx.chat_emit(ChatEvent::Changed {
+                thread: thread.to_owned(),
+                message: message.to_owned(),
+            });
+            ctx.changed();
+        }
+        Ok(())
+    }
+}
+
+enum Mutation {
+    Edit(String),
+    Remove,
+}
+
+async fn mutate(
+    ctx: &Arc<Context>,
+    thread: &str,
+    message: &str,
+    mutation: Mutation,
+) -> Result<(), ChatError> {
+    history::known_thread(ctx, thread).await?;
+    if !content::hex_id(message) {
+        return Err(ChatError::new(
+            ChatErrorCode::NotFound,
+            "no such chat message",
+        ));
+    }
+    if let Mutation::Edit(text) = &mutation {
+        if text.trim().is_empty() {
+            return Err(ChatError::new(
+                ChatErrorCode::InvalidText,
+                "a chat message needs text",
+            ));
+        }
+        let length = text.chars().count();
+        let max = ctx.options.limits.get(SocialLimitName::ChatText);
+        if length > max {
+            return Err(ChatError::limited(LimitReached {
+                limit: SocialLimitName::ChatText,
+                max,
+                current: length,
+            }));
+        }
+    }
+    if ctx.options.chat.is_none() {
+        return Err(ChatError::unavailable());
+    }
+
+    let thread_record = in_tx!(ctx, |tx| records::load_thread(tx, thread).await)?
+        .ok_or_else(ChatError::not_found)?;
+    let friend = thread_record
+        .pair_peer(ctx.key())
+        .ok_or_else(ChatError::not_found)?
+        .clone();
+    if content::pair_thread(ctx.key(), &friend)? != thread {
+        return Err(ChatError::not_found());
+    }
+    friend_check(ctx, &friend).await?;
+
+    let existing = in_tx!(ctx, |tx| records::find_record(tx, thread, message).await)?
+        .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "no such chat message"))?;
+    validate(&existing, ctx, &mutation)?;
+    if matches!(&mutation, Mutation::Edit(text) if existing.message.text == *text)
+        || matches!((&mutation, &existing.message.deleted), (Mutation::Remove, Some(deleted)) if deleted.scope == ChatDeleteScope::Everyone)
+    {
+        return Ok(());
+    }
+
+    ctx.outbox_start().await?;
+    let _guard = ctx.chat.mutation.lock().await;
+    let active = ctx.outbox_active(send::CHAT_OUTBOX).await?;
+    let now = ctx.options.clock.now();
+    let seed = ctx.options.ids.next("chat-message");
+    let nonce = content::id(ctx.options.signer.key(), &seed)?;
+    let item_id = content::id(ctx.key(), &nonce)?;
+    let item: Option<OutboxItem> = in_tx!(ctx, |tx| {
+        let Some(mut record) = records::find_record(tx, thread, message).await? else {
+            return Err(ChatError::new(
+                ChatErrorCode::NotFound,
+                "no such chat message",
+            ));
+        };
+        validate(&record, ctx, &mutation)?;
+        let mut replace = None;
+        let mut pending_revision = None;
+        for item in active.iter().filter(|item| item.target == friend) {
+            let Some((
+                row,
+                Some(records::OutBody::Plain {
+                    conversation,
+                    content: pending,
+                }),
+            )) = records::load_out(tx, &item.id).await?
+            else {
+                continue;
+            };
+            let revision = match (conversation == thread, pending.kind) {
+                (true, content::Kind::Edit { of, rev, .. }) if of == record.nonce => Some(rev),
+                _ => None,
+            };
+            if let Some(revision) = revision {
+                replace = Some((item.clone(), row));
+                pending_revision = Some(revision);
+                break;
+            }
+        }
+        let content = match &mutation {
+            Mutation::Edit(text) => {
+                if record.message.text == *text {
+                    return Ok(None);
+                }
+                let revision = match pending_revision {
+                    Some(revision)
+                        if record
+                            .edit
+                            .as_ref()
+                            .is_some_and(|edit| edit.rev == revision) =>
+                    {
+                        revision
+                    }
+                    Some(_) => {
+                        return Err(PeerError::Invalid(
+                            "unsealed chat edit does not match local revision",
+                        )
+                        .into());
+                    }
+                    None => record
+                        .edit
+                        .as_ref()
+                        .map_or(Some(1), |edit| edit.rev.checked_add(1))
+                        .filter(|revision| *revision <= content::CHAT_EDIT_MAX)
+                        .ok_or_else(|| {
+                            ChatError::new(
+                                ChatErrorCode::LimitReached,
+                                "chat message reached the edit revision limit",
+                            )
+                        })?,
+                };
+                let at = record
+                    .edit
+                    .as_ref()
+                    .map_or(now.get(), |edit| edit.at.saturating_add(1).max(now.get()));
+                UnixMillis::new(at).map_err(PeerError::Invalid)?;
+                content::ChatContent::edit(nonce, at, &record.nonce, revision, text)
+            }
+            Mutation::Remove => {
+                if record
+                    .message
+                    .deleted
+                    .as_ref()
+                    .is_some_and(|deleted| deleted.scope == ChatDeleteScope::Everyone)
+                {
+                    return Ok(None);
+                }
+                content::ChatContent::delete(nonce, now.get(), &record.nonce)
+            }
+        };
+        content.encode()?;
+        if matches!(&mutation, Mutation::Edit(_)) && replace.is_some() {
+            record.edit = None;
+        }
+        if !receive::apply_mutation(tx, &mut record, ctx.key(), &content, now).await? {
+            return Err(PeerError::Invalid("chat mutation was not applied").into());
+        }
+        if !records::replace_message(tx, &record).await? {
+            return Err(PeerError::Invalid("chat message disappeared during mutation").into());
+        }
+        if replace.is_none() {
+            let pending = active.iter().filter(|item| item.target == friend).count();
+            ctx.check_limit(SocialLimitName::ChatPending, pending)
+                .map_err(ChatError::limited)?;
+        }
+        let body = records::OutBody::Plain {
+            conversation: thread.to_owned(),
+            content: content.clone(),
+        };
+        let item = if let Some((item, row)) = replace {
+            records::put_out(tx, &item.id, Some(&body), Some(&row), now).await?;
+            item
+        } else {
+            records::put_out(tx, &item_id, Some(&body), None, now).await?;
+            ctx.outbox_insert(
+                tx,
+                OutboxDraft {
+                    id: item_id.clone(),
+                    kind: send::CHAT_OUTBOX.to_owned(),
+                    target: friend,
+                    payload_ref: item_id.clone(),
+                    expires_at: None,
+                },
+            )
+            .await?
+        };
+        Ok(Some(item))
+    })?;
+    if let Some(item) = item {
+        ctx.chat_emit(ChatEvent::Changed {
+            thread: thread.to_owned(),
+            message: message.to_owned(),
+        });
+        ctx.changed();
+        let task = Arc::clone(ctx);
+        ctx.tasks.lock().unwrap().spawn_on(
+            async move {
+                if let Err(error) = task.outbox_committed(item).await {
+                    task.finding("chat_mutation_attempt_failed", error);
+                }
+            },
+            &ctx.runtime,
+        );
+    }
+    Ok(())
+}
+
+fn validate(
+    record: &records::ChatHistoryEntry,
+    ctx: &Context,
+    mutation: &Mutation,
+) -> Result<(), ChatError> {
+    if record.message.author != *ctx.key() {
+        return Err(ChatError::new(
+            ChatErrorCode::NotFound,
+            "no such chat message",
+        ));
+    }
+    if matches!(mutation, Mutation::Edit(_)) && record.message.deleted.is_some() {
+        return Err(ChatError::new(
+            ChatErrorCode::NotFound,
+            "no such chat message",
+        ));
+    }
+    Ok(())
 }

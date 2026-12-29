@@ -15,6 +15,11 @@ fn shared_vectors_match_canonical_bytes_ids_and_signatures() {
     }
     for (name, vector) in &fixture.ops {
         let op = fixture.op(name);
+        assert_eq!(
+            serde_json::to_value(&op).unwrap(),
+            fixture.op_value(name),
+            "{name}"
+        );
         let bytes = device_op_statement_bytes(&op.statement).unwrap();
         assert_eq!(hex::encode(&bytes), vector.bytes_hex, "{name}");
         assert_eq!(device_op_id(&bytes), op.id, "{name}");
@@ -387,6 +392,47 @@ fn unseen_ops_by_an_effectively_removed_key_never_change_generated_active_sets()
         }
     }
     assert!(checked > 0);
+}
+
+#[test]
+fn sync_batches_decode_and_admit_every_op() {
+    use crate::protocol::codec::{DeviceOpsMessage, DEVICE_OPS_KINDS};
+    use crate::protocol::{decode_with_registry, RegisteredMessage};
+    use crate::sync::messages::{SyncMessageBody, SYNC_MESSAGE_KINDS};
+
+    let fixture = Fixture::load();
+    let identity = fixture.peer("a");
+    for batch in &fixture.batches {
+        let ops: Vec<_> = batch
+            .ops
+            .iter()
+            .map(|name| fixture.op_value(name))
+            .collect();
+        let sync = serde_json::json!({"type": "haruspex:sync-ops", "v": 1, "ops": ops});
+        let Ok(RegisteredMessage::Registered(message)) =
+            decode_with_registry(sync, SYNC_MESSAGE_KINDS)
+        else {
+            panic!("{}", batch.name);
+        };
+        let SyncMessageBody::Ops { ops: synced } = message.body else {
+            panic!("{}", batch.name);
+        };
+        let direct = serde_json::json!({
+            "type": "haruspex:device-ops", "v": 1, "identity": identity, "ops": ops,
+        });
+        let Ok(RegisteredMessage::Registered(DeviceOpsMessage { ops: direct, .. })) =
+            decode_with_registry(direct, DEVICE_OPS_KINDS)
+        else {
+            panic!("{}", batch.name);
+        };
+        assert_eq!(synced, direct, "{}", batch.name);
+        let admitted = admit_device_ops(identity, &[], &synced, &DeviceLimits::default()).unwrap();
+        assert_eq!(admitted.accepted, synced, "{}", batch.name);
+        assert!(derive_device_set(identity, &synced)
+            .unwrap()
+            .rejected
+            .is_empty());
+    }
 }
 
 #[tokio::test]

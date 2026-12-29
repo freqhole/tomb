@@ -2,6 +2,7 @@ import type { VerifySignature } from "../../identity/signing.js";
 import { verifySignature } from "../../identity/verify-signature.js";
 import type { DeviceEntry, DeviceOp, DeviceOpStatement, DeviceSet, IdentityRef, OpRejection } from "../ops.js";
 import { ReadyIds } from "../order.js";
+import { understoodDeviceOp } from "../statement.js";
 import { inspect } from "./proof.js";
 import { saw, view, type Event } from "./view.js";
 
@@ -27,9 +28,11 @@ export class DeviceHistoryTooLong extends Error {
 const rank = (reason?: OpRejection) => reason === undefined ? 3 :
   reason === "bad_acceptance" ? 2 : reason === "bad_signature" ? 1 : 0;
 
-function validate({ kind, by, key }: DeviceOpStatement, statuses: ReturnType<typeof view>["statuses"]): OpRejection | undefined {
+function validate(statement: DeviceOpStatement, statuses: ReturnType<typeof view>["statuses"]): OpRejection | undefined {
+  const { kind, by, key } = statement;
   if (kind === "genesis") return;
   if (statuses.get(by)?.status !== "active") return "signer_not_active";
+  if (!understoodDeviceOp(statement)) return;
   if (kind === "identity_retired") return;
   const target = statuses.get(key)?.status;
   if (kind === "add_key") return target === undefined ? undefined : "key_already_known";
@@ -107,6 +110,7 @@ export async function deriveDeviceSet(
     }
   }
   const { statuses, standing } = view(identity, valid);
+  const understood = valid.filter((event) => understoodDeviceOp(event.statement));
   let rules = DEVICE_RULES;
   for (const { by, rules: required } of newer.values()) {
     const status = statuses.get(by)?.status;
@@ -118,7 +122,7 @@ export async function deriveDeviceSet(
   }
 
   const devices = new Map<IdentityRef, DeviceEntry>();
-  for (const { statement: { kind, key, by, at, label } } of valid) {
+  for (const { statement: { kind, key, by, at, label } } of understood) {
     if ((kind === "genesis" || kind === "add_key") && !devices.has(key)) {
       devices.set(key, { key, ...statuses.get(key)!, label: label ?? null,
         addedBy: kind === "genesis" ? null : by, addedAt: at, removedBy: null, removedAt: null });
@@ -135,6 +139,6 @@ export async function deriveDeviceSet(
     identity, rules, retired: [...standing].some(({ statement }) => statement.kind === "identity_retired"),
     devices: [...devices.values()], heads: [...heads].sort(),
     rejected: [...rejected.keys()].sort().map((id) => ({ id, reason: rejected.get(id)! })),
-    degraded: valid.filter((event) => !standing.has(event)).map(({ id }) => id).sort(),
+    degraded: understood.filter((event) => !standing.has(event)).map(({ id }) => id).sort(),
   };
 }

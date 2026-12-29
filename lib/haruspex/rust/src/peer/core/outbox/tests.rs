@@ -1,8 +1,8 @@
 use std::{
     future::pending,
     sync::{
-        atomic::{AtomicUsize, Ordering},
         Arc,
+        atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -12,7 +12,7 @@ use crate::{
     friend::{FriendDirection, FriendEdge, FriendStatus},
     identity::Ed25519Signer,
     inbox::read_model::InboxListOptions,
-    peer::{Clock, GroupCreateOptions, PeerOptions, PEER_CORE_APP},
+    peer::{Clock, GroupCreateOptions, PEER_CORE_APP, PeerOptions},
     record::{Envelope, Enveloped},
     social::{
         AppGrantBody, DeltaOperation, Reachability, Scope, ScopedVerb, SenderProfile, SocialDelta,
@@ -285,10 +285,11 @@ async fn sqlite_outbox_restores_interrupted_and_offline_sends_and_failures() {
         .list(InboxListOptions::default())
         .await
         .unwrap();
-    assert!(page
-        .items
-        .iter()
-        .any(|entry| entry.id == "request-failed:failed"));
+    assert!(
+        page.items
+            .iter()
+            .any(|entry| entry.id == "request-failed:failed")
+    );
     core.shutdown().await.unwrap();
 }
 
@@ -322,7 +323,7 @@ impl super::super::chat::SealPort for ReceivingSeal {
         sealed: &super::super::chat::Ciphertext,
         _: UnixMillis,
     ) -> super::super::chat::OpenedItem {
-        use super::super::chat::{OpenedChat, OpenedItem, CHAT_CONTENT_TYPE};
+        use super::super::chat::{CHAT_CONTENT_TYPE, OpenedChat, OpenedItem};
         OpenedItem {
             chats: vec![OpenedChat {
                 sender: self.0.lock().unwrap().clone(),
@@ -448,8 +449,8 @@ async fn profile_save_does_not_wait_for_a_presence_dial() {
 #[tokio::test]
 async fn chat_hides_a_legacy_thread_and_receives_in_the_derived_thread() {
     use super::super::chat::{
-        pair_thread, write_chat_history, Ciphertext, PeerChatOptions, StoredChatMessage,
-        ThreadRecord,
+        Ciphertext, PeerChatOptions, StoredChatMessage, ThreadRecord, pair_thread,
+        write_chat_history,
     };
     use crate::social::MemorySocialStore;
     let network = LoopbackNetwork::default();
@@ -487,24 +488,27 @@ async fn chat_hides_a_legacy_thread_and_receives_in_the_derived_thread() {
     );
     let error = core.chat().send(legacy, "hello").await.unwrap_err();
     assert_eq!(error.code.as_str(), "stale_thread");
-    assert!(core
-        .inner
-        .outbox_active("chat-message")
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        core.inner
+            .outbox_active("chat-message")
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert!(core.chat().threads().await.unwrap().is_empty());
     let snapshot = core.snapshot().await.unwrap().chat;
     assert!(snapshot.threads.is_empty());
     assert_eq!(snapshot.unread_total, 0);
-    assert!(!core
-        .inbox()
-        .list(InboxListOptions::default())
-        .await
-        .unwrap()
-        .items
-        .iter()
-        .any(|entry| entry.kind == "chat-message"));
+    assert!(
+        !core
+            .inbox()
+            .list(InboxListOptions::default())
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .any(|entry| entry.kind == "chat-message")
+    );
 
     core.chat()
         .receive(&Ciphertext::from_sealed(
@@ -568,10 +572,124 @@ impl super::super::chat::SealPort for OfflineSeal {
 }
 
 #[tokio::test]
+async fn chat_edits_coalesce_while_unsealed_without_spending_revisions() {
+    use super::super::chat::PeerChatOptions;
+    use crate::{
+        record::RecordLimits,
+        social::{MemorySocialStore, OrderedPage, RecordId},
+    };
+
+    let network = LoopbackNetwork::default();
+    let clock = ManualClock::default();
+    let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let friend = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+    let store = Arc::new(MemorySocialStore::new(signer.key().clone()).unwrap());
+    seed(store.as_ref(), Some((&friend, FriendDirection::Outbound))).await;
+    let core = open(
+        store.clone(),
+        &network,
+        signer,
+        &clock,
+        Some(PeerChatOptions::new(Arc::new(OfflineSeal), None)),
+    );
+    core.idle().await.unwrap();
+    let thread = core.chat().open(&friend).await.unwrap();
+    let message = core.chat().send(&thread, "original").await.unwrap();
+    core.idle().await.unwrap();
+    let initial = core.inner.outbox_active("chat-message").await.unwrap();
+    assert_eq!(initial.len(), 1);
+
+    core.chat()
+        .edit(&thread, &message, "revision one")
+        .await
+        .unwrap();
+    core.idle().await.unwrap();
+    let first = core.inner.outbox_active("chat-message").await.unwrap();
+    assert_eq!(first.len(), 2);
+    let edit_item = first
+        .iter()
+        .find(|item| item.id != initial[0].id)
+        .unwrap()
+        .clone();
+
+    for text in ["revision two", "revision three"] {
+        core.chat().edit(&thread, &message, text).await.unwrap();
+        core.idle().await.unwrap();
+    }
+
+    let active = core.inner.outbox_active("chat-message").await.unwrap();
+    assert_eq!(active.len(), 2);
+    assert!(active.iter().any(|item| item.id == edit_item.id));
+    let mut tx = store.begin().await.unwrap();
+    let row = tx
+        .load_opaque(
+            "chat_out",
+            &RecordId::new(&edit_item.id).unwrap(),
+            RecordLimits::DEFAULT,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.value["content"]["rev"], 1);
+    assert_eq!(row.value["content"]["text"], "revision three");
+    tx.rollback().await;
+    let page = core
+        .chat()
+        .messages(
+            &thread,
+            OrderedPage::Before {
+                cursor: None,
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].text, "revision three");
+    assert_eq!(page.items[0].edited.as_ref().unwrap().count, 1);
+
+    core.chat().remove(&thread, &message).await.unwrap();
+    core.idle().await.unwrap();
+    let active = core.inner.outbox_active("chat-message").await.unwrap();
+    assert_eq!(active.len(), 2);
+    assert!(active.iter().any(|item| item.id == edit_item.id));
+    let mut tx = store.begin().await.unwrap();
+    let row = tx
+        .load_opaque(
+            "chat_out",
+            &RecordId::new(&edit_item.id).unwrap(),
+            RecordLimits::DEFAULT,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.value["content"]["kind"], "delete");
+    assert!(row.value["content"].get("text").is_none());
+    assert!(!row.value.to_string().contains("revision three"));
+    tx.rollback().await;
+    let page = core
+        .chat()
+        .messages(
+            &thread,
+            OrderedPage::Before {
+                cursor: None,
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].text, "");
+    assert_eq!(
+        page.items[0].deleted.as_ref().unwrap().scope,
+        crate::peer::ChatDeleteScope::Everyone
+    );
+    core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn chat_reaction_coalesces_unsealed_and_enforces_sender_cap() {
     use super::super::chat::{
-        pair_thread, write_chat_history, ChatErrorCode, PeerChatOptions, StoredChatMessage,
-        ThreadRecord,
+        ChatErrorCode, PeerChatOptions, StoredChatMessage, ThreadRecord, pair_thread,
+        write_chat_history,
     };
     use crate::{
         record::RecordLimits,
@@ -676,10 +794,12 @@ async fn chat_reaction_coalesces_unsealed_and_enforces_sender_cap() {
         .await
         .unwrap();
     assert_eq!(page.items[0].reactions.len(), 16);
-    assert!(page.items[0]
-        .reactions
-        .iter()
-        .any(|reaction| reaction.key == "extra"));
+    assert!(
+        page.items[0]
+            .reactions
+            .iter()
+            .any(|reaction| reaction.key == "extra")
+    );
     core.shutdown().await.unwrap();
 }
 
@@ -956,6 +1076,264 @@ async fn chat_viewing_and_mute_control_notifications() {
 }
 
 #[tokio::test]
+async fn chat_edits_and_deletes_rewrite_history_without_alerts_or_resurrection() {
+    use super::super::chat::{Ciphertext, PeerChatOptions};
+    use crate::{
+        inbox::read_model::PeerEvent,
+        social::{MemorySocialStore, OrderedPage, SocialStore},
+    };
+
+    let network = LoopbackNetwork::default();
+    let clock = ManualClock::default();
+    let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let friend = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+    let store = Arc::new(MemorySocialStore::new(signer.key().clone()).unwrap());
+    seed(store.as_ref(), Some((&friend, FriendDirection::Outbound))).await;
+    let seal = Arc::new(ReceivingSeal(
+        std::sync::Mutex::new(friend.clone()),
+        friend.clone(),
+    ));
+    let core = open(
+        store.clone(),
+        &network,
+        signer.clone(),
+        &clock,
+        Some(PeerChatOptions::new(seal.clone(), None)),
+    );
+    core.idle().await.unwrap();
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = events.clone();
+    let _subscription =
+        core.subscribe_events(Arc::new(move |event| captured.lock().unwrap().push(event)));
+    let receive =
+        |body: serde_json::Value| Ciphertext::from_sealed(serde_json::to_vec(&body).unwrap());
+    let send_text = |nonce: u8, at: i64, text: &str| {
+        receive(serde_json::json!({
+            "v": 2, "kind": "text", "nonce": format!("{nonce:032x}"),
+            "at": at, "text": text,
+        }))
+    };
+    let chat_id = |sender: &PeerKey, nonce: u8| {
+        crate::peer::chat_id(sender, &format!("{nonce:032x}")).unwrap()
+    };
+    let thread = crate::peer::pair_thread(signer.key(), &friend).unwrap();
+    core.notifications()
+        .set_context(crate::inbox::read_model::NotificationContext {
+            focused: true,
+            thread: None,
+        })
+        .await
+        .unwrap();
+
+    let target = chat_id(&friend, 1);
+    core.chat()
+        .receive(&send_text(1, 1, "private original"))
+        .await
+        .unwrap();
+    core.chat()
+        .receive(&receive(serde_json::json!({
+            "v": 2, "kind": "edit", "nonce": format!("{:032x}", 2),
+            "at": 2, "of": format!("{:032x}", 1), "rev": 1, "text": "edited text",
+        })))
+        .await
+        .unwrap();
+    core.chat()
+        .receive(&receive(serde_json::json!({
+            "v": 2, "kind": "react", "nonce": format!("{:032x}", 3),
+            "at": 3, "to": target, "key": "like", "on": true,
+        })))
+        .await
+        .unwrap();
+    assert_eq!(core.chat().threads().await.unwrap()[0].unread, 1);
+    assert_eq!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| matches!(event, PeerEvent::ChatSound { .. }))
+            .count(),
+        1
+    );
+    core.chat()
+        .receive(&receive(serde_json::json!({
+            "v": 2, "kind": "delete", "nonce": format!("{:032x}", 4),
+            "at": 4, "of": format!("{:032x}", 1),
+        })))
+        .await
+        .unwrap();
+    assert_eq!(core.chat().threads().await.unwrap()[0].unread, 0);
+    let page = core
+        .chat()
+        .messages(
+            &thread,
+            OrderedPage::Before {
+                cursor: None,
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap();
+    let deleted = page
+        .items
+        .iter()
+        .find(|message| message.id == target)
+        .unwrap();
+    assert_eq!(deleted.text, "");
+    assert_eq!(
+        deleted.deleted.as_ref().unwrap().scope,
+        crate::peer::ChatDeleteScope::Everyone
+    );
+    assert!(deleted.edited.is_none());
+    assert!(deleted.reactions.is_empty());
+    let mut tx = store.begin().await.unwrap();
+    let stored = tx
+        .page_ordered(
+            "chat_message",
+            &thread,
+            &OrderedPage::Before {
+                cursor: None,
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.id == target)
+        .unwrap();
+    assert_eq!(stored.value["message"]["text"], "");
+    assert!(!stored.value.to_string().contains("private original"));
+    tx.rollback().await;
+
+    let second_target = chat_id(&friend, 5);
+    core.chat()
+        .receive(&receive(serde_json::json!({
+            "v": 2, "kind": "text", "nonce": format!("{:032x}", 6),
+            "at": 6, "text": "reply", "reply": {
+                "to": second_target, "quote": "untrusted quote"
+            },
+        })))
+        .await
+        .unwrap();
+    let reply_id = chat_id(&friend, 6);
+    let sounds_after_reply = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| matches!(event, PeerEvent::ChatSound { .. }))
+        .count();
+    core.chat()
+        .receive(&receive(serde_json::json!({
+            "v": 2, "kind": "delete", "nonce": format!("{:032x}", 7),
+            "at": 7, "of": format!("{:032x}", 5),
+        })))
+        .await
+        .unwrap();
+    core.chat()
+        .receive(&send_text(5, 5, "must never be stored"))
+        .await
+        .unwrap();
+    assert_eq!(core.chat().threads().await.unwrap()[0].unread, 1);
+    let page = core
+        .chat()
+        .messages(
+            &thread,
+            OrderedPage::Before {
+                cursor: None,
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap();
+    let reply = page
+        .items
+        .iter()
+        .find(|message| message.id == reply_id)
+        .unwrap();
+    assert_eq!(
+        reply.reply.as_ref().unwrap().state,
+        Some(crate::peer::ChatReplyState::Deleted)
+    );
+    assert!(reply.reply.as_ref().unwrap().quote.is_none());
+    assert_eq!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| matches!(event, PeerEvent::ChatSound { .. }))
+            .count(),
+        sounds_after_reply
+    );
+    let mut tx = store.begin().await.unwrap();
+    let stored = tx
+        .page_ordered(
+            "chat_message",
+            &thread,
+            &OrderedPage::Before {
+                cursor: None,
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap();
+    let tombstone = stored
+        .iter()
+        .find(|entry| entry.id == second_target)
+        .unwrap();
+    assert_eq!(tombstone.value["message"]["text"], "");
+    assert!(!tombstone.value.to_string().contains("must never be stored"));
+    tx.rollback().await;
+
+    *seal.0.lock().unwrap() = signer.key().clone();
+    core.chat()
+        .receive(&send_text(8, 8, "sibling original"))
+        .await
+        .unwrap();
+    let sounds_after_sibling = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| matches!(event, PeerEvent::ChatSound { .. }))
+        .count();
+    core.chat()
+        .receive(&receive(serde_json::json!({
+            "v": 2, "kind": "edit", "nonce": format!("{:032x}", 9),
+            "at": 9, "of": format!("{:032x}", 8), "rev": 1, "text": "sibling edit",
+        })))
+        .await
+        .unwrap();
+    assert_eq!(core.chat().threads().await.unwrap()[0].unread, 1);
+    let page = core
+        .chat()
+        .messages(
+            &thread,
+            OrderedPage::Before {
+                cursor: None,
+                limit: 50,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        page.items
+            .iter()
+            .find(|message| message.id == chat_id(signer.key(), 8))
+            .unwrap()
+            .text,
+        "sibling edit"
+    );
+    assert_eq!(
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| matches!(event, PeerEvent::ChatSound { .. }))
+            .count(),
+        sounds_after_sibling
+    );
+    core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn sqlite_outbox_restores_friend_group_and_sealed_chat() {
     use super::super::chat::PeerChatOptions;
     use crate::social::MemorySocialStore;
@@ -1152,6 +1530,15 @@ async fn settlement_retries_conflicts_without_sending_twice() {
             entry: OrderedEntry,
         ) -> Result<bool, SocialStoreError> {
             self.inner.put_ordered(kind, stream, entry).await
+        }
+        async fn replace_ordered(
+            &mut self,
+            kind: &str,
+            stream: &str,
+            id: &str,
+            value: serde_json::Value,
+        ) -> Result<bool, SocialStoreError> {
+            self.inner.replace_ordered(kind, stream, id, value).await
         }
         async fn page_ordered(
             &mut self,

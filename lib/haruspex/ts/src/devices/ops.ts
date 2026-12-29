@@ -14,10 +14,13 @@ export type IdentityRef = PeerKey;
 
 export type DeviceOpKind = "genesis" | "add_key" | "remove_key" | "restore_key" | "identity_retired";
 
-/** what is signed (RFC 8785 canonical json, domain-tagged `haruspex/device-op/v1`). */
+/**
+ * what is signed (RFC 8785 canonical json, domain-tagged `haruspex/device-op/v1`). a kind or field from
+ * newer rules is kept in the signed bytes: critical only with `rules`, otherwise kept with no effect.
+ */
 export interface DeviceOpStatement {
   readonly identity: IdentityRef;
-  readonly kind: DeviceOpKind;
+  readonly kind: DeviceOpKind | (string & {});
   /**
    * genesis: the first device key (equals identity). add_key: the new device. remove_key: the device removed.
    * restore_key: the suspended device made active again. identity_retired: the identity key.
@@ -33,6 +36,8 @@ export interface DeviceOpStatement {
   readonly label?: string;
   /** the replay rules version the op needs, an integer from 2 to 1000; omitted for version 1. */
   readonly rules?: number;
+  /** signed fields from newer rules, kept so the bytes and id round-trip. */
+  readonly [field: string]: unknown;
 }
 
 export interface DeviceOp {

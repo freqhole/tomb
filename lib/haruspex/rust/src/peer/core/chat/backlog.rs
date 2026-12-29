@@ -265,7 +265,7 @@ pub(super) async fn keep_waiting(
     Ok(evicted)
 }
 
-pub(super) async fn take_reactions(
+pub(super) async fn take_mutations(
     tx: &mut dyn SocialTransaction,
     thread: &str,
     target: &str,
@@ -276,7 +276,10 @@ pub(super) async fn take_reactions(
     for (row, item) in live {
         if item.scope.conversation == thread
             && item.target == target
-            && matches!(item.content.kind, Kind::React { .. })
+            && matches!(
+                item.content.kind,
+                Kind::React { .. } | Kind::Edit { .. } | Kind::Delete { .. }
+            )
         {
             clear(tx, &row, now).await?;
             matching.push(item);
@@ -285,6 +288,22 @@ pub(super) async fn take_reactions(
     matching
         .sort_by(|a, b| (a.content.at, &a.content.nonce).cmp(&(b.content.at, &b.content.nonce)));
     Ok((matching, evicted))
+}
+
+pub(super) async fn discard_target(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    target: &str,
+    now: UnixMillis,
+) -> Result<usize, PeerError> {
+    let (live, _, mut evicted) = load::<Waiting>(tx, WAITING, CHAT_WAITING_MS, now).await?;
+    for (row, item) in live {
+        if item.scope.conversation == thread && item.target == target {
+            clear(tx, &row, now).await?;
+            evicted += 1;
+        }
+    }
+    Ok(evicted)
 }
 
 pub(super) async fn sweep(ctx: &Context) -> Result<Vec<Kept<Unknown>>, PeerError> {

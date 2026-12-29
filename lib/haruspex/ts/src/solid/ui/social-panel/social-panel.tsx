@@ -2,12 +2,15 @@ import { Dialog } from "@kobalte/core/dialog";
 import { createEffect, createMemo, mergeProps, on, untrack, createResource, createSignal, createUniqueId, onCleanup, onMount, For, Show, useContext, type ComponentProps, type JSX } from "solid-js";
 import { Dynamic, Portal } from "solid-js/web";
 import { logger } from "../../../log.js";
-import type { Peer, PeerFailure, PeerResult, PeerSnapshot } from "../../../peer/api.js";
+import type { LocalPeer, Peer, PeerFailure, PeerResult, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendView } from "../../../panel/view-models/friend-list.js";
+import { parsePeerKey } from "../../../identity/foundation/index.js";
 import { useT } from "../i18n/context.jsx";
-import { findApp, withDirectFriendTrust } from "../apps/app-directory.js";
+import { findApp } from "../apps/app-directory.js";
+import type { AppView } from "../apps/app-directory.js";
+import { createPeerInviteDirectory } from "../apps/peer-invite-directory.js";
 import type { SecurityDevicesSectionProps } from "../devices/security-devices.jsx";
 import { InboxList } from "../inbox/inbox-list.jsx";
 import { PanelToolbar } from "../panel-shell/panel-toolbar.jsx";
@@ -113,6 +116,8 @@ export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
   inviteSource?: JoinInviteSource;
   /** identifies the host app for invite matching; never inferred from an invite. */
   inviteResource?: JoinInviteSourceOptions;
+  /** host-registered invite link forms, used when the invited app has none. */
+  hostShareConfig?: Pick<AppView, "shareUrls" | "deepLinks">;
   onLinkDevice?: () => void;
   security?: SecurityDevicesSectionProps;
   /** the host owns this route when supplied, including back and tab changes. */
@@ -291,9 +296,17 @@ function ConnectedPanel(props: SocialPanelProps & {
     const canEdit = () => profile !== undefined && peer.capabilities?.().has("setProfile");
     const friends = createMemo(() => new Map(view.snapshot.friends.groups
       .flatMap(group => group.friends.map(friend => [friend.person.id, friend] as const))));
-    const appDirectory = createMemo(() => props.appDirectory
-      ? withDirectFriendTrust(props.appDirectory, [...friends().values()].map(friend => friend.person))
-      : undefined);
+    const invitePeer = "admin" in peer && "shares" in peer ? peer as LocalPeer | RemotePeer : undefined;
+    const inviteBinding = invitePeer ? createPeerInviteDirectory(() => props.appDirectory, invitePeer, () => props.hostShareConfig) : undefined;
+    const appDirectory = createMemo(() => inviteBinding?.directory() ?? props.appDirectory);
+    const appFriends = createMemo(() => [...friends().values()]);
+    // snapshot friends are projected from resolved friend-edge peer keys, not transport node ids.
+    const friendIdentity = (friend: FriendView) => {
+      const known = friends().get(friend.person.id);
+      if (!known) return undefined;
+      const parsed = parsePeerKey(known.person.id);
+      return parsed.ok ? parsed.peer_key : undefined;
+    };
     const sharedGroups = createMemo(() => sharedGroupNames(view.snapshot.groups));
     const label = () => t("panel-region", { name: view.snapshot.self.name });
     // the snapshot has no read state for requests, invitations or knocks, so mark all read is remembered here.
@@ -469,6 +482,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             get selectedApp() { return route().tab === "apps" ? route().screens?.at(-1)?.id : undefined; },
             onOpenApp: id => select(navigate({ kind: "app", id })),
             get appDirectory() { return appDirectory(); },
+            friendIdentity,
             get self() { return { id: view.snapshot.self.id, name: view.snapshot.self.name }; },
             appsOf: id => {
               const friend = friends().get(id);
@@ -659,7 +673,7 @@ function ConnectedPanel(props: SocialPanelProps & {
                   </Show>
                   <Show when={target()} keyed>
                     {target => <WorkspaceDetail><PanelDestination panel={mergeProps(props, { get appDirectory() { return appDirectory(); } })} target={target} groups={groupApi}
-                      invites={view.snapshot.groups.invites} self={view.snapshot.self} onBack={back} consent={consent} /></WorkspaceDetail>}
+                      invites={view.snapshot.groups.invites} friends={appFriends()} friendIdentity={friendIdentity} self={view.snapshot.self} onBack={back} consent={consent} /></WorkspaceDetail>}
                   </Show>
                 </div>
                 return scoped ? <WorkspaceLayout.Provider value={scoped}>{content()}</WorkspaceLayout.Provider> : content();

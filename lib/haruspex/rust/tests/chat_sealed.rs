@@ -4,7 +4,10 @@
 
 use std::{fs, path::Path};
 
-use haruspex::testing::peer::{build_sealed_peer_world, parse_scenario, ScenarioStepper};
+use haruspex::testing::peer::{
+    build_sealed_peer_world, cast_key, parse_scenario, CastName, ScenarioStepper,
+};
+use serde_json::json;
 
 #[tokio::test]
 async fn sealed_chat_scenarios() {
@@ -15,6 +18,10 @@ async fn sealed_chat_scenarios() {
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .collect();
     paths.sort();
+    paths.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("fixtures/scenarios/relay/shared-app-learned-from-profile.json"),
+    );
     assert!(!paths.is_empty(), "no sealed chat scenarios");
     let mut failures = Vec::new();
     for path in paths {
@@ -44,4 +51,225 @@ async fn sealed_chat_scenarios() {
         failures.extend(failure.map(|failure| format!("{name}: {failure}")));
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[tokio::test]
+async fn chat_edits_and_removals_round_trip_over_bridge() {
+    let scenario = parse_scenario(
+        r#"{"name":"chat-mutations","cast":["nancy","sluggo"],"steps":[
+            {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+            {"settle":true},
+            {"peer":"sluggo","do":"acceptRequest","args":{"from":"nancy"}},
+            {"settle":true}
+        ]}"#,
+    )
+    .unwrap();
+    let world = build_sealed_peer_world(&scenario).await.unwrap();
+    let mut setup = ScenarioStepper::new(&scenario, &world);
+    while let Some(step) = setup.next().await.unwrap() {
+        assert!(step.ok, "{}", step.message.unwrap_or_default());
+    }
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let sluggo = world.peer(CastName::Sluggo).unwrap();
+    let opened = nancy
+        .bridge(json!({
+            "method": "chat_open",
+            "params": {"friend": cast_key(CastName::Sluggo)}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(opened["ok"], true, "{opened}");
+    let thread = opened["value"].as_str().unwrap();
+    let sent = nancy
+        .bridge(json!({
+            "method": "chat_send",
+            "params": {"thread": thread, "text": "first"}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(sent["ok"], true, "{sent}");
+    let message = sent["value"].as_str().unwrap();
+    world.settle().await.unwrap();
+    let received = sluggo
+        .bridge(json!({
+            "method": "chat_messages",
+            "params": {"thread": thread, "limit": 50}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(received["ok"], true, "{received}");
+    assert_eq!(received["value"]["items"][0]["text"], "first", "{received}");
+
+    for revision in 1..=10 {
+        let edited = nancy
+            .bridge(json!({
+                "method": "chat_edit",
+                "params": {
+                    "thread": thread,
+                    "message": message,
+                    "text": format!("revision {revision}")
+                }
+            }))
+            .await
+            .unwrap();
+        assert_eq!(edited["ok"], true, "{edited}");
+        world.settle().await.unwrap();
+    }
+    let outbox = nancy
+        .bridge(json!({
+            "method": "outboxList",
+            "params": {"kind": "chat-message", "limit": 50}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(outbox["value"]["items"].as_array().unwrap().len(), 11);
+
+    let refused = nancy
+        .bridge(json!({
+            "method": "chat_edit",
+            "params": {"thread": thread, "message": message, "text": "revision 11"}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["error"]["code"], "limit_reached");
+    let after_refusal = nancy
+        .bridge(json!({
+            "method": "outboxList",
+            "params": {"kind": "chat-message", "limit": 50}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(
+        after_refusal["value"]["items"].as_array().unwrap().len(),
+        11
+    );
+
+    let non_author = sluggo
+        .bridge(json!({
+            "method": "chat_edit",
+            "params": {"thread": thread, "message": message, "text": "forged"}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(non_author["ok"], false, "{non_author}");
+    assert_eq!(non_author["error"]["code"], "not_found");
+
+    world.settle().await.unwrap();
+    let delivery_outbox = nancy
+        .bridge(json!({
+            "method": "outboxList",
+            "params": {"kind": "chat-message", "limit": 50}
+        }))
+        .await
+        .unwrap();
+    let page = sluggo
+        .bridge(json!({
+            "method": "chat_messages",
+            "params": {"thread": thread, "limit": 50}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(page["ok"], true, "{page}");
+    let item = &page["value"]["items"][0];
+    assert_eq!(
+        item["text"], "revision 10",
+        "page={page}, outbox={delivery_outbox}"
+    );
+    assert_eq!(item["edited"]["count"], 10);
+    let threads = sluggo
+        .bridge(json!({"method": "chat_threads", "params": {}}))
+        .await
+        .unwrap();
+    assert_eq!(threads["value"][0]["unread"], 1);
+
+    let removed = nancy
+        .bridge(json!({
+            "method": "chat_remove",
+            "params": {"thread": thread, "message": message}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(removed["ok"], true, "{removed}");
+    world.settle().await.unwrap();
+    let page = sluggo
+        .bridge(json!({
+            "method": "chat_messages",
+            "params": {"thread": thread, "limit": 50}
+        }))
+        .await
+        .unwrap();
+    let item = &page["value"]["items"][0];
+    assert_eq!(item["text"], "");
+    assert_eq!(item["deleted"]["scope"], "everyone");
+    let threads = sluggo
+        .bridge(json!({"method": "chat_threads", "params": {}}))
+        .await
+        .unwrap();
+    assert_eq!(threads["value"][0]["unread"], 0);
+}
+
+#[tokio::test]
+async fn chat_hide_is_local_and_never_reaches_the_other_identity() {
+    let scenario = parse_scenario(
+        r#"{"name":"chat-local-hide","cast":["nancy","sluggo"],"steps":[
+            {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+            {"settle":true},
+            {"peer":"sluggo","do":"acceptRequest","args":{"from":"nancy"}},
+            {"settle":true}
+        ]}"#,
+    )
+    .unwrap();
+    let world = build_sealed_peer_world(&scenario).await.unwrap();
+    let mut setup = ScenarioStepper::new(&scenario, &world);
+    while let Some(step) = setup.next().await.unwrap() {
+        assert!(step.ok, "{}", step.message.unwrap_or_default());
+    }
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let sluggo = world.peer(CastName::Sluggo).unwrap();
+    let opened = nancy
+        .bridge(json!({
+            "method": "chat_open",
+            "params": {"friend": cast_key(CastName::Sluggo)}
+        }))
+        .await
+        .unwrap();
+    let thread = opened["value"].as_str().unwrap();
+    let sent = nancy
+        .bridge(json!({
+            "method": "chat_send",
+            "params": {"thread": thread, "text": "keep this remotely"}
+        }))
+        .await
+        .unwrap();
+    let message = sent["value"].as_str().unwrap();
+    world.settle().await.unwrap();
+
+    let hidden = nancy
+        .bridge(json!({
+            "method": "chat_hide",
+            "params": {"thread": thread, "message": message}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(hidden["ok"], true, "{hidden}");
+    world.settle().await.unwrap();
+
+    let local = nancy
+        .bridge(json!({
+            "method": "chat_messages",
+            "params": {"thread": thread, "limit": 50}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(local["value"]["items"][0]["deleted"]["scope"], "me");
+    let remote = sluggo
+        .bridge(json!({
+            "method": "chat_messages",
+            "params": {"thread": thread, "limit": 50}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(remote["value"]["items"][0]["text"], "keep this remotely");
+    assert!(remote["value"]["items"][0].get("deleted").is_none());
 }

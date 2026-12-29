@@ -1,23 +1,12 @@
-use serde::Serialize;
-
 use super::ops::{DeviceOp, DeviceOpError, DeviceOpKind, DeviceOpStatement, IdentityRef};
 use crate::identity::{Ed25519Signer, PeerKey, Signature};
 use crate::social::UnixMillis;
 
 pub fn device_op_statement_bytes(statement: &DeviceOpStatement) -> Result<Vec<u8>, DeviceOpError> {
-    #[derive(Serialize)]
-    struct Signed<'a> {
-        domain: &'static str,
-        #[serde(flatten)]
-        statement: &'a DeviceOpStatement,
-    }
-
     let mut deps: Vec<_> = statement.deps.iter().map(String::as_str).collect();
     deps.sort_unstable();
-    let mut value = serde_json::to_value(Signed {
-        domain: "haruspex/device-op/v1",
-        statement,
-    })?;
+    let mut value = serde_json::to_value(statement)?;
+    value["domain"] = "haruspex/device-op/v1".into();
     value["deps"] = serde_json::to_value(deps)?;
     Ok(crate::record::canonical_json(&value)?.into_bytes())
 }
@@ -52,6 +41,8 @@ fn add_statement(
         at,
         label,
         rules: None,
+        unknown_kind: None,
+        extensions: Default::default(),
     }
 }
 
@@ -102,6 +93,8 @@ pub fn create_genesis(signer: &Ed25519Signer) -> Result<DeviceOp, DeviceOpError>
             at: UnixMillis::new(0).unwrap(),
             label: None,
             rules: None,
+            unknown_kind: None,
+            extensions: Default::default(),
         },
         signer,
         |_| None,
@@ -183,6 +176,8 @@ impl DeviceOpStatement {
             at,
             label: None,
             rules: None,
+            unknown_kind: None,
+            extensions: Default::default(),
         }
     }
 

@@ -96,13 +96,18 @@ it.each(["create", "link"] as const)("resumes a real peer invite after reload an
   }
 });
 
-it("keeps an invite when the host has not configured its resource", async () => {
+it("uses the real peer source by default when the host has no resource", async () => {
   const fragment = shareFragment({
     kind: "invite", nodeId: "a".repeat(64), resourceId: "wall", code: "invite_secret_12345", title: "wall",
   });
   const oldUrl = location.href;
   history.replaceState(null, "", `/setup${fragment}`);
-  const peer = { invites: { inspect: vi.fn(), redeem: vi.fn() } };
+  const peer = {
+    invites: {
+      inspect: vi.fn(async () => ({ status: "available", role: "viewer", bound: false })),
+      redeem: vi.fn(async () => ({ status: "joined", role: "member" })),
+    },
+  };
   const bootstrap = {
     state: () => ({ phase: "ready", peer }), subscribe: () => () => {},
     open: async () => ({ ok: true }), cancel: async () => ({ ok: true }),
@@ -112,11 +117,49 @@ it("keeps an invite when the host has not configured its resource", async () => 
   let dispose = mount();
   try {
     await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(fragment));
-    expect(peer.invites.inspect).not.toHaveBeenCalled();
+    expect(peer.invites.inspect).toHaveBeenCalledWith({
+      authority: `ed25519-v1:${"a".repeat(64)}`, resource: "wall", code: "invite_secret_12345",
+    });
     host.querySelector<HTMLButtonElement>("button[data-back]")!.click();
     dispose();
     dispose = mount();
     await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(fragment));
+    expect(peer.invites.redeem).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+    host.remove();
+    localStorage.removeItem("haruspex.pending-invite");
+    history.replaceState(null, "", oldUrl);
+  }
+});
+
+it("blocks a mismatched host resource without dialing it", async () => {
+  const fragment = shareFragment({
+    kind: "invite", nodeId: "a".repeat(64), resourceId: "garden", code: "invite_secret_12345",
+    title: "garden", inviter: { name: "sluggo", key: "b".repeat(64) },
+  });
+  const oldUrl = location.href;
+  history.replaceState(null, "", `/setup${fragment}`);
+  const peer = {
+    invites: {
+      inspect: vi.fn(async () => ({ status: "available", role: "viewer", bound: false })),
+      redeem: vi.fn(async () => ({ status: "joined", role: "member" })),
+    },
+  };
+  const bootstrap = {
+    state: () => ({ phase: "ready", peer }), subscribe: () => () => {},
+    open: async () => ({ ok: true }), cancel: async () => ({ ok: true }),
+    capabilities: () => ({ connectExisting: false, restore: false }),
+  } as unknown as Bootstrap;
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <FirstRunFlow bootstrap={bootstrap}
+    inviteResource={{ resourceId: "wall" }}>{() => <p>ready</p>}</FirstRunFlow>, host);
+  try {
+    await vi.waitFor(() => expect(host.textContent?.replace(/[\u2068\u2069]/g, "")).toContain(
+      "this invite is for garden. open it there to join.",
+    ));
+    expect(host.textContent).not.toContain("opaque-private-resource-id");
+    expect(peer.invites.inspect).not.toHaveBeenCalled();
     expect(peer.invites.redeem).not.toHaveBeenCalled();
   } finally {
     dispose();

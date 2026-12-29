@@ -36,11 +36,12 @@ export function AppKnockCard(props: AppKnockCardProps) {
       </header>
       <p class="hx-request-card__detail"><Emphasis text={app => t("apps-knock-wants", { app })} value={props.app} /></p>
       <Show when={props.knock.message}><blockquote class="hx-quote">{props.knock.message}</blockquote></Show>
-      <Show when={props.knock.trust}>{trust => <div class="hx-request-card__context" role="note" aria-label={t("requests-card-context")}>
+      <Show when={props.knock.trust && (props.knock.trust.friend || props.knock.trust.mutualFriends?.length
+        || props.knock.trust.apps?.length || props.knock.trust.newIdentity) ? props.knock.trust : undefined}>{trust => <div class="hx-request-card__context" role="note" aria-label={t("requests-card-context")}>
         <Show when={trust().friend}><p class="hx-request-card__detail">{t("apps-knock-friend")}</p></Show>
         <Show when={trust().mutualFriends?.join(", ")}>{names => <p class="hx-request-card__detail">{t("requests-card-mutual-friends", { names: names() })}</p>}</Show>
         <Show when={trust().apps?.join(", ")}>{apps => <p class="hx-request-card__detail">{t("apps-knock-other-apps", { apps: apps() })}</p>}</Show>
-        <Show when={!trust().friend && !trust().mutualFriends?.length && !trust().apps?.length}>
+        <Show when={trust().newIdentity && !trust().friend && !trust().mutualFriends?.length && !trust().apps?.length}>
           <p class="hx-request-card__detail">{t("apps-knock-new")}</p>
         </Show>
       </div>}</Show>

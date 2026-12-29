@@ -49,9 +49,50 @@ describe("peer invite source", () => {
     const { source, inspect } = setup({ status: "unavailable" });
     expect(await source.inspect(text)).toBeNull();
     const wrong = shareFragment({ kind: "invite", nodeId: authority, resourceId: "other", code, title: "skein" });
-    expect(await source.inspect(wrong)).toMatchObject({ otherApp: "skein" });
+    expect(await source.inspect(wrong)).toMatchObject({ resource: "app", otherApp: true, otherAppName: "skein" });
     expect(inspect).toHaveBeenCalledTimes(1);
     expect(await source.inspect("not an invite")).toBeNull();
+  });
+
+  it("uses the invite's resource when the host app is not specified", async () => {
+    const inspect = vi.fn(async (_input: unknown): Promise<InviteResult> => ({ status: "available", role: "viewer", bound: false }));
+    const redeem = vi.fn(async (_input: unknown): Promise<InviteResult> => ({ status: "joined", role: "member" }));
+    const peer = {
+      invites: { inspect, redeem },
+      snapshot: async () => ({ friends: { groups: [] } }),
+    } as unknown as Peer;
+    const source = createJoinInviteSource(peer, { storage: { getItem: () => null, setItem: () => {} } });
+    const preview = await source.inspect(text);
+
+    expect(preview).toMatchObject({ resource: "freqhole", role: "viewer" });
+    expect(inspect).toHaveBeenCalledWith({ authority, resource: "wall", code });
+    expect(await preview!.join({ befriend: false })).toEqual({ status: "joined", role: "member" });
+    expect(redeem).toHaveBeenCalledWith({ authority, resource: "wall", code });
+  });
+
+  it("does not contact the authority or redeem when the host app differs", async () => {
+    const { source, inspect, redeem } = setup();
+    const wrong = shareFragment({ kind: "invite", nodeId: authority, resourceId: "other", code, title: "private app title" });
+
+    const preview = await source.inspect(wrong);
+
+    expect(preview).toMatchObject({ resource: "app", otherApp: true, otherAppName: "private app title" });
+    expect(await preview!.join({ befriend: false })).toBe(false);
+    expect(inspect).not.toHaveBeenCalled();
+    expect(redeem).not.toHaveBeenCalled();
+  });
+
+  it("uses the generic different-app preview without an invite title", async () => {
+    const { source, inspect, redeem } = setup();
+    const wrong = shareFragment({ kind: "invite", nodeId: authority, resourceId: "other", code });
+
+    const preview = await source.inspect(wrong);
+
+    expect(preview).toMatchObject({ resource: "app", otherApp: true });
+    expect(preview?.otherAppName).toBeUndefined();
+    expect(await preview!.join({ befriend: false })).toBe(false);
+    expect(inspect).not.toHaveBeenCalled();
+    expect(redeem).not.toHaveBeenCalled();
   });
 
   it("saves the opened text when unreachable and never claims waiting when storage fails", async () => {

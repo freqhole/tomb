@@ -17,6 +17,13 @@ pub(crate) struct Fixture {
     variants: BTreeMap<String, Variant>,
     entries: BTreeMap<String, Value>,
     pub cases: Vec<Case>,
+    pub batches: Vec<Batch>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Batch {
+    pub name: String,
+    pub ops: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -94,22 +101,27 @@ impl Fixture {
             }
             return op;
         }
+        serde_json::from_value(self.op_value(name)).unwrap()
+    }
+
+    /// the wire form of a signed vector, before any type decodes it.
+    pub fn op_value(&self, name: &str) -> Value {
         let vector = &self.ops[name];
         let mut statement = vector.statement.clone();
         self.expand_keys(&mut statement, &["identity", "by", "key"]);
         for dep in statement["deps"].as_array_mut().unwrap() {
             *dep = self.id(dep.as_str().unwrap()).into();
         }
-        let signature = |value: &str| Signature {
-            suite: "ed25519-v1".into(),
-            value: value.into(),
-        };
-        DeviceOp {
-            id: vector.id.clone(),
-            statement: serde_json::from_value(statement).unwrap(),
-            signature: signature(&vector.signature),
-            accepted: vector.accepted.as_deref().map(signature),
+        let signature = |value: &str| serde_json::json!({"suite": "ed25519-v1", "value": value});
+        let mut op = serde_json::json!({
+            "id": vector.id,
+            "statement": statement,
+            "signature": signature(&vector.signature),
+        });
+        if let Some(accepted) = &vector.accepted {
+            op["accepted"] = signature(accepted);
         }
+        op
     }
 
     fn expand_keys(&self, object: &mut Value, fields: &[&str]) {

@@ -21,8 +21,10 @@ export interface JoinInviteSource {
     status?: AppInviteStatus;
     /** the inviter is already a friend, so there is nothing to offer. */
     friend?: boolean;
-    /** set when the invite belongs to an app other than the one it was opened in: that app's name. */
-    otherApp?: string;
+    /** set when the host app is known and differs from the invite's app. */
+    otherApp?: boolean;
+    /** optional display-only title hint from the invite. */
+    otherAppName?: string;
     /**
      * `befriend` also asks the inviter to be friends; off unless the person ticks it. "waiting": the app
      * could not be reached, so the opened text is kept on this device.
@@ -129,8 +131,10 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
         </div>}>
           {invitation => {
             const inviter = () => invitation().inviter?.name;
-            // only an open invite for this app can be used; anything else says why and who to ask.
-            const blocked = () => invitation().otherApp ? t("invite-join-other-app", { app: invitation().otherApp! })
+            // only an open invite without a known app mismatch can be used.
+            const blocked = () => invitation().otherApp ? invitation().otherAppName
+              ? t("invite-join-other-app", { app: invitation().otherAppName! })
+              : t("invite-join-other-app-generic")
               : invitation().status && invitation().status !== "open"
                 ? inviter()
                   ? t(`invite-join-${invitation().status as "used" | "expired" | "revoked"}`, { name: inviter()! })

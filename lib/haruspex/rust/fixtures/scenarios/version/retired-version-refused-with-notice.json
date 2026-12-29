@@ -33,8 +33,7 @@
         "requests": { "incoming": { "$length": 0 } },
         "findings": ["version_refused"],
         "versionNotices": [
-          { "peer": "fritzi", "kind": "update-required", "min": "1.0.0" },
-          { "peer": "irma", "kind": "update-required", "min": "1.0.0" }
+          { "peer": "fritzi", "kind": "update-required", "min": "1.0.0" }
         ]
       }
     },

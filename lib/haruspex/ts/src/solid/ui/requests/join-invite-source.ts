@@ -8,13 +8,13 @@ const MAX_INPUT = 8192;
 
 export interface JoinInviteSourceOptions {
   /** the host app's resource id, never taken from the invitation itself. */
-  resourceId: string;
+  resourceId?: string;
   resourceName?: string;
   storage?: Pick<Storage, "getItem" | "setItem">;
 }
 
 /** binds the existing join screen to the peer's authority-backed invite operations. */
-export function createJoinInviteSource(peer: Peer | RemotePeer, options: JoinInviteSourceOptions): JoinInviteSource {
+export function createJoinInviteSource(peer: Peer | RemotePeer, options: JoinInviteSourceOptions = {}): JoinInviteSource {
   const storage = () => options.storage ?? globalThis.localStorage;
   const waiting = (text: string, add: boolean) => {
     const store = storage();
@@ -30,7 +30,7 @@ export function createJoinInviteSource(peer: Peer | RemotePeer, options: JoinInv
   };
   return {
     async inspect(text) {
-      if (!text || text.length > MAX_INPUT || !options.resourceId || !("invites" in peer)) return null;
+      if (!text || text.length > MAX_INPUT || !("invites" in peer)) return null;
       const payload = decodeShareToken(text);
       if (payload?.kind !== "invite") return null;
       const resource = payload.title ?? options.resourceName ?? "app";
@@ -39,8 +39,14 @@ export function createJoinInviteSource(peer: Peer | RemotePeer, options: JoinInv
         initials: payload.inviter.name.split(/\s+/).slice(0, 2).map(word => [...word][0] ?? "").join("").toUpperCase(),
         tone: "pink" as const, description: "",
       };
-      if (payload.resourceId !== options.resourceId) {
-        return { resource, inviter, otherApp: payload.title ?? "another app", join: async () => false };
+      if (options.resourceId !== undefined && payload.resourceId !== options.resourceId) {
+        return {
+          resource: options.resourceName ?? "app",
+          inviter,
+          otherApp: true,
+          otherAppName: payload.title || undefined,
+          join: async () => false,
+        };
       }
       const input = { authority: payload.nodeId, resource: payload.resourceId, code: payload.code };
       const result = await peer.invites.inspect(input);

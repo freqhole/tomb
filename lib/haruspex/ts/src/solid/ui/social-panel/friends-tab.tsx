@@ -45,6 +45,7 @@ export function FriendsTab(props: {
   appsOf?: (personId: string) => readonly FriendAppView[] | undefined;
   /** the apps the host knows; a profile's app rows open their detail. */
   appDirectory?: AppDirectory;
+  friendIdentity?: (friend: FriendView) => string | undefined;
   self?: { id: string; name: string };
   // opens (or starts) the direct conversation with a friend when chat lives in its own tab.
   startConversation?: (personId: string) => void;
@@ -325,7 +326,8 @@ export function FriendsTab(props: {
           manage={(action, value) => props.manage?.(friend().person.id, action, value) ?? Promise.resolve(false)} />
       )}</Show>
       <Show when={openFriend() && appView()}>{app => (
-        <AppDetail app={app()} actions={props.appDirectory} username={props.self?.name} selfId={props.self?.id} onBack={closeApp} />
+        <AppDetail app={app()} actions={props.appDirectory} username={props.self?.name} selfId={props.self?.id}
+          friends={props.model.groups.flatMap(group => group.friends)} friendIdentity={props.friendIdentity} onBack={closeApp} />
       )}</Show>
     </div></WorkspaceDetail></Show>
     <Show when={openPending()}>{request => <WorkspaceDetail>

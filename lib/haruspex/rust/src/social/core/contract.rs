@@ -959,6 +959,19 @@ pub trait SocialTransaction: Send {
             operation: "ordered entries are not supported by this store".to_owned(),
         })
     }
+    /// replaces an ordered entry's value by its key without changing its page position.
+    /// returns false when the id is not held in the stream.
+    async fn replace_ordered(
+        &mut self,
+        _kind: &str,
+        _stream: &str,
+        _id: &str,
+        _value: serde_json::Value,
+    ) -> Result<bool, SocialStoreError> {
+        Err(SocialStoreError::Unavailable {
+            operation: "ordered entries are not supported by this store".to_owned(),
+        })
+    }
     /// one page of a stream, newest first; see `OrderedPage`.
     async fn page_ordered(
         &mut self,

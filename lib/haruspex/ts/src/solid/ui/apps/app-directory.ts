@@ -1,9 +1,9 @@
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
-import { parsePeerKey } from "../../../identity/foundation/index.js";
 import type { GrantLifetime } from "../../../panel/view-models/grant-lifetime.js";
 import type { ConnectedAppView } from "../../../panel/view-models/consent.js";
 import { FREQHOLE_ROLE_HIERARCHY, type RoleHierarchy } from "../../../permissions/role-table.js";
 import type { StorageUsage } from "../relays/storage-usage.jsx";
+import type { ShareFailure } from "../../../peer/shares.js";
 
 /** how the person using the panel relates to an app. */
 export type AppAccess = "admin" | "member" | "pending" | "none";
@@ -24,18 +24,21 @@ export interface AppKnockView {
   /** unix ms or an ISO date. */
   receivedAt?: number | string;
   /**
-   * what this admin already shares with the requester.
-   * other-app and brand-new trust need authoritative identity-to-account plus membership facades;
-   * mutual-friend trust needs an authoritative admin-side friend graph. those facades are gaps,
-   * so this lane emits only direct confirmed-friend matches.
+   * authority-projected trust: direct friendship, apps shared with the requester, and whether the
+   * identity is new to this authority. mutual friends are not currently provided by the facade.
    */
-  trust?: { friend?: boolean; mutualFriends?: readonly string[]; apps?: readonly string[] };
+  trust?: {
+    friend?: boolean;
+    mutualFriends?: readonly string[];
+    apps?: readonly string[];
+    newIdentity?: boolean;
+  };
 }
 
 /** an invite an admin made; "open" can still be used. */
 export type AppInviteStatus = "open" | "used" | "expired" | "revoked";
 
-/** admins only: an invite to the app and who joined with it. needs: ADMIN-1b invite list */
+/** admins only: an invite to the app and who joined with it. */
 export interface AppInviteView {
   id: string;
   /** a role from the app's ladder, always below admin (see `inviteRoles`). */
@@ -48,6 +51,8 @@ export interface AppInviteView {
   maxUses?: number;
   /** unix ms or an ISO date; never expires when absent. */
   expiresAt?: number | string;
+  /** canonical identity key for a recipient-bound invite. */
+  recipient?: string;
   joined?: readonly PersonView[];
 }
 
@@ -56,8 +61,12 @@ export interface AppInviteDraft {
   role: string;
   /** never expires when absent. */
   expiresInDays?: number;
-  /** no limit when absent. */
+  /** exact hour-based expiry for deriving a bound invite from an existing one. */
+  expiresInHours?: number;
+  /** no limit when absent, unless recipient is set; recipient-bound invites default to one use. */
   maxUses?: number;
+  /** canonical identity key for a recipient-bound, single-use invite. */
+  recipient?: string;
 }
 
 /**
@@ -104,15 +113,21 @@ export interface AppView {
   members?: readonly AppMemberView[];
   /** admins only: pending requests to get in. */
   knocks?: readonly AppKnockView[];
-  /** admins only, newest first. */
+  /** admins only, newest first; the current invite facade does not report who redeemed one. */
   invites?: readonly AppInviteView[];
   /** the app's own role ladder when it names its roles; haruspex's viewer, member, admin otherwise. */
   roles?: RoleHierarchy<string>;
+  /** locally registered share link bases for this app. */
+  shareUrls?: readonly string[];
+  /** locally registered deep-link schemes for this app. */
+  deepLinks?: readonly string[];
   relay?: AppRelayView;
   relayUse?: ConnectedAppView["relayUse"];
   added?: AppAddedView;
   /** why the last action on this app failed, shown on its detail until the next one succeeds. */
   error?: string;
+  /** invite or authority request data could not be loaded completely. */
+  inviteError?: boolean;
 }
 
 export interface AppDetailsPatch {
@@ -145,39 +160,13 @@ export interface AppDirectory {
   onRemoveMember?: (appId: string, personId: string) => void;
   /** resolves to the new invite so it can be shared right away. */
   onCreateInvite?: (appId: string, draft: AppInviteDraft) => Promise<AppInviteView | undefined>;
-  onRevokeInvite?: (appId: string, inviteId: string) => void;
-  /** delivers an open invite to a friend's inbox. needs: share send to a friend (INVITE-ADMIN-WIRE). */
-  onSendInvite?: (appId: string, inviteId: string, friendId: string) => Promise<boolean>;
+  onRevokeInvite?: (appId: string, inviteId: string) => void | Promise<void>;
+  /** changes the role an open invite will grant. */
+  onChangeInviteRole?: (appId: string, inviteId: string, role: AppRole) => Promise<void>;
+  /** sends an open invite to a friend's inbox via `peer.shares.send`. */
+  onSendInvite?: (appId: string, inviteId: string, friendId: string) => Promise<{ ok: true } | ShareFailure>;
   /** false when `onUpdate` cannot clear an icon, so removing one is not offered. */
   canClearIcon?: boolean;
-}
-
-function canonicalPeerKey(text: string | undefined): string | undefined {
-  if (!text) return undefined;
-  const parsed = parsePeerKey(text);
-  return parsed.ok ? parsed.peer_key : undefined;
-}
-
-/** add only a positive friend signal when requester and friend ids directly canonicalize to the same key. */
-export function withDirectFriendTrust(directory: AppDirectory, friends: readonly PersonView[]): AppDirectory {
-  const friendIds = new Set(friends.flatMap(friend => {
-    const id = canonicalPeerKey(friend.id);
-    return id ? [id] : [];
-  }));
-  return {
-    ...directory,
-    apps: directory.apps.map(app => {
-      if (app.access !== "admin" || !app.knocks?.length) return app;
-      return {
-        ...app,
-        knocks: app.knocks.map(knock => {
-          const requesterId = canonicalPeerKey(knock.person.id);
-          if (!requesterId || !friendIds.has(requesterId)) return knock;
-          return { ...knock, trust: { ...knock.trust, friend: true } };
-        }),
-      };
-    }),
-  };
 }
 
 /** the directory entry for an app id or name, matched without regard to case. */

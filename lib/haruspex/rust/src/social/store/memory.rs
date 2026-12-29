@@ -170,6 +170,28 @@ impl SocialTransaction for MemoryTransaction {
         Ok(true)
     }
 
+    async fn replace_ordered(
+        &mut self,
+        kind: &str,
+        stream: &str,
+        id: &str,
+        value: serde_json::Value,
+    ) -> Result<bool, SocialStoreError> {
+        check_name(kind)?;
+        check_name(stream)?;
+        check_name(id)?;
+        let Some(entry) = self
+            .ordered
+            .get_mut(&(kind.to_owned(), stream.to_owned()))
+            .and_then(|entries| entries.get_mut(id))
+        else {
+            return Ok(false);
+        };
+        entry.value = value;
+        self.dirty = true;
+        Ok(true)
+    }
+
     async fn page_ordered(
         &mut self,
         kind: &str,

@@ -75,6 +75,51 @@ describe.each(adapters)("ordered entries (%s)", (_, open) => {
     expect(await page(store, { limit: 10 })).toEqual(["e", "d", "c", "b", "a"]);
   });
 
+  it("replaces values in place, including pending inserts, and rolls back replacements", async () => {
+    const store = await seeded();
+    const tx = await store.begin();
+    expect(await tx.replaceOrdered("chat_message", "t1", "a", { text: "edited" })).toBe(true);
+    expect(await tx.replaceOrdered("chat_message", "t1", "missing", "unknown")).toBe(false);
+    expect(await tx.replaceOrdered("chat_message", "t2", "a", "wrong stream")).toBe(false);
+    expect(await tx.putOrdered("chat_message", "t1", entry("f", 60))).toBe(true);
+    expect(await tx.replaceOrdered("chat_message", "t1", "f", "pending")).toBe(true);
+    expect(await tx.putOrdered("chat_message", "t1", entry("a", 99))).toBe(false);
+    expect(await tx.pageOrdered("chat_message", "t1", { limit: 10 })).toEqual([
+      { id: "f", at: 60, value: "pending" }, entry("e", 50), entry("d", 30), entry("c", 30),
+      entry("b", 20), { id: "a", at: 10, value: { text: "edited" } },
+    ]);
+    await tx.commit();
+
+    const rollback = await store.begin();
+    expect(await rollback.replaceOrdered("chat_message", "t1", "a", "rolled back")).toBe(true);
+    expect((await rollback.pageOrdered("chat_message", "t1", { before: { at: 20, id: "b" }, limit: 1 }))[0])
+      .toEqual({ id: "a", at: 10, value: "rolled back" });
+    await rollback.rollback();
+
+    const read = await store.begin();
+    expect(await read.pageOrdered("chat_message", "t1", { limit: 10 })).toEqual([
+      { id: "f", at: 60, value: "pending" }, entry("e", 50), entry("d", 30), entry("c", 30),
+      entry("b", 20), { id: "a", at: 10, value: { text: "edited" } },
+    ]);
+    expect(await read.pageOrdered("chat_message", "t2", { limit: 10 })).toEqual([entry("x", 25)]);
+    await read.rollback();
+  });
+
+  it("does not commit a stale replacement over a newer transaction", async () => {
+    const store = await seeded();
+    const stale = await store.begin();
+    const winner = await store.begin();
+    expect(await stale.replaceOrdered("chat_message", "t1", "a", "stale")).toBe(true);
+    expect(await winner.replaceOrdered("chat_message", "t1", "a", "winner")).toBe(true);
+    await winner.commit();
+    await expect(stale.commit()).rejects.toMatchObject({ code: "conflict" });
+    await stale.rollback();
+    const read = await store.begin();
+    expect((await read.pageOrdered("chat_message", "t1", { before: { at: 20, id: "b" }, limit: 1 }))[0])
+      .toEqual({ id: "a", at: 10, value: "winner" });
+    await read.rollback();
+  });
+
   it("refuses a page limit out of bounds", async () => {
     const store = await seeded();
     const tx = await store.begin();

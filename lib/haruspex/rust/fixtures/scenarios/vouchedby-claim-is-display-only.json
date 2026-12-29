@@ -2,8 +2,8 @@
   "name": "vouchedby-claim-is-display-only",
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": {
-    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } }, "sends": "vouched-claim" },
-    "sluggo": { "apps": { "garden": { "name": "garden", "relay": "rollo" } }, "acceptsVouchedBy": "rollo" }
+    "nancy": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } }, "sends": "vouched-claim" },
+    "sluggo": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } }, "acceptsVouchedBy": "rollo" }
   },
   "steps": [
     { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },

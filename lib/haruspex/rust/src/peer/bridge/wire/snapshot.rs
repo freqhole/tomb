@@ -18,7 +18,7 @@ use crate::{
         link::{
             ExistingDevicePhase, ExistingDeviceState, LinkFailure, LinkOffer, LinkStage, LinkState,
         },
-        DeviceEntry, DeviceOp, DeviceOpKind, DeviceOpStatement, DeviceSet, RejectedDeviceOp,
+        DeviceEntry, DeviceOp, DeviceOpStatement, DeviceSet, RejectedDeviceOp,
     },
     friend::FriendEdge,
     identity::{PeerKey, Signature},
@@ -224,19 +224,20 @@ impl ZodSchema for Signature {
     }
 }
 
-// `rules` is a `u16`.
+// `rules` is a `u16`; a kind or field from newer rules passes through unchanged.
 impl ZodSchema for DeviceOpStatement {
     fn zod_schema() -> String {
-        zod_object(&[
+        let fields = zod_object(&[
             ("identity", &PeerKey::zod_schema()),
-            ("kind", &DeviceOpKind::zod_schema()),
+            ("kind", zod_string()),
             ("key", &PeerKey::zod_schema()),
             ("by", &PeerKey::zod_schema()),
             ("deps", &zod_array(zod_string())),
             ("at", &UnixMillis::zod_schema()),
             ("label", &zod_nullable(zod_string())),
             ("rules", &zod_nullable(&zod_count())),
-        ])
+        ]);
+        format!("{fields}.catchall(z.unknown())")
     }
 }
 
@@ -365,7 +366,7 @@ mod tests {
     // the per-variant renames replace container `rename_all`s; these are the strings those sent.
     #[test]
     fn enums_keep_their_bridge_names() {
-        use DeviceOpKind as K;
+        use crate::devices::DeviceOpKind as K;
         use ExistingDevicePhase as P;
         use LinkFailure as F;
         use OpRejection as R;

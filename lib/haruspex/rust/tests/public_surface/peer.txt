@@ -29,6 +29,9 @@ use CarrierReceipt
 use ChangeHook
 use ChatCarrierEnvelope
 use ChatCursor
+use ChatDeleteScope
+use ChatDeletion
+use ChatEdited
 use ChatError
 use ChatErrorCode
 use ChatEvent

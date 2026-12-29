@@ -93,6 +93,14 @@ pub(super) struct Reply {
     pub(super) quote: Option<String>,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct EditState {
+    pub(super) rev: u8,
+    pub(super) at: i64,
+    pub(super) nonce: String,
+}
+
 impl Kind {
     pub(super) fn target(&self, sender: &PeerKey) -> Result<Option<String>, PeerError> {
         Ok(match self {
@@ -130,6 +138,32 @@ impl ChatContent {
                 text: text.to_owned(),
                 reply: None,
             },
+        }
+    }
+
+    pub(super) fn edit(nonce: String, at: i64, of: &str, rev: u8, text: &str) -> Self {
+        Self {
+            v: VERSION,
+            nonce,
+            at,
+            needs: Vec::new(),
+            ext: None,
+            kind: Kind::Edit {
+                of: of.to_owned(),
+                rev,
+                text: text.to_owned(),
+            },
+        }
+    }
+
+    pub(super) fn delete(nonce: String, at: i64, of: &str) -> Self {
+        Self {
+            v: VERSION,
+            nonce,
+            at,
+            needs: Vec::new(),
+            ext: None,
+            kind: Kind::Delete { of: of.to_owned() },
         }
     }
 

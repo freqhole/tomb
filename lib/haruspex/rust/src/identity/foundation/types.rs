@@ -2,6 +2,7 @@ use super::peer_key::PeerKey;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum KeyClass {
     Strong,
     Routine,

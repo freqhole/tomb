@@ -31,6 +31,8 @@ use super::{
 mod hand_off;
 mod hold;
 #[cfg(test)]
+mod selection_tests;
+#[cfg(test)]
 mod tickets_tests;
 
 pub use hand_off::PreparedItem;
@@ -470,25 +472,13 @@ pub(super) async fn serve_target(
     let Some(options) = relay_options(ctx) else {
         return Ok(());
     };
-    let stored = super::settings::load(ctx.options.store.as_ref()).await?;
-    let snapshot = ctx
-        .read(peer_scope(
-            ctx,
-            stored.peers.iter().chain(std::iter::once(peer)),
-        ))
-        .await?;
-    let used = used_app_relay_keys(ctx).await?;
-    if !live_friend(&snapshot, peer) && !used.iter().any(|relay| relay == peer) {
-        stream.close();
-        return Ok(());
-    }
     options.store.expire(ctx.options.clock.now()).await?;
     // items for the person, then sealed items for the device that pulls.
     let mut targets = vec![RelayTarget::Peer(peer.clone())];
     if device != peer {
         targets.push(RelayTarget::Peer(device.clone()));
     }
-    let mut held = held_for(options, &targets).await?;
+    let mut held = deliverable(ctx, options, &targets).await?;
     if held.is_empty() {
         stream.close();
         return Ok(());
@@ -540,7 +530,7 @@ pub(super) async fn serve_target(
         if taken.len() < held.len() {
             break;
         }
-        held = held_for(options, &targets).await?;
+        held = deliverable(ctx, options, &targets).await?;
     }
     stream.close();
     Ok(())
@@ -554,7 +544,7 @@ async fn relay_info(ctx: &Context, relay: &PeerKey) -> Option<RelayApps> {
             node_id: ctx.key().canonical_text().ok()?,
             username: None,
             avatar_blob_id: None,
-            capabilities: local_capabilities(ctx)
+            capabilities: exchange_capabilities(ctx)
                 .with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION)
                 .with_feature(RELAY_APP_INFO_FEATURE, 1),
         };
@@ -642,15 +632,8 @@ pub(super) async fn refresh_app_provider(
 
 pub(super) async fn refresh_registered_app_providers(ctx: &Context) -> Result<(), PeerError> {
     let mut by_relay: HashMap<PeerKey, Vec<String>> = HashMap::new();
-    for app in ctx
-        .inbox()
-        .list_apps()
-        .await
-        .map_err(|_| PeerError::Invalid("app registry unavailable"))?
-    {
-        if let Some(relay) = app.relay {
-            by_relay.entry(relay.key).or_default().push(app.app);
-        }
+    for (app, relay) in used_app_relays(ctx).await? {
+        by_relay.entry(relay).or_default().push(app);
     }
     for (relay, app_ids) in by_relay {
         refresh_app_providers(ctx, &relay, &app_ids, false).await?;
@@ -691,6 +674,22 @@ async fn held_for(
     Ok(held)
 }
 
+async fn deliverable(
+    ctx: &Context,
+    options: &PeerRelayOptions,
+    targets: &[RelayTarget],
+) -> Result<Vec<RelayItem>, PeerError> {
+    let mut held = held_for(options, targets).await?;
+    if !options
+        .hosted_apps
+        .as_ref()
+        .is_some_and(|apps| !apps.is_empty())
+    {
+        held.retain(|item| item.kind == "haruspex:friend-outcome" && &item.from == ctx.key());
+    }
+    Ok(held)
+}
+
 pub(super) fn push_on_arrival(ctx: &Context, peer: &PeerKey, device: &PeerKey) {
     let weak = ctx.weak.clone();
     let peer = peer.clone();
@@ -720,7 +719,7 @@ async fn push_held(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<()
         RelayTarget::Peer(peer.clone()),
         RelayTarget::Peer(device.clone()),
     ];
-    if held_for(options, &targets).await?.is_empty()
+    if deliverable(ctx, options, &targets).await?.is_empty()
         || !matches!(ctx.resolve_device(device).await?, super::devices::Sender::Friend(ref identity) if identity == peer)
     {
         return Ok(());
@@ -814,8 +813,8 @@ pub(super) async fn hand_off(
     Ok(hand_off_item(ctx, &item).await? > 0)
 }
 
-/// the app relays this identity uses, deduplicated and in app registration order.
-pub(super) async fn used_app_relay_keys(ctx: &Context) -> Result<Vec<PeerKey>, PeerError> {
+/// used, currently providing app relays in registration order.
+async fn used_app_relays(ctx: &Context) -> Result<Vec<(String, PeerKey)>, PeerError> {
     let Some(_options) = relay_options(ctx) else {
         return Ok(Vec::new());
     };
@@ -825,8 +824,7 @@ pub(super) async fn used_app_relay_keys(ctx: &Context) -> Result<Vec<PeerKey>, P
         .list_apps()
         .await
         .map_err(|_| PeerError::Invalid("could not load app relay choices"))?;
-    let mut seen = HashSet::new();
-    let mut keys = Vec::new();
+    let mut relays = Vec::new();
     for app in apps {
         let use_relay = stored
             .relay_use
@@ -835,20 +833,125 @@ pub(super) async fn used_app_relay_keys(ctx: &Context) -> Result<Vec<PeerKey>, P
             .unwrap_or(super::settings::RelayUse::Use);
         if use_relay == super::settings::RelayUse::Use {
             if let Some(relay) = app.relay {
-                if relay.provides && seen.insert(relay.key.clone()) {
-                    keys.push(relay.key);
+                if relay.provides {
+                    relays.push((app.app, relay.key));
                 }
             }
         }
     }
-    Ok(keys)
+    Ok(relays)
 }
 
-fn candidates(used: &[PeerKey], ctx: &Context) -> Vec<PeerKey> {
-    used.iter()
-        .filter(|relay| *relay != ctx.key())
-        .cloned()
-        .collect()
+pub(super) async fn used_app_relay_keys(ctx: &Context) -> Result<Vec<PeerKey>, PeerError> {
+    let mut seen = HashSet::new();
+    Ok(used_app_relays(ctx)
+        .await?
+        .into_iter()
+        .filter_map(|(_, key)| seen.insert(key.clone()).then_some(key))
+        .collect())
+}
+
+async fn candidates(
+    ctx: &Context,
+    target: &RelayTarget,
+    bound_app: Option<&str>,
+) -> Result<Vec<(String, PeerKey)>, PeerError> {
+    use super::devices::Sender;
+    let person = match target {
+        RelayTarget::Peer(peer) if peer != ctx.key() => match ctx.resolve_device(peer).await? {
+            Sender::Sibling => None,
+            Sender::Friend(identity) => Some(identity),
+            Sender::Removed | Sender::Suspended(_) => return Ok(Vec::new()),
+            Sender::Unknown => Some(peer.clone()),
+        },
+        _ => None,
+    };
+    let mut shared = HashSet::new();
+    if let Some(person) = &person {
+        let id = crate::social::RecordId::new(
+            person
+                .canonical_text()
+                .map_err(|_| PeerError::Invalid("invalid profile key"))?,
+        )
+        .map_err(PeerError::Invalid)?;
+        let mut tx = ctx.options.store.begin().await?;
+        let row = tx
+            .load_opaque(
+                "peer_core_friend_ext",
+                &id,
+                crate::record::RecordLimits::DEFAULT,
+            )
+            .await;
+        tx.rollback().await;
+        if let Some(row) = row?.filter(|row| row.deleted_at.is_none()) {
+            let namespaces: BTreeMap<String, Value> = serde_json::from_value(row.value)?;
+            shared.extend(namespaces.into_iter().filter_map(|(app, value)| {
+                value
+                    .get("v")
+                    .and_then(Value::as_u64)
+                    .filter(|v| *v > 0)
+                    .map(|_| app)
+            }));
+        }
+    }
+    let mut seen = HashSet::new();
+    let mut selected = Vec::new();
+    for (app, key) in used_app_relays(ctx).await? {
+        if bound_app.is_some_and(|bound| bound != app) {
+            continue;
+        }
+        if &key == ctx.key() || matches!(target, RelayTarget::Peer(peer) if peer == &key) {
+            continue;
+        }
+        if let Some(person) = &person {
+            if !shared.contains(&app) && !admin_knows_member(ctx, &app, person).await? {
+                continue;
+            }
+        }
+        if seen.insert(key.clone()) {
+            selected.push((app, key));
+        }
+        if selected.len() == MAX_RELAYS {
+            break;
+        }
+    }
+    Ok(selected)
+}
+
+async fn admin_knows_member(ctx: &Context, app: &str, person: &PeerKey) -> Result<bool, PeerError> {
+    use crate::peer::admin::{AdminResource, AdminResourceKind};
+    let Some(authority) = &ctx.options.admin_authority else {
+        return Ok(false);
+    };
+    let resource = AdminResource {
+        kind: AdminResourceKind::App,
+        id: app.to_owned(),
+    };
+    let result = async {
+        let Some(session) = authority.acquire(&resource, ctx.key()).await? else {
+            return Ok(false);
+        };
+        if session.identity() != ctx.key()
+            || session.resource_kind() != AdminResourceKind::App
+            || !session
+                .role_of(ctx.key())
+                .await?
+                .is_some_and(|role| role.is_admin())
+        {
+            return Ok(false);
+        }
+        Ok::<_, crate::peer::admin::AdminError>(
+            session
+                .role_of(person)
+                .await?
+                .is_some_and(|role| role != crate::acl::Role::Blocked),
+        )
+    }
+    .await;
+    result.map_err(|error| {
+        ctx.finding("relay_membership_failed", error);
+        PeerError::Invalid("could not read relay app membership")
+    })
 }
 
 pub(super) async fn refresh(
@@ -879,7 +982,7 @@ pub(super) async fn refresh(
                 avatar_blob_id: avatar,
                 capabilities: ctx
                     .profile_capabilities(
-                        local_capabilities(ctx).with_feature(RELAY_PULL_FEATURE, 1),
+                        exchange_capabilities(ctx).with_feature(RELAY_PULL_FEATURE, 1),
                         Some(&peer),
                     )
                     .await?,
@@ -927,6 +1030,15 @@ pub(super) async fn refresh(
 
 pub(super) fn watch_delay() -> i64 {
     WATCH_MS
+}
+
+fn exchange_capabilities(ctx: &Context) -> Capabilities {
+    let mut capabilities = local_capabilities(ctx);
+    // a relay-only session does not trade seal tickets or start a sealed conversation.
+    capabilities
+        .features
+        .remove(crate::protocol::SEAL_TICKETS_FEATURE);
+    capabilities
 }
 
 pub(super) fn local_capabilities(ctx: &Context) -> Capabilities {

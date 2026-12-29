@@ -10,6 +10,7 @@ import { APP_DATA_SUFFIX, APP_DATA_VERSION, validApp } from "./app-data.js";
 import type { CoreContext, Delivery } from "./context.js";
 import { dialDevice, targets } from "./devices/dial.js";
 import { bindingFor, type FriendProof } from "./proof.js";
+import { decodeWire, encodeWire, hello } from "./relay/session.js";
 
 export async function send(ctx: CoreContext, to: PeerKey, body: WireBody, explicit = false): Promise<Delivery> {
   const mayDial = () => explicit || ctx.reachability !== "nobody";
@@ -44,10 +45,34 @@ export async function send(ctx: CoreContext, to: PeerKey, body: WireBody, explic
   for (const device of await targets(ctx, to)) {
     if (!mayDial()) break;
     let stream: Stream | undefined;
+    let frames: AsyncIterator<Uint8Array> | undefined;
     try {
       stream = await dialDevice(ctx, to, device);
       if (stream === undefined || !mayDial()) continue;
-      if (ctx.deviceExchange) await ctx.deviceExchange.announce(to, device, stream);
+      if (signed.kind === "core" && ctx.versions.needsObservation(to)) {
+        frames = stream.frames()[Symbol.asyncIterator]();
+        await stream.send(encodeWire(await hello(ctx, "hello", device)));
+        let reply: ReturnType<typeof decodeWire> = undefined;
+        for (let next = await frames.next(); !next.done; next = await frames.next()) {
+          const candidate = decodeWire(next.value);
+          if (candidate?.type === "hello-ok") {
+            reply = candidate;
+            break;
+          }
+        }
+        if (reply?.type === "hello-ok") {
+          ctx.versions.observe(to, reply.capabilities);
+        } else {
+          stream.close();
+          await frames.return?.();
+          frames = undefined;
+          stream = await dialDevice(ctx, to, device);
+          if (stream === undefined) continue;
+        }
+      }
+      if (signed.kind === "core" && ctx.deviceExchange) {
+        await ctx.deviceExchange.announce(to, device, stream);
+      }
       if (!mayDial()) continue;
       if (frame === undefined && signed.kind === "core" && signed.message.type === "friend-request") {
         const registry = await ctx.inbox.listApps();
@@ -62,6 +87,7 @@ export async function send(ctx: CoreContext, to: PeerKey, body: WireBody, explic
       ctx.emergent("device_send_failed", error instanceof Error ? error.message : String(error), to);
     } finally {
       stream?.close();
+      await frames?.return?.();
     }
   }
   if (delivered) {

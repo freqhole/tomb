@@ -468,6 +468,14 @@ export const BridgeChatThreadSchema = z.object({
   by: z.array(z.string().min(1))
 })),
   ext: z.record(z.string(), z.any()).nullish(),
+  edited: z.object({
+  at: z.number(),
+  count: z.number()
+}).nullish(),
+  deleted: z.object({
+  at: z.number(),
+  scope: z.union([z.literal('everyone'), z.literal('me')])
+}).nullish(),
   status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('failed')]).nullish()
 }).nullish(),
   lastActivityAt: z.number(),
@@ -552,14 +560,14 @@ export const BridgeDeviceSnapshotSchema = z.object({
   id: z.string(),
   statement: z.object({
   identity: z.string().min(1),
-  kind: z.union([z.literal('genesis'), z.literal('add_key'), z.literal('remove_key'), z.literal('restore_key'), z.literal('identity_retired')]),
+  kind: z.string(),
   key: z.string().min(1),
   by: z.string().min(1),
   deps: z.array(z.string()),
   at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   label: z.string().nullish(),
   rules: z.number().int().nonnegative().nullish()
-}),
+}).catchall(z.unknown()),
   signature: z.object({
   suite: z.string(),
   value: z.string()
@@ -877,6 +885,14 @@ export const BridgeSnapshotSchema = z.object({
   by: z.array(z.string().min(1))
 })),
   ext: z.record(z.string(), z.any()).nullish(),
+  edited: z.object({
+  at: z.number(),
+  count: z.number()
+}).nullish(),
+  deleted: z.object({
+  at: z.number(),
+  scope: z.union([z.literal('everyone'), z.literal('me')])
+}).nullish(),
   status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('failed')]).nullish()
 }).nullish(),
   lastActivityAt: z.number(),
@@ -934,14 +950,14 @@ export const BridgeSnapshotSchema = z.object({
   id: z.string(),
   statement: z.object({
   identity: z.string().min(1),
-  kind: z.union([z.literal('genesis'), z.literal('add_key'), z.literal('remove_key'), z.literal('restore_key'), z.literal('identity_retired')]),
+  kind: z.string(),
   key: z.string().min(1),
   by: z.string().min(1),
   deps: z.array(z.string()),
   at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   label: z.string().nullish(),
   rules: z.number().int().nonnegative().nullish()
-}),
+}).catchall(z.unknown()),
   signature: z.object({
   suite: z.string(),
   value: z.string()
@@ -998,6 +1014,21 @@ export const BridgeUndoTokenSchema = z.object({
 });
 export type BridgeUndoToken = z.infer<typeof BridgeUndoTokenSchema>;
 
+export const ChatDeleteScopeSchema = z.union([z.literal('everyone'), z.literal('me')]);
+export type ChatDeleteScope = z.infer<typeof ChatDeleteScopeSchema>;
+
+export const ChatDeletionSchema = z.object({
+  at: z.number(),
+  scope: z.union([z.literal('everyone'), z.literal('me')])
+});
+export type ChatDeletion = z.infer<typeof ChatDeletionSchema>;
+
+export const ChatEditedSchema = z.object({
+  at: z.number(),
+  count: z.number()
+});
+export type ChatEdited = z.infer<typeof ChatEditedSchema>;
+
 export const ChatMessageStatusSchema = z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('failed')]);
 export type ChatMessageStatus = z.infer<typeof ChatMessageStatusSchema>;
 
@@ -1019,6 +1050,14 @@ export const ChatPageSchema = z.object({
   by: z.array(z.string().min(1))
 })),
   ext: z.record(z.string(), z.any()).nullish(),
+  edited: z.object({
+  at: z.number(),
+  count: z.number()
+}).nullish(),
+  deleted: z.object({
+  at: z.number(),
+  scope: z.union([z.literal('everyone'), z.literal('me')])
+}).nullish(),
   status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('failed')]).nullish()
 })),
   next: z.object({
@@ -1645,6 +1684,14 @@ export const StoredChatMessageSchema = z.object({
   by: z.array(z.string().min(1))
 })),
   ext: z.record(z.string(), z.any()).nullish(),
+  edited: z.object({
+  at: z.number(),
+  count: z.number()
+}).nullish(),
+  deleted: z.object({
+  at: z.number(),
+  scope: z.union([z.literal('everyone'), z.literal('me')])
+}).nullish(),
   status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('failed')]).nullish()
 });
 export type StoredChatMessage = z.infer<typeof StoredChatMessageSchema>;

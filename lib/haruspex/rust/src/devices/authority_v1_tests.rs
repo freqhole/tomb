@@ -72,6 +72,8 @@ fn signed_history(steps: &[AbstractOp], signers: &[Ed25519Signer; 4], salt: i64)
             at: UnixMillis::new(salt + op.index as i64).unwrap(),
             label: None,
             rules: op.rules,
+            unknown_kind: None,
+            extensions: Default::default(),
         };
         let bytes = device_op_statement_bytes(&statement).unwrap();
         ops.push(DeviceOp {

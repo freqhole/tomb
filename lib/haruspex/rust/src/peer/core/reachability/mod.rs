@@ -209,7 +209,7 @@ impl Context {
                 pending,
             )
         };
-        if decision == Admission::Drop {
+        if decision == Admission::Drop && !matches!(kind, MessageClass::Hello) {
             self.inbound_budget.lock().unwrap().drop_frame(label);
         }
         Ok(decision)

@@ -140,6 +140,7 @@ export function createIndexedDbSocialStore(
         readonly kind: string;
         readonly stream: string;
         readonly entry: OrderedEntry;
+        readonly inserted: boolean;
       }>();
       let closed = false;
       let finalized = false;
@@ -256,7 +257,29 @@ export function createIndexedDbSocialStore(
             .getKey([ownerKey, orderedKind, orderedStream, parsed.id]));
           await transactionComplete(tx);
           if (existing !== undefined) return false;
-          orderedWrites.set(key, { kind: orderedKind, stream: orderedStream, entry: clone(parsed) });
+          orderedWrites.set(key, { kind: orderedKind, stream: orderedStream, entry: clone(parsed), inserted: true });
+          return true;
+        },
+        async replaceOrdered(kind, stream, id, value): Promise<boolean> {
+          ensureOpen();
+          const orderedKind = parseOrderedName(kind);
+          const orderedStream = parseOrderedName(stream);
+          const parsed = parseOrderedEntry({ id, at: 0, value });
+          const key = JSON.stringify([orderedKind, orderedStream, parsed.id]);
+          const pending = orderedWrites.get(key);
+          if (pending) {
+            orderedWrites.set(key, { ...pending, entry: clone({ ...pending.entry, value: parsed.value }) });
+            return true;
+          }
+          const tx = db.transaction(ORDERED_STORE, "readonly");
+          const row = await request(tx.objectStore(ORDERED_STORE).index(ORDERED_ID_INDEX)
+            .get([ownerKey, orderedKind, orderedStream, parsed.id]));
+          await transactionComplete(tx);
+          if (row === undefined) return false;
+          const previous = parseOrderedEntry(storedEntry(row));
+          orderedWrites.set(key, {
+            kind: orderedKind, stream: orderedStream, entry: clone({ ...previous, value: parsed.value }), inserted: false,
+          });
           return true;
         },
         async pageOrdered(
@@ -293,9 +316,12 @@ export function createIndexedDbSocialStore(
           });
           await transactionComplete(tx);
           const pending = [...orderedWrites.values()]
-            .filter((write) => write.kind === orderedKind && write.stream === orderedStream)
+            .filter((write) => write.inserted && write.kind === orderedKind && write.stream === orderedStream)
             .map((write) => write.entry);
-          const stored = rows.map((row) => parseOrderedEntry(storedEntry(row)));
+          const stored = rows.map((row) => {
+            const entry = parseOrderedEntry(storedEntry(row));
+            return orderedWrites.get(JSON.stringify([orderedKind, orderedStream, entry.id]))?.entry ?? entry;
+          });
           return selectOrderedPage([...stored, ...pending], parsed).map(clone);
         },
         async loadClaim(id: string): Promise<DecisionClaimState | undefined> {
@@ -463,8 +489,10 @@ export function createIndexedDbSocialStore(
           snapshotStore.put(packSnapshotRow(draft, trustedOwner, ownerKey));
           snapshotStore.put(packOpaqueStorageRow([...opaqueRecords.values()], ownerKey));
           const orderedStore = orderedWrites.size > 0 ? tx.objectStore(ORDERED_STORE) : undefined;
-          for (const { kind, stream, entry } of orderedWrites.values()) {
-            orderedStore?.add({ owner: ownerKey, kind, stream, at: entry.at, id: entry.id, value: entry.value });
+          for (const { kind, stream, entry, inserted } of orderedWrites.values()) {
+            const row = { owner: ownerKey, kind, stream, at: entry.at, id: entry.id, value: entry.value };
+            if (inserted) orderedStore?.add(row);
+            else orderedStore?.put(row);
           }
           tx.objectStore("social_meta").put({
             localPeer: ownerKey,

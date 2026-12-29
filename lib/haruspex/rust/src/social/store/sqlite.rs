@@ -533,6 +533,17 @@ impl SocialTransaction for SqliteSocialTransaction {
         ordered::put(&mut self.tx, &owner, kind, stream, entry).await
     }
 
+    async fn replace_ordered(
+        &mut self,
+        kind: &str,
+        stream: &str,
+        id: &str,
+        value: serde_json::Value,
+    ) -> Result<bool, SocialStoreError> {
+        let owner = self.owner_text()?;
+        ordered::replace(&mut self.tx, &owner, kind, stream, id, value).await
+    }
+
     async fn page_ordered(
         &mut self,
         kind: &str,

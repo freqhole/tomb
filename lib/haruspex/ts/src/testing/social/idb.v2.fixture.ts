@@ -21,7 +21,7 @@ import type { FriendEdgeRecord } from "../../record/friend-edge.js";
 
 type PreviousReleaseSocialTransaction = Omit<
   SocialTransaction,
-  "loadOpaque" | "listOpaque" | "compareExchangeOpaque" | "putOrdered" | "pageOrdered"
+  "loadOpaque" | "listOpaque" | "compareExchangeOpaque" | "putOrdered" | "replaceOrdered" | "pageOrdered"
 >;
 
 interface PreviousReleaseSocialStore {

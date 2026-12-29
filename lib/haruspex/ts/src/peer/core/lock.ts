@@ -56,6 +56,11 @@ export function serializeStore(store: SocialStore, onChange?: () => void, syncHo
           changed ||= added;
           return added;
         },
+        async replaceOrdered(kind, stream, id, value) {
+          const replaced = await storeCall(() => tx.replaceOrdered(kind, stream, id, value));
+          changed ||= replaced;
+          return replaced;
+        },
         pageOrdered: (kind, stream, page) => storeCall(() => tx.pageOrdered(kind, stream, page)),
         loadClaim: (id) => storeCall(() => tx.loadClaim(id)),
         claimFirstWins: (decision) => storeCall(() => tx.claimFirstWins(decision)),

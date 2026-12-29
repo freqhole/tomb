@@ -321,6 +321,17 @@ class MemoryTransaction implements SocialTransaction {
     return true;
   }
 
+  async replaceOrdered(kind: string, stream: string, id: string, value: OrderedEntry["value"]): Promise<boolean> {
+    this.ensureOpen();
+    const key = opaqueKey(parseOrderedName(kind), parseOrderedName(stream));
+    const parsed = parseOrderedEntry({ id, at: 0, value });
+    const entries = this.state.ordered.get(key);
+    const previous = entries?.get(parsed.id);
+    if (!entries || !previous) return false;
+    entries.set(parsed.id, clone({ ...previous, value: parsed.value }));
+    return true;
+  }
+
   async pageOrdered(kind: string, stream: string, page: OrderedPage): Promise<readonly OrderedEntry[]> {
     this.ensureOpen();
     const key = opaqueKey(parseOrderedName(kind), parseOrderedName(stream));

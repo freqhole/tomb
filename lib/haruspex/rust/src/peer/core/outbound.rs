@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::{
     identity::PeerKey,
-    protocol::FriendzMessage,
+    protocol::{CoreMessage, FriendzMessage},
     social::{
         decision_ids_for, friend_outcome_body, friend_request_body, normalize_tag,
         record_id_lookup_key, DecisionIds, DeltaOperation, Effect, EffectExecutor, EffectReceipt,
@@ -624,7 +624,59 @@ impl Context {
         let mut error = PeerError::Invalid("identity has no active devices");
         for device in self.active_devices(to).await? {
             match self.dial_friend(&device, to).await {
-                Ok(stream) => {
+                Ok(mut stream) => {
+                    if self.versions.needs_observation(to) {
+                        let hello = CoreMessage::Hello {
+                            v: 1,
+                            node_id: self
+                                .key()
+                                .canonical_text()
+                                .map_err(|_| PeerError::Invalid("invalid local key"))?,
+                            username: None,
+                            avatar_blob_id: None,
+                            capabilities: super::relay::local_capabilities(self),
+                        };
+                        let hello = super::frame::encode(&FriendzMessage::Core(hello))?;
+                        let mut capabilities = None;
+                        match stream.send(hello).await {
+                            Ok(()) => loop {
+                                match stream.next_frame().await {
+                                    Ok(Some(reply)) => match super::frame::decode_wire(&reply) {
+                                        Ok(super::frame::WireMessage::Core(reply)) => {
+                                            if let CoreMessage::HelloOk {
+                                                capabilities: remote,
+                                                ..
+                                            } = *reply
+                                            {
+                                                capabilities = Some(remote);
+                                                break;
+                                            }
+                                        }
+                                        Ok(_) => {}
+                                        Err(failed) => return Err(failed.into()),
+                                    },
+                                    Ok(None) => break,
+                                    Err(failed) => {
+                                        error = failed.into();
+                                        break;
+                                    }
+                                }
+                            },
+                            Err(failed) => error = failed.into(),
+                        }
+                        if let Some(capabilities) = capabilities {
+                            self.observe_version(to, &capabilities);
+                        } else {
+                            stream.close();
+                            stream = match self.dial_friend(&device, to).await {
+                                Ok(stream) => stream,
+                                Err(failed) => {
+                                    error = failed.into();
+                                    continue;
+                                }
+                            };
+                        }
+                    }
                     if frame.is_none() {
                         let mut direct = message.clone();
                         if let crate::protocol::CoreMessage::FriendRequest { apps, .. } =

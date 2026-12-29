@@ -102,7 +102,7 @@ const joinStates = {
   expired: { caption: "the preview still shows who and what, then says why it cannot be used and who to ask. no join button.", args: { text: linkFor("expired") } },
   "used up": { caption: "every use is taken.", args: { text: linkFor("used") } },
   revoked: { caption: "the inviter cancelled it.", args: { text: linkFor("revoked") } },
-  "wrong app": { caption: "an invite for another app, opened here: send the person there instead of failing.", args: { text: linkFor("skein") } },
+  "wrong app": { caption: "the invite's title is shown as a display-only hint; no authority request or join is offered.", args: { text: linkFor("skein") } },
   "inviter offline": { caption: "join while the app cannot be reached: the opened invite is saved on this device.", args: { text: linkFor("offline") } },
 };
 const joinStory = statesStory(joinStates, (args: { text?: string }) => <Stage ariaLabel="invite example"><Pane cast="agnes">

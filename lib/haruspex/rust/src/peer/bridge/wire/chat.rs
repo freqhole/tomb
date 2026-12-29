@@ -10,8 +10,8 @@ use zod_gen_derive::ZodSchema;
 use crate::{
     identity::PeerKey,
     peer::{
-        AppData, AppSend, ChatMessageStatus, ChatPage, ChatReaction, ChatReply, ChatReplyState,
-        StoredChatMessage, ThreadSummary,
+        AppData, AppSend, ChatDeleteScope, ChatDeletion, ChatEdited, ChatMessageStatus, ChatPage,
+        ChatReaction, ChatReply, ChatReplyState, StoredChatMessage, ThreadSummary,
     },
     social::OrderedCursor,
 };
@@ -53,6 +53,9 @@ pub(crate) fn register_types(generator: &mut ZodGenerator) {
     generator.add_schema::<AppData>("AppData");
     generator.add_schema::<OrderedCursor>("OrderedCursor");
     generator.add_schema::<ChatMessageStatus>("ChatMessageStatus");
+    generator.add_schema::<ChatDeleteScope>("ChatDeleteScope");
+    generator.add_schema::<ChatDeletion>("ChatDeletion");
+    generator.add_schema::<ChatEdited>("ChatEdited");
     generator.add_schema::<ChatReplyState>("ChatReplyState");
     generator.add_schema::<ChatReply>("ChatReply");
     generator.add_schema::<ChatReaction>("ChatReaction");

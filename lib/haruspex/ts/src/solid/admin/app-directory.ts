@@ -22,6 +22,9 @@ export interface AppHost {
   name: string;
   icon?: string;
   description?: string;
+  /** optional app-registered link forms used when this app issues an invite. */
+  shareUrls?: readonly string[];
+  deepLinks?: readonly string[];
   /** the app's admin commands; set only when this person administers it. */
   admin?: AdminDispatch;
   /** how this person relates to an app they do not administer; default "none". */
@@ -178,6 +181,8 @@ export function createAppHostDirectory(options: AppHostDirectoryOptions): AppHos
     if (!entry.admin) {
       return {
         id: entry.id, name: entry.name, icon: entry.icon, description: entry.description,
+        ...(entry.shareUrls ? { shareUrls: entry.shareUrls } : {}),
+        ...(entry.deepLinks ? { deepLinks: entry.deepLinks } : {}),
         access: state.pending && (entry.access ?? "none") === "none" ? "pending" : entry.access ?? "none",
         ...error,
       };
@@ -188,6 +193,8 @@ export function createAppHostDirectory(options: AppHostDirectoryOptions): AppHos
       name: admin.name ?? entry.name,
       icon: admin.icon ?? entry.icon,
       description: admin.description ?? entry.description,
+      ...(entry.shareUrls ? { shareUrls: entry.shareUrls } : {}),
+      ...(entry.deepLinks ? { deepLinks: entry.deepLinks } : {}),
       access: "admin",
       members: admin.members ?? [],
       knocks: (admin.knocks ?? []).filter(knock => !state.ignored?.has(knock.id))

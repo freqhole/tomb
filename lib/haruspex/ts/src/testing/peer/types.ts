@@ -122,6 +122,7 @@ export interface ScenarioView {
   /** the last profile reply this peer's probe got: the shown fields, or "silent". */
   readonly profileReply?: unknown;
   readonly relayReply?: unknown;
+  readonly relayPuts?: readonly { readonly app: string | null; readonly target: string }[];
   /** the codes of what the peer dropped or could not do, in the order seen. */
   readonly findings: readonly string[];
   readonly requestsSuppressed?: number;

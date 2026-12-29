@@ -26,6 +26,9 @@ fn validate(statement: &DeviceOpStatement, statuses: &Statuses<'_>) -> Result<()
     if status(&statement.by) != Some(Active) {
         return Err(SignerNotActive);
     }
+    if !statement.understood() {
+        return Ok(());
+    }
     let target = status(&statement.key);
     match statement.kind {
         AddKey if target.is_some() => Err(KeyAlreadyKnown),
@@ -189,7 +192,7 @@ pub fn derive_device_set(
     let mut positions = HashMap::new();
     let mut degraded = BTreeSet::new();
     let mut retired = false;
-    for event in &valid {
+    for event in valid.iter().filter(|event| event.statement.understood()) {
         let DeviceOpStatement {
             kind,
             key,

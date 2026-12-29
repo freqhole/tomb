@@ -32,13 +32,14 @@ use crate::{
         PeerCore, PeerDeviceOptions, PeerError, PeerOptions, PeerRelayOptions, PeerSigner,
         ProfilePatch, RelayUse, SettingLocks, SettingsPatch, Transport, PEER_CORE_APP,
     },
-    record::{Envelope, Enveloped},
+    record::{Envelope, Enveloped, RecordLimits},
     relay::{MemoryRelayStore, RelayPolicy},
     social::{
         parse_presence_audience, request_apps, AppGrantBody, DeltaOperation, FriendRequestStatus,
-        LimitReached, MemorySocialStore, PresenceAudience, ProfileAudience, ProfileDisclosureRule,
-        ProfileField, ProfilePolicy, Reachability, RequestId, Scope, ScopedVerb, SenderProfile,
-        SocialDelta, SocialLimits, SocialRecord, SocialStore, UnixMillis, Verb, REQUEST_APPS_KEY,
+        LimitReached, MemorySocialStore, OpaqueSocialRecord, PresenceAudience, ProfileAudience,
+        ProfileDisclosureRule, ProfileField, ProfilePolicy, Reachability, RecordId, RequestId,
+        Scope, ScopedVerb, SenderProfile, SocialDelta, SocialLimits, SocialRecord, SocialStore,
+        UnixMillis, Verb, REQUEST_APPS_KEY,
     },
     version::{AgentInfo, VersionPolicy},
 };
@@ -94,6 +95,7 @@ struct CoreOptions {
     app_extensions: Arc<access::FixtureExtensions>,
     knock_store: Arc<crate::knock::MemoryKnockStore>,
     resource_host: Option<Arc<access::FixtureResourceHost>>,
+    disclosed_apps: Vec<String>,
     wipes: Arc<CountWipes>,
 }
 
@@ -180,7 +182,10 @@ impl CoreOptions {
         options.profile_disclosure = Some(ProfilePolicy {
             disclosure: vec![ProfileDisclosureRule {
                 audience: ProfileAudience::Friend,
-                fields: vec![ProfileField::Ext("game".to_owned())],
+                fields: std::iter::once("game".to_owned())
+                    .chain(self.disclosed_apps.clone())
+                    .map(ProfileField::Ext)
+                    .collect(),
             }],
         });
         if self.sync_fixture {
@@ -222,7 +227,15 @@ async fn build_world(
 ) -> Result<ScenarioEnv<CoreScenarioPeer>, String> {
     let clock = ManualClock::default();
     let network = LoopbackNetwork::default();
+    network.tap();
     let chat_world = Arc::new(chat::ChatWorld::new(&network, sealed));
+    let mut disclosed_apps = BTreeMap::<CastName, Vec<String>>::new();
+    for (&name, setup) in scenario.peers.iter().flatten() {
+        let apps = disclosed_apps.entry(name.identity()).or_default();
+        apps.extend(setup.disclosed_apps.iter().cloned());
+        apps.sort();
+        apps.dedup();
+    }
     let mut peers = Vec::new();
     let mut link_world = BTreeMap::new();
     let device_world = Arc::new(devices::DeviceWorld::build(scenario, clock.now()).await?);
@@ -282,6 +295,65 @@ async fn build_world(
         })
         .await
         .map_err(display)?;
+        if let Some(apps) = disclosed_apps
+            .get(&name.identity())
+            .filter(|apps| !apps.is_empty())
+        {
+            let id = RecordId::new("peer_core_own_ext").map_err(display)?;
+            let value = Value::Object(
+                apps.iter()
+                    .map(|app| (app.clone(), json!({"v": 1})))
+                    .collect(),
+            );
+            let row = OpaqueSocialRecord::new(
+                "peer_core_own_ext".into(),
+                id.clone(),
+                0,
+                clock.now().get(),
+                None,
+                1,
+                value,
+            )
+            .map_err(display)?;
+            tx.compare_exchange_opaque("peer_core_own_ext", &id, None, row, RecordLimits::DEFAULT)
+                .await
+                .map_err(display)?;
+        }
+        for (&other, apps) in &disclosed_apps {
+            if other == name.identity() || apps.is_empty() {
+                continue;
+            }
+            let id = RecordId::new(
+                cast_key(other.identity())
+                    .canonical_text()
+                    .map_err(display)?,
+            )
+            .map_err(display)?;
+            let value = Value::Object(
+                apps.iter()
+                    .map(|app| (app.clone(), json!({"v": 1})))
+                    .collect(),
+            );
+            let row = OpaqueSocialRecord::new(
+                "peer_core_friend_ext".into(),
+                id.clone(),
+                0,
+                clock.now().get(),
+                None,
+                1,
+                value,
+            )
+            .map_err(display)?;
+            tx.compare_exchange_opaque(
+                "peer_core_friend_ext",
+                &id,
+                None,
+                row,
+                RecordLimits::DEFAULT,
+            )
+            .await
+            .map_err(display)?;
+        }
         tx.commit().await.map_err(display)?;
         if let Some(setup) = setup {
             let inbox = SocialInboxStore::for_peer(store.clone());
@@ -403,7 +475,19 @@ async fn build_world(
                 store: relay_store,
                 policy: relay_policy,
                 hub: crate::relay::RelayHub::default(),
-                hosted_apps: setup.and_then(|setup| setup.hosted_relay_apps.clone()),
+                hosted_apps: setup
+                    .and_then(|setup| setup.hosted_relay_apps.clone())
+                    .or_else(|| {
+                        let apps: std::collections::BTreeSet<_> = scenario
+                            .peers
+                            .iter()
+                            .flatten()
+                            .flat_map(|(_, setup)| &setup.apps)
+                            .filter(|(_, app)| app.relay() == Some(name))
+                            .map(|(id, _)| id.clone())
+                            .collect();
+                        (!apps.is_empty()).then(|| apps.into_iter().collect())
+                    }),
             },
             avatars: Arc::new(MemoryAvatarStore::default()),
             agent: setup.and_then(|setup| setup.agent.clone()),
@@ -420,6 +504,10 @@ async fn build_world(
             app_extensions: Arc::default(),
             knock_store,
             resource_host,
+            disclosed_apps: disclosed_apps
+                .get(&name.identity())
+                .cloned()
+                .unwrap_or_default(),
             wipes: Arc::default(),
         };
         if setup.is_some_and(|setup| setup.linked == Some(false)) && options.devices.is_some() {
@@ -917,6 +1005,26 @@ impl ScenarioPeer for CoreScenarioPeer {
         );
         view.settings = Some(serde_json::to_value(&snapshot.settings).map_err(display)?);
         view.apps = Some(core.apps().list().await.map_err(display)?);
+        view.relay_puts = Some(
+            self.network
+                .tap()
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|frame| {
+                    let message: Value = serde_json::from_slice(frame).ok()?;
+                    if message["type"] != "haruspex:relay-put" {
+                        return None;
+                    }
+                    let target = message["target"].as_str()?;
+                    let target = PeerKey::parse(target)
+                        .ok()
+                        .and_then(|key| name_of(&key).ok())
+                        .unwrap_or_else(|| target.to_owned());
+                    Some(json!({ "app": message["app"], "target": target }))
+                })
+                .collect(),
+        );
         view.limits = Some(serde_json::to_value(snapshot.limits).map_err(display)?);
         let now = self.options.clock.now().get();
         view.access = Some(access::view(&snapshot, now));

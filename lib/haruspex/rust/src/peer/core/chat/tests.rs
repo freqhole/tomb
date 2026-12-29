@@ -46,7 +46,7 @@ fn chat_id_vectors() {
 
 #[test]
 fn chat_content_vectors() {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     let cases: Vec<Value> =
         serde_json::from_str(include_str!("../../../../fixtures/chat/content.json")).unwrap();
@@ -54,10 +54,12 @@ fn chat_content_vectors() {
         let mut body = case["body"].clone();
         if let Some(repeat) = case.get("repeat") {
             let field = body.pointer_mut(repeat["path"].as_str().unwrap()).unwrap();
-            *field = json!(field
-                .as_str()
-                .unwrap()
-                .repeat(repeat["count"].as_u64().unwrap() as usize));
+            *field = json!(
+                field
+                    .as_str()
+                    .unwrap()
+                    .repeat(repeat["count"].as_u64().unwrap() as usize)
+            );
         }
         let bytes = serde_json::to_vec(&body).unwrap();
         let actual = match content::parse(&bytes, 4_000) {
@@ -77,7 +79,7 @@ fn chat_content_vectors() {
 
 #[test]
 fn chat_apply_reaction_permutations() {
-    use serde_json::{json, Value};
+    use serde_json::{Value, json};
 
     let cases: Vec<Value> =
         serde_json::from_str(include_str!("../../../../fixtures/chat/apply.json")).unwrap();
@@ -156,7 +158,17 @@ async fn chat_apply_reply_permutations() {
                     };
                     let id = content::id(&sender, &content.nonce).unwrap();
                     let message = apply::text("thread", &id, sender, &content, now).unwrap();
-                    if records::put_message(tx.as_mut(), &message).await.unwrap() {
+                    if records::put_record(
+                        tx.as_mut(),
+                        &records::ChatHistoryEntry {
+                            message,
+                            nonce: content.nonce.clone(),
+                            edit: None,
+                        },
+                    )
+                    .await
+                    .unwrap()
+                    {
                         if let content::Kind::Text { reply, .. } = &content.kind {
                             records::remember_quote(
                                 tx.as_mut(),
@@ -212,6 +224,184 @@ async fn chat_apply_reply_permutations() {
 }
 
 #[tokio::test]
+async fn chat_apply_edit_delete_permutations() {
+    use crate::social::{MemorySocialStore, SocialStore};
+    use serde_json::Value;
+
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../../../../fixtures/chat/apply.json")).unwrap();
+    for case in cases.into_iter().filter(|case| {
+        case["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("edit-") || name.starts_with("delete-"))
+    }) {
+        for copies in 1..=2 {
+            let mut events = case["events"].as_array().unwrap().clone();
+            if copies == 2 {
+                events.extend_from_within(..);
+            }
+            let mut orders = Vec::new();
+            permutations(&mut events, 0, &mut |events| orders.push(events.to_vec()));
+            for order in orders {
+                let owner = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+                let store = MemorySocialStore::new(owner.clone()).unwrap();
+                let mut tx = store.begin().await.unwrap();
+                let thread = case["thread"].as_str().unwrap();
+                let now = UnixMillis::new(1_000).unwrap();
+                if let Some(start) = case["start"].as_object() {
+                    let sender = PeerKey::parse(start["sender"].as_str().unwrap()).unwrap();
+                    let content::Parsed::Known(content) =
+                        content::parse(&serde_json::to_vec(&start["body"]).unwrap(), 4_000)
+                    else {
+                        panic!("invalid start content: {}", case["name"]);
+                    };
+                    let message_id = content::id(&sender, &content.nonce).unwrap();
+                    let message = apply::text(thread, &message_id, sender, &content, now).unwrap();
+                    records::put_record(
+                        tx.as_mut(),
+                        &records::ChatHistoryEntry {
+                            message,
+                            nonce: content.nonce,
+                            edit: None,
+                        },
+                    )
+                    .await
+                    .unwrap();
+                }
+                for event in order {
+                    let sender = PeerKey::parse(event["sender"].as_str().unwrap()).unwrap();
+                    let event_thread = event["thread"].as_str().unwrap();
+                    let parsed =
+                        content::parse(&serde_json::to_vec(&event["body"]).unwrap(), 4_000);
+                    let content = match parsed {
+                        content::Parsed::Dropped => continue,
+                        content::Parsed::Unknown => panic!("unknown content: {}", case["name"]),
+                        content::Parsed::Known(content) => content,
+                    };
+                    let message_id = content::id(&sender, &content.nonce).unwrap();
+                    if let content::Kind::Text { .. } = &content.kind {
+                        let message =
+                            apply::text(event_thread, &message_id, sender.clone(), &content, now)
+                                .unwrap();
+                        let mut record = records::ChatHistoryEntry {
+                            message,
+                            nonce: content.nonce.clone(),
+                            edit: None,
+                        };
+                        let (waiting, _) =
+                            backlog::take_mutations(tx.as_mut(), event_thread, &message_id, now)
+                                .await
+                                .unwrap();
+                        for item in waiting {
+                            receive::apply_mutation(
+                                tx.as_mut(),
+                                &mut record,
+                                &item.scope.sender,
+                                &item.content,
+                                now,
+                            )
+                            .await
+                            .unwrap();
+                        }
+                        if records::put_record(tx.as_mut(), &record).await.unwrap() {
+                            records::resolve_replies(tx.as_mut(), event_thread, &message_id, now)
+                                .await
+                                .unwrap();
+                        }
+                    } else if let Some(target) = content.kind.target(&sender).unwrap() {
+                        if let Some(mut record) =
+                            records::find_record(tx.as_mut(), event_thread, &target)
+                                .await
+                                .unwrap()
+                        {
+                            let changed = receive::apply_mutation(
+                                tx.as_mut(),
+                                &mut record,
+                                &sender,
+                                &content,
+                                now,
+                            )
+                            .await
+                            .unwrap();
+                            if changed
+                                && matches!(
+                                    &content.kind,
+                                    content::Kind::Edit { .. } | content::Kind::Delete { .. }
+                                )
+                            {
+                                records::replace_message(tx.as_mut(), &record)
+                                    .await
+                                    .unwrap();
+                            }
+                        } else {
+                            backlog::keep_waiting(
+                                tx.as_mut(),
+                                &backlog::Waiting {
+                                    scope: backlog::Scope {
+                                        sender: sender.clone(),
+                                        peer: owner.clone(),
+                                        conversation: event_thread.to_owned(),
+                                    },
+                                    id: message_id,
+                                    target,
+                                    content,
+                                },
+                                now,
+                            )
+                            .await
+                            .unwrap();
+                        }
+                    }
+                }
+                let page = records::page_messages(
+                    tx.as_mut(),
+                    thread,
+                    &OrderedPage::Before {
+                        cursor: None,
+                        limit: 50,
+                    },
+                )
+                .await
+                .unwrap();
+                let message = page.first().unwrap();
+                assert_eq!(message.text, case["expect"]["text"], "{}", case["name"]);
+                assert_eq!(
+                    serde_json::to_value(&message.edited).unwrap(),
+                    case["expect"]["edited"],
+                    "{}",
+                    case["name"]
+                );
+                assert_eq!(
+                    serde_json::to_value(&message.deleted).unwrap(),
+                    case["expect"]["deleted"],
+                    "{}",
+                    case["name"]
+                );
+                if message.deleted.is_some() {
+                    let raw = tx
+                        .page_ordered(
+                            "chat_message",
+                            thread,
+                            &OrderedPage::Before {
+                                cursor: None,
+                                limit: 50,
+                            },
+                        )
+                        .await
+                        .unwrap();
+                    let record = &raw[0].value;
+                    assert_eq!(record["message"]["text"], "");
+                    assert!(!record.to_string().contains("original"));
+                    assert!(!record.to_string().contains("never persist me"));
+                    assert!(message.reactions.is_empty());
+                }
+                tx.rollback().await;
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn chat_resolve_replies_is_thread_scoped_and_includes_quoteless_replies() {
     use crate::social::SocialStore;
 
@@ -249,10 +439,12 @@ async fn chat_resolve_replies_is_thread_scoped_and_includes_quoteless_replies() 
         .unwrap();
     assert_eq!(marks.quotes.len(), 1);
     assert_eq!(marks.quotes["other/three"], "untrusted");
-    assert!(records::resolve_replies(tx.as_mut(), "first", target, now)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(
+        records::resolve_replies(tx.as_mut(), "first", target, now)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         records::resolve_replies(tx.as_mut(), "other", target, now)
             .await
@@ -335,15 +527,16 @@ async fn chat_status_updates_preserve_other_marks() {
         .unwrap();
     assert_eq!(marks.status, Some(ChatMessageStatus::Sent));
     assert_eq!(marks.quotes["reply"], "untrusted quote");
-    assert!(tx
-        .load_opaque(
+    assert!(
+        tx.load_opaque(
             "chat_status",
             &RecordId::new("message").unwrap(),
             crate::record::RecordLimits::DEFAULT,
         )
         .await
         .unwrap()
-        .is_none());
+        .is_none()
+    );
     tx.rollback().await;
 }
 

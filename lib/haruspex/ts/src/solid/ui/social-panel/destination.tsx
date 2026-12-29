@@ -1,6 +1,7 @@
 import { Match, Switch } from "solid-js";
 import type { ComponentProps } from "solid-js";
 import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
+import type { FriendView } from "../../../panel/view-models/friend-list.js";
 import { AppDetail } from "../apps/app-detail.jsx";
 import { AppKnockCard } from "../apps/app-knock-card.jsx";
 import { findApp } from "../apps/app-directory.js";
@@ -39,6 +40,8 @@ export function PanelDestination(props: {
   };
   target: NonNullable<SocialPanelRoute["screens"]>[number];
   invites: PeerGroupsSnapshot["invites"];
+  friends?: readonly FriendView[];
+  friendIdentity?: (friend: FriendView) => string | undefined;
   groups?: PeerGroups;
   consent?: ConsentAnswers;
   self: { id: string; name: string };
@@ -63,7 +66,7 @@ export function PanelDestination(props: {
     <EmptyState title={t("inbox-target-unavailable")} />
   </Screen>}>
     <Match when={screen() === "app" && app()}>{view => <AppDetail app={view()} actions={props.panel.appDirectory}
-      selfId={props.self.id} username={props.self.name} onBack={props.onBack} />}</Match>
+      selfId={props.self.id} username={props.self.name} friends={props.friends} friendIdentity={props.friendIdentity} onBack={props.onBack} />}</Match>
     <Match when={screen() === "group-invite" && props.groups && invitation().length > 0}>
       <Screen title={t("groups-invitations")} onBack={props.onBack}>
         <GroupInvitations invitations={invitation()} groups={props.groups!} />

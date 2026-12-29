@@ -2,8 +2,8 @@
   "name": "accept-appears-live",
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": {
-    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
-    "sluggo": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } }
+    "nancy": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "sluggo": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } }
   },
   "steps": [
     { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },

@@ -120,7 +120,9 @@ export async function openSession(
   let version: number | undefined;
   try {
     if (ctx.deviceExchange) await ctx.deviceExchange.announce(to, device, stream);
-    await stream.send(encodeWire(await hello(ctx, "hello", device, { pull: pulls !== undefined, relayAppInfo })));
+    await stream.send(encodeWire(await hello(ctx, "hello", device, {
+      pull: pulls !== undefined, relayAppInfo, profileOnly: true,
+    })));
     const answer = await next();
     if (answer?.type === "hello-ok") {
       ctx.versions.observe(to, answer.capabilities);

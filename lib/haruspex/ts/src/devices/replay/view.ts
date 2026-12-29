@@ -1,4 +1,5 @@
 import type { DeviceEntry, DeviceOpStatement, IdentityRef } from "../ops.js";
+import { understoodDeviceOp } from "../statement.js";
 
 export interface Event {
   readonly id: string;
@@ -21,6 +22,7 @@ function group(map: Map<IdentityRef, Event[]>, key: IdentityRef, event: Event) {
 
 /** members are valid events in causal order; standing must be recomputed for each view. */
 export function view(root: IdentityRef, members: readonly Event[]) {
+  members = members.filter((event) => understoodDeviceOp(event.statement));
   const adds = new Map<IdentityRef, Event[]>();
   const removals = new Map<IdentityRef, Event[]>();
   const vouchers = new Map<IdentityRef, Event[]>();

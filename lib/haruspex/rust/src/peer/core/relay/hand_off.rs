@@ -107,13 +107,17 @@ pub(in crate::peer::core) async fn hand_off_item(
         .read(peer_scope(ctx, stored.peers.iter().chain(target)))
         .await?;
     let refused = ctx.relay_refused.lock().unwrap().clone();
-    let used = super::used_app_relay_keys(ctx).await?;
-    let relays = candidates(&used, ctx).into_iter().filter(|peer| {
-        Some(peer) != target && !refused.contains(&(peer.clone(), item.kind.clone()))
-    });
+    let relays = candidates(ctx, &item.target, item.app.as_deref())
+        .await?
+        .into_iter()
+        .filter(|(_, peer)| !refused.contains(&(peer.clone(), item.kind.clone())));
     let expected_id = item.id();
     let mut accepted = 0;
-    for relay in relays.take(MAX_RELAYS) {
+    for (app, relay) in relays.take(MAX_RELAYS) {
+        let item = PreparedItem {
+            app: Some(app),
+            ..item.clone()
+        };
         let avatar = if matches!(
             stored.reachability.unwrap_or(ctx.options.reachability),
             Reachability::Nobody
@@ -137,7 +141,7 @@ pub(in crate::peer::core) async fn hand_off_item(
                 username: None,
                 avatar_blob_id: avatar,
                 capabilities: ctx
-                    .profile_capabilities(super::local_capabilities(ctx), Some(&relay))
+                    .profile_capabilities(super::exchange_capabilities(ctx), Some(&relay))
                     .await?,
             };
             stream.send(encode_frame(&hello)?).await?;

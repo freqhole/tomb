@@ -55,8 +55,10 @@
 //!   `groupRemoveMember`, `groupDelete`, `groupRespondToInvite`, `groupLeave`
 //! - `chat_threads`, `chat_messages {thread, before?, after?, limit}` (`{ items, next? }`, newest
 //!   first), `chat_mark_read {thread, upTo}`, `chat_open {friend}`, `chat_send {thread, text, replyTo?}`,
-//!   `chat_react {thread, message, key, on}`; `snapshot.reactions` advertises reaction support.
-//!   the last two answer `unavailable` until a seal port is configured. events `chat.message` and
+//!   `chat_react {thread, message, key, on}`, `chat_edit {thread, message, text}`,
+//!   `chat_remove {thread, message}` and local-only `chat_hide {thread, message}`;
+//!   `snapshot.reactions` advertises reaction support. sealed send and mutation commands answer
+//!   `unavailable` until a seal port is configured. events `chat.message` and
 //!   `chat.status` and `chat.changed` carry `{ thread, message, status? }` in `item`.
 //! - `snapshot` answers the raw records, not view-models: `{ key, name, edges, pendingRequests,
 //!   outboundRequests, online, connection, audience, reachability, settings, findings, profile, avatars,
@@ -402,6 +404,15 @@ const METHODS: &[(&str, Method)] = &[
     }),
     ("chat_react", |core, params| {
         Box::pin(chat::react(core, params))
+    }),
+    ("chat_edit", |core, params| {
+        Box::pin(chat::edit(core, params))
+    }),
+    ("chat_remove", |core, params| {
+        Box::pin(chat::remove(core, params))
+    }),
+    ("chat_hide", |core, params| {
+        Box::pin(chat::hide(core, params))
     }),
     ("app_send", |core, params| {
         Box::pin(app_data::send(core, params))

@@ -130,3 +130,50 @@ pub(super) async fn react(core: &PeerCore, value: Value) -> Result<Value, Bridge
         .map(|()| Value::Null)
         .map_err(chat_error)
 }
+
+pub(super) async fn edit(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        thread: String,
+        message: String,
+        text: String,
+    }
+    let Params {
+        thread,
+        message,
+        text,
+    } = params(value)?;
+    core.chat()
+        .edit(&thread, &message, &text)
+        .await
+        .map(|()| Value::Null)
+        .map_err(chat_error)
+}
+
+pub(super) async fn remove(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        thread: String,
+        message: String,
+    }
+    let Params { thread, message } = params(value)?;
+    core.chat()
+        .remove(&thread, &message)
+        .await
+        .map(|()| Value::Null)
+        .map_err(chat_error)
+}
+
+pub(super) async fn hide(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        thread: String,
+        message: String,
+    }
+    let Params { thread, message } = params(value)?;
+    core.chat()
+        .hide(&thread, &message)
+        .await
+        .map(|()| Value::Null)
+        .map_err(chat_error)
+}

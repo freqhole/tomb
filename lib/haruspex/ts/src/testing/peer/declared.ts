@@ -35,6 +35,7 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
       name: z.string().min(1),
       relay: names.optional(),
     })])).optional(),
+    disclosedApps: z.array(z.string().min(1)).optional(),
     /** the peer's outgoing messages carry none of the optional fields added after its release. */
     previous: z.boolean().optional(),
     /**

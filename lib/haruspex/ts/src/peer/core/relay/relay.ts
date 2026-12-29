@@ -10,8 +10,8 @@ import {
   MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION,
   type RelayAck, type RelayLimits, type RelayPut,
 } from "../../../relay/messages.js";
-import type { RelayPolicy, RelayStore } from "../../../relay/ports.js";
-import type { RecordLimits } from "../../../record/extra.js";
+import type { RelayPolicy, RelayStore, RelayTarget } from "../../../relay/ports.js";
+import { DEFAULT_RECORD_LIMITS, type RecordLimits } from "../../../record/extra.js";
 import { relayKind } from "../../../seal/kinds.js";
 import { RecordIdSchema, type UnixMillis } from "../../../social/core/primitives.js";
 import type { SocialTransaction } from "../../../social/core/contracts.js";
@@ -24,10 +24,11 @@ import { targets } from "../devices/dial.js";
 import { receiveRelayItems } from "../inbound.js";
 import type { FriendProof } from "../proof.js";
 import { friendKind, friendPayload } from "./payload.js";
-import { REQUEST_APPS_KEY, requestApps } from "../../../social/request/wire.js";
+import { extVersions } from "../profile/rules.js";
+import { FREQHOLE_ROLE_HIERARCHY, hasAtLeastRole } from "../../../permissions/index.js";
 import { openSession } from "./session.js";
 
-/** how many relays hold one item, and how many friends an announce reaches. */
+/** at most three distinct app relays are tried for one item. */
 const MAX_RELAYS = 3;
 const WATCH_MS = 60_000;
 /** a watch tick this late means the clock jumped or the device slept: announce again. */
@@ -124,7 +125,7 @@ export function createRelay(ctx: CoreContext): Relay {
   const visible = () => !closed && ctx.reachability !== "nobody";
   async function usedAppRelays(): Promise<{ readonly app: string; readonly key: PeerKey }[]> {
     const registered = await ctx.inbox.listApps();
-    if (!registered.ok) return [];
+    if (!registered.ok) throw new Error("app registry unavailable");
     return registered.value
       .filter(app => app.relay?.provides === true && (ctx.relayUse[app.app] ?? "use") === "use")
       .map(app => ({ app: app.app, key: app.relay!.key }));
@@ -133,28 +134,48 @@ export function createRelay(ctx: CoreContext): Relay {
   const relays = async (): Promise<PeerKey[]> =>
     [...new Set((await usedAppRelays()).map(({ key }) => key))];
 
-  async function candidates(except: PeerKey): Promise<{ readonly app: string; readonly key: PeerKey }[]> {
-    let sharedAppIds: string[] | undefined;
-    if (except !== ctx.key) {
-      const worldShared = ctx.options.relay?.sharedApps?.[except];
-      if (worldShared !== undefined) {
-        sharedAppIds = [...worldShared];
-      } else {
-        const social = await ctx.read([except]);
-        sharedAppIds = [...new Set([
-          ...social.outboundRequests
-            .filter(request => request.to.key === except)
-            .flatMap(request => requestApps(request.extra[REQUEST_APPS_KEY])),
-          ...social.pendingRequests
-            .filter(request => request.from.key === except)
-            .flatMap(request => requestApps(request.extra[REQUEST_APPS_KEY])),
-        ])];
+  async function adminKnowsMember(app: string, person: PeerKey): Promise<boolean> {
+    const authority = ctx.options.adminAuthority;
+    if (!authority) return false;
+    return await authority.withResource({ kind: "app", id: app }, async session => {
+      if (session.identity !== ctx.key) return false;
+      const own = await session.roleOf(ctx.key);
+      if (own === null || !hasAtLeastRole(FREQHOLE_ROLE_HIERARCHY, own, "admin")) return false;
+      const member = await session.roleOf(person);
+      return member !== null && member !== "blocked";
+    }) ?? false;
+  }
+
+  async function candidates(target: RelayTarget, boundApp?: string): Promise<{ readonly app: string; readonly key: PeerKey }[]> {
+    let person = target.startsWith("locator:") || target === ctx.key ? undefined : target as PeerKey;
+    if (person !== undefined) {
+      const sender = await ctx.devices?.resolve(person);
+      if (sender?.kind === "removed" || sender?.kind === "suspended") return [];
+      if (sender?.kind === "own_sibling") person = undefined;
+      else if (sender?.kind === "friend") person = sender.identity;
+    }
+    let shared: Readonly<Record<string, number>> = {};
+    if (person !== undefined) {
+      const tx = await ctx.store.begin();
+      try {
+        const row = await tx.loadOpaque("peer_core_friend_ext", RecordIdSchema.parse(person), DEFAULT_RECORD_LIMITS);
+        if (row?.deletedAt === null) shared = extVersions(row.value);
+      } finally {
+        await tx.rollback();
       }
     }
-    return (await usedAppRelays())
-      .filter(({ app }) => sharedAppIds === undefined || sharedAppIds.includes(app))
-      .filter(({ key }) => key !== except && key !== ctx.key && !silent.has(key))
-      .filter((row, index, rows) => rows.findIndex(other => other.key === row.key && other.app === row.app) === index);
+    const seen = new Set<PeerKey>();
+    const selected = [];
+    for (const candidate of await usedAppRelays()) {
+      const { app, key } = candidate;
+      if (boundApp !== undefined && boundApp !== app) continue;
+      if (key === target || key === ctx.key || silent.has(key) || seen.has(key)) continue;
+      if (person !== undefined && shared[app] === undefined && !await adminKnowsMember(app, person)) continue;
+      seen.add(key);
+      selected.push(candidate);
+      if (selected.length === MAX_RELAYS) break;
+    }
+    return selected;
   }
 
   /** gives `peer` what `store` holds for it, a batch at a time, until it stops taking. */
@@ -263,14 +284,11 @@ export function createRelay(ctx: CoreContext): Relay {
   }
 
   async function refreshRegisteredAppProviders(): Promise<void> {
-    const registered = await ctx.inbox.listApps();
-    if (!registered.ok) throw new Error("app registry unavailable");
     const byRelay = new Map<PeerKey, string[]>();
-    for (const app of registered.value) {
-      if (app.relay === undefined) continue;
-      const apps = byRelay.get(app.relay.key) ?? [];
-      apps.push(app.app);
-      byRelay.set(app.relay.key, apps);
+    for (const { app, key } of await usedAppRelays()) {
+      const apps = byRelay.get(key) ?? [];
+      apps.push(app);
+      byRelay.set(key, apps);
     }
     for (const [relay, apps] of byRelay) await refreshAppProviders(relay, apps, false);
   }
@@ -297,14 +315,13 @@ export function createRelay(ctx: CoreContext): Relay {
       }
       return;
     }
-    let reached = 0;
-    for (const peer of [...configured, ...(await candidates(ctx.key)).map(({ key }) => key).filter((peer) => !configured.includes(peer))]) {
-      if (!visible() || (!configured.includes(peer) && reached >= MAX_RELAYS)) break;
+    for (const peer of configured) {
+      if (!visible()) break;
+      if (peer === ctx.key) continue;
       const session = await openSession(ctx, peer);
       if (session === "silent") silent.add(peer);
       if (typeof session === "string") continue;
       session.close();
-      if (!configured.includes(peer)) reached++;
     }
   }
 
@@ -362,9 +379,9 @@ export function createRelay(ctx: CoreContext): Relay {
     if (!visible()) return 0;
     const id = relayItemId(item.kind, item.payload);
     let accepted = 0;
-    for (const candidate of await candidates(item.target.startsWith("locator:") ? ctx.key : item.target as PeerKey)) {
+    for (const candidate of await candidates(item.target, item.app)) {
       const relay = candidate.key;
-      if (accepted >= MAX_RELAYS || !visible()) break;
+      if (!visible()) break;
       if (refused.has(`${relay} ${item.kind}`)) continue;
       let anyAccepted = false;
       for (const device of await targets(ctx, relay)) {

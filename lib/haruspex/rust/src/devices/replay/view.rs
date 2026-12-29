@@ -32,6 +32,7 @@ pub(super) fn view<'a>(
     use DeviceStatus::*;
     use DeviceSuspensionReason::*;
 
+    let members = members.filter(|event| event.statement.understood());
     let mut adds = HashMap::<_, Vec<_>>::new();
     let mut removals = HashMap::<_, Vec<_>>::new();
     for event in members.clone() {
@@ -41,7 +42,7 @@ pub(super) fn view<'a>(
                 .entry(&event.statement.key)
                 .or_default()
                 .push(event),
-            RestoreKey | IdentityRetired => {}
+            RestoreKey | IdentityRetired | Unknown => {}
         }
     }
     let mut vouchers = HashMap::<_, Vec<&Event<'_>>>::new();

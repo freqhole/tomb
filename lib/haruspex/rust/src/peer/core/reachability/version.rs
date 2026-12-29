@@ -1,6 +1,9 @@
 //! release policy at the receiving boundary. a reported agent never grants authority.
 
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Mutex,
+};
 
 use serde::Serialize;
 
@@ -24,11 +27,18 @@ pub enum VersionNotice {
 }
 
 #[derive(Default)]
-pub(in crate::peer::core) struct Versions(Mutex<HashMap<PeerKey, Verdict>>);
+pub(in crate::peer::core) struct Versions {
+    observed: Mutex<HashSet<PeerKey>>,
+    verdicts: Mutex<HashMap<PeerKey, Verdict>>,
+}
 
 impl Versions {
+    pub(in crate::peer::core) fn needs_observation(&self, peer: &PeerKey) -> bool {
+        !self.observed.lock().unwrap().contains(peer)
+    }
+
     pub(in crate::peer::core) fn notices(&self) -> HashMap<PeerKey, VersionNotice> {
-        self.0
+        self.verdicts
             .lock()
             .unwrap()
             .iter()
@@ -48,6 +58,7 @@ impl Versions {
 
 impl Context {
     pub(in crate::peer::core) fn observe_version(&self, peer: &PeerKey, remote: &Capabilities) {
+        self.versions.observed.lock().unwrap().insert(peer.clone());
         let Some(policy) = self.options.version_policy.as_ref() else {
             return;
         };
@@ -56,7 +67,7 @@ impl Context {
             Some(&remote.features),
         );
         let verdict = evaluate_peer(remote.agent.as_ref(), &agreed, policy);
-        let mut verdicts = self.versions.0.lock().unwrap();
+        let mut verdicts = self.versions.verdicts.lock().unwrap();
         if verdicts.get(peer) != Some(&verdict) {
             let minimum = match &verdict {
                 Verdict::UpdateRequired { min, .. } => Some(min.to_string()),
@@ -96,7 +107,7 @@ impl Context {
         if matches!(kind, "hello" | "hello-ok" | "haruspex:device-ops" | "error") {
             return false;
         }
-        let verdict = self.versions.0.lock().unwrap().get(from).cloned();
+        let verdict = self.versions.verdicts.lock().unwrap().get(from).cloned();
         let min = match verdict {
             Some(Verdict::UpdateRequired { min, .. }) => Some(min),
             Some(Verdict::Unknown {

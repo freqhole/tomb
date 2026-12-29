@@ -44,8 +44,12 @@ const friends: FriendView[] = (["sluggo", "rollo", "agnes", "irma", "fritzi", "b
 
 function AppDetailDemo(props: AppDetailDemoProps) {
   const directory = createSampleAppDirectory(name => people[name], castNames, { knocks: props.knocks });
-  // what nancy shares with each requester; the host binding does not report this yet.
-  const trust: Record<string, AppKnockView["trust"]> = { [people.agnes.id]: { mutualFriends: ["sluggo"], apps: ["skein"] }, [people.phil.id]: {}, [people.irma.id]: { friend: true } };
+  // trust shown here mirrors the admin authority's current direct signals.
+  const trust: Record<string, AppKnockView["trust"]> = {
+    [people.agnes.id]: { apps: ["skein"] },
+    [people.phil.id]: { newIdentity: true },
+    [people.irma.id]: { friend: true },
+  };
   const [open, setOpen] = createSignal(true);
   const [use, setUse] = createSignal(props.relayUse);
   const [holds, setHolds] = createSignal(props.relay?.holdsForMembers);
@@ -80,7 +84,8 @@ function AppDetailDemo(props: AppDetailDemoProps) {
       await props.onCreateInvite?.(appId, draft);
       const invite: AppInviteView = {
         id: `inv-${invites().length + 1}`, role: draft.role, link: inviteLink(btoa(`invite-${invites().length + 1}-${draft.role}`)), status: "open", uses: 0,
-        maxUses: draft.maxUses, expiresAt: draft.expiresInDays && NOW + draft.expiresInDays * DAY,
+        maxUses: draft.maxUses, recipient: draft.recipient,
+        expiresAt: draft.expiresInHours ? Date.now() + draft.expiresInHours * 3_600_000 : draft.expiresInDays && NOW + draft.expiresInDays * DAY,
       };
       setInvites(current => [invite, ...current]);
       return invite;
@@ -90,8 +95,7 @@ function AppDetailDemo(props: AppDetailDemoProps) {
       props.onRevokeInvite?.(appId, inviteId);
     },
     onSendInvite: async (appId, inviteId, friendId) => {
-      await props.onSendInvite?.(appId, inviteId, friendId);
-      return true;
+      return await props.onSendInvite?.(appId, inviteId, friendId) ?? { ok: true };
     },
   };
   return (
@@ -100,6 +104,7 @@ function AppDetailDemo(props: AppDetailDemoProps) {
         <Show when={open()} fallback={<button type="button" class="hx-button hx-button--secondary" onClick={() => setOpen(true)}>reopen</button>}>
           <Show when={app()}>{current => (
             <AppDetail app={current()} actions={actions} username={people.nancy.name} selfId={people.nancy.id} friends={friends}
+              friendIdentity={friend => friend.person.id}
               onBack={() => { props.onBack(); setOpen(false); }} />
           )}</Show>
         </Show>
@@ -118,7 +123,7 @@ const meta = {
     haruspex: { flow: "F8" },
     docs: { description: { component: "one app: what it is, whether you can get in, a request to get in when you cannot, and for its admins the pending requests, invites, details and members." } },
   },
-  args: { appId: "freqhole", onBack: fn(), onKnock: fn(), onRelayUse: fn(), onRelayHolding: fn(), onCreateInvite: fn(async () => undefined), onRevokeInvite: fn(), onSendInvite: fn(async () => true) },
+  args: { appId: "freqhole", onBack: fn(), onKnock: fn(), onRelayUse: fn(), onRelayHolding: fn(), onCreateInvite: fn(async () => undefined), onRevokeInvite: fn(), onSendInvite: fn(async () => ({ ok: true as const })) },
   render: args => <AppDetailDemo {...args} />,
 } satisfies Meta<typeof AppDetailDemo>;
 
@@ -127,7 +132,7 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
   args: { knocks: 3 },
-  parameters: { docs: { description: { story: "an app nancy runs: three people ask to get in, so the requests fold into an open section; agnes shares a friend and an app with her, phil is new to her, irma is her friend. approve agnes, find a member, and edit its details." } } },
+  parameters: { docs: { description: { story: "an app nancy runs: three people ask to get in, so the requests fold into an open section; agnes is in one of her apps, phil is new to her, and irma is her friend. approve agnes, find a member, and edit its details." } } },
   play: autoplay(async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     const canvas = within(canvasElement);
@@ -138,7 +143,7 @@ export const Default: Story = {
     const agnesCard = t("apps-knock-card", { name: "agnes", app: "freqhole" });
     // the requests and members load from the app's admin commands.
     const agnes = within(await requests.findByRole("article", { name: agnesCard }));
-    await expect(agnes.getByText(t("requests-card-mutual-friends", { names: "sluggo" }))).toBeVisible();
+    await expect(agnes.getByText(t("apps-knock-other-apps", { apps: "skein" }))).toBeVisible();
     await expect(within(requests.getByRole("article", { name: t("apps-knock-card", { name: people.phil.name, app: "freqhole" }) })).getByText(t("apps-knock-new"))).toBeVisible();
     await expect(requests.getByRole("button", { name: t("apps-requests-ignore-all") })).toBeVisible();
     // approve preselects the least privileged role; the chevron picks another, and the button names it.
@@ -267,7 +272,9 @@ export const States: Story = {
     await expect(picker.queryByText(people.sluggo.name)).toBeNull();
     await userEvent.type(picker.getByRole("searchbox", { name: t("friend-picker-search") }), "agn");
     await userEvent.click(picker.getByRole("button", { name: t("groups-send-invite") }));
-    await expect(args.onSendInvite).toHaveBeenCalledWith("freqhole", "inv-4", people.agnes.id);
+    await expect(args.onCreateInvite).toHaveBeenCalledWith("freqhole", expect.objectContaining({ role: "viewer", maxUses: 1, recipient: people.agnes.id }));
+    await expect(args.onSendInvite).toHaveBeenCalledWith("freqhole", "inv-5", people.agnes.id);
+    await expect(await inviting.findByText(t("apps-invite-only-for", { name: people.agnes.name }))).toBeVisible();
     await expect(await inviting.findByText(t("apps-invite-sent", { name: people.agnes.name }))).toBeVisible();
     await userEvent.click(inviting.getByRole("button", { name: t("apps-invite-done") }));
     const shareMember = t("apps-invite-share", { role: t("groups-role-member") });

@@ -1,0 +1,28 @@
+{
+  "name": "shared-app-only",
+  "cast": ["nancy", "sluggo", "fritzi", "butch", "rollo", "irma"],
+  "peers": {
+    "nancy": { "apps": { "A": { "name": "A", "relay": "rollo" }, "B": { "name": "B", "relay": "irma" } } },
+    "fritzi": { "disclosedApps": ["B"], "apps": { "B": { "name": "B", "relay": "irma" } } }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "irma", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "irma" } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [] } },
+    { "offline": "fritzi" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "B", "target": "fritzi" }] } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "butch" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "B", "target": "fritzi" }] } },
+    { "peer": "butch", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } }
+  ]
+}

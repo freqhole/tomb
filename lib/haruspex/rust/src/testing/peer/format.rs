@@ -231,6 +231,8 @@ pub struct PeerSetup {
     #[serde(default)]
     pub apps: BTreeMap<String, ScenarioApp>,
     #[serde(default)]
+    pub disclosed_apps: Vec<String>,
+    #[serde(default)]
     pub resource_policies: BTreeMap<String, ResourcePolicy>,
     #[serde(default)]
     pub blocked_resources: BTreeMap<String, Vec<CastName>>,

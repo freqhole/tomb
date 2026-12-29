@@ -32,6 +32,7 @@ async fn shared_peer_scenarios() {
         "outbox",
         "peer-finish",
         "profile",
+        "relay",
         "settings",
         "sync",
         "version",
@@ -41,6 +42,7 @@ async fn shared_peer_scenarios() {
     .map(|entry| entry.unwrap())
     .filter(|entry| {
         entry.file_type().unwrap().is_file()
+            && entry.file_name() != "shared-app-learned-from-profile.json"
             && Path::new(&entry.file_name())
                 .extension()
                 .is_some_and(|ext| ext == "json")

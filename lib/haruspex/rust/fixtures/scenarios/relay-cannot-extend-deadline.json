@@ -2,8 +2,8 @@
   "name": "relay-cannot-extend-deadline",
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": {
-    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
-    "sluggo": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "nancy": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "sluggo": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
     "rollo": { "alters": "expiry" }
   },
   "steps": [

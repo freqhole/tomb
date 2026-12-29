@@ -17,6 +17,7 @@ const files = (dir: string) => readdirSync(new URL(`${dir}/`, scenarioDir))
 const retry = "devices/unverified-duplicate-gets-no-reply.json";
 const groupDevices = "groups/group-device-authority.json";
 const backupDevices = "backup/erase-device-retracts-backup.json";
+const relayProfile = "relay/shared-app-learned-from-profile.json";
 
 function normalizeRelayFixture(raw: unknown): unknown {
   if (typeof raw !== "object" || raw === null) return raw;
@@ -97,7 +98,7 @@ describe("shared access scenarios", () => {
 });
 
 describe.skipIf(!inject("sealWasm"))("shared sealed chat scenarios through the real seal manager", () => {
-  it.each(files("chat/sealed"))("%s", async (file) => {
+  it.each([...files("chat/sealed"), relayProfile])("%s", async (file) => {
     const scenario = parseDeviceScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
     const world = await buildSealedChatWorld(scenario);
     try {
@@ -130,7 +131,7 @@ describe("shared scenarios through the peer facade", () => {
       await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
     }
   });
-  it.each([...files("."), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("app-data"), ...files("outbox"), ...files("chat"), ...files("backup").filter((name) => name !== backupDevices), retry])("%s", async (file) => {
+  it.each([...files("."), ...files("relay").filter(file => file !== relayProfile), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("app-data"), ...files("outbox"), ...files("chat"), ...files("backup").filter((name) => name !== backupDevices), retry])("%s", async (file) => {
     const raw = normalizeRelayFixture(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
     const scenario = Array.isArray((raw as { cast?: unknown }).cast)
       && ((raw as { cast: unknown[] }).cast).some(address => typeof address === "string" && address.includes("."))

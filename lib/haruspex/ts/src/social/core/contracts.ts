@@ -495,6 +495,8 @@ export interface SocialTransaction {
   ): Promise<void>;
   /** adds one entry to a stream; false (and nothing written) when the stream already holds its id. */
   putOrdered(kind: string, stream: string, entry: OrderedEntry): Promise<boolean>;
+  /** replaces only the value of an existing entry, preserving its cursor; false when absent. */
+  replaceOrdered(kind: string, stream: string, id: string, value: JsonValue): Promise<boolean>;
   /** one page of a stream, newest first; see `OrderedPage`. */
   pageOrdered(kind: string, stream: string, page: OrderedPage): Promise<readonly OrderedEntry[]>;
   loadClaim(id: RecordId): Promise<DecisionClaimState | undefined>;

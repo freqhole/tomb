@@ -65,6 +65,7 @@ import type { ConsentOptions } from "../apps.js";
 import type { CiphertextCarrier, PeerChatOptions } from "../chat.js";
 import type { parse as parseChatContent } from "./chat/content.js";
 import type { KnockOptions, KnockService } from "../access.js";
+import type { LocalAdminAuthority } from "../admin.js";
 import {
   lockedValue, projectPolicy, type KnocksAnswer, type RequestsAnswer, type SettingLocks, type SettingValues,
 } from "./settings/rules.js";
@@ -75,6 +76,7 @@ export type EmergentItem = PeerFinding & {
 };
 
 export interface CoreContextOptions extends VersionOptions, ConsentOptions, KnockOptions {
+  readonly adminAuthority?: LocalAdminAuthority;
   readonly identity: {
     readonly key: PeerKey;
     readonly card: {
@@ -139,8 +141,6 @@ export interface CoreContextOptions extends VersionOptions, ConsentOptions, Knoc
     readonly outbox?: RelayStore;
     /** app ids this relay advertises; omitted retains the unrestricted reply. */
     readonly hostedApps?: readonly string[];
-    /** test/world app disclosure: target identity -> app ids known to be shared. */
-    readonly sharedApps?: Readonly<Record<PeerKey, readonly string[]>>;
     /** friend relay or hub, the class table and the hook naming a storing identity's class (BACKUP-1a3). */
     readonly hub?: RelayHub;
   };

@@ -21,7 +21,7 @@ import { appCard } from "./app-row.jsx";
 
 const INVITE_STATUSES: readonly AppInviteStatus[] = ["open", "used", "expired", "revoked"];
 
-export type AppDetailActions = Pick<AppDirectory, "onKnock" | "onKnockDecision" | "onUpdate" | "onMemberRole" | "onRemoveMember" | "onCreateInvite" | "onRevokeInvite" | "onSendInvite" | "onRelayUse" | "onRelayHolding" | "canClearIcon" | "canSetLifetime">;
+export type AppDetailActions = Pick<AppDirectory, "onKnock" | "onKnockDecision" | "onUpdate" | "onMemberRole" | "onRemoveMember" | "onCreateInvite" | "onRevokeInvite" | "onChangeInviteRole" | "onSendInvite" | "onRelayUse" | "onRelayHolding" | "canClearIcon" | "canSetLifetime">;
 
 export interface AppDetailProps {
   app: AppView;
@@ -32,6 +32,8 @@ export interface AppDetailProps {
   selfId?: string;
   /** the viewer's friends; an admin can send an invite to the ones not already in the app. */
   friends?: readonly FriendView[];
+  /** maps only verified peer-snapshot friends to canonical identity keys. */
+  friendIdentity?: (friend: FriendView) => string | undefined;
   backLabel?: string;
   onBack: () => void;
 }
@@ -105,6 +107,12 @@ export function AppDetail(props: AppDetailProps) {
     return expiry === undefined ? used : `${used} · ${t("apps-invite-expires-on", { date: date(expiry) })}`;
   };
   const admin = () => props.app.access === "admin";
+  const appInviteRoles = () => inviteRoles(props.app.roles).filter(role => role === "viewer" || role === "member");
+  const canCreateInvite = () => Boolean(props.actions?.onCreateInvite && appInviteRoles().length);
+  const inviteAction = () => {
+    const current = inviting();
+    return current && (current !== "new" || canCreateInvite()) ? props.actions?.onCreateInvite : undefined;
+  };
   const members = createMemo(() => {
     const needle = query().trim().toLocaleLowerCase();
     const all = props.app.members ?? [];
@@ -139,7 +147,7 @@ export function AppDetail(props: AppDetailProps) {
   const knockStatus = () => props.app.access === "pending" ? "pending" as const : "draft" as const;
 
   return (
-    <Show when={inviting() && props.actions?.onCreateInvite} fallback={
+    <Show when={inviteAction()} fallback={
     <Show when={editing() && props.actions?.onUpdate} fallback={
     <section ref={element => { root = element; }} class="hx-app-detail" data-back-layout aria-labelledby={`${id}-name`}>
       <BackButton class="hx-app-detail__back" label={props.backLabel ?? t("apps-back")} onClick={() => props.onBack()} />
@@ -151,6 +159,7 @@ export function AppDetail(props: AppDetailProps) {
         </HxPresentationCard>
       </div>
       <Show when={props.app.error}>{error => <p role="alert" class="hx-app-detail__error">{error()}</p>}</Show>
+      <Show when={props.app.inviteError}><p role="alert" class="hx-app-detail__error">{t("apps-invites-load-failed")}</p></Show>
 
       <Switch>
         <Match when={props.app.access === "admin" || props.app.access === "member"}>
@@ -209,11 +218,11 @@ export function AppDetail(props: AppDetailProps) {
           </div>
         </Show>
 
-        <Show when={props.actions?.onCreateInvite || invites().length}>
+        <Show when={canCreateInvite() || invites().length}>
           <div class="hx-app-detail__section">
             <AccordionSection region headingLevel={4} title={t("apps-invites")} count={openInvites()}
               countLabel={t("apps-invites-open", { count: openInvites() })} expanded={invitesOpen()} onExpandedChange={setInvitesOpen}
-              actions={props.actions?.onCreateInvite && <Button variant="ghost" class="hx-app-detail__new-invite" onClick={() => setInviting("new")}>
+              actions={canCreateInvite() && <Button variant="ghost" class="hx-app-detail__new-invite" onClick={() => setInviting("new")}>
                 <Icon name="plus" /> {t("apps-invite-add")}
               </Button>}>
               <div class="hx-app-detail__panel">
@@ -227,13 +236,16 @@ export function AppDetail(props: AppDetailProps) {
                   <For each={shownInvites()} fallback={<li class="hx-app-detail__empty">{t(invites().length ? "apps-invites-no-match" : "apps-invites-none")}</li>}>{invite => {
                     const role = () => roleLabel(t, invite.role);
                     const open = () => invite.status === "open";
+                    const recipient = () => invite.recipient && props.friends?.find(friend =>
+                      props.friendIdentity?.(friend) === invite.recipient)?.person.name;
                     const revoke = (): MenuAction | undefined => open() && props.actions?.onRevokeInvite ? {
                       id: "revoke", label: t("apps-invite-revoke"), danger: true, icon: "close",
-                      onSelect: () => props.actions?.onRevokeInvite?.(props.app.id, invite.id),
+                      onSelect: () => { void Promise.resolve(props.actions?.onRevokeInvite?.(props.app.id, invite.id)).catch(() => undefined); },
                     } : undefined;
                     return <li class="hx-app-detail__member" data-invite={invite.id} data-status={invite.status}>
                       <Row title={<strong>{t("apps-invite-row", { role: role() })}</strong>} subtitle={inviteSubtitle(invite)}
-                        detail={invite.joined?.length ? t("apps-invite-joined", { names: invite.joined.map(person => person.name).join(", ") }) : undefined}
+                        detail={invite.recipient ? recipient() ? t("apps-invite-only-for", { name: recipient()! }) : t("apps-invite-only-friend")
+                          : invite.joined?.length ? t("apps-invite-joined", { names: invite.joined.map(person => person.name).join(", ") }) : undefined}
                         label={open() ? t("apps-invite-share", { role: role() }) : undefined}
                         disabled={!open()}
                         actions={{ primary: () => { if (open()) setInviting(invite); }, menu: revoke() ? [revoke()!] : undefined, swipe: revoke() }} />
@@ -339,9 +351,11 @@ export function AppDetail(props: AppDetailProps) {
     }>{create => (
       <AppInviteSheet app={props.app.name} invite={inviting() === "new" ? undefined : inviting() as AppInviteView}
         onCreate={draft => create()(props.app.id, draft)} onClose={() => setInviting(undefined)}
-        roles={inviteRoles(props.app.roles)}
+        roles={appInviteRoles()}
         onRevoke={props.actions?.onRevokeInvite && (inviteId => props.actions?.onRevokeInvite?.(props.app.id, inviteId))}
+        onChangeRole={props.actions?.onChangeInviteRole && ((inviteId, role) => props.actions?.onChangeInviteRole?.(props.app.id, inviteId, role) ?? Promise.resolve())}
         friends={props.friends?.filter(friend => !props.app.members?.some(member => member.person.id === friend.person.id))}
+        friendIdentity={props.friendIdentity}
         onSend={props.actions?.onSendInvite && (send => (inviteId, friendId) => send(props.app.id, inviteId, friendId))(props.actions.onSendInvite)} />
     )}</Show>
   );

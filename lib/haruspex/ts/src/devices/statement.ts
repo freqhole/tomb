@@ -8,10 +8,24 @@ import { canonicalJson } from "../record/canonical.js";
 import { UnixMillisSchema, type UnixMillis } from "../social/core/primitives.js";
 import type { DeviceOp, DeviceOpStatement, IdentityRef } from "./ops.js";
 
-export function deviceOpStatementBytes(
-  { identity, kind, key, by, deps, at, label, rules }: DeviceOpStatement,
-): Uint8Array {
+const KNOWN_KINDS: readonly string[] = ["genesis", "add_key", "remove_key", "restore_key", "identity_retired"];
+const SIGNED_FIELDS = new Set(["domain", "identity", "kind", "key", "by", "deps", "at", "label", "rules"]);
+const MAX_DEVICE_OP_EXTENSION_BYTES = 4096;
+
+function extensions(statement: DeviceOpStatement): Record<string, unknown> {
+  const { identity: _i, kind: _k, key: _key, by: _b, deps: _d, at: _a, label: _l, rules: _r, ...rest } = statement;
+  return rest;
+}
+
+/** false when a newer kind or field is present: the op is kept but never stands. */
+export function understoodDeviceOp(statement: DeviceOpStatement): boolean {
+  return KNOWN_KINDS.includes(statement.kind) && Object.keys(extensions(statement)).length === 0;
+}
+
+export function deviceOpStatementBytes(statement: DeviceOpStatement): Uint8Array {
+  const { identity, kind, key, by, deps, at, label, rules } = statement;
   return canonicalJson({
+    ...extensions(statement),
     domain: "haruspex/device-op/v1",
     identity, kind, key, by, deps: [...deps].sort(), at,
     ...(label === undefined ? {} : { label }),
@@ -23,27 +37,37 @@ export function deviceOpId(bytes: Uint8Array): string {
   return bytesToHex(blake3(bytes));
 }
 
-export function validDeviceOpStatement({ identity, kind, key, by, deps, at, label, rules }: DeviceOpStatement): boolean {
+export function validDeviceOpStatement(statement: DeviceOpStatement): boolean {
+  const { identity, kind, key, by, deps, at, label, rules } = statement;
+  const extra = Object.keys(extensions(statement));
+  const known = KNOWN_KINDS.includes(kind);
   if (![identity, key, by].every(text => {
     const parsed = parsePeerKey(text);
     return parsed.ok && parsed.peer_key === text;
   }) ||
       !Number.isSafeInteger(at) || at < 0 ||
       (rules !== undefined && (!Number.isSafeInteger(rules) || rules < 2 || rules > 1000)) ||
-      !Array.isArray(deps) || [...deps].some((dep) => typeof dep !== "string")) return false;
+      !Array.isArray(deps) || [...deps].some((dep) => typeof dep !== "string") ||
+      (!known && !/^[a-z0-9_]{1,64}$/.test(kind)) ||
+      (label !== undefined && ((known && kind !== "add_key") ||
+        typeof label !== "string" || [...label].length > 64)) ||
+      extra.some((name) => SIGNED_FIELDS.has(name)) ||
+      (extra.length > 0 && !withinExtensionBytes(extensions(statement)))) return false;
   switch (kind) {
     case "genesis":
-      return identity === key && key === by && deps.length === 0 && label === undefined;
-    case "add_key":
-      return deps.length > 0 && (label === undefined ||
-        (typeof label === "string" && [...label].length <= 64));
-    case "remove_key":
-    case "restore_key":
-      return deps.length > 0 && label === undefined;
+      return identity === key && key === by && deps.length === 0 && extra.length === 0;
     case "identity_retired":
-      return key === identity && deps.length > 0 && label === undefined;
+      return key === identity && deps.length > 0;
     default:
-      return false;
+      return deps.length > 0;
+  }
+}
+
+function withinExtensionBytes(extra: Record<string, unknown>): boolean {
+  try {
+    return canonicalJson(extra).length <= MAX_DEVICE_OP_EXTENSION_BYTES;
+  } catch {
+    return false;
   }
 }
 

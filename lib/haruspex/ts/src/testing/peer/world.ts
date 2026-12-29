@@ -25,6 +25,8 @@ import { seedBootstrap } from "../world/seed.js";
 import { world as castWorld } from "../world/world.generated.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import { settleScenario } from "./scenario.js";
+import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
+import { RecordIdSchema } from "../../social/core/primitives.js";
 import type { CastAddress, CastName, ScenarioEnv, ScenarioPeer } from "./types.js";
 
 export const castDirectory = {
@@ -128,7 +130,44 @@ export function buildAddressWorld<Name extends CastAddress>(
 ) {
   const clock = createManualClock();
   const network = createLoopbackNetwork({ clock });
-  const stores = Object.fromEntries(names.map((name) => [name, socialStore(addressIdentity(name), setups?.[name], createStore)]));
+  const disclosedApps = new Map(names.map(name => [
+    addressIdentity(name),
+    [...new Set(names.filter(other => addressIdentity(other) === addressIdentity(name))
+      .flatMap(other => setups?.[other]?.disclosedApps ?? []))],
+  ]));
+  const stores = Object.fromEntries(names.map((name) => {
+    const store = socialStore(addressIdentity(name), setups?.[name], createStore);
+    if (![...disclosedApps.values()].some(apps => apps.length > 0)) return [name, store];
+    const seeded = (async () => {
+      const tx = await store.begin();
+      try {
+        const ownApps = disclosedApps.get(addressIdentity(name)) ?? [];
+        if (ownApps.length) {
+          const id = RecordIdSchema.parse("own_ext");
+          await tx.compareExchangeOpaque("peer_core_own_ext", id, null, {
+            recordKind: "peer_core_own_ext", id, revision: 0,
+            updatedAt: clock.now(), deletedAt: null, version: 1,
+            value: Object.fromEntries(ownApps.map(app => [app, { v: 1 }])),
+          }, DEFAULT_RECORD_LIMITS);
+        }
+        for (const [other, apps] of disclosedApps) {
+          if (other === addressIdentity(name) || apps.length === 0) continue;
+          const id = RecordIdSchema.parse(cast[other].key);
+          const before = await tx.loadOpaque("peer_core_friend_ext", id, DEFAULT_RECORD_LIMITS);
+          await tx.compareExchangeOpaque("peer_core_friend_ext", id, before?.revision ?? null, {
+            recordKind: "peer_core_friend_ext", id, revision: (before?.revision ?? -1) + 1,
+            updatedAt: clock.now(), deletedAt: null, version: 1,
+            value: Object.fromEntries(apps.map(app => [app, { v: 1 }])),
+          }, DEFAULT_RECORD_LIMITS);
+        }
+        await tx.commit();
+      } catch (error) {
+        await tx.rollback();
+        throw error;
+      }
+    })();
+    return [name, { ...store, begin: async () => { await seeded; return store.begin(); } }];
+  }));
   const dials = Object.fromEntries(names.map((name) => [name, [] as string[]])) as Record<Name, string[]>;
   const held = Object.fromEntries(names.map((name) => [name, createMemoryRelayStore()])) as Record<Name, RelayStore>;
   const failures = Object.fromEntries(names.map((name) => [name, [] as OutboxFailure[]])) as Record<Name, OutboxFailure[]>;
@@ -140,23 +179,6 @@ export function buildAddressWorld<Name extends CastAddress>(
       if (typeof declaration === "string" || declaration.relay === undefined) continue;
       const host = declaration.relay;
       inferredHosted.set(host, [...new Set([...(inferredHosted.get(host) ?? []), app])]);
-    }
-  }
-  const sharedAppsByPeer = new Map<string, Record<string, readonly string[]>>();
-  for (const name of names) {
-    const apps = new Set([
-      ...Object.keys(setups?.[name]?.apps ?? {}).filter(app => typeof setups?.[name]?.apps?.[app] !== "string"),
-    ]);
-    for (const peer of names) {
-      if (peer === name) continue;
-      const peerApps = new Set(Object.keys(setups?.[peer]?.apps ?? {}));
-      const shared = [...apps].filter(app => peerApps.has(app));
-      if (shared.length) {
-        const key = castAddressSigner(peer).key;
-        const map = sharedAppsByPeer.get(name) ?? {};
-        map[key] = [...new Set([...(map[key] ?? []), ...shared])];
-        sharedAppsByPeer.set(name, map);
-      }
     }
   }
   const assembled = Object.fromEntries(names.map((name) => {
@@ -177,10 +199,13 @@ export function buildAddressWorld<Name extends CastAddress>(
       ...(setup?.locks === undefined ? {} : { settings: { locks: setup.locks } }),
       limits: setup?.limits,
       agent: setup?.agent,
+      profileDisclosure: { disclosure: [{
+        audience: "friend", fields: [...new Set(["game", ...(disclosedApps.get(addressIdentity(name)) ?? [])])]
+          .map(app => `ext:${app}` as const),
+      }] },
       ...peerOptions?.(name),
       relay: {
         store: setup?.alters === "expiry" ? extendingExpiry(held[name]) : held[name],
-        sharedApps: sharedAppsByPeer.get(name),
         hostedApps: inferredHosted.get(addressIdentity(name)) ??
           (setup?.apps === undefined ? undefined : Object.entries(setup.apps)
             .filter(([, declaration]) => typeof declaration !== "string" && declaration.relay === name)
@@ -223,6 +248,34 @@ export function buildAddressWorld<Name extends CastAddress>(
     return [name, events];
   })) as Record<Name, TraceEvent[]>;
   const env: ScenarioEnv<Name> = { peers: adapters, clock, network };
+  const wire = network.tap();
+  for (const name of names) {
+    const adapter = adapters[name];
+    adapters[name] = {
+      ...adapter,
+      async view() {
+        return {
+          ...await adapter.view(),
+          relayPuts: wire.flatMap(frame => {
+            let message: unknown;
+            try {
+              message = JSON.parse(new TextDecoder().decode(frame));
+            } catch (error) {
+              if (error instanceof SyntaxError) return [];
+              throw error;
+            }
+            if (typeof message !== "object" || message === null || !("type" in message) ||
+                message.type !== "haruspex:relay-put" || !("target" in message) ||
+                typeof message.target !== "string") return [];
+            return [{
+              app: "app" in message && typeof message.app === "string" ? message.app : null,
+              target: addresses.get(message.target) ?? message.target,
+            }];
+          }),
+        };
+      },
+    };
+  }
   return { clock, network, peers, cores, adapters, env, stores, held, trace, orderedTrace };
 }
 

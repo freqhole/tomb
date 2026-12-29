@@ -305,9 +305,11 @@ pub(crate) async fn run(store: &dyn SocialStore, owner: PeerKey) {
             .unwrap();
         assert_eq!(snapshot.app_grants.len(), 1);
         assert!(snapshot.app_grants[0].envelope.deleted_at.is_some());
-        assert!(crate::social::grants_from_records(&snapshot.app_grants)
-            .unwrap()
-            .is_empty());
+        assert!(
+            crate::social::grants_from_records(&snapshot.app_grants)
+                .unwrap()
+                .is_empty()
+        );
         transaction.rollback().await;
     }
 
@@ -315,8 +317,8 @@ pub(crate) async fn run(store: &dyn SocialStore, owner: PeerKey) {
     ordered(store).await;
 }
 
-/// both adapters page a stream like `select_ordered_page`, keep the first write of an id, keep
-/// streams apart, and persist entries across transactions.
+/// both adapters page like `select_ordered_page`, keep first writes, replace values without moving
+/// their cursor, keep streams apart, and persist entries across transactions.
 async fn ordered(store: &dyn SocialStore) {
     use crate::social::{select_ordered_page, OrderedCursor, OrderedEntry, OrderedPage};
     let entries: Vec<_> = [("c", 2), ("a", 1), ("b", 2), ("d", 3), ("e", 3)]
@@ -340,6 +342,14 @@ async fn ordered(store: &dyn SocialStore) {
         .put_ordered("chat_message", "thread", again)
         .await
         .unwrap());
+    assert!(transaction
+        .replace_ordered("chat_message", "thread", "a", json!({"text": "edited"}))
+        .await
+        .unwrap());
+    assert!(!transaction
+        .replace_ordered("chat_message", "thread", "missing", json!("unknown"))
+        .await
+        .unwrap());
     transaction
         .put_ordered("chat_message", "other", entries[0].clone())
         .await
@@ -349,6 +359,42 @@ async fn ordered(store: &dyn SocialStore) {
         at,
         id: id.to_owned(),
     };
+    let mut transaction = store.begin().await.unwrap();
+    let first_page = transaction
+        .page_ordered(
+            "chat_message",
+            "thread",
+            &OrderedPage::Before {
+                cursor: None,
+                limit: 500,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        first_page,
+        select_ordered_page(
+            &entries
+                .iter()
+                .map(|entry| {
+                    let mut entry = entry.clone();
+                    if entry.id == "a" {
+                        entry.value = json!({"text": "edited"});
+                    }
+                    entry
+                })
+                .collect::<Vec<_>>(),
+            &OrderedPage::Before {
+                cursor: None,
+                limit: 500,
+            },
+        )
+    );
+    transaction
+        .replace_ordered("chat_message", "thread", "a", json!("rolled back"))
+        .await
+        .unwrap();
+    transaction.rollback().await;
     let mut transaction = store.begin().await.unwrap();
     for page in [
         OrderedPage::Before {
@@ -377,7 +423,19 @@ async fn ordered(store: &dyn SocialStore) {
                 .page_ordered("chat_message", "thread", &page)
                 .await
                 .unwrap(),
-            select_ordered_page(&entries, &page),
+            select_ordered_page(
+                &entries
+                    .iter()
+                    .map(|entry| {
+                        let mut entry = entry.clone();
+                        if entry.id == "a" {
+                            entry.value = json!({"text": "edited"});
+                        }
+                        entry
+                    })
+                    .collect::<Vec<_>>(),
+                &page,
+            ),
             "{page:?}"
         );
     }

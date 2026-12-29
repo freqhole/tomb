@@ -83,6 +83,8 @@ pub struct ScenarioView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relay_reply: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub relay_puts: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub version_notices: Option<Vec<Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_sets: Option<BTreeMap<String, Value>>,

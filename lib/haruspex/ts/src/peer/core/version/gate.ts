@@ -24,11 +24,17 @@ export function createVersionGate({ agent, versionPolicy }: VersionOptions, feat
   changed?: (peer: PeerKey, verdict: Verdict) => void) {
   const own = parseAgent(agent);
   const verdicts = new Map<PeerKey, Verdict>();
+  const observed = new Set<PeerKey>();
   return {
     /** the canonical agent for a hello; undefined when the app reports none or a malformed one. */
     agent: own && agentToWire(own),
+    /** whether an outgoing core message needs a first version exchange with `peer`. */
+    needsObservation(peer: PeerKey): boolean {
+      return !observed.has(peer);
+    },
     /** judges a peer from the capabilities of its hello or hello-ok. */
     observe(peer: PeerKey, { agent, features: remote }: Capabilities): void {
+      observed.add(peer);
       if (versionPolicy === undefined) return;
       const verdict = evaluatePeer(parseAgent(agent), negotiate(features(), remote), versionPolicy);
       if (JSON.stringify(verdicts.get(peer)) === JSON.stringify(verdict)) return;

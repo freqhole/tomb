@@ -178,7 +178,7 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
       {peer => <Show keyed when={pendingInvite()} fallback={props.children(peer())}>
         {invite => <JoinInvite text={invite.text}
           source={(typeof props.inviteSource === "function" ? props.inviteSource(peer()) : props.inviteSource)
-            ?? (props.inviteResource ? createJoinInviteSource(peer(), props.inviteResource) : undefined)}
+            ?? createJoinInviteSource(peer(), props.inviteResource)}
           onClose={(outcome, text) => {
             if (outcome === "joined" && text === invite.text) setInviteCleanupError(!clearPendingInvite(invite.text));
             setPendingInvite(undefined);

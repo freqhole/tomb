@@ -38,6 +38,35 @@ pub(super) async fn put(
     Ok(done.rows_affected() == 1)
 }
 
+pub(super) async fn replace(
+    tx: &mut SqliteConnection,
+    owner: &str,
+    kind: &str,
+    stream: &str,
+    id: &str,
+    value: serde_json::Value,
+) -> Result<bool, SocialStoreError> {
+    check_name(kind)?;
+    check_name(stream)?;
+    check_name(id)?;
+    let value = serde_json::to_string(&value).map_err(|error| SocialStoreError::Unavailable {
+        operation: format!("encode ordered entry: {error}"),
+    })?;
+    let done = sqlx::query(
+        "UPDATE social_ordered SET value_json = ?1
+         WHERE owner_peer_key = ?2 AND kind = ?3 AND stream = ?4 AND entry_id = ?5",
+    )
+    .bind(value)
+    .bind(owner)
+    .bind(kind)
+    .bind(stream)
+    .bind(id)
+    .execute(tx)
+    .await
+    .map_err(|error| record_sql_error(error, id, "replace ordered entry"))?;
+    Ok(done.rows_affected() == 1)
+}
+
 pub(super) async fn page(
     tx: &mut SqliteConnection,
     owner: &str,

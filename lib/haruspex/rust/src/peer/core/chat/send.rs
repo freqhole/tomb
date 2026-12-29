@@ -19,8 +19,9 @@ use super::{
     friend_check,
     history::known_thread,
     records::{
-        find_message, list_threads, load_out, load_thread, load_thread_row, put_message, put_out,
-        put_status, put_thread, resolve_replies, OutBody, ThreadRecord,
+        find_message, find_record, list_threads, load_out, load_thread, load_thread_row, put_out,
+        put_record, put_status, put_thread, resolve_replies, ChatHistoryEntry, OutBody,
+        ThreadRecord,
     },
     CarrierReceipt, ChatCarrierEnvelope, ChatError, ChatErrorCode, ChatEvent, ChatMessageStatus,
     ChatSendInput, CiphertextCarrier, PeerChat, PeerChatOptions, CHAT_CONTENT_TYPE,
@@ -245,17 +246,30 @@ pub(super) async fn send(
     ctx.outbox_start().await?;
     let guard = ctx.chat.mutation.lock().await;
     let inserted: Result<(OutboxItem, Vec<String>, bool, usize), PeerError> = in_tx!(ctx, |tx| {
-        if !put_message(tx, &message).await? {
+        if find_record(tx, thread, &id).await?.is_some() {
+            return Err(PeerError::Invalid("chat message id already exists"));
+        }
+        let mut record = ChatHistoryEntry {
+            message: message.clone(),
+            nonce: content.nonce.clone(),
+            edit: None,
+        };
+        let (waiting, evicted) = super::backlog::take_mutations(tx, thread, &id, now).await?;
+        let mut mutation_changed = false;
+        for event in waiting {
+            mutation_changed |= super::receive::apply_mutation(
+                tx,
+                &mut record,
+                &event.scope.sender,
+                &event.content,
+                now,
+            )
+            .await?;
+        }
+        if !put_record(tx, &record).await? {
             return Err(PeerError::Invalid("chat message id already exists"));
         }
         let changed = resolve_replies(tx, thread, &id, now).await?;
-        let (waiting, evicted) = super::backlog::take_reactions(tx, thread, &id, now).await?;
-        let mut reaction_changed = false;
-        for event in waiting {
-            reaction_changed |=
-                super::reaction::apply(tx, thread, &id, &event.scope.sender, &event.content, now)
-                    .await?;
-        }
         let body = OutBody::Plain {
             conversation: thread.to_owned(),
             content,
@@ -273,7 +287,7 @@ pub(super) async fn send(
                 },
             )
             .await?;
-        Ok((item, changed, reaction_changed, evicted))
+        Ok((item, changed, mutation_changed, evicted))
     });
     drop(guard);
     let (item, changed, reaction_changed, evicted) = inserted.map_err(|error| match error {

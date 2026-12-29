@@ -214,3 +214,36 @@ it("uses the same generic refusal when redeem becomes unavailable", async () => 
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("could not review or use this invite"));
   expect(host.textContent).not.toContain("you joined");
 });
+
+it("shows the escaped invite title for a different app and never offers joining", async () => {
+  const inspect = vi.fn(async () => ({ status: "unavailable" as const }));
+  const redeem = vi.fn();
+  const peer = { invites: { inspect, redeem } } as unknown as Peer;
+  const title = "<img src=x onerror=alert(1)>";
+  const text = shareFragment({ kind: "invite", nodeId: "a".repeat(64), resourceId: "other", code: "invite_secret_12345", title });
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <JoinInvite text={text} onClose={() => {}}
+    source={createJoinInviteSource(peer, { resourceId: "wall" })} />, host);
+
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent?.replace(/[\u2068\u2069]/g, ""))
+    .toBe(`this invite is for ${title}. open it there to join.`));
+  expect(host.querySelector('[role="alert"] img')).toBeNull();
+  expect(inspect).not.toHaveBeenCalled();
+  expect(redeem).not.toHaveBeenCalled();
+  expect(Array.from(host.querySelectorAll("button")).some(item => item.textContent?.startsWith("join"))).toBe(false);
+});
+
+it("uses the generic different-app message when no title hint is present", async () => {
+  const inspect = vi.fn(async () => ({ status: "unavailable" as const }));
+  const redeem = vi.fn();
+  const peer = { invites: { inspect, redeem } } as unknown as Peer;
+  const text = shareFragment({ kind: "invite", nodeId: "a".repeat(64), resourceId: "other", code: "invite_secret_12345" });
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <JoinInvite text={text} onClose={() => {}}
+    source={createJoinInviteSource(peer, { resourceId: "wall" })} />, host);
+
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe("this invite is for a different app."));
+  expect(inspect).not.toHaveBeenCalled();
+  expect(redeem).not.toHaveBeenCalled();
+  expect(Array.from(host.querySelectorAll("button")).some(item => item.textContent?.startsWith("join"))).toBe(false);
+});

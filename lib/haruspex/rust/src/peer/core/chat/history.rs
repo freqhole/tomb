@@ -112,7 +112,10 @@ async fn summaries(
                 .collect(),
             created_at: body.created_at,
             last_activity_at: last_message.as_ref().map_or(body.created_at, |m| m.sent_at),
-            unread: unread.iter().filter(|m| m.author != *ctx.key()).count(),
+            unread: unread
+                .iter()
+                .filter(|message| message.author != *ctx.key() && message.deleted.is_none())
+                .count(),
             muted: mutes.get(&id).copied().unwrap_or(false),
             last_message,
             read_up_to,

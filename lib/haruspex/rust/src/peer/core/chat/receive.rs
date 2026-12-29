@@ -13,11 +13,15 @@ use crate::{
 use super::{
     apply,
     backlog::{self, Scope, Unknown, Waiting},
-    content::{id, pair_thread, parse, Kind, Parsed},
+    content::{id, pair_thread, parse, ChatContent, Kind, Parsed},
     friend_check,
-    records::{find_message, put_message, remember_quote, resolve_replies},
+    records::{
+        clear_marks, find_record, put_record, remember_quote, replace_message, resolve_replies,
+        ChatHistoryEntry,
+    },
     send::{carry_all, ensure_pair},
-    ChatError, ChatErrorCode, ChatEvent, Ciphertext, OpenedChat, CHAT_CONTENT_TYPE,
+    ChatDeleteScope, ChatError, ChatErrorCode, ChatEvent, Ciphertext, OpenedChat,
+    CHAT_CONTENT_TYPE,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -141,18 +145,36 @@ async fn apply_parsed(
     let guard = ctx.chat.mutation.lock().await;
     if let Some(target) = content.kind.target(&scope.sender)? {
         let ignored = own && matches!(content.kind, Kind::Read { .. });
-        let is_reaction = matches!(content.kind, Kind::React { .. });
+        let is_mutation = matches!(
+            &content.kind,
+            Kind::React { .. } | Kind::Edit { .. } | Kind::Delete { .. }
+        );
         let thread = scope.conversation.clone();
         let result: Result<(usize, bool, bool), PeerError> = in_tx!(ctx, |tx| {
             let (evicted, changed, waiting) = if ignored {
                 (0, false, false)
-            } else if is_reaction && find_message(tx, &thread, &target).await?.is_some() {
-                (
-                    0,
-                    super::reaction::apply(tx, &thread, &target, &scope.sender, &content, now)
-                        .await?,
-                    false,
-                )
+            } else if is_mutation {
+                if let Some(mut record) = find_record(tx, &thread, &target).await? {
+                    let changed =
+                        apply_mutation(tx, &mut record, &scope.sender, &content, now).await?;
+                    if changed
+                        && matches!(&content.kind, Kind::Edit { .. } | Kind::Delete { .. })
+                        && !replace_message(tx, &record).await?
+                    {
+                        return Err(PeerError::Invalid(
+                            "chat message disappeared during mutation",
+                        ));
+                    }
+                    (0, changed, false)
+                } else {
+                    let item = Waiting {
+                        scope,
+                        id: message_id,
+                        target: target.clone(),
+                        content,
+                    };
+                    (backlog::keep_waiting(tx, &item, now).await?, false, true)
+                }
             } else {
                 let item = Waiting {
                     scope,
@@ -185,7 +207,7 @@ async fn apply_parsed(
         return Ok(());
     }
     let thread = &scope.conversation;
-    let message = apply::text(thread, &message_id, scope.sender, &content, now)
+    let mut message = apply::text(thread, &message_id, scope.sender, &content, now)
         .ok_or(PeerError::Invalid("expected chat text"))?;
     let notification_guard = ctx.notification_guard().await;
     let viewing = ctx.notification_context();
@@ -208,30 +230,35 @@ async fn apply_parsed(
             }
             Err(error) => return Err(error),
         };
-        let inserted = available && put_message(tx, &message).await?;
-        let (changed, reaction_changed, evicted) = if inserted {
-            if let Kind::Text { reply, .. } = &content.kind {
-                remember_quote(tx, thread, &message_id, reply.as_ref(), now).await?;
-            }
-            let changed = resolve_replies(tx, thread, &message_id, now).await?;
-            let (waiting, evicted) = backlog::take_reactions(tx, thread, &message_id, now).await?;
-            let mut reaction_changed = false;
+        let mut mutation_changed = false;
+        let mut evicted = 0;
+        let mut changed = Vec::new();
+        let mut inserted = false;
+        if available && find_record(tx, thread, &message_id).await?.is_none() {
+            let mut record = ChatHistoryEntry {
+                message: message.clone(),
+                nonce: content.nonce.clone(),
+                edit: None,
+            };
+            let (waiting, waiting_evicted) =
+                backlog::take_mutations(tx, thread, &message_id, now).await?;
+            evicted += waiting_evicted;
             for item in waiting {
-                reaction_changed |= super::reaction::apply(
-                    tx,
-                    thread,
-                    &message_id,
-                    &item.scope.sender,
-                    &item.content,
-                    now,
-                )
-                .await?;
+                mutation_changed |=
+                    apply_mutation(tx, &mut record, &item.scope.sender, &item.content, now).await?;
             }
-            (changed, reaction_changed, evicted)
-        } else {
-            (Vec::new(), false, 0)
-        };
-        let read = if inserted && !own && focused {
+            if record.message.deleted.is_none() {
+                if let Kind::Text { reply, .. } = &content.kind {
+                    remember_quote(tx, thread, &message_id, reply.as_ref(), now).await?;
+                }
+            }
+            inserted = put_record(tx, &record).await?;
+            if inserted {
+                message.clone_from(&record.message);
+                changed = resolve_replies(tx, thread, &message_id, now).await?;
+            }
+        }
+        let read = if inserted && message.deleted.is_none() && !own && focused {
             write_chat_read(tx, ctx.options.signer.key(), thread, &message.cursor(), now).await?
         } else {
             None
@@ -239,11 +266,11 @@ async fn apply_parsed(
         if let Some(row) = replay {
             backlog::clear(tx, row, now).await?;
         }
-        Ok((inserted, read, changed, reaction_changed, evicted))
+        Ok((inserted, read, changed, mutation_changed, evicted))
     });
     drop(guard);
     drop(notification_guard);
-    let (inserted, read, changed, reaction_changed, evicted) = stored?;
+    let (inserted, read, changed, mutation_changed, evicted) = stored?;
     backlog::report_evictions(evicted);
     if !inserted {
         return Ok(());
@@ -251,7 +278,7 @@ async fn apply_parsed(
     if let Some(read) = read {
         ctx.queue_sync(vec![read]);
     }
-    if !own && !focused && !muted && replay.is_none() {
+    if message.deleted.is_none() && !own && !focused && !muted && replay.is_none() {
         let mut row = entry(
             "chat-message",
             &message.id,
@@ -269,24 +296,65 @@ async fn apply_parsed(
             ctx.add_inbox_entry(row);
         }
     }
-    ctx.chat_emit(ChatEvent::Message {
-        thread: scope.conversation.clone(),
-        message: message_id,
-    });
+    let tombstoned = message.deleted.is_some();
+    if tombstoned {
+        ctx.chat_emit(ChatEvent::Changed {
+            thread: scope.conversation.clone(),
+            message: message_id.clone(),
+        });
+    } else {
+        ctx.chat_emit(ChatEvent::Message {
+            thread: scope.conversation.clone(),
+            message: message_id.clone(),
+        });
+    }
     for message in changed {
         ctx.chat_emit(ChatEvent::Changed {
             thread: scope.conversation.clone(),
             message,
         });
     }
-    if reaction_changed {
+    if mutation_changed && !tombstoned {
         ctx.chat_emit(ChatEvent::Changed {
             thread: scope.conversation.clone(),
-            message: message.id,
+            message: message.id.clone(),
         });
     }
     ctx.changed();
     Ok(())
+}
+
+pub(super) async fn apply_mutation(
+    tx: &mut dyn crate::social::SocialTransaction,
+    record: &mut ChatHistoryEntry,
+    sender: &crate::identity::PeerKey,
+    content: &ChatContent,
+    now: UnixMillis,
+) -> Result<bool, PeerError> {
+    let thread = record.message.thread_id.clone();
+    let target = record.message.id.clone();
+    match &content.kind {
+        Kind::React { .. } if record.message.deleted.is_none() => {
+            super::reaction::apply(tx, &thread, &target, sender, content, now).await
+        }
+        Kind::Edit { .. } => apply::edit(&mut record.message, &mut record.edit, sender, content),
+        Kind::Delete { .. } => {
+            let changed = apply::delete(
+                &mut record.message,
+                sender,
+                content,
+                content.at,
+                ChatDeleteScope::Everyone,
+            )?;
+            if changed {
+                record.edit = None;
+                clear_marks(tx, &target, now).await?;
+                let _ = backlog::discard_target(tx, &thread, &target, now).await?;
+            }
+            Ok(changed)
+        }
+        _ => Ok(false),
+    }
 }
 
 async fn replay_unknown(

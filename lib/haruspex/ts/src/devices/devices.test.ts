@@ -13,7 +13,9 @@ import type { DeviceEntry, DeviceOp, DeviceOpStatement, DeviceOpStore, IdentityR
 import { DEVICE_RULES, DeviceRulesTooNew, deriveDeviceSet } from "./replay/index.js";
 import { acceptAddKey, createAddKey, createGenesis, createIdentityRetired, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "./statement.js";
 import { DEFAULT_DEVICE_LIMITS } from "./store.js";
-import { DeviceOpWireSchema, MAX_DEVICE_OP_DEPS } from "./schema.js";
+import { DeviceOpsMessageSchema, DeviceOpWireSchema, MAX_DEVICE_OP_DEPS } from "./schema.js";
+import { admitDeviceOps } from "./store.js";
+import { syncMessageSchemas } from "../sync/schema.js";
 
 const readFixture = (name: string): unknown => JSON.parse(
   readFileSync(new URL(`../../../rust/fixtures/devices/${name}.json`, import.meta.url), "utf8"),
@@ -26,6 +28,7 @@ const fixture = readFixture("ops") as {
   cases: { name: string; ops: string[]; expected: {
     identity?: string; devices?: string[]; heads?: string[]; degraded?: string[]; rejected?: [string, OpRejection][]; rulesTooNew?: number;
   } }[];
+  batches: { name: string; ops: string[] }[];
 };
 const peer = (name: string) => fixture.keys[name].key;
 const signer = (name: string) => ed25519Signer(new Uint8Array(32).fill(fixture.keys[name].seedByte));
@@ -67,6 +70,8 @@ describe("device operation vectors", () => {
     expect(deviceOpId(bytes)).toBe(id);
     expect(await verifySignature(statement.by, bytes, signature)).toBe(true);
     if (accepted) expect(await verifySignature(statement.key, bytes, accepted)).toBe(true);
+    const parsed = DeviceOpWireSchema.safeParse(op(name));
+    if (parsed.success) expect(parsed.data).toEqual(op(name));
   });
 
   it.each(fixture.cases)("$name", async ({ ops, expected }) => {
@@ -84,6 +89,17 @@ describe("device operation vectors", () => {
       degraded: (expected.degraded ?? []).map(id).sort(),
       rejected: expected.rejected!.map(([name, reason]) => ({ id: id(name), reason })),
     });
+  });
+
+  it.each(fixture.batches)("$name", async ({ ops }) => {
+    const identity = peer("a");
+    const wire = ops.map(op);
+    const synced = syncMessageSchemas([]).Ops.parse({ type: "haruspex:sync-ops", v: 1, ops: wire }).ops;
+    const direct = DeviceOpsMessageSchema.parse({ type: "haruspex:device-ops", v: 1, identity, ops: wire }).ops;
+    expect(synced).toEqual(wire);
+    expect(direct).toEqual(wire);
+    expect((await admitDeviceOps(identity, [], synced)).accepted).toEqual(wire);
+    expect((await deriveDeviceSet(identity, synced)).rejected).toEqual([]);
   });
 
 });
