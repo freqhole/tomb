@@ -1909,6 +1909,7 @@ dependencies = [
  "indexmap",
  "iroh",
  "iroh-blobs",
+ "iroh-util",
  "irpc",
  "js-sys",
  "n0-future",

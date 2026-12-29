@@ -13,6 +13,7 @@ use indexmap::IndexMap;
 // the unit tests (via the in-memory storage shim)
 #[cfg(any(target_arch = "wasm32", test))]
 mod opfs_store;
+use iroh::address_lookup::memory::MemoryLookup;
 use iroh::address_lookup::{
     AddressLookup, AddressLookupBuilder, AddressLookupBuilderError, EndpointData, EndpointInfo,
     Error as AddressLookupError, Item as AddressLookupItem, PkarrPublisher, PkarrResolver,
@@ -31,6 +32,7 @@ use iroh_blobs::provider::events::{
 };
 use iroh_blobs::store::{GcConfig, ProtectCb, ProtectOutcome};
 use iroh_blobs::{BlobsProtocol, Hash, HashAndFormat};
+use iroh_util::connection_pool::{ConnectionPool, ConnectionRef, Options, PoolConnectError};
 use js_sys::{Function as JsFunction, Uint8Array};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -70,6 +72,7 @@ const DEFAULT_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 const MAX_INBOUND_STREAMS: usize = 32;
 const INBOUND_STREAM_QUEUE: usize = 128;
 const MAX_PENDING_HANDSHAKES: usize = 64;
+const POOL_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// resolve an optional caller-supplied connect timeout (in ms) to a Duration,
 /// falling back to DEFAULT_CONNECT_TIMEOUT when omitted or zero.
@@ -195,6 +198,7 @@ pub struct BiStream {
     // as long as this stream does. see the struct doc comment above.
     _connection: Connection,
     inbound_permit: RefCell<Option<OwnedSemaphorePermit>>,
+    pool_ref: RefCell<Option<Arc<ConnectionRef>>>,
 }
 
 #[wasm_bindgen]
@@ -215,6 +219,7 @@ impl BiStream {
     /// this matches the `LengthDelimitedCodec` framing used by the
     /// iroh-automerge-repo example.
     pub async fn write_message(&self, data: &[u8]) -> Result<(), JsError> {
+        let _pool_ref = self.pool_ref.borrow().clone();
         let mut send = self
             .send
             .borrow_mut()
@@ -245,6 +250,7 @@ impl BiStream {
     /// returns null (JsValue::NULL) if the stream has been closed cleanly
     /// by the remote peer (EOF on the length prefix read).
     pub async fn read_message(&self) -> Result<JsValue, JsError> {
+        let _pool_ref = self.pool_ref.borrow().clone();
         let mut recv = self
             .recv
             .borrow_mut()
@@ -299,6 +305,7 @@ impl BiStream {
     /// are read. this matches grimoire's `read_to_end()` framing where
     /// the message is terminated by the sender calling `finish()`.
     pub async fn read_to_end(&self, max_size: u32) -> Result<JsValue, JsError> {
+        let _pool_ref = self.pool_ref.borrow().clone();
         let mut recv = self
             .recv
             .borrow_mut()
@@ -340,6 +347,7 @@ impl BiStream {
     /// torn down with the connection. matters most for large payloads
     /// (e.g. base64-encoded blob bodies in `api_response`).
     pub async fn write_raw_and_finish(&self, data: &[u8]) -> Result<(), JsError> {
+        let _pool_ref = self.pool_ref.borrow().clone();
         let mut send = self
             .send
             .borrow_mut()
@@ -367,6 +375,7 @@ impl BiStream {
     /// appends `\n` if not already present, then writes. used for the ndjson
     /// framing the `freqhole-events/1` protocol speaks.
     pub async fn write_line(&self, line: &str) -> Result<(), JsError> {
+        let _pool_ref = self.pool_ref.borrow().clone();
         let mut send = self
             .send
             .borrow_mut()
@@ -389,6 +398,7 @@ impl BiStream {
     /// returns the line WITHOUT the trailing `\n`. returns null on clean
     /// stream close (EOF before any bytes). used for ndjson framing.
     pub async fn read_line(&self) -> Result<JsValue, JsError> {
+        let _pool_ref = self.pool_ref.borrow().clone();
         let mut recv = self
             .recv
             .borrow_mut()
@@ -437,9 +447,14 @@ impl BiStream {
     ///
     /// finishes the send half and drops both halves.
     pub fn close(&self) {
+        let pool_ref = self.pool_ref.borrow_mut().take();
         if let Some(mut send) = self.send.borrow_mut().take() {
-            // finish() signals intent to close — returns Result which we discard
-            let _ = send.finish();
+            if send.finish().is_ok() && pool_ref.is_some() {
+                n0_future::task::spawn(async move {
+                    let _pool_ref = pool_ref;
+                    let _ = n0_future::time::timeout(DEFAULT_CONNECT_TIMEOUT, send.stopped()).await;
+                });
+            }
         }
         // drop the recv half
         self.recv.borrow_mut().take();
@@ -467,6 +482,7 @@ async fn accept_connection_streams(conn: Connection, streams: mpsc::Sender<BiStr
             alpn: alpn.clone(),
             _connection: conn.clone(),
             inbound_permit: RefCell::new(Some(permit)),
+            pool_ref: RefCell::new(None),
         };
         if let Err(error) = streams.try_send(stream) {
             let stream = error.into_inner();
@@ -926,17 +942,52 @@ pub struct MiddenNode {
     own_relay_urls: Vec<RelayUrl>,
     incoming_tx: RefCell<Option<mpsc::Sender<BiStream>>>,
     incoming_rx: AsyncMutex<mpsc::Receiver<BiStream>>,
+    hints: MemoryLookup,
+    pools: RefCell<HashMap<String, ConnectionPool>>,
+    connection_meter: Arc<Mutex<ConnectionMeter>>,
+}
+
+#[derive(Default)]
+struct ConnectionMeter {
+    minute: u64,
+    counts: HashMap<EndpointId, u32>,
+}
+
+impl ConnectionMeter {
+    fn record(&mut self, peer: EndpointId) {
+        let minute = match web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH) {
+            Ok(now) => now.as_secs() / 60,
+            Err(_) => {
+                warn!(
+                    code = "midden.connection_meter_clock",
+                    "connection counter clock is invalid"
+                );
+                0
+            }
+        };
+        if self.minute != minute {
+            self.minute = minute;
+            self.counts.clear();
+        }
+        let connections = self.counts.entry(peer).or_default();
+        *connections += 1;
+        let peer = peer.to_string();
+        info!(
+            code = "midden.connections_opened",
+            peer = &peer[..8],
+            connections,
+            "iroh connections opened to this device this minute"
+        );
+    }
 }
 
 #[cfg(target_family = "wasm")]
 impl Drop for MiddenNode {
     fn drop(&mut self) {
-        if self.incoming_tx.borrow().is_none() {
-            let endpoint = self.endpoint.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                endpoint.close().await;
-            });
-        }
+        let endpoint = self.endpoint.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            endpoint.close().await;
+        });
     }
 }
 
@@ -1218,6 +1269,11 @@ impl MiddenNodeOptions {
 
 #[wasm_bindgen]
 impl MiddenNode {
+    /// closes the endpoint and waits for peers to receive the close notification.
+    pub async fn shutdown(&self) {
+        self.endpoint.close().await;
+    }
+
     /// create a node from an options bag. this is the single canonical
     /// constructor — `create`/`create_from_key`/`create_with_alpns` below
     /// are deprecated wrappers kept for existing callers (spume, playlistz).
@@ -1374,6 +1430,11 @@ impl MiddenNode {
         let own_relay_urls = effective_relay_urls(&relay_urls).unwrap_or_default();
 
         let endpoint = builder.bind().await.map_err(to_js_err)?;
+        let hints = MemoryLookup::new();
+        endpoint
+            .address_lookup()
+            .map_err(to_js_err)?
+            .add(hints.clone());
 
         // setup iroh-blobs store + gc. periodic gc keeps memory bounded; the
         // combined protect callback (protected_hashes + active_tags) keeps
@@ -1421,6 +1482,9 @@ impl MiddenNode {
             own_relay_urls,
             incoming_tx: RefCell::new(Some(incoming_tx)),
             incoming_rx: AsyncMutex::new(incoming_rx),
+            hints,
+            pools: RefCell::new(HashMap::new()),
+            connection_meter: Arc::new(Mutex::new(ConnectionMeter::default())),
         })
     }
 
@@ -1510,27 +1574,50 @@ impl MiddenNode {
     /// to negotiate (e.g. "iroh/automerge-repo/1").
     ///
     /// returns a BiStream for length-delimited message exchange.
-    pub async fn open_bi(&self, peer_addr: &str, alpn: &str) -> Result<BiStream, JsError> {
+    pub async fn open_bi(&self, peer_addr: &str, alpn: &str) -> Result<BiStream, JsValue> {
         let addr =
             parse_peer_addr(peer_addr, &self.own_relay_urls).map_err(|e| JsError::new(&e))?;
-        let alpn_bytes = alpn.as_bytes();
-
-        // bound the connect attempt with a wall-clock timeout. without an addr
-        // hint iroh falls back to pkarr/DNS discovery, which can spin internally
-        // for ~2 minutes when the peer isn't discoverable yet. n0_future::time
-        // works under wasm (it drives browser timers), so this fires reliably
-        // even while iroh is busy polling - unlike a JS setTimeout race, which
-        // gets starved by the wasm microtask loop. a bounded failure lets the
-        // caller retry instead of hanging.
-        let conn = n0_future::time::timeout(
-            self.connect_timeout,
-            self.endpoint.connect(addr.clone(), alpn_bytes),
-        )
-        .await
-        .map_err(|_| JsError::new("connect timed out"))?
-        .map_err(to_js_err)?;
-
-        let (send, recv) = conn.open_bi().await.map_err(to_js_err)?;
+        if !addr.addrs.is_empty() {
+            self.hints.set_endpoint_info(addr.clone());
+        } else {
+            self.hints.remove_endpoint_info(addr.id);
+        }
+        let pool = {
+            let mut pools = self.pools.borrow_mut();
+            pools
+                .entry(alpn.to_string())
+                .or_insert_with(|| {
+                    let mut options = Options::default();
+                    options.idle_timeout = POOL_IDLE_TIMEOUT;
+                    options.connect_timeout = self.connect_timeout;
+                    options = options.with_on_connected({
+                        let meter = Arc::clone(&self.connection_meter);
+                        move |_endpoint, connection| {
+                            let meter = Arc::clone(&meter);
+                            async move {
+                                meter.lock().unwrap().record(connection.remote_id());
+                                Ok(())
+                            }
+                        }
+                    });
+                    ConnectionPool::new(self.endpoint.clone(), alpn.as_bytes(), options)
+                })
+                .clone()
+        };
+        let pooled = Arc::new(pool.get_or_connect(addr.id).await.map_err(|error| {
+            let busy = matches!(
+                error,
+                PoolConnectError::TooManyConnections { .. }
+                    | PoolConnectError::TooManyPendingConnections { .. }
+            );
+            let js_error = js_sys::Error::new(&error.to_string());
+            if busy {
+                js_error.set_name("MiddenPoolBusy");
+            }
+            JsValue::from(js_error)
+        })?);
+        let (send, recv) = pooled.open_bi().await.map_err(to_js_err)?;
+        let conn = (**pooled).clone();
 
         // iroh 0.97: Connection::remote_id() returns EndpointId (= PublicKey)
         let peer_node_id = conn.remote_id().to_string();
@@ -1548,6 +1635,7 @@ impl MiddenNode {
             alpn: alpn.to_string(),
             _connection: conn,
             inbound_permit: RefCell::new(None),
+            pool_ref: RefCell::new(Some(pooled)),
         })
     }
 
