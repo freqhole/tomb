@@ -9,9 +9,11 @@ use super::types::{b64, AllowedDevices, DeviceKey, HeldItem, IdentityKey, OutId,
 use crate::seal::device::MergeRecord;
 use crate::seal::error::SealError;
 use crate::seal::suite::LIBRARY;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 const VERSION: u8 = 2;
+pub(super) const MAX_SENT_PER_THREAD: usize = 64;
+pub(super) const MAX_SENT_BYTES_PER_THREAD: usize = 256 * 1024;
 /// item ids remembered for dedupe (D13).
 pub(super) const SEEN_RING: usize = 4096;
 /// hashes of others' tickets already used, so a resent bundle cannot bring one back.
@@ -49,6 +51,9 @@ pub(super) struct Book {
     /// threads this device lost and asks to be added to again (R5); sent in every bundle.
     #[serde(default)]
     pub resync: BTreeSet<String>,
+    /// own application messages that may need to be sealed again (R8).
+    #[serde(default)]
+    pub sent: Vec<SentMessage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -266,6 +271,36 @@ pub(super) struct Orphan {
     pub wait_for: Option<DeviceKey>,
 }
 
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct SentMessage {
+    pub thread: String,
+    pub state_id: String,
+    pub content_type: String,
+    #[serde(with = "b64")]
+    pub body: Vec<u8>,
+    pub at: u64,
+}
+
+impl std::fmt::Debug for SentMessage {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SentMessage")
+            .field("thread", &"[redacted]")
+            .field("state_id", &"[redacted]")
+            .field("content_type", &self.content_type)
+            .field("body", &format!("[redacted; {} bytes]", self.body.len()))
+            .field("at", &self.at)
+            .finish()
+    }
+}
+
+impl Drop for SentMessage {
+    fn drop(&mut self) {
+        self.content_type.zeroize();
+        self.body.zeroize();
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Gated {
     /// every out of the commit; a successful ack of any of them releases the item.
@@ -293,6 +328,7 @@ impl Book {
             intents: Vec::new(),
             next_intent: 1,
             resync: BTreeSet::new(),
+            sent: Vec::new(),
         }
     }
 

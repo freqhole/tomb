@@ -21,7 +21,7 @@ help:
 		'  make install                 install the two frontend dependency sets' \
 		'  make smoke                   run the opt-in networked example smoke test' \
 		'  make pwa [PORT=5173]         start hello-pwa (use another port for a second identity)' \
-		'  make tauri [NAME=default] [DATA=dir]  start hello-tauri' \
+		'  make tauri [NAME=default] [DATA=dir] [PORT=5174]  start hello-tauri' \
 		'  make cli [CLI_COMMAND=whoami]         run one hello-cli command' \
 		'  make necropolis [NAME=sluggo]         start the web app as you, or as a seeded cast member' \
 		'  make necropolis-tauri [NAME=nancy]    start the desktop app as you, or as a cast member' \
@@ -54,7 +54,13 @@ check-data:
 
 tauri: check-data seal-wasm
 	@printf 'RUST_LOG=%s\n' "$(RUST_LOG)"
-	cd hello-tauri && cargo tauri dev -- -- --name "$(INSTANCE_NAME)" --data-dir "$(TAURI_DATA)"
+	@port="$(PORT)"; \
+	if [ -z "$$port" ]; then \
+		port=$$(node -e 'const server = require("node:net").createServer(); server.on("error", error => { if (error.code !== "EADDRINUSE") throw error; server.listen(0, "127.0.0.1"); }); server.on("listening", () => { console.log(server.address().port); server.close(); }); server.listen(5174, "127.0.0.1");') || exit 1; \
+	fi; \
+	case "$$port" in ''|*[!0-9]*) echo "PORT must be a port number" >&2; exit 2;; esac; \
+	if ! { [ "$$port" -ge 1 ] && [ "$$port" -le 65535 ]; }; then echo "PORT must be between 1 and 65535" >&2; exit 2; fi; \
+	cd hello-tauri && cargo tauri dev --config "{\"build\":{\"devUrl\":\"http://localhost:$$port\",\"beforeDevCommand\":{\"script\":\"./node_modules/.bin/vite --host 127.0.0.1 --strictPort --port $$port --bypass-lock\",\"cwd\":\"..\"}}}" -- -- --name "$(INSTANCE_NAME)" --data-dir "$(TAURI_DATA)"
 
 cli: check-data
 	@printf 'RUST_LOG=%s\n' "$(RUST_LOG)"

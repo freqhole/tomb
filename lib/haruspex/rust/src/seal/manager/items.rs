@@ -31,7 +31,17 @@ impl Seal {
         now: u64,
     ) -> Result<Opened, SealError> {
         let before = Zeroizing::new(self.device.export_state());
-        match self.device.open(envelope, allowed, now) {
+        let lineage = (envelope.kind == EnvelopeKind::Welcome)
+            .then(|| self.book.threads.get(&hex(&envelope.thread)))
+            .flatten()
+            .map(|book| book.lineage.clone());
+        let lineage = lineage.as_deref();
+        let lineage = self.device.epoch(&envelope.thread).and(lineage);
+        match self
+            .device
+            .open_with_record_and_lineage(envelope, allowed, now, lineage)
+            .map(|(opened, _)| opened)
+        {
             Ok(opened) => Ok(opened),
             Err(error) => {
                 self.device.import_state(&before)?;

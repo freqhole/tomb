@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
+use zod_gen_derive::ZodSchema;
 
 use crate::{
     acl::{AdmissionReceipt, Caller, Resource, Role},
@@ -19,14 +20,43 @@ use super::{
     PeerAdmin,
 };
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize, ZodSchema)]
 pub struct AdminRequest {
     pub id: String,
     pub name: String,
     pub message: String,
     pub status: KnockStatus,
+    #[serde(rename = "createdAt")]
     pub created_at: i64,
+    #[serde(rename = "nodeId")]
+    pub node_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trust: Option<AdminRequestTrust>,
+}
+
+#[derive(Debug, Clone, Serialize, ZodSchema)]
+#[non_exhaustive]
+pub struct AdminRequestTrust {
+    #[serde(rename = "requesterIdentity")]
+    pub requester_identity: PeerKey,
+    pub friend: bool,
+    #[serde(rename = "otherApps")]
+    pub other_apps: Vec<AdminSharedApp>,
+    #[serde(rename = "newIdentity")]
+    pub new_identity: bool,
+}
+
+#[derive(Debug, Clone, Serialize, ZodSchema)]
+#[non_exhaustive]
+pub struct AdminSharedApp {
+    pub app: String,
+    pub role: Role,
+}
+
+impl AdminSharedApp {
+    pub fn new(app: String, role: Role) -> Self {
+        Self { app, role }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -104,20 +134,64 @@ impl PeerAdmin<'_> {
         &self,
         include_resolved: bool,
     ) -> Result<Vec<AdminRequest>, AdminError> {
-        let (session, _) = self.authorize().await?;
-        let rows = list(&self.resource, session.as_ref(), include_resolved).await?;
-        Ok(rows
+        Ok(self
+            .request_rows(include_resolved, usize::MAX)
+            .await?
             .into_iter()
-            .map(KnockRequest::from)
-            .filter(|row| include_resolved || row.status == KnockStatus::Pending)
-            .map(|row| AdminRequest {
-                id: row.id,
-                name: row.username,
-                message: row.message,
-                status: row.status,
-                created_at: row.created_at.saturating_mul(1000),
+            .map(|(row, trust)| {
+                let row = KnockRequest::from(row);
+                AdminRequest {
+                    id: row.id,
+                    name: row.username,
+                    message: row.message,
+                    status: row.status,
+                    created_at: row.created_at.saturating_mul(1000),
+                    node_id: row.node_id,
+                    trust,
+                }
             })
             .collect())
+    }
+
+    pub(crate) async fn request_rows(
+        &self,
+        include_resolved: bool,
+        limit: usize,
+    ) -> Result<Vec<(KnockRecord, Option<AdminRequestTrust>)>, AdminError> {
+        let (session, _) = self.authorize().await?;
+        let rows = list(&self.resource, session.as_ref(), include_resolved).await?;
+        let mut projected = Vec::with_capacity(rows.len().min(limit));
+        for row in rows
+            .into_iter()
+            .filter(|row| include_resolved || row.status == crate::knock::KnockStatus::Pending)
+            .take(limit)
+        {
+            let trust = self.request_trust(session.as_ref(), &row).await?;
+            projected.push((row, trust));
+        }
+        Ok(projected)
+    }
+
+    async fn request_trust(
+        &self,
+        session: &dyn LocalAdminSession,
+        row: &KnockRecord,
+    ) -> Result<Option<AdminRequestTrust>, AdminError> {
+        let Some(access) = &self.access else {
+            return Ok(None);
+        };
+        let Some((requester_identity, has_edge, friend)) =
+            access.admin_request_identity(row).await?
+        else {
+            return Ok(None);
+        };
+        let other_apps = session.shared_apps(&requester_identity).await?;
+        Ok(Some(AdminRequestTrust {
+            requester_identity,
+            friend,
+            new_identity: !has_edge && other_apps.as_ref().is_some_and(Vec::is_empty),
+            other_apps: other_apps.unwrap_or_default(),
+        }))
     }
 
     pub async fn decide_request(

@@ -10,6 +10,7 @@ import { useT } from "../i18n/context.jsx";
 import { Screen } from "../patterns/index.js";
 import type { ProfileDraft } from "../profile/profile-editor.jsx";
 import { JoinInvite, type JoinInviteSource } from "../requests/join-invite.jsx";
+import { createJoinInviteSource, type JoinInviteSourceOptions } from "../requests/join-invite-source.js";
 import { FirstRun, type FirstRunAction, type FirstRunModel } from "./first-run.jsx";
 import { firstRunModelFromBootstrap } from "./bootstrap-model.js";
 import { clearPendingInvite, readPendingInvite } from "./pending-invite.js";
@@ -19,11 +20,14 @@ export interface FirstRunFlowProps {
   children: (peer: Peer | RemotePeer) => JSX.Element;
   /** optional authority-backed inspection and redemption, optionally constructed from the ready peer. */
   inviteSource?: JoinInviteSource | ((peer: Peer | RemotePeer) => JoinInviteSource | undefined);
+  /** the host's own resource, for the peer-backed invite source. */
+  inviteResource?: JoinInviteSourceOptions;
 }
 
 export function FirstRunFlow(props: FirstRunFlowProps) {
   const t = useT();
   const [pendingInvite, setPendingInvite] = createSignal(readPendingInvite());
+  const [inviteCleanupError, setInviteCleanupError] = createSignal(false);
   const [state, setState] = createSignal<BootstrapState | { readonly phase: "ready"; readonly peer: RemotePeer }>(props.bootstrap.state());
   const [step, setStep] = createSignal<"welcome" | "choice" | "presence" | "name">("choice");
   const [privacy, setPrivacy] = createSignal<{ audience: PresenceAudience; requests: RequestsAnswer }>({
@@ -133,7 +137,8 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
     }
   };
 
-  return (
+  return <>
+    <Show when={inviteCleanupError()}><p role="alert">{t("invite-join-pending-clear-failed")}</p></Show>
     <Show when={readyPeer()} fallback={
       <div class="hx-first-run-frame" data-step={state().phase === "linking" ? "linking" : model()?.step ?? "checking"}>
         <Show when={state().phase === "linking"} fallback={
@@ -172,12 +177,13 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
     }>
       {peer => <Show keyed when={pendingInvite()} fallback={props.children(peer())}>
         {invite => <JoinInvite text={invite.text}
-          source={typeof props.inviteSource === "function" ? props.inviteSource(peer()) : props.inviteSource}
-          onClose={() => {
-          clearPendingInvite(invite.text);
-          setPendingInvite(undefined);
-        }} />}
+          source={(typeof props.inviteSource === "function" ? props.inviteSource(peer()) : props.inviteSource)
+            ?? (props.inviteResource ? createJoinInviteSource(peer(), props.inviteResource) : undefined)}
+          onClose={(outcome, text) => {
+            if (outcome === "joined" && text === invite.text) setInviteCleanupError(!clearPendingInvite(invite.text));
+            setPendingInvite(undefined);
+          }} />}
       </Show>}
     </Show>
-  );
+  </>;
 }

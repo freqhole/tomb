@@ -30,7 +30,6 @@ export interface RotationOptions {
 export interface IntentPolicy {
   max_retries: number;
   backoff_ms: number[];
-  settle_ms: number;
 }
 
 export interface SealOptions {
@@ -146,6 +145,7 @@ export interface SealView {
     superseded_by: string | null;
     archived: boolean;
     primary: boolean;
+    behind: boolean;
   }[];
   pending_devices: PendingDevice[];
   tickets: Record<DeviceKey, number>;
@@ -154,8 +154,6 @@ export interface SealView {
   gated: number;
   /** this device's commits not merged yet (R4). */
   intents: number;
-  /** commits of others held for their settle window (R3). */
-  held_commits: number;
 }
 
 /** each method's json input and output. a bad input comes back as `Effects` with a typed error. */
@@ -186,6 +184,24 @@ export interface SealWasm {
   default(input: { module_or_path: URL }): Promise<unknown>;
   initSync(input: { module: BufferSource }): unknown;
   SealManager: new (init: string) => { call(method: string, input: string): string; free(): void };
+  SealDevice: new (seed: Uint8Array, identity: string) => {
+    device(): string;
+    ticket(suite: string, now: number): Uint8Array;
+    create_thread(suite: string, thread: Uint8Array, now: number): void;
+    add_devices(thread: Uint8Array, tickets: Uint8Array, allowed: string, now: number): {
+      commit: Uint8Array | null;
+      welcome: Uint8Array;
+    };
+    seal(thread: Uint8Array, contentType: string, bytes: Uint8Array): Uint8Array;
+    open(envelope: Uint8Array, allowed: string, now: number): {
+      kind: string;
+      content_type: string;
+      bytes: Uint8Array;
+      sender: string;
+    };
+    remove_device(thread: Uint8Array, device: string): Uint8Array;
+    rotate(thread: Uint8Array, now: number): Uint8Array;
+  };
 }
 
 let loading: Promise<SealWasm> | undefined;

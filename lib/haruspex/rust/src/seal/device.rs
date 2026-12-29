@@ -37,6 +37,27 @@ const META_PREFIX: &[u8] = b"haruspex-seal/thread/";
 const REVERTED_PREFIX: &[u8] = b"haruspex-seal/reverted/";
 const MAX_CONTENT_TYPE_BYTES: usize = 64;
 
+fn welcome_wins(
+    current_lineage: &[String],
+    welcome_lineage: &[[u8; 32]],
+    current_epoch: u64,
+    welcome_epoch: u64,
+) -> bool {
+    let current: Vec<[u8; 32]> = current_lineage
+        .iter()
+        .filter_map(|state| unhex(state)?.try_into().ok())
+        .collect();
+    if current.iter().any(|state| welcome_lineage.contains(state)) {
+        for (old, new) in current.iter().zip(welcome_lineage) {
+            if old != new {
+                return new < old;
+            }
+        }
+        return welcome_lineage.len() > current.len();
+    }
+    welcome_epoch > current_epoch
+}
+
 pub struct Device {
     provider: OpenMlsRustCrypto,
     signer: SignatureKeyPair,
@@ -684,12 +705,22 @@ impl Device {
         allowed: &[DeviceRef],
         now: u64,
     ) -> Result<(Opened, Option<MergeRecord>), SealError> {
+        self.open_with_record_and_lineage(envelope, allowed, now, None)
+    }
+
+    pub(super) fn open_with_record_and_lineage(
+        &self,
+        envelope: &Envelope,
+        allowed: &[DeviceRef],
+        now: u64,
+        current_lineage: Option<&[String]>,
+    ) -> Result<(Opened, Option<MergeRecord>), SealError> {
         let info = suite::lookup(&envelope.suite)?;
         let message = MlsMessageIn::tls_deserialize_exact(&envelope.body)
             .map_err(|_| SealError::MalformedEnvelope)?;
         if envelope.kind == EnvelopeKind::Welcome {
             return self
-                .join(envelope, info, message, allowed, now)
+                .join(envelope, info, message, allowed, now, current_lineage)
                 .map(|opened| (opened, None));
         }
         let (mut group, mut meta) = self.active(&envelope.thread)?;
@@ -841,6 +872,7 @@ impl Device {
         message: MlsMessageIn,
         allowed: &[DeviceRef],
         now: u64,
+        current_lineage: Option<&[String]>,
     ) -> Result<Opened, SealError> {
         let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
             return Err(SealError::MalformedEnvelope);
@@ -862,6 +894,19 @@ impl Device {
                 thread: format!("{:?}", staged.group_context().ciphersuite()),
                 envelope: envelope.suite.clone(),
             });
+        }
+        let welcome_epoch = staged.group_context().epoch().as_u64();
+        if let (Some(current_lineage), Some(current_epoch)) =
+            (current_lineage, self.epoch(&envelope.thread))
+        {
+            if !welcome_wins(
+                current_lineage,
+                &envelope.state_ids,
+                current_epoch,
+                welcome_epoch,
+            ) {
+                return Err(SealError::AlreadyOpened);
+            }
         }
         for member in staged.members() {
             credential::check(&member.credential, &member.signature_key, allowed)?;
@@ -1087,5 +1132,30 @@ fn open_error<E>(error: ProcessMessageError<E>) -> SealError {
             SealError::Removed
         }
         _ => SealError::Tampered,
+    }
+}
+
+#[cfg(test)]
+mod welcome_tests {
+    use super::{hex, welcome_wins};
+
+    #[test]
+    fn welcome_lineage_and_epoch_choose_the_replacement() {
+        let root = [1; 32];
+        let current = [3; 32];
+        let smaller = [2; 32];
+        let larger = [4; 32];
+        let current_lineage = [hex(&root), hex(&current)];
+
+        assert!(welcome_wins(
+            &current_lineage,
+            &[root, current, larger],
+            2,
+            3,
+        ));
+        assert!(welcome_wins(&current_lineage, &[root, smaller], 2, 2,));
+        assert!(!welcome_wins(&current_lineage, &[root, larger], 2, 2,));
+        assert!(welcome_wins(&current_lineage, &[[5; 32]], 2, 3));
+        assert!(!welcome_wins(&current_lineage, &[[5; 32]], 2, 2));
     }
 }

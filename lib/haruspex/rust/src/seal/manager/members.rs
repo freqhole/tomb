@@ -150,30 +150,35 @@ impl Seal {
                 .and_then(|id| self.device.members(&id).ok())
                 .is_some_and(|members| members.contains(&claimed));
             let asks = member && bundle.resync.contains(&thread);
-            let book = self.book.threads.get_mut(&thread).expect("listed above");
-            if asks {
-                // R5: the device lost the thread and asks to be added again.
-                // assumption (CHAT): pending CHAT-ORDER (HP-1)
-                book.readd.entry(bundle.device.clone()).or_insert(now);
-            }
-            if asks || bundle.identity == self.me.identity {
-                book.stalled = false;
+            let readd_cleared = {
+                let book = self.book.threads.get_mut(&thread).expect("listed above");
+                if asks {
+                    // R5: the device lost the thread and asks to be added again.
+                    book.readd.entry(bundle.device.clone()).or_insert(now);
+                    false
+                } else if member {
+                    // a later bundle without this thread withdraws the outstanding ask
+                    book.readd.remove(&bundle.device).is_some()
+                } else {
+                    false
+                }
+            };
+            let relevant_identity = self.book.threads.get(&thread).is_some_and(|book| {
+                bundle.identity == self.me.identity || bundle.identity == book.peer
+            });
+            if asks || readd_cleared || relevant_identity {
+                if let Some(book) = self.book.threads.get_mut(&thread) {
+                    book.stalled = false;
+                }
                 self.reconcile(&thread, now, &mut effects);
             }
         }
         effects
     }
 
-    /// R1 and R5: one commit that brings the thread in line with the device log, made by this
-    /// device once its rank's takeover delay has passed since the change was first seen. its own
-    /// identity's adds and removes; removes of the friend's devices no longer allowed (the
-    /// friend's committer silent); devices that asked to be added again. the devices it cannot
-    /// add yet are asked for and reported pending.
-    ///
-    /// assumption (CHAT): pending CHAT-ORDER (HP-1): the ranks and delays of R1, R5.
-    /// assumption (CHAT): ranks count the active devices that are members of the thread (a
-    /// device outside it cannot commit there) and skip devices that asked to be re-added; the
-    /// friend's devices rank before this identity's for a foreign remove or re-add (HP-5).
+    /// R1 and R5: reconcile only the primary thread after its rank's takeover delay. eligible
+    /// committers are active members of the current state; the changed identity ranks first, and
+    /// devices waiting to be re-added do not rank.
     pub(super) fn reconcile(&mut self, thread: &str, now: u64, effects: &mut Effects) {
         let Some(id) = unhex(thread) else { return };
         // nothing is committed for this identity before its device set is known
@@ -188,6 +193,9 @@ impl Seal {
             return;
         };
         let peer = book.peer.clone();
+        if self.primary(&peer).as_deref() != Some(thread) {
+            return;
+        }
         let mut readd = book.readd.clone();
         readd.retain(|device, _| members.iter().any(|member| member.device == *device));
         let mine = self.active(&self.me.identity);
@@ -209,6 +217,19 @@ impl Seal {
                 .collect(),
             _ => Vec::new(),
         };
+        let foreign_missing: Vec<DeviceKey> = self
+            .book
+            .devices
+            .get(&peer)
+            .into_iter()
+            .flatten()
+            .filter(|device| {
+                peer != self.me.identity
+                    && !members.contains(&DeviceRef::new(&peer, *device))
+                    && !readd.contains_key(*device)
+            })
+            .cloned()
+            .collect();
         let committers = |identity: &str| -> Vec<DeviceKey> {
             self.active(identity)
                 .into_iter()
@@ -235,7 +256,12 @@ impl Seal {
         let own_since = since(&mut book.changes, &self.me.identity, now, {
             !missing.is_empty() || !stale.is_empty()
         });
-        let foreign_since = since(&mut book.changes, &peer, now, !foreign.is_empty());
+        let foreign_since = since(
+            &mut book.changes,
+            &peer,
+            now,
+            !foreign.is_empty() || !foreign_missing.is_empty(),
+        );
         let own_due = own_since.is_some_and(|since| since + delay(my_rank) <= now);
         let foreign_due = foreign_since.is_some_and(|since| since + delay(ahead + my_rank) <= now);
         if self.busy(thread) {
@@ -256,6 +282,12 @@ impl Seal {
         }
         if foreign_due {
             removes.extend(foreign);
+            for device in &foreign_missing {
+                match self.pick_ticket(device, &meta.suite, now) {
+                    Some(ticket) => adds.push((DeviceRef::new(&peer, device), ticket)),
+                    None => self.pending_ask(thread, device, effects),
+                }
+            }
         }
         for (device, since) in &readd {
             let Some(old) = members.iter().find(|member| member.device == *device) else {

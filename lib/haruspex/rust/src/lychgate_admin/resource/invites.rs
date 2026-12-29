@@ -1,9 +1,11 @@
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
+use zod_gen_derive::ZodSchema;
 
 use crate::{
     acl::{Resource, Role},
+    identity::PeerKey,
     invite::{
         code::generate_token_code, AppInviteStatus, InviteCode, InviteCodeType, ManagedInviteStore,
         NewInvite, NewResourceInvite,
@@ -13,19 +15,18 @@ use crate::{
 
 use super::{check_role, invite_error, AdminError, AdminResourceKind, PeerAdmin};
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Serialize, ZodSchema)]
 pub struct AdminInvite {
     pub code: String,
     pub role: Role,
     pub active: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "expiresAt", skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<i64>,
     /// app invites only: redemptions so far.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub uses: Option<i64>,
     /// app invites only: the cap, `0` for no limit.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "maxUses", skip_serializing_if = "Option::is_none")]
     pub max_uses: Option<i64>,
     /// app invites only: the canonical identity key a bound invite is for.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -38,13 +39,25 @@ pub struct AdminInvite {
     pub status: Option<AppInviteStatus>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+impl std::fmt::Debug for AdminInvite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AdminInvite")
+            .field("code", &"[redacted]")
+            .field("role", &self.role)
+            .field("status", &self.status)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, ZodSchema)]
+#[serde(deny_unknown_fields)]
 pub struct AdminInviteOptions {
     pub role: Role,
     pub count: Option<u32>,
     /// hub invites only.
+    #[serde(rename = "wordCount")]
     pub word_count: Option<u32>,
+    #[serde(rename = "expiresHours")]
     pub expires_hours: Option<u32>,
     /// app invites only: how many times each code can be used, `0` for no
     /// limit; default one. a bound invite always has one use.
@@ -53,6 +66,31 @@ pub struct AdminInviteOptions {
     /// app invites only: bind the invite to this canonical identity key.
     #[serde(default)]
     pub recipient: Option<String>,
+}
+
+#[derive(Serialize, ZodSchema)]
+#[serde(tag = "kind")]
+#[non_exhaustive]
+pub enum AdminInvitePayload {
+    #[serde(rename = "invite")]
+    Invite {
+        #[serde(rename = "nodeId")]
+        node_id: PeerKey,
+        #[serde(rename = "resourceId")]
+        resource_id: String,
+        code: String,
+        title: String,
+        #[serde(rename = "relayHints")]
+        relay_hints: Vec<PeerKey>,
+        inviter: AdminInviterCard,
+    },
+}
+
+#[derive(Serialize, ZodSchema)]
+#[non_exhaustive]
+pub struct AdminInviterCard {
+    pub name: String,
+    pub key: PeerKey,
 }
 
 /// the most uses an app invite can be given short of no limit.
@@ -400,5 +438,29 @@ impl PeerAdmin<'_> {
             return Err(AdminError::NotFound);
         }
         Ok(row.code)
+    }
+
+    pub async fn invite_payload(&self, code: &str) -> Result<AdminInvitePayload, AdminError> {
+        let (session, caller) = self.authorize().await?;
+        if !self.is_app() {
+            return Err(AdminError::NotImplemented);
+        }
+        let row = self
+            .find_app(session.invites(), caller.identity_id.unwrap(), code)
+            .await?;
+        if AppInviteStatus::from(row.availability(self.now_seconds())) != AppInviteStatus::Available
+        {
+            return Err(AdminError::NotFound);
+        }
+        let access = self.access.as_ref().ok_or(AdminError::NotImplemented)?;
+        let (title, relay_hints, inviter) = access.admin_invite_metadata(&self.resource.id).await?;
+        Ok(AdminInvitePayload::Invite {
+            node_id: self.actor.clone(),
+            resource_id: self.resource.id.clone(),
+            code: row.code,
+            title,
+            relay_hints,
+            inviter,
+        })
     }
 }

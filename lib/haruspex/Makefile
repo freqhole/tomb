@@ -32,6 +32,10 @@ test:
 fmt:
 	cargo fmt --all
 
+.PHONY: seal-fixtures
+seal-fixtures:
+	SEAL_WRITE_FIXTURES=1 cargo test -p haruspex --features test-utils,seal seal::tests::manager
+
 .PHONY: clippy
 clippy:
 	cargo clippy --workspace --all-targets -- -D warnings

@@ -11,7 +11,7 @@ use crate::{
         Account, AccountQuery, AccountStore, ManagedAccountStore,
     },
     acl::{
-        sqlite::{SqliteGrantStore, SqliteResourceHost},
+        sqlite::{direct_standing_on, SqliteGrantStore, SqliteResourceHost},
         AclEvaluator, Resource, ResourceHost, Role,
     },
     api::knocks::{KnockApi, KnockEvents},
@@ -22,7 +22,7 @@ use crate::{
     knock::{sqlite::SqliteKnockStore, StrongAuthorizer},
     lychgate_admin::resource::{
         account_error, AdminError, AdminKnockStore, AdminMemberEdit, AdminResource,
-        AdminResourceKind, LocalAdminAuthority, LocalAdminSession,
+        AdminResourceKind, AdminSharedApp, LocalAdminAuthority, LocalAdminSession,
     },
     peer::{Clock, PeerOptions},
 };
@@ -232,6 +232,52 @@ impl LocalAdminSession for Session<'_> {
 
     fn accounts(&self) -> &dyn ManagedAccountStore {
         &self.host.accounts
+    }
+
+    async fn shared_apps(
+        &self,
+        identity: &PeerKey,
+    ) -> Result<Option<Vec<AdminSharedApp>>, AdminError> {
+        let node = identity.canonical_text().map_err(failed)?;
+        let Some(requester) = active_identity_for_device(&self.host.identities, &node)
+            .await
+            .map_err(failed)?
+        else {
+            return Ok(None);
+        };
+        let now = self.host.clock.now().get().div_euclid(1000);
+        let mut shared = Vec::new();
+        for app in &self.host.resources {
+            if app.kind != AdminResourceKind::App || Resource::app(&app.id) == self.resource {
+                continue;
+            }
+            let resource = Resource::app(&app.id);
+            match self.host.admission.policy(&resource).await {
+                Ok(_) => {}
+                Err(StoreError::NotFound) => continue,
+                Err(error) => return Err(failed(error)),
+            }
+            let mut tx = self.host.pool.begin().await.map_err(failed)?;
+            let live = |grant: &crate::acl::RoleGrant| {
+                grant.removed_at.is_none() && grant.expires_at.is_none_or(|at| at > now)
+            };
+            let actor = direct_standing_on(&mut tx, self.actor, &resource)
+                .await
+                .map_err(failed)?;
+            if actor.is_some_and(|grant| live(&grant) && grant.role.is_admin()) {
+                if let Some(grant) = direct_standing_on(&mut tx, requester.id, &resource)
+                    .await
+                    .map_err(failed)?
+                    .filter(|grant| live(grant) && grant.role != Role::Blocked)
+                {
+                    shared.push(AdminSharedApp::new(app.id.clone(), grant.role));
+                }
+            }
+            tx.commit().await.map_err(failed)?;
+        }
+        shared.sort_unstable_by(|a, b| a.app.cmp(&b.app));
+        shared.dedup_by(|a, b| a.app == b.app);
+        Ok(Some(shared))
     }
 
     async fn member(&self, id: Uuid) -> Result<Option<Account>, AdminError> {

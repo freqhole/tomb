@@ -16,9 +16,10 @@ use haruspex::{
         sqlite::SqliteGrantStore, GrantStore, Resource, ResourcePolicy, Role, RoleGrant, Subject,
     },
     identity::{sqlite::SqliteIdentityStore, DeviceNode, Ed25519Signer, Identity, IdentityStore},
+    inbox::AppRelay,
     peer::{
         admin::{AdminResource, AdminResourceKind},
-        PeerBridge, PeerCore, PeerOptions, SystemClock,
+        AppRegistration, PeerBridge, PeerCore, PeerOptions, SystemClock,
     },
     social::{MemorySocialStore, SenderProfile},
     sqlite::admin::SqliteAdminAuthority,
@@ -78,22 +79,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let clock = Arc::new(SystemClock::new());
     let authority = Arc::new(SqliteAdminAuthority::new(
         pool.clone(),
-        vec![AdminResource {
-            kind: AdminResourceKind::App,
-            id: "wall".into(),
-        }],
+        ["wall", "other"]
+            .into_iter()
+            .map(|id| AdminResource {
+                kind: AdminResourceKind::App,
+                id: id.into(),
+            })
+            .collect(),
         clock.clone(),
         Arc::new(Events),
         None,
         Vec::new(),
     ));
-    authority
-        .admission()
-        .set_policy(&Resource::app("wall"), &ResourcePolicy::default())
-        .await?;
+    for app in ["wall", "other"] {
+        authority
+            .admission()
+            .set_policy(&Resource::app(app), &ResourcePolicy::default())
+            .await?;
+    }
     let mut peers = Vec::new();
     let mut keys = Vec::new();
-    for (name, seed) in [("nancy", 1), ("sluggo", 2)] {
+    for (name, seed, grant) in [
+        ("nancy", 1, Some(("wall", Role::Admin))),
+        ("sluggo", 2, None),
+        ("fritzi", 3, Some(("wall", Role::Member))),
+        ("agnes", 4, Some(("other", Role::Admin))),
+    ] {
         let signer = Arc::new(Ed25519Signer::from_seed(&[seed; 32]));
         let key = signer.key().clone();
         let id = Uuid::new_v4();
@@ -116,12 +127,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 deleted_at: None,
             })
             .await?;
-        if name == "nancy" {
+        if let Some((app, role)) = grant {
             SqliteGrantStore::new(pool.clone())
                 .grant(RoleGrant {
                     subject: Subject::Identity { identity_id: id },
-                    resource: Resource::app("wall"),
-                    role: Role::Admin,
+                    resource: Resource::app(app),
+                    role,
                     granted_by: "fixture".into(),
                     granted_at: 1,
                     expires_at: None,
@@ -142,16 +153,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             clock.clone(),
             Arc::new(SeqIds::new(name)),
         );
-        if name == "nancy" {
+        if grant.is_some() {
             authority.bind(&mut options);
         }
+        let peer = PeerCore::open(options)?;
+        if name == "nancy" {
+            let mut app = AppRegistration::new("wall", "the wall");
+            app.relay = Some(AppRelay::new(
+                Ed25519Signer::from_seed(&[4; 32]).key().clone(),
+            ));
+            peer.apps().register(app).await?;
+        }
         keys.push(key);
-        peers.push(serve(PeerCore::open(options)?).await?);
+        peers.push(serve(peer).await?);
     }
     println!(
         "{}",
         json!({
             "nancy": peers[0], "sluggo": peers[1], "authority": keys[0], "token": TOKEN,
+            "recipient": keys[1], "member": peers[2], "otherAdmin": peers[3], "relay": keys[3],
         })
     );
     io::stdout().flush()?;

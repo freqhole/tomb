@@ -455,12 +455,23 @@ impl Context {
     }
 
     async fn is_device_friend(&self, identity: &PeerKey) -> Result<bool, PeerError> {
+        Ok(self.friend_standing(identity).await?.1)
+    }
+
+    pub(super) async fn friend_standing(
+        &self,
+        identity: &PeerKey,
+    ) -> Result<(bool, bool), PeerError> {
         let snapshot = self.read(self.scope([identity])).await?;
-        Ok(snapshot.edges.iter().any(|edge| {
-            edge.peer_key.as_ref() == Some(identity)
-                && edge.deleted_at.is_none()
-                && friend(edge.status)
-        }))
+        let mut edges = snapshot
+            .edges
+            .iter()
+            .filter(|edge| edge.peer_key.as_ref() == Some(identity) && edge.deleted_at.is_none())
+            .peekable();
+        Ok((
+            edges.peek().is_some(),
+            edges.any(|edge| friend(edge.status)),
+        ))
     }
 
     pub(super) async fn receive_device_ops(

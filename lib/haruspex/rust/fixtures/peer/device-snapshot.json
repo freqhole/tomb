@@ -90,8 +90,7 @@
   "profile": { "accent": null, "avatar": null, "bio": "always has a plan and a spare snack to share.", "ext": {}, "name": "nancy", "status": null },
   "reachability": "open",
   "registeredApps": [],
-  "relaySettings": true,
-  "settings": { "knocks": "friends", "locks": {}, "presence": "friends", "reachability": "open", "requests": "allowed" },
+  "settings": { "knocks": "friends", "locks": {}, "presence": "friends", "reachability": "open", "relay_use": {}, "requests": "allowed" },
   "shares": { "total": 0, "unread": 0 },
   "versionNotices": {}
 }

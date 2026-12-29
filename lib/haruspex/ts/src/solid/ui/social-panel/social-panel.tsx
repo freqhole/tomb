@@ -26,6 +26,7 @@ import { notificationPreferenceStorage } from "../../../sounds/preferences.js";
 import type { NotificationSink } from "../../../inbox/read-model/contracts.js";
 import { NotificationThread, useNotificationContext } from "./notification-context.js";
 import type { JoinInviteSource } from "../requests/join-invite.jsx";
+import { createJoinInviteSource, type JoinInviteSourceOptions } from "../requests/join-invite-source.js";
 
 const log = logger("solid.social.panel");
 
@@ -108,8 +109,10 @@ export function SocialPanelFlyout(props: SocialPanelFlyoutProps) {
 
 export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
   peer: Peer | RemotePeer;
-  /** needs: authority-backed invite inspection and redemption. */
+  /** overrides the peer-backed invite source, for example in a scenario. */
   inviteSource?: JoinInviteSource;
+  /** identifies the host app for invite matching; never inferred from an invite. */
+  inviteResource?: JoinInviteSourceOptions;
   onLinkDevice?: () => void;
   security?: SecurityDevicesSectionProps;
   /** the host owns this route when supplied, including back and tab changes. */
@@ -143,8 +146,10 @@ export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
  */
 export function SocialPanel(props: SocialPanelProps) {
   const [selectedGroupId, setSelectedGroupId] = createSignal<string>();
+  const inviteSource = createMemo(() => props.inviteSource ?? (props.inviteResource
+    ? createJoinInviteSource(props.peer, props.inviteResource) : undefined));
   const layout = useContext(WorkspaceLayout);
-  const panel = () => <Show keyed when={props.peer} fallback={<LoadingTrigger />}>{peer => <ConnectedPanel {...props} peer={peer}
+  const panel = () => <Show keyed when={props.peer} fallback={<LoadingTrigger />}>{peer => <ConnectedPanel {...props} peer={peer} inviteSource={inviteSource()}
     selectedGroupId={selectedGroupId} onSelectedGroupChange={setSelectedGroupId} />}</Show>;
   return <Show when={props.expandable !== false && !layout} fallback={panel()}>
     <ExpandablePanel>{panel()}</ExpandablePanel>

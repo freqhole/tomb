@@ -201,7 +201,22 @@ pub enum AppInviteStatus {
     Joined,
 }
 
+impl zod_gen::ZodSchema for AppInviteStatus {
+    fn zod_schema() -> String {
+        zod_gen::zod_enum(&Self::ALL.map(Self::as_str))
+    }
+}
+
 impl AppInviteStatus {
+    const ALL: [Self; 6] = [
+        Self::Available,
+        Self::Expired,
+        Self::UsedUp,
+        Self::Revoked,
+        Self::Unavailable,
+        Self::Joined,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Available => "available",
@@ -214,16 +229,9 @@ impl AppInviteStatus {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        [
-            Self::Available,
-            Self::Expired,
-            Self::UsedUp,
-            Self::Revoked,
-            Self::Unavailable,
-            Self::Joined,
-        ]
-        .into_iter()
-        .find(|status| status.as_str() == value)
+        Self::ALL
+            .into_iter()
+            .find(|status| status.as_str() == value)
     }
 }
 

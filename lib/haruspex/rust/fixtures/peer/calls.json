@@ -124,8 +124,8 @@
   {
     "request": { "method": "listApps", "params": {} },
     "reply": { "ok": true, "value": { "ok": true, "value": [
-      { "id": "bridge-books", "name": "books" },
-      { "id": "pond", "name": "nancy's pond" }
+      { "id": "bridge-books", "name": "books", "relayUse": "use" },
+      { "id": "pond", "name": "nancy's pond", "relayUse": "use" }
     ] } }
   },
   {

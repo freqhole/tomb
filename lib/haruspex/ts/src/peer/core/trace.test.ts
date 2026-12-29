@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
 import { cast } from "../../testing/peer/cast.js";
@@ -33,7 +33,7 @@ async function befriend(w: World, from: CastName, to: CastName) {
   await w.network.settle();
 }
 
-async function relayWorld(_refuse = false) {
+async function relayWorld(refuse = false) {
   const w = world(["nancy", "sluggo", "rollo"], undefined, {
     nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
     sluggo: { apps: { garden: { name: "garden", relay: "rollo" } } },
@@ -41,6 +41,7 @@ async function relayWorld(_refuse = false) {
   });
   await befriend(w, "rollo", "nancy");
   await befriend(w, "sluggo", "rollo");
+  if (refuse) vi.spyOn(w.held.rollo, "put").mockResolvedValue({ kind: "refused", reason: "full" });
   w.network.setOnline(sluggo.key, false);
   expect(await w.peers.nancy.addFriend(sluggo.key, "private introduction")).toEqual({ ok: true });
   await w.network.settle();
@@ -58,7 +59,10 @@ it("traces transport reasons for direct and relay dials", async () => {
   const w = world(["nancy", "sluggo", "rollo"], (transport, name) => name === "nancy" ? {
     ...transport,
     dial: async (to) => ({ ok: false, error: { kind: to === rollo.key ? "timeout" : "refused" } }),
-  } : transport, { nancy: { apps: { garden: { name: "garden", relay: "rollo" } } } });
+  } : transport, {
+    nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    sluggo: { apps: { garden: { name: "garden", relay: "rollo" } } },
+  });
   await w.peers.nancy.idle();
   w.trace.nancy.length = 0;
   await w.peers.nancy.addFriend(sluggo.key);

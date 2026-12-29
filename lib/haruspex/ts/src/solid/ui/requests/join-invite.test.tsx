@@ -2,8 +2,12 @@
 
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
+import type { Peer } from "../../../peer/api.js";
+import type { InviteResult } from "../../../peer/invites.js";
+import { shareFragment } from "../../../share/codec.js";
 import { FriendsTab } from "../social-panel/friends-tab.jsx";
 import { JoinInvite, type JoinInviteSource } from "./join-invite.jsx";
+import { createJoinInviteSource } from "./join-invite-source.js";
 
 let dispose: (() => void) | undefined;
 afterEach(() => {
@@ -135,6 +139,78 @@ it("shows a closed invite without a way to join it", async () => {
   dispose = render(() => <JoinInvite source={source} onClose={() => {}} />, host);
   input(host.querySelector("textarea")!, "sample");
   button("review invite").click();
-  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("cancelled this invite"));
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("this invite was cancelled"));
   expect(() => button("join wall")).toThrow();
+});
+
+it("reports the actual granted role, not the inspected role", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const onClose = vi.fn();
+  dispose = render(() => <JoinInvite text="sample" onClose={onClose} source={{
+    inspect: async () => ({ resource: "wall", role: "viewer", join: async () => ({ status: "joined", role: "member" }) }),
+  }} />, host);
+  await vi.waitFor(() => expect(host.textContent).toMatch(/as\W*viewer/));
+  button("join wall").click();
+  await vi.waitFor(() => expect(host.textContent?.replace(/[\u2068\u2069]/g, "")).toContain("you joined wall as member"));
+  button("done").click();
+  expect(onClose).toHaveBeenCalledWith("joined", "sample");
+});
+
+it("shows a status that changed between inspection and redemption", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <JoinInvite text="sample" onClose={() => {}} source={{
+    inspect: async () => ({ resource: "wall", role: "viewer", join: async () => ({ status: "revoked" }) }),
+  }} />, host);
+  await vi.waitFor(() => expect(host.textContent).toMatch(/as\W*viewer/));
+  button("join wall").click();
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("this invite was cancelled"));
+  expect(() => button("join wall")).toThrow();
+});
+
+it("preserves join success while showing both post-join failures", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <JoinInvite text="sample" onClose={() => {}} source={{
+    inspect: async () => ({ resource: "wall", role: "viewer", join: async () => ({
+      status: "joined", role: "member", friendRequestFailed: true, storageCleanupFailed: true,
+    }) }),
+  }} />, host);
+  await vi.waitFor(() => expect(host.textContent).toMatch(/as\W*viewer/));
+  button("join wall").click();
+  await vi.waitFor(() => expect(host.textContent?.replace(/[\u2068\u2069]/g, "")).toContain("you joined wall as member"));
+  const alerts = Array.from(host.querySelectorAll('[role="alert"]')).map(element => element.textContent);
+  expect(alerts).toEqual(expect.arrayContaining([
+    expect.stringContaining("friend request could not be sent"),
+    expect.stringContaining("saved invite could not be checked or removed"),
+  ]));
+});
+
+it.each([
+  [{ status: "unavailable" }, "could not review or use this invite"],
+  [{ status: "expired" }, "this invite has expired. ask for a new one."],
+  [{ status: "used_up" }, "this invite has already been used. ask for a new one."],
+  [{ status: "revoked" }, "this invite was cancelled. ask for a new one."],
+] satisfies [InviteResult, string][])("shows generic copy for %o without an inviter", async (result, message) => {
+  const peer = { invites: { inspect: async () => result } } as unknown as Peer;
+  const text = shareFragment({ kind: "invite", nodeId: "a".repeat(64), resourceId: "wall", code: "invite_secret_12345" });
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <JoinInvite text={text} onClose={() => {}}
+    source={createJoinInviteSource(peer, { resourceId: "wall" })} />, host);
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain(message));
+  expect(host.querySelector('[role="alert"]')?.textContent).not.toContain("  ");
+  expect(host.textContent).not.toContain("invite_secret_12345");
+});
+
+it("uses the same generic refusal when redeem becomes unavailable", async () => {
+  const peer = { invites: {
+    inspect: async () => ({ status: "available", role: "viewer", bound: false }),
+    redeem: async () => ({ status: "unavailable" }),
+  } } as unknown as Peer;
+  const text = shareFragment({ kind: "invite", nodeId: "a".repeat(64), resourceId: "wall", code: "invite_secret_12345" });
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <JoinInvite text={text} onClose={() => {}}
+    source={createJoinInviteSource(peer, { resourceId: "wall", resourceName: "wall" })} />, host);
+  await vi.waitFor(() => expect(host.textContent).toMatch(/as\W*viewer/));
+  button("join wall").click();
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("could not review or use this invite"));
+  expect(host.textContent).not.toContain("you joined");
 });

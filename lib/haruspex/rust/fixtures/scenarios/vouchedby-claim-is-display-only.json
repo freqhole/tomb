@@ -3,7 +3,7 @@
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": {
     "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } }, "sends": "vouched-claim" },
-    "sluggo": { "acceptsVouchedBy": "rollo" }
+    "sluggo": { "apps": { "garden": { "name": "garden", "relay": "rollo" } }, "acceptsVouchedBy": "rollo" }
   },
   "steps": [
     { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },

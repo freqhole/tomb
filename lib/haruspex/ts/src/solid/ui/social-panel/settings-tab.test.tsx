@@ -212,7 +212,7 @@ it("uses remote consent when access is reported and hides missing device data", 
       key: castAddressSigner("nancy").key, name: "nancy", edges: [], pendingRequests: [], outboundRequests: [],
       online: [], audience: "friends", reachability: "friends", findings: [],
       access: { knocksIn: [], knocksOut: [], appGrants: [], consent: [{
-        id: "request", app: "studio", reason: "show profile", read: ["profile"], write: [], expires: "", status: "pending",
+        id: "request", app: "studio", reason: "show profile", read: ["profile"], write: [], expires: "", status: "pending", relay: false,
       }] },
     } };
     if (method === "listApps") return { ok: true as const, value: { ok: true, value: [{ id: "studio", name: "record studio" }] } };

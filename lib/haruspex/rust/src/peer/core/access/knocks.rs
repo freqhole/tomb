@@ -97,6 +97,85 @@ pub struct KnockAnswerOptions {
 
 pub struct PeerAccess<'a>(&'a Context);
 
+impl PeerAccess<'_> {
+    pub(crate) async fn admin_request_identity(
+        &self,
+        row: &KnockRecord,
+    ) -> Result<Option<(PeerKey, bool, bool)>, crate::peer::admin::AdminError> {
+        use crate::peer::admin::AdminError;
+        let Ok(node) = PeerKey::parse(&row.node_id) else {
+            return Ok(None);
+        };
+        // app admission writes this identity after authenticating the sender;
+        // the incoming message has no identity field.
+        let admitted = row
+            .app_qualified()
+            .then(|| row.metadata.as_ref()?.get("identity")?.as_str())
+            .flatten()
+            .and_then(|key| PeerKey::parse(key).ok());
+        let identity = match admitted {
+            Some(identity) => identity,
+            None => match self
+                .0
+                .registered_identity_for_device(&node)
+                .await
+                .map_err(|_| AdminError::Failed)?
+            {
+                Some(identity) => identity,
+                None => {
+                    let (_, friend) = self
+                        .0
+                        .friend_standing(&node)
+                        .await
+                        .map_err(|_| AdminError::Failed)?;
+                    return Ok(friend.then_some((node, true, true)));
+                }
+            },
+        };
+        let (has_edge, friend) = self
+            .0
+            .friend_standing(&identity)
+            .await
+            .map_err(|_| AdminError::Failed)?;
+        Ok(Some((identity, has_edge, friend)))
+    }
+
+    pub(crate) async fn admin_invite_metadata(
+        &self,
+        id: &str,
+    ) -> Result<
+        (String, Vec<PeerKey>, crate::peer::admin::AdminInviterCard),
+        crate::peer::admin::AdminError,
+    > {
+        use crate::{
+            inbox::InboxStore,
+            peer::admin::{AdminError, AdminInviterCard},
+        };
+        let app = self
+            .0
+            .inbox()
+            .get_app(id)
+            .await
+            .map_err(|_| AdminError::Failed)?;
+        let profile = self.0.own_profile().await.map_err(|_| AdminError::Failed)?;
+        let (title, hints) = match app {
+            Some(app) => (
+                app.name,
+                app.relay.into_iter().map(|relay| relay.key).collect(),
+            ),
+            None => (id.to_owned(), Vec::new()),
+        };
+        Ok((
+            title,
+            hints,
+            AdminInviterCard {
+                name: profile.card.name,
+                key: self.0.key().clone(),
+            },
+        ))
+    }
+}
+
 impl PeerCore {
     pub fn access(&self) -> PeerAccess<'_> {
         PeerAccess(&self.inner)

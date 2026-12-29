@@ -1,6 +1,5 @@
 {
   "appVisibility": true,
-  "relaySettings": true,
   "deviceOps": false,
   "deviceLink": false,
   "wipe": true,

@@ -11,7 +11,7 @@ type _RegisteredApp = Expect<Equal<Pick<AppEntry, "app" | "name" | "icon" | "vis
 
 describe("bridge app schemas", () => {
   it("strip unknown fields and reject null where the bridge omits a field", () => {
-    expect(bridgeAppSchema.parse({ id: "a", name: "A", future: 1 })).toEqual({ id: "a", name: "A" });
+    expect(bridgeAppSchema.parse({ id: "a", name: "A", future: 1 })).toEqual({ id: "a", name: "A", relayUse: "use" });
     expect(registeredAppSchema.parse({ app: "a", name: "A", future: 1 })).toEqual({ app: "a", name: "A" });
     for (const field of ["description", "icon", "visibility", "relay"]) {
       expect(bridgeAppSchema.safeParse({ id: "a", name: "A", [field]: null }).success).toBe(false);
@@ -173,7 +173,7 @@ describe("snapshot rest schemas", () => {
     expect(() => eraseReportSchema.parse({ notified: [], backup: [{ hub: "nope", outcome: "retracted" }], wiped: true }))
       .toThrow("the bridge sent an invalid peer key: nope");
     const settings = { presence: "friends", requests: "allowed", reachability: "open", locks: {} };
-    expect(peerSettingsSchema.parse(settings)).toEqual(settings);
+    expect(peerSettingsSchema.parse(settings)).toEqual({ ...settings, relay_use: {} });
     expect(peerSettingsSchema.safeParse({ ...settings, locks: { knocks: null } }).success).toBe(false);
     const device = { key, status: "active", label: null, addedBy: null, addedAt: 1, removedBy: null, removedAt: null };
     const set = { identity: key, rules: 2, retired: false, devices: [device], heads: [], rejected: [], degraded: [] };

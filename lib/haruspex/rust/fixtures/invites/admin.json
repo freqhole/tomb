@@ -1,0 +1,23 @@
+[
+  {
+    "name": "multi-use with expiry",
+    "options": { "role": "viewer", "uses": 3, "expiresHours": 2 },
+    "bound": false,
+    "maxUses": 3,
+    "changeTo": "member"
+  },
+  {
+    "name": "recipient-bound",
+    "options": { "role": "member" },
+    "bound": true,
+    "maxUses": 1,
+    "changeTo": "viewer"
+  },
+  {
+    "name": "unlimited",
+    "options": { "role": "viewer", "uses": 0 },
+    "bound": false,
+    "maxUses": 0,
+    "changeTo": "member"
+  }
+]

@@ -52,6 +52,7 @@ struct Setup {
     authority: Arc<SqliteAdminAuthority>,
     people: HashMap<&'static str, (Arc<Ed25519Signer>, Uuid)>,
     host: Option<PeerCore>,
+    host_store: Arc<MemorySocialStore>,
 }
 
 fn wall() -> AdminResource {
@@ -77,6 +78,255 @@ fn options(role: Role) -> AdminInviteOptions {
         uses: None,
         recipient: None,
     }
+}
+
+async fn admin_call(
+    bridge: &crate::peer::PeerBridge,
+    resource: &str,
+    request: serde_json::Value,
+) -> serde_json::Value {
+    bridge
+        .handle(json!({
+            "method": "admin",
+            "params": { "resource": { "kind": "app", "id": resource }, "request": request },
+        }))
+        .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AdminScenario {
+    name: String,
+    options: serde_json::Value,
+    bound: bool,
+    max_uses: i64,
+    change_to: Role,
+}
+
+#[tokio::test]
+async fn admin_invite_bridge_shared_scenarios() {
+    use crate::{
+        inbox::AppRelay,
+        peer::{AppRegistration, PeerBridge},
+    };
+
+    let setup = Setup::new().await;
+    let mut app = AppRegistration::new("wall", "the wall");
+    app.relay = Some(AppRelay::new(setup.key("zelda")));
+    setup.host().apps().register(app).await.unwrap();
+    let bridge = PeerBridge::new(setup.peer("agnes"));
+    let other_admin = PeerBridge::new(setup.peer("nancy"));
+    let member = PeerBridge::new(setup.peer("sluggo"));
+    let scenarios: Vec<AdminScenario> =
+        serde_json::from_str(include_str!("../../../fixtures/invites/admin.json")).unwrap();
+    for scenario in scenarios {
+        let recipient = setup.key("fritzi").canonical_text().unwrap();
+        let expires_hours = scenario.options["expiresHours"].as_i64();
+        let original_role = scenario.options["role"].clone();
+        let mut options = scenario.options;
+        if scenario.bound {
+            options["recipient"] = json!(recipient);
+        }
+        let generate = json!({"kind": "generate_invites", "options": options});
+        let generated = admin_call(&bridge, "wall", generate.clone()).await;
+        assert_eq!(generated["ok"], true, "{}", scenario.name);
+        let code = generated["value"][0].as_str().unwrap();
+        let list = json!({"kind": "list_invites"});
+        let payload = json!({"kind": "invite_payload", "code": code});
+        let change =
+            json!({"kind": "change_invite_role", "code": code, "role": scenario.change_to});
+        let revoke = json!({"kind": "revoke_invite", "code": code});
+        for caller in [&other_admin, &member] {
+            for request in [&generate, &list, &payload, &change, &revoke] {
+                assert_eq!(
+                    admin_call(caller, "wall", request.clone()).await["error"]["code"],
+                    "not_admin"
+                );
+            }
+        }
+        for request in [&payload, &change, &revoke] {
+            assert_eq!(
+                admin_call(&other_admin, "other", request.clone()).await["error"]["code"],
+                "not_found"
+            );
+        }
+        let listed = admin_call(&bridge, "wall", list.clone()).await;
+        let row = listed["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["code"] == code)
+            .unwrap();
+        assert_eq!(row["status"], "available");
+        assert_eq!(row["role"], original_role);
+        assert_eq!(row["uses"], 0);
+        assert_eq!(row["maxUses"], scenario.max_uses);
+        assert_eq!(
+            row["recipient"].as_str(),
+            scenario.bound.then_some(recipient.as_str())
+        );
+        assert_eq!(
+            row["expiresAt"].as_i64(),
+            expires_hours.map(|n| (setup.now() + n * 3600) * 1000)
+        );
+        assert_eq!(
+            admin_call(&bridge, "wall", payload.clone()).await["value"],
+            json!({
+                "kind": "invite", "nodeId": setup.key("agnes"), "resourceId": "wall",
+                "code": code, "title": "the wall", "relayHints": [setup.key("zelda")],
+                "inviter": { "name": "agnes", "key": setup.key("agnes") },
+            }),
+        );
+        assert_eq!(admin_call(&bridge, "wall", change).await["ok"], true);
+        assert_eq!(admin_call(&bridge, "wall", revoke).await["ok"], true);
+        let listed = admin_call(&bridge, "wall", list).await;
+        let row = listed["value"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["code"] == code)
+            .unwrap();
+        assert_eq!(row["status"], "revoked");
+        assert_eq!(row["role"], json!(scenario.change_to));
+        assert_eq!(
+            admin_call(&bridge, "wall", payload).await["error"]["code"],
+            "not_found"
+        );
+    }
+}
+
+#[tokio::test]
+async fn admin_projects_knock_trust_and_only_discloses_administered_apps() {
+    use crate::{
+        friend::{FriendDirection, FriendEdge, FriendStatus},
+        peer::PeerBridge,
+        social::{DeltaOperation, SocialDelta, SocialRecord, SocialStore},
+    };
+
+    let setup = Setup::new().await;
+    let mut tx = setup.host_store.begin().await.unwrap();
+    tx.apply(SocialDelta {
+        operations: vec![DeltaOperation::Upsert {
+            record: SocialRecord::FriendEdge(FriendEdge::new(
+                "trust-friend",
+                Some(setup.key("sluggo")),
+                None,
+                FriendStatus::Accepted,
+                FriendDirection::Inbound,
+                1,
+            )),
+        }],
+        ..SocialDelta::default()
+    })
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let grants = SqliteGrantStore::new(setup.pool.clone());
+    for (person, app, role) in [
+        ("agnes", "shared", Role::Admin),
+        ("fritzi", "shared", Role::Viewer),
+        ("fritzi", "other", Role::Admin),
+        ("zelda", "other", Role::Viewer),
+    ] {
+        grants
+            .grant(RoleGrant {
+                subject: Subject::Identity {
+                    identity_id: setup.people[person].1,
+                },
+                resource: Resource::app(app),
+                role,
+                granted_by: "fixture".into(),
+                granted_at: 1,
+                expires_at: None,
+                removed_at: None,
+            })
+            .await
+            .unwrap();
+    }
+
+    let knocks = SqliteKnockStore::new(setup.pool.clone());
+    let linked_device = Ed25519Signer::from_seed(&[100; 32])
+        .key()
+        .canonical_text()
+        .unwrap();
+    SqliteIdentityStore::new(setup.pool.clone())
+        .add_device(DeviceNode {
+            identity_id: setup.people["fritzi"].1,
+            node_id: linked_device.clone(),
+            instance_name: None,
+            created_at: 1,
+            last_seen_at: 1,
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+    let mut expected = Vec::new();
+    for (name, app, friend, other_apps, new_identity) in [
+        ("sluggo", "wall", true, json!([]), false),
+        (
+            "fritzi",
+            "wall",
+            false,
+            json!([{"app": "shared", "role": "viewer"}]),
+            false,
+        ),
+        ("zelda", "wall", false, json!([]), true),
+        ("zelda", "other", false, json!([]), true),
+    ] {
+        let identity = setup.key(name);
+        let node = if name == "fritzi" {
+            linked_device.clone()
+        } else {
+            identity.canonical_text().unwrap()
+        };
+        let id = Uuid::new_v4();
+        knocks
+            .create_knock_with_id(
+                id,
+                &node,
+                KnockDirection::Inbound,
+                KnockScope::Resource {
+                    resource_id: app.into(),
+                    requested_role: Some(Role::Admin),
+                },
+                "let me in".into(),
+                setup.now(),
+                0,
+                Some(json!({ "app": app, "identity": identity, "trust": { "friend": true } })),
+            )
+            .await
+            .unwrap();
+        if app == "wall" {
+            expected.push((
+                id.to_string(),
+                node,
+                json!({
+                    "requesterIdentity": identity, "friend": friend,
+                    "otherApps": other_apps, "newIdentity": new_identity,
+                }),
+            ));
+        }
+    }
+    let bridge = PeerBridge::new(setup.peer("agnes"));
+    let requests = admin_call(&bridge, "wall", json!({"kind": "list_requests"})).await;
+    let snapshot = bridge
+        .handle(json!({"method": "snapshot", "params": {}}))
+        .await;
+    for rows in [&requests["value"], &snapshot["value"]["access"]["knocksIn"]] {
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), expected.len());
+        for (id, node, trust) in &expected {
+            let row = rows.iter().find(|row| row["id"] == *id).unwrap();
+            assert_eq!(row["nodeId"], *node);
+            assert_eq!(row["trust"], *trust);
+        }
+    }
+    let member = PeerBridge::new(setup.peer("sluggo"));
+    let snapshot = member
+        .handle(json!({"method": "snapshot", "params": {}}))
+        .await;
+    assert_eq!(snapshot["value"]["access"]["knocksIn"], json!([]));
 }
 
 impl Setup {
@@ -129,19 +379,27 @@ impl Setup {
         }
         let authority = Arc::new(SqliteAdminAuthority::new(
             pool.clone(),
-            vec![wall(), other()],
+            vec![
+                wall(),
+                other(),
+                AdminResource {
+                    kind: AdminResourceKind::App,
+                    id: "shared".into(),
+                },
+            ],
             clock.clone(),
             Arc::new(Events),
             None,
             Vec::new(),
         ));
-        for app in ["wall", "other"] {
+        for app in ["wall", "other", "shared"] {
             authority
                 .admission()
                 .set_policy(&Resource::app(app), &ResourcePolicy::default())
                 .await
                 .unwrap();
         }
+        let host_store = Arc::new(MemorySocialStore::new(people["agnes"].0.key().clone()).unwrap());
         let mut setup = Self {
             pool,
             net,
@@ -149,6 +407,7 @@ impl Setup {
             authority,
             people,
             host: None,
+            host_store,
         };
         setup.host = Some(setup.peer("agnes"));
         setup
@@ -168,7 +427,11 @@ impl Setup {
                 avatar: None,
                 accent: None,
             },
-            Arc::new(MemorySocialStore::new(key.clone()).unwrap()),
+            if name == "agnes" {
+                self.host_store.clone()
+            } else {
+                Arc::new(MemorySocialStore::new(key.clone()).unwrap())
+            },
             Arc::new(self.net.transport_for(key)),
             signer,
             self.clock.clone(),
@@ -924,6 +1187,20 @@ async fn inspect_reads_without_changing_anything_and_reports_status() {
     );
     assert_eq!(setup.row(&code).await.use_count, 0);
     assert_eq!(setup.standing("zelda").await, None);
+    let admin = setup.host().admin(wall()).await.unwrap();
+    let rows = admin.list_invites(false).await.unwrap();
+    for (code, status) in [
+        (&code, AppInviteStatus::Expired),
+        (&used, AppInviteStatus::UsedUp),
+        (&revoked, AppInviteStatus::Revoked),
+    ] {
+        let row = rows.iter().find(|row| row.code == *code).unwrap();
+        assert_eq!((row.status, row.active), (Some(status), false));
+        assert!(matches!(
+            admin.invite_payload(code).await,
+            Err(AdminError::NotFound)
+        ));
+    }
 }
 
 #[tokio::test]

@@ -83,7 +83,7 @@ it("forwards the first-run draft when linking and explains the existing profile"
   const host = document.body.appendChild(document.createElement("div"));
   const dispose = render(() => <FirstRunFlow bootstrap={bootstrap}>{() => <p>ready</p>}</FirstRunFlow>, host);
   const button = (text: string) => Array.from(host.querySelectorAll("button")).find(item =>
-    (item.getAttribute("aria-label") ?? item.textContent) === text)!;
+    (item.getAttribute("aria-label") ?? item.textContent)?.replace(/[\u2068\u2069]/g, "") === text)!;
   try {
     await vi.waitFor(() => expect(button("create an identity")).toBeDefined());
     button("create an identity").click();
@@ -134,7 +134,7 @@ it.each(["create", "link"] as const)("keeps an opened invite through reload and 
   };
   let dispose = mount();
   const button = (text: string) => Array.from(host.querySelectorAll("button")).find(item =>
-    (item.getAttribute("aria-label") ?? item.textContent) === text)!;
+    (item.getAttribute("aria-label") ?? item.textContent)?.replace(/[\u2068\u2069]/g, "") === text)!;
   try {
     await vi.waitFor(() => expect(host.textContent).toContain("nancy"));
     expect(location.hash).toBe("");
@@ -168,6 +168,13 @@ it.each(["create", "link"] as const)("keeps an opened invite through reload and 
     await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(fragment));
     host.querySelector<HTMLButtonElement>("button[data-back]")!.click();
     expect(host.textContent).toContain("ready");
+    dispose();
+    dispose = mount();
+    await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(fragment));
+    await vi.waitFor(() => expect(button("join wall")).toBeDefined());
+    button("join wall").click();
+    await vi.waitFor(() => expect(host.textContent?.replace(/[\u2068\u2069]/g, "")).toContain("you joined wall"));
+    button("done").click();
     dispose();
     dispose = mount();
     await vi.waitFor(() => expect(host.textContent).toContain("ready"));
@@ -227,10 +234,10 @@ it.each(["available", "unavailable"] as const)("uses a generic app label and kee
       : undefined;
     history.replaceState(null, "", `/setup${second}`);
     window.dispatchEvent(new HashChangeEvent("hashchange"));
-    save?.mockRestore();
+    await vi.waitFor(() => expect(host.textContent).toContain("sluggo"));
     expect(location.hash).toBe("");
     expect(localStorage.getItem("haruspex.pending-invite")).toBe(storage === "available" ? second : null);
-    expect(host.textContent).toContain("sluggo");
+    save?.mockRestore();
     expect(host.textContent).toContain("garden");
 
     history.replaceState(null, "", "/setup#settings");

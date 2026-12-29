@@ -407,7 +407,6 @@ impl SealPort for ManagedSeal {
     async fn threads(&self) -> Vec<SealedThread> {
         let inner = self.inner.lock().await;
         let view = inner.seal.snapshot();
-        let busy = view.orphans + view.held_commits + view.intents > 0;
         let identities: std::collections::BTreeSet<_> = inner
             .allowed
             .0
@@ -450,7 +449,7 @@ impl SealPort for ManagedSeal {
                         )
                     }
                     Some(thread) => (
-                        if busy {
+                        if thread.behind {
                             SealedState::CatchingUp
                         } else {
                             SealedState::Ready

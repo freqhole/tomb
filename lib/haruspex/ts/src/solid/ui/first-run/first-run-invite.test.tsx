@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+
+import { render } from "solid-js/web";
+import { expect, it, vi } from "vitest";
+import type { Bootstrap, BootstrapState } from "../../../peer/bootstrap/bootstrap.js";
+import { shareFragment } from "../../../share/codec.js";
+import { FirstRunFlow } from "./first-run-flow.jsx";
+
+it.each(["create", "link"] as const)("resumes a real peer invite after reload and %s, including unreachable", async branch => {
+  const fragment = shareFragment({
+    kind: "invite", nodeId: "a".repeat(64), resourceId: "wall", code: "invite_secret_12345", title: "wall",
+  });
+
+  const oldUrl = location.href;
+  history.replaceState(null, "", `/setup${fragment}`);
+  let phase: "empty" | "ready" = "empty";
+  let online = false;
+  const inspect = vi.fn(async () => online ? { status: "available", role: "viewer", bound: false } : { status: "unreachable" });
+  const redeem = vi.fn(async () => online ? { status: "joined", role: "member" } : { status: "unreachable" });
+  const peer = { invites: { inspect, redeem } };
+  const listeners = new Set<(state: BootstrapState) => void>();
+  const state = () => phase === "ready" ? { phase, peer } : { phase };
+  const ready = async () => {
+    phase = "ready";
+    for (const listener of listeners) listener(state() as BootstrapState);
+    return { ok: true };
+  };
+  const bootstrap = {
+    state, subscribe: (listener: (state: BootstrapState) => void) => { listeners.add(listener); return () => listeners.delete(listener); },
+    capabilities: () => ({ connectExisting: true, restore: false }),
+    open: async () => ({ ok: true }), cancel: async () => ({ ok: true }),
+    createIdentity: ready, connectExisting: ready,
+  } as unknown as Bootstrap;
+  const host = document.body.appendChild(document.createElement("div"));
+  const mount = () => render(() => <FirstRunFlow bootstrap={bootstrap} inviteResource={{ resourceId: "wall" }}>
+    {() => <p>ready</p>}
+  </FirstRunFlow>, host);
+  const normalize = (text: string) => text.replace(/[\u2068\u2069]/g, "");
+  const button = (text: string) => Array.from(host.querySelectorAll("button")).find(item =>
+    normalize(item.getAttribute("aria-label") ?? item.textContent ?? "") === text)!;
+  let dispose = mount();
+  try {
+    await vi.waitFor(() => expect(host.textContent).toContain("set up this device first"));
+    dispose();
+    dispose = mount();
+    await vi.waitFor(() => expect(button("create an identity")).toBeDefined());
+    if (branch === "create") {
+      button("create an identity").click();
+      const input = host.querySelector<HTMLInputElement>("input[required]")!;
+      input.value = "rollo";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      button("create identity").click();
+    } else button("link to an existing identity").click();
+    await vi.waitFor(() => expect(button("join wall"), host.textContent ?? "").toBeDefined());
+    expect(host.querySelector("textarea")?.value).toBe(fragment);
+    expect(inspect).toHaveBeenCalledWith({
+      authority: `ed25519-v1:${"a".repeat(64)}`, resource: "wall", code: "invite_secret_12345",
+    });
+    expect(redeem).not.toHaveBeenCalled();
+    button("join wall").click();
+    await vi.waitFor(() => expect(normalize(host.textContent ?? "")).toContain("your request is saved on this device"));
+    button("done").click();
+    dispose();
+    online = true;
+    dispose = mount();
+    await vi.waitFor(() => expect(button("join wall")).toBeDefined());
+    expect(host.querySelector("textarea")?.value).toBe(fragment);
+    button("join wall").click();
+    await vi.waitFor(() => expect(normalize(host.textContent ?? "")).toContain("you joined wall as member"));
+    const cleanupFailure = branch === "link"
+      ? vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("storage failed"); })
+      : undefined;
+    button("done").click();
+    if (cleanupFailure) {
+      expect(host.textContent).toContain("this device could not remove the saved invite");
+      cleanupFailure.mockRestore();
+      dispose();
+      dispose = mount();
+      await vi.waitFor(() => expect(button("join wall")).toBeDefined());
+      button("join wall").click();
+      await vi.waitFor(() => expect(normalize(host.textContent ?? "")).toContain("you joined wall as member"));
+      button("done").click();
+    }
+    dispose();
+    dispose = mount();
+    await vi.waitFor(() => expect(host.textContent).toContain("ready"));
+    expect(localStorage.getItem("haruspex.pending-invite")).toBeNull();
+  } finally {
+    vi.restoreAllMocks();
+    dispose();
+    host.remove();
+    localStorage.removeItem("haruspex.pending-invite");
+    localStorage.removeItem("haruspex.waiting-invites");
+    history.replaceState(null, "", oldUrl);
+  }
+});
+
+it("keeps an invite when the host has not configured its resource", async () => {
+  const fragment = shareFragment({
+    kind: "invite", nodeId: "a".repeat(64), resourceId: "wall", code: "invite_secret_12345", title: "wall",
+  });
+  const oldUrl = location.href;
+  history.replaceState(null, "", `/setup${fragment}`);
+  const peer = { invites: { inspect: vi.fn(), redeem: vi.fn() } };
+  const bootstrap = {
+    state: () => ({ phase: "ready", peer }), subscribe: () => () => {},
+    open: async () => ({ ok: true }), cancel: async () => ({ ok: true }),
+  } as unknown as Bootstrap;
+  const host = document.body.appendChild(document.createElement("div"));
+  const mount = () => render(() => <FirstRunFlow bootstrap={bootstrap}>{() => <p>ready</p>}</FirstRunFlow>, host);
+  let dispose = mount();
+  try {
+    await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(fragment));
+    expect(peer.invites.inspect).not.toHaveBeenCalled();
+    host.querySelector<HTMLButtonElement>("button[data-back]")!.click();
+    dispose();
+    dispose = mount();
+    await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(fragment));
+    expect(peer.invites.redeem).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+    host.remove();
+    localStorage.removeItem("haruspex.pending-invite");
+    history.replaceState(null, "", oldUrl);
+  }
+});

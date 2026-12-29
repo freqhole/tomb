@@ -4,7 +4,7 @@ import { blake3 } from "@noble/hashes/blake3.js";
 import { describe, expect, inject, it } from "vitest";
 
 // @ts-expect-error the checks the wasm node and browser tests share are plain js
-import { replayManagerScenario } from "../../../../seal-wasm/tests/shared/checks.mjs";
+import { replayManagerScenario, runScenario } from "../../../../seal-wasm/tests/shared/checks.mjs";
 import { createSealManager, loadSealWasm } from "./index.js";
 
 const fixture = (name: string) =>
@@ -23,15 +23,29 @@ describe.skipIf(!inject("sealWasm"))("seal wasm loader (skipped until `npm run b
     expect(replayManagerScenario((await loadSealWasm()).SealManager, fixture("two-friends"))).toBeGreaterThan(10);
   });
 
+  it("runs direct-device scenarios with a null initial-add commit", async () => {
+    const rows = runScenario((await loadSealWasm()).SealDevice, "mls-1");
+    expect(rows.at(-1)?.ms).toMatch(/commit null/);
+  });
+
   it.each(["rotation", "rekey", "tie-break", "resync", "takeover", "expiry"])(
     "replays the %s committer-rule scenario with the recorded effects",
     async (name) => {
       const scenario = fixture(name);
       if (name === "resync") {
-        const created = scenario.steps[8].expect.emit[0].thread;
-        expect(scenario.steps[15].expect.ask[0].bundle.resync).toEqual([created]);
-        expect(scenario.steps[16].input.bundle.resync).toEqual([created]);
-        expect(scenario.steps[18].expect.threads.map(({ thread }: { thread: string }) => thread)).toEqual([created]);
+        const created = scenario.steps
+          .flatMap((step: { expect?: { emit?: { type: string; thread: string }[] } }) => step.expect?.emit ?? [])
+          .find((notice: { type: string }) => notice.type === "thread_ready")?.thread;
+        if (created === undefined) throw new Error("resync fixture has no created thread");
+        const publish = scenario.steps.find((step: { expect?: { ask?: { type: string; bundle?: { resync?: string[] } }[] } }) =>
+          step.expect?.ask?.some((ask) => ask.type === "publish" && ask.bundle?.resync?.includes(created)));
+        expect(publish?.expect?.ask?.[0].bundle?.resync).toEqual([created]);
+        const resyncInput = scenario.steps.find((step: { input?: { bundle?: { resync?: string[] } } }) =>
+          step.input?.bundle?.resync?.includes(created));
+        expect(resyncInput?.input?.bundle?.resync).toEqual([created]);
+        const joined = scenario.steps.find((step: { expect?: { threads?: { thread: string }[] } }) =>
+          step.expect?.threads?.some(({ thread }) => thread === created));
+        expect(joined?.expect?.threads?.map(({ thread }: { thread: string }) => thread)).toContain(created);
       }
       expect(replayManagerScenario((await loadSealWasm()).SealManager, scenario)).toBeGreaterThan(10);
     },

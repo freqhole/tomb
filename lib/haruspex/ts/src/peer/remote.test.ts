@@ -181,6 +181,10 @@ it("reports the failing snapshot path instead of a union error dump", async () =
 });
 
 it("projects access state and preserves a privileged knock refusal over the bridge", async () => {
+  const trust = {
+    requesterIdentity: KEYS.sluggo, friend: false,
+    otherApps: [{ app: "shared", role: "viewer" }], newIdentity: false,
+  };
   const call = vi.fn(({ method, params }: BridgeRequest): BridgeReply => {
     switch (method) {
       case "snapshot": return { ok: true, value: {
@@ -188,11 +192,16 @@ it("projects access state and preserves a privileged knock refusal over the brid
         online: [], audience: "friends", reachability: "open", findings: [],
         settings: { presence: "friends", requests: "allowed", reachability: "open", knocks: "off", locks: {} },
         access: { knocksIn: [{
-          id: "request", nodeId: KEYS.sluggo, direction: "inbound", message: "",
+          id: "request", nodeId: KEYS.fritzi, direction: "inbound", message: "",
           scope: { kind: "resource", resourceId: "notes", requestedRole: "admin" },
-          status: "pending", createdAt: 1, processedAt: null, processedBy: null, decisions: [],
+          status: "pending", createdAt: 1, processedAt: null, processedBy: null, decisions: [], trust,
         }], knocksOut: [], consent: [], appGrants: [] },
       } };
+      case "admin":
+        if ((params?.request as { kind: string }).kind === "open") return { ok: true, value: null };
+        return { ok: true, value: [{
+          id: "request", nodeId: KEYS.fritzi, name: "sluggo", message: "", status: "pending", createdAt: 1, trust,
+        }] };
       case "access_answer":
         expect(params).toEqual({ id: "request", decision: "accept" });
         return { ok: true, value: { ok: false, reason: "strong_required", detail: "strong authorization required" } };
@@ -211,7 +220,11 @@ it("projects access state and preserves a privileged knock refusal over the brid
   const remote = createRemotePeer(createLoopbackChannel(call));
   const snapshot = await remote.snapshot();
   expect(snapshot.settings.knocks).toBe("off");
-  expect(snapshot.access?.knocksIn[0]).toMatchObject({ id: "request", scope: { requestedRole: "admin" } });
+  expect(snapshot.access?.knocksIn[0]).toMatchObject({
+    id: "request", nodeId: KEYS.fritzi, scope: { requestedRole: "admin" }, trust,
+  });
+  const admin = await remote.admin({ kind: "app", id: "notes" });
+  expect(await admin.requests.list()).toMatchObject([{ id: "request", nodeId: KEYS.fritzi, trust }]);
   await expect(remote.access.respondToKnock("request", "accept")).resolves.toMatchObject({
     ok: false, reason: "strong_required",
   });

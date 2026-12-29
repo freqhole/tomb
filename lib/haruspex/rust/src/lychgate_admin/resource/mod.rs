@@ -21,9 +21,12 @@ use crate::{
 mod invites;
 mod members;
 mod requests;
-pub use invites::{AdminInvite, AdminInviteOptions};
+pub use invites::{AdminInvite, AdminInviteOptions, AdminInvitePayload, AdminInviterCard};
 pub use members::{AdminMember, AdminMemberEdit, AdminMemberListOptions, AdminMemberStatus};
-pub use requests::{AdminRequest, AdminRequestDecision, AdminRequestFilter, AdminRequestOutcome};
+pub use requests::{
+    AdminRequest, AdminRequestDecision, AdminRequestFilter, AdminRequestOutcome, AdminRequestTrust,
+    AdminSharedApp,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -153,6 +156,14 @@ pub trait LocalAdminSession: Send + Sync {
     }
     fn knocks(&self) -> KnockApi<'_, dyn AdminKnockStore + '_>;
     fn invites(&self) -> &dyn ManagedInviteStore;
+    /// live direct memberships on other apps administered by this session's actor.
+    /// `None` means the host cannot establish the requester's membership.
+    async fn shared_apps(
+        &self,
+        _identity: &PeerKey,
+    ) -> Result<Option<Vec<AdminSharedApp>>, AdminError> {
+        Ok(None)
+    }
     fn new_invite_codes(&self, word_count: usize, count: u32) -> Result<Vec<String>, AdminError>;
     fn strong_authorizer(&self) -> Option<&dyn StrongAuthorizer> {
         None

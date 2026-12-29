@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use super::book::{Op, ThreadBook};
+use super::book::{Op, SentMessage, ThreadBook, MAX_SENT_BYTES_PER_THREAD, MAX_SENT_PER_THREAD};
 use super::types::{Ask, Audience, Effects, Notice, SendOptions, DEFAULT_TTL_MS};
 use super::Seal;
 use crate::seal::error::SealError;
@@ -49,11 +49,127 @@ impl Seal {
         match sealed {
             Ok((members, envelope)) => {
                 let ttl_ms = opts.ttl_ms.unwrap_or(DEFAULT_TTL_MS);
+                let state_id = hex(&envelope.state_ids[0]);
+                self.remember_sent(&thread, &state_id, content_type, body, now);
                 self.put_to(&mut effects, &envelope, &members, ttl_ms);
             }
             Err(error) => effects.errors.push(error),
         }
         effects
+    }
+
+    fn remember_sent(
+        &mut self,
+        thread: &str,
+        state_id: &str,
+        content_type: &str,
+        body: &[u8],
+        now: u64,
+    ) {
+        if content_type.len() + body.len() > MAX_SENT_BYTES_PER_THREAD {
+            return;
+        }
+        self.book.sent.push(SentMessage {
+            thread: thread.to_string(),
+            state_id: state_id.to_string(),
+            content_type: content_type.to_string(),
+            body: body.to_vec(),
+            at: now,
+        });
+        loop {
+            let count = self
+                .book
+                .sent
+                .iter()
+                .filter(|sent| sent.thread == thread)
+                .count();
+            let bytes = self
+                .book
+                .sent
+                .iter()
+                .filter(|sent| sent.thread == thread)
+                .map(|sent| sent.content_type.len() + sent.body.len())
+                .sum::<usize>();
+            if count <= MAX_SENT_PER_THREAD && bytes <= MAX_SENT_BYTES_PER_THREAD {
+                break;
+            }
+            let Some(oldest) = self.book.sent.iter().position(|sent| sent.thread == thread) else {
+                break;
+            };
+            self.book.sent.remove(oldest);
+        }
+    }
+
+    /// R8: re-seal every retained message whose state or thread was discarded.
+    pub(super) fn resend_sent(&mut self, now: u64, effects: &mut Effects) {
+        self.book
+            .sent
+            .retain(|sent| sent.at.saturating_add(self.options.intents.revert_ms) > now);
+        let due: Vec<usize> = self
+            .book
+            .sent
+            .iter()
+            .enumerate()
+            .filter_map(|(index, sent)| {
+                let source = self.book.threads.get(&sent.thread);
+                let peer = source.map(|book| book.peer.as_str())?;
+                let primary = self.primary(peer)?;
+                let discarded = source
+                    .is_none_or(|book| book.archived || !book.lineage.contains(&sent.state_id));
+                (discarded || primary != sent.thread).then_some(index)
+            })
+            .collect();
+        for index in due {
+            let message = self.book.sent[index].clone();
+            let Some(peer) = self
+                .book
+                .threads
+                .get(&message.thread)
+                .map(|book| book.peer.clone())
+            else {
+                continue;
+            };
+            let Some(primary) = self.primary(&peer) else {
+                continue;
+            };
+            let Some(book) = self
+                .book
+                .threads
+                .get(&primary)
+                .filter(|book| !book.archived && book.behind_since.is_none())
+            else {
+                continue;
+            };
+            let Some(state_id) = book.lineage.last().cloned() else {
+                continue;
+            };
+            let Some(state_id) = unhex(&state_id).and_then(|state| state.try_into().ok()) else {
+                effects.errors.push(SealError::MalformedEnvelope);
+                continue;
+            };
+            let Some(thread_id) = unhex(&primary) else {
+                continue;
+            };
+            let Ok(members) = self.device.members(&thread_id) else {
+                continue;
+            };
+            let mut envelope =
+                match self
+                    .device
+                    .seal(&thread_id, &message.content_type, &message.body)
+                {
+                    Ok(envelope) => envelope,
+                    Err(SealError::Behind) => continue,
+                    Err(error) => {
+                        effects.errors.push(error);
+                        continue;
+                    }
+                };
+            envelope.state_ids = vec![state_id];
+            self.put_to(effects, &envelope, &members, DEFAULT_TTL_MS);
+            self.book.sent[index].thread = primary;
+            self.book.sent[index].state_id = hex(&state_id);
+        }
     }
 
     /// D8: the leaves are the active devices of both identities with a ticket for the chosen

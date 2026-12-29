@@ -41,6 +41,8 @@ export interface KnockDecision {
 export interface KnockRecord {
   id: string;
   nodeId: string;
+  /** authority-local projection; never populated by a knock sender. */
+  trust?: import("../peer/codegen/schema.js").AdminRequestTrust;
   direction: KnockDirection;
   scope: KnockScope;
   message: string;

@@ -5,7 +5,10 @@ import { adminUserOps } from "../admin/users.js";
 import { UnavailableStrongAuthorizer, type PeerKey } from "../identity/index.js";
 import type { StrongAssertion, StrongAuthorizer } from "../knock/types.js";
 import { FREQHOLE_ROLE_HIERARCHY, hasAtLeastRole, type FreqholeRole } from "../permissions/index.js";
+import type { AdminInvitePayload, AdminRequestTrust } from "./codegen/schema.js";
 import type { Clock } from "./ports.js";
+
+export type { AdminInvitePayload, AdminRequestTrust } from "./codegen/schema.js";
 
 export interface AdminResource {
   readonly kind: "app" | "hub";
@@ -67,6 +70,8 @@ export interface AdminRequest {
   readonly message: string;
   readonly status: "pending" | "accepted" | "rejected";
   readonly createdAt: number; // unix milliseconds
+  readonly nodeId?: string;
+  readonly trust?: AdminRequestTrust;
 }
 
 export interface AdminInvite {
@@ -74,6 +79,11 @@ export interface AdminInvite {
   readonly role: GrantableAdminRole;
   readonly active: boolean;
   readonly expiresAt?: number; // unix milliseconds
+  readonly uses?: number;
+  readonly maxUses?: number;
+  readonly recipient?: string;
+  readonly resource?: string;
+  readonly status?: "available" | "expired" | "used_up" | "revoked";
 }
 
 export interface AdminInviteOptions {
@@ -81,6 +91,8 @@ export interface AdminInviteOptions {
   readonly count?: number;
   readonly wordCount?: number;
   readonly expiresHours?: number;
+  readonly uses?: number;
+  readonly recipient?: string;
 }
 
 type AdminResolvableRequest =
@@ -113,6 +125,7 @@ export interface PeerAdmin {
     revoke(code: string, proof?: StrongAssertion): Promise<void>;
     changeRole(code: string, role: GrantableAdminRole, proof?: StrongAssertion): Promise<void>;
     shareText(code: string): Promise<string>;
+    payload(code: string): Promise<AdminInvitePayload>;
   };
 }
 
@@ -323,12 +336,13 @@ export function bindPeerAdmin(actor: PeerKey, clock: Clock, authority?: LocalAdm
       },
       invites: {
         list: (activeOnly) => authorized((_session, _role, ops) => listInvites(ops, activeOnly)),
-        generate({ role: next, count, wordCount, expiresHours }, assertion) {
+        generate({ role: next, count, wordCount, expiresHours, uses, recipient }, assertion) {
           const proof = proofText(assertion);
           return authorized(async (session, role, ops) => {
             checkHubInvites();
             checkRole(next);
-            if (invalidUInt(count, 1, 100) || invalidUInt(wordCount, 1, 16) || invalidUInt(expiresHours, 1)) {
+            if (uses !== undefined || recipient !== undefined ||
+                invalidUInt(count, 1, 100) || invalidUInt(wordCount, 1, 16) || invalidUInt(expiresHours, 1)) {
               return reject("invalid_options", "invite options exceed the local generation bounds");
             }
             if (next === "admin") await strong(session, role, ["invite", "generate", next, count, wordCount, expiresHours], proof);
@@ -343,6 +357,7 @@ export function bindPeerAdmin(actor: PeerKey, clock: Clock, authority?: LocalAdm
         changeRole(code, next, assertion) {
           const proof = proofText(assertion);
           return authorized(async (session, role, ops) => {
+            checkHubInvites();
             checkRole(next);
             const current = await findInvite(ops, code, true);
             if (current.role === next) return;
@@ -353,6 +368,8 @@ export function bindPeerAdmin(actor: PeerKey, clock: Clock, authority?: LocalAdm
         shareText: (code) => authorized(async (_session, _role, ops) => {
           return (await findInvite(ops, code, true)).code;
         }),
+        payload: () => authorized(async () =>
+          reject("not_implemented", "app invite link data is unavailable")),
       },
     };
   };

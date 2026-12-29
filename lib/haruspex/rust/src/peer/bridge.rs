@@ -802,6 +802,7 @@ fn done(result: Result<(), PeerError>) -> Result<Value, BridgeError> {
 
 async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
     let snapshot = core.snapshot().await?;
+    let knocks_in = admin::snapshot_knocks(core, &snapshot.knocks_in).await?;
     let social = snapshot.social;
     let mut online: Vec<_> = snapshot.online.into_iter().collect();
     online.sort_by_key(|key| key.canonical_text().ok());
@@ -829,7 +830,7 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         reachability: snapshot.reachability,
         settings: snapshot.settings,
         access: wire::BridgeAccess {
-            knocks_in: snapshot.knocks_in.iter().map(Into::into).collect(),
+            knocks_in,
             knocks_out: snapshot.knocks_out.iter().map(Into::into).collect(),
             consent: snapshot.consent.into_iter().map(Into::into).collect(),
             app_grants: grants,

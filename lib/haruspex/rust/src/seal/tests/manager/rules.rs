@@ -215,6 +215,14 @@ fn failed_smaller_sibling_restores_the_reverted_state_and_blocks_sealing() {
         world.wait(2);
     }
     assert!(winning_own.is_some(), "a larger local sibling is available");
+    let lost_message = world.send("a1", "bob", "sent on the losing branch");
+    assert_eq!(
+        list(&lost_message, "put")
+            .iter()
+            .filter(|put| envelope_kind(&put["payload"]) == "application")
+            .count(),
+        1
+    );
     let remote_item = world.held(&remote_put);
     let b2 = world.keys["b2"].1.clone();
     let mut restricted = world.allowed_json();
@@ -235,6 +243,14 @@ fn failed_smaller_sibling_restores_the_reverted_state_and_blocks_sealing() {
 
     let caught_up = world.on_devices("a1", "bob");
     assert_eq!(list(&caught_up, "taken").len(), 1);
+    let resent = list(&caught_up, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "application")
+        .expect("the message from the discarded branch is sealed again");
+    let resent_envelope =
+        Envelope::from_bytes(&base64url_decode(resent["payload"].as_str().unwrap()).unwrap())
+            .unwrap();
+    assert_eq!(resent_envelope.state_ids, [remote_id]);
     assert_eq!(epoch(&mut world, "a1"), json!(2));
     assert_eq!(world.snapshot("a1")["threads"][0]["behind"], false);
     let after_revert = world.send("a1", "bob", "on the winning state");
@@ -650,14 +666,22 @@ fn a_downgraded_thread_is_rekeyed_to_the_current_suite() {
     let rekeyed = world.tick("a1");
     assert_eq!(
         puts(&world, &rekeyed),
-        pairs(&[("application", "b1"), ("welcome", "b1")])
+        pairs(&[
+            ("application", "b1"),
+            ("welcome", "b1"),
+            ("application", "b1"),
+        ])
     );
     assert_eq!(notices(&rekeyed, "thread_ready")[0]["suite"], "mls-pq-1");
     assert_eq!(notices(&rekeyed, "thread_state")[0]["state"], "superseded");
     let moved = world.deliver("b1");
     assert_eq!(notices(&moved, "thread_ready")[0]["suite"], "mls-pq-1");
     assert_eq!(notices(&moved, "thread_state")[0]["state"], "superseded");
-    assert!(texts(&moved).is_empty(), "the notice is not a message");
+    assert_eq!(
+        texts(&moved),
+        ["classical"],
+        "the old-thread message is sealed again on the re-keyed thread"
+    );
 
     let reply = world.send("b1", "alice", "post-quantum");
     assert!(notices(&reply, "thread_ready").is_empty());
@@ -718,7 +742,13 @@ fn a_device_behind_too_long_is_added_again() {
         &[("a1", "alice", opts.clone()), ("b1", "bob", opts)],
     );
     world.introduce();
-    world.send("a1", "bob", "m1");
+    let started = world.send("a1", "bob", "m1");
+    let stale_welcome = world.held(
+        list(&started, "put")
+            .iter()
+            .find(|put| envelope_kind(&put["payload"]) == "welcome")
+            .unwrap(),
+    );
     world.deliver("b1");
 
     // b1 never gets a1's self-update
@@ -749,16 +779,29 @@ fn a_device_behind_too_long_is_added_again() {
     let lost_thread = world.snapshot("b1")["threads"][0]["thread"].clone();
     assert_eq!(list(&lost, "taken").len(), 1, "m2 is unreadable for good");
 
+    let old_epoch = epoch(&mut world, "b1");
     let readded = world.on_tickets("a1", "b1");
     assert_eq!(puts(&world, &readded), pairs(&[("welcome", "b1")]));
     let joined = world.deliver("b1");
     assert_eq!(notices(&joined, "thread_ready").len(), 1);
+    assert_ne!(
+        epoch(&mut world, "b1"),
+        old_epoch,
+        "the newer welcome replaces the held group"
+    );
     assert_eq!(
         world.snapshot("b1")["threads"][0]["thread"],
         lost_thread,
         "resync recreates the same group id",
     );
     assert_eq!(world.snapshot("b1")["threads"][0]["archived"], false);
+    let mut stale = stale_welcome;
+    stale["id"] = json!("stale-resync-welcome");
+    let before_stale = epoch(&mut world, "b1");
+    let dropped = world.items("b1", vec![stale.clone()]);
+    assert_eq!(list(&dropped, "taken"), &vec![stale["id"].clone()]);
+    assert!(notices(&dropped, "thread_ready").is_empty());
+    assert_eq!(epoch(&mut world, "b1"), before_stale);
     world.send("a1", "bob", "m3");
     assert_eq!(texts(&world.deliver("b1")), ["m3"]);
     world.send("b1", "alice", "m4");
@@ -824,6 +867,125 @@ fn a_silent_committer_is_taken_over_by_rank() {
     world.send("b1", "alice", "hi a3");
     assert_eq!(texts(&world.deliver("a3")), ["hi a3"]);
     assert_eq!(texts(&world.deliver("a2")), ["hi a3"]);
+    world.finish();
+}
+
+#[test]
+fn the_other_identity_takes_over_a_missing_device_after_its_rank_delay() {
+    let mut world = World::new(
+        "peer-takeover",
+        &[
+            ("a1", "alice", small_options()),
+            ("a2", "alice", small_options()),
+            ("b1", "bob", small_options()),
+        ],
+    );
+    world.introduce();
+
+    let a2 = world.keys["a2"].1.clone();
+    world.allowed.get_mut("alice").unwrap().remove(&a2);
+    world.on_devices("a1", "alice");
+    world.on_devices("b1", "alice");
+    world.send("a1", "bob", "shared");
+    world.deliver("b1");
+
+    world.allowed.get_mut("alice").unwrap().insert(a2.clone());
+    world.on_devices("b1", "alice");
+    world.on_tickets("b1", "a2");
+    assert!(
+        list(&world.tick("b1"), "put").is_empty(),
+        "owner ranks first"
+    );
+
+    world.wait(11 * MINUTE);
+    let takeover = world.tick("b1");
+    assert_eq!(
+        puts(&world, &takeover),
+        pairs(&[("commit", "a1"), ("welcome", "a2")])
+    );
+    world.finish();
+}
+
+#[test]
+fn only_the_primary_thread_is_rotated() {
+    let rotating = rotating();
+    let mut world = World::new(
+        "primary-rotation",
+        &[("a1", "alice", rotating.clone()), ("b1", "bob", rotating)],
+    );
+    world.introduce();
+    world.send("a1", "bob", "first thread");
+    world.send("b1", "alice", "second thread");
+    let received_a = world.deliver("a1");
+    let received_b = world.deliver("b1");
+    assert_eq!(
+        [received_a, received_b]
+            .iter()
+            .flat_map(|effects| list(effects, "put"))
+            .filter(|put| envelope_kind(&put["payload"]) == "application")
+            .count(),
+        1,
+        "only the message on the losing thread is sealed again"
+    );
+
+    let snapshot = world.snapshot("a1");
+    let threads = list(&snapshot, "threads");
+    assert_eq!(
+        threads
+            .iter()
+            .filter(|thread| thread["primary"] == true)
+            .count(),
+        1
+    );
+    world.wait(11 * MINUTE);
+    assert_eq!(
+        list(&world.tick("a1"), "put").len(),
+        1,
+        "the non-primary thread must not self-update"
+    );
+    world.finish();
+}
+
+#[test]
+fn an_unjoined_thread_orphan_asks_for_resync_after_the_timeout() {
+    let options = options(json!({ "behind_timeout_ms": 60_000 }));
+    let mut world = World::new(
+        "unjoined-resync",
+        &[
+            ("a1", "alice", options.clone()),
+            ("b1", "bob", options.clone()),
+            ("b2", "bob", options),
+        ],
+    );
+    world.introduce();
+    let b2 = world.keys["b2"].1.clone();
+    world.allowed.get_mut("bob").unwrap().remove(&b2);
+    world.on_devices("a1", "bob");
+    let sent = world.send("a1", "bob", "unjoined");
+    let application = list(&sent, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "application")
+        .unwrap()
+        .clone();
+    let held = world.held(&application);
+    let waiting = world.items("b2", vec![held]);
+    assert!(list(&waiting, "taken").is_empty());
+    assert_eq!(world.snapshot("b2")["orphans"], 1);
+
+    world.wait(61_000);
+    let resync = world.tick("b2");
+    let bundle = list(&resync, "ask")
+        .iter()
+        .find(|ask| ask["type"] == "publish")
+        .unwrap();
+    let thread =
+        Envelope::from_bytes(&base64url_decode(application["payload"].as_str().unwrap()).unwrap())
+            .unwrap()
+            .thread;
+    assert!(bundle["bundle"]["resync"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(hex(&thread))));
     world.finish();
 }
 

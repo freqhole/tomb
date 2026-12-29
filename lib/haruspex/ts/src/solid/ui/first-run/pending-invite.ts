@@ -28,30 +28,46 @@ export function readPendingInvite(includeStored = true): PendingInvite | undefin
         log.warn("remove", "pending invite removal failed");
       }
     }
-    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    try {
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    } catch {
+      log.warn("strip", "pending invite address cleanup failed");
+    }
     return opened;
   }
   if (!includeStored) return;
+  let stored: string | null;
   try {
-    return parse(window.localStorage.getItem(STORAGE_KEY));
+    stored = window.localStorage.getItem(STORAGE_KEY);
   } catch {
     log.warn("read", "pending invite read failed");
     return;
   }
+  return parse(stored);
 }
 
-export function clearPendingInvite(text: string): void {
+export function clearPendingInvite(text: string): boolean {
+  if (window.location.hash === text) {
+    try {
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+    } catch {
+      log.warn("clear-hash", "pending invite address cleanup failed");
+      return false;
+    }
+  }
   let stored: string | null;
   try {
     stored = window.localStorage.getItem(STORAGE_KEY);
   } catch {
     log.warn("clear-read", "pending invite read failed");
-    return;
+    return false;
   }
-  if (stored !== text) return;
+  if (stored !== text) return true;
   try {
     window.localStorage.removeItem(STORAGE_KEY);
+    return true;
   } catch {
     log.warn("clear-remove", "pending invite removal failed");
+    return false;
   }
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { adminRequestSchema } from "../admin/dispatch.js";
 import { PeerAdminError, type AdminResource, type PeerAdmin } from "./admin.js";
+import { AdminInvitePayloadSchema, AdminInviteSchema } from "./codegen/schema.js";
 import type { Channel } from "./ports.js";
 
 const reason = z.enum([
@@ -17,9 +18,15 @@ const outcome = z.discriminatedUnion("ok", [
   z.strictObject({ id: z.string(), ok: z.literal(true) }),
   z.strictObject({ id: z.string(), ok: z.literal(false), reason }),
 ]);
-const invite = z.strictObject({
-  code: z.string(), role: grantable, active: z.boolean(), expiresAt: z.int().optional(),
-});
+const invite = AdminInviteSchema.extend({
+  role: grantable,
+  expiresAt: z.int().optional(),
+  uses: z.int().nonnegative().optional(),
+  maxUses: z.int().nonnegative().optional(),
+  recipient: z.string().optional(),
+  resource: z.string().optional(),
+  status: z.enum(["available", "expired", "used_up", "revoked"]).optional(),
+}).strict();
 
 export function createRemoteAdmin(channel: Channel) {
   async function read<T>(method: string, params: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
@@ -57,6 +64,7 @@ export function createRemoteAdmin(channel: Channel) {
           revoke: (code, proof) => write({ kind: "revoke_invite", code, proof }),
           changeRole: (code, role, proof) => write({ kind: "change_invite_role", code, role, proof }),
           shareText: (code) => call({ kind: "share_invite_text", code }, z.string()),
+          payload: (code) => call({ kind: "invite_payload", code }, AdminInvitePayloadSchema),
         },
       };
     },

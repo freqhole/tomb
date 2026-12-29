@@ -180,6 +180,13 @@ describe("shared local administration fixtures", () => {
     const { peers, clock, dispatchOrThrow } = setup({ ...seed, resource, requests });
     try {
       const admin = await peers.agnes.admin(resource);
+      for (const call of [
+        () => admin.invites.list(), () => admin.invites.generate({ role: "viewer", uses: 3 }),
+        () => admin.invites.changeRole("code", "viewer"), () => admin.invites.revoke("code"),
+        () => admin.invites.shareText("code"), () => admin.invites.payload("code"),
+      ]) {
+        await expect(call()).rejects.toMatchObject({ reason: "not_implemented" });
+      }
       await expect(admin.requests.decide("candidate", { kind: "accept", role: "viewer", expiresAt: 0 }))
         .rejects.toMatchObject({ reason: "invalid_options" });
       const decision = { kind: "accept", role: "viewer", expiresAt: clock.now() + expiresAt - now } as const;

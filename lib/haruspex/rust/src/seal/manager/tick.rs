@@ -111,6 +111,12 @@ impl Seal {
             return;
         }
         for thread in self.live() {
+            let Some(peer) = self.book.threads.get(&thread).map(|book| book.peer.clone()) else {
+                continue;
+            };
+            if self.primary(&peer).as_deref() != Some(&thread) {
+                continue;
+            }
             let Some(id) = unhex(&thread) else { continue };
             let Some(meta) = self.device.thread_meta(&id) else {
                 continue;
@@ -148,6 +154,12 @@ impl Seal {
             return;
         }
         for thread in self.live() {
+            let Some(peer) = self.book.threads.get(&thread).map(|book| book.peer.clone()) else {
+                continue;
+            };
+            if self.primary(&peer).as_deref() != Some(&thread) {
+                continue;
+            }
             let Some(id) = unhex(&thread) else { continue };
             let (Some(meta), Ok(members)) =
                 (self.device.thread_meta(&id), self.device.members(&id))

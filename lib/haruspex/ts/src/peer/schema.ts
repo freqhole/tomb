@@ -63,6 +63,7 @@ export const knockRecordSchema = BridgeKnockRecordSchema.extend({
   processedAt: BridgeKnockRecordSchema.shape.processedAt.transform(nullToUndefined),
   processedBy: BridgeKnockRecordSchema.shape.processedBy.transform(nullToUndefined),
   decisions: z.array(knockDecisionSchema),
+  trust: omitted(BridgeKnockRecordSchema.shape.trust),
 });
 
 export const bridgeAccessSchema = BridgeAccessSchema.extend({

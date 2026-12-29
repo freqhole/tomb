@@ -28,7 +28,9 @@ make tauri NAME=nancy
 make cli NAME=rollo
 ```
 
-the Tauri frontend uses port 5174. concurrent Tauri instances share one strict-port Vite server; subsequent instances reuse it instead of selecting another port. set `NAME` to select an instance and its local data directory. see each app's README for its identity and friend-request steps, [gaps](./GAPS.md) for verified slice status, and [library documentation](../docs/README.md) for current contracts.
+`make tauri NAME=alice` uses port 5174 if free and picks another free port otherwise; use a different `NAME` for each instance and optionally set `PORT` explicitly.
+
+see each app's README for its identity and friend-request steps, [gaps](./GAPS.md) for verified slice status, and [library documentation](../docs/README.md) for current contracts.
 
 ## network smoke test
 

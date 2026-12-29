@@ -170,7 +170,6 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
 
   function threads(): SealedThread[] {
     const view = manager.call("snapshot", {});
-    const busy = view.orphans + view.held_commits + view.intents > 0;
     // assumption (CHAT): without a configured current suite, no thread counts as downgraded.
     const current = options?.current_suite;
     const identities = new Set([
@@ -187,7 +186,7 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
       const ticketed = devices.some((each) => (view.tickets[each] ?? 0) > 0);
       const suite = thread?.suite ?? archived?.suite ?? current ?? "";
       const state: SealedState = thread
-        ? !SUPPORTED_SUITES.has(thread.suite) ? "unsupported_suite" : busy ? "catching_up" : "ready"
+        ? !SUPPORTED_SUITES.has(thread.suite) ? "unsupported_suite" : thread.behind ? "catching_up" : "ready"
         : archived ? "removed" : ticketed ? "ready" : "waiting_for_device";
       return [{
         peer: peer.peer_key, state, suite, classicalOnly: current !== undefined && suite !== current,

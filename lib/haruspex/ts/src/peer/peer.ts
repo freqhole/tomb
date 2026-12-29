@@ -20,8 +20,8 @@ export type { PeerAccess, KnockFailure, KnockResult } from "./access.js";
 export type { PeerInvites, InviteInput, InviteResult } from "./invites.js";
 export { PeerAdminError } from "./admin.js";
 export type {
-  AdminFailureReason, AdminInvite, AdminInviteOptions, AdminMember, AdminMemberListOptions, AdminRequest, AdminRequestDecision,
-  AdminRequestFilter, AdminRequestOutcome, AdminResource, GrantableAdminRole, LocalAdminAuthority,
+  AdminFailureReason, AdminInvite, AdminInviteOptions, AdminInvitePayload, AdminMember, AdminMemberListOptions, AdminRequest, AdminRequestDecision,
+  AdminRequestFilter, AdminRequestOutcome, AdminRequestTrust, AdminResource, GrantableAdminRole, LocalAdminAuthority,
   LocalAdminSession, PeerAdmin,
 } from "./admin.js";
 export type { KnocksAnswer } from "./core/settings/rules.js";

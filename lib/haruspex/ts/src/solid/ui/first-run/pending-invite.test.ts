@@ -5,25 +5,25 @@ import { setLogSink } from "../../../log.js";
 import { shareFragment } from "../../../share/codec.js";
 import { clearPendingInvite, readPendingInvite } from "./pending-invite.js";
 
-it("reports storage failures without leaking the invite and retains the opened text in memory", () => {
+it("reports storage failures without leaking the invite and strips the fragment", () => {
   const secret = "invite_secret_12345";
   const fragment = shareFragment({ kind: "invite", nodeId: "a".repeat(64), resourceId: "app:wall", code: secret });
   const oldUrl = location.href;
   const lines: string[] = [];
   setLogSink((_level, line) => lines.push(line));
+  localStorage.setItem("haruspex.pending-invite", "previous invite");
   const save = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error(secret); });
-  const remove = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error(secret); });
   try {
     history.replaceState(null, "", `/setup${fragment}`);
     expect(readPendingInvite()?.text).toBe(fragment);
     expect(location.hash).toBe("");
+    expect(localStorage.getItem("haruspex.pending-invite")).toBeNull();
     expect(lines).toEqual(expect.arrayContaining([
       expect.stringContaining(".save]"),
-      expect.stringContaining(".remove]"),
     ]));
     save.mockRestore();
-    remove.mockRestore();
 
+    history.replaceState(null, "", "/setup");
     localStorage.setItem("haruspex.pending-invite", fragment);
     const read = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error(secret); });
     expect(readPendingInvite()).toBeUndefined();

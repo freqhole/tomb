@@ -9,11 +9,12 @@ import {
   AdminPeersAllowResponseSchema,
   ErrorDetailSchema,
 } from "../api/index.js";
+import { AdminRequestSchema, AdminRequestTrustSchema } from "../peer/codegen/schema.js";
 
-export const adminRequestSchema = z.strictObject({
-  id: z.string(), name: z.string(), message: z.string(),
-  status: z.enum(["pending", "accepted", "rejected"]), createdAt: z.int(),
-});
+export const adminRequestSchema = AdminRequestSchema.partial({ nodeId: true }).extend({
+  createdAt: z.int(),
+  trust: AdminRequestTrustSchema.optional(),
+}).strict();
 
 /** one structured error from a failed admin command; only `detail` is
  *  required, matching what failed responses have always been read with. */

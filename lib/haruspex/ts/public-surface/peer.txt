@@ -4,12 +4,14 @@ APP_DATA_SUBSCRIBERS_PER_APP
 AdminFailureReason
 AdminInvite
 AdminInviteOptions
+AdminInvitePayload
 AdminMember
 AdminMemberListOptions
 AdminRequest
 AdminRequestDecision
 AdminRequestFilter
 AdminRequestOutcome
+AdminRequestTrust
 AdminResource
 AppConsent
 AppData

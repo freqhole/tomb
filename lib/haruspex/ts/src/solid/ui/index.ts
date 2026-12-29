@@ -203,6 +203,7 @@ export {
 } from "./profile/avatar-picker.jsx";
 export { RequestCard, type RequestCardClasses, type RequestCardProps } from "./requests/request-card.jsx";
 export { JoinInvite, type JoinInviteSource } from "./requests/join-invite.jsx";
+export { createJoinInviteSource, type JoinInviteSourceOptions } from "./requests/join-invite-source.js";
 export { RequestList, type RequestListClasses, type RequestListEntry, type RequestListExtra, type RequestListProps } from "./requests/request-list.jsx";
 export { EmptyState, type EmptyStateClasses, type EmptyStateProps } from "./shared/empty-state.jsx";
 export { SegmentedChoice, type SegmentedChoiceClasses, type SegmentedChoiceOption, type SegmentedChoiceProps } from "./settings/segmented-choice.jsx";

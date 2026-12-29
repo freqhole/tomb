@@ -59,6 +59,9 @@ impl Seal {
                 book.rejected_ids.drain(..remove);
             }
         }
+        self.book
+            .sent
+            .retain(|sent| sent.at.saturating_add(revert_ms) > now);
 
         let waiting: std::collections::BTreeSet<String> = self
             .book
@@ -529,7 +532,7 @@ impl Seal {
 
     pub(super) fn resync_behind(&mut self, now: u64, effects: &mut Effects) {
         let timeout = self.options.behind_timeout_ms;
-        let due: Vec<String> = self
+        let mut due: std::collections::BTreeSet<String> = self
             .book
             .threads
             .iter()
@@ -541,6 +544,17 @@ impl Seal {
             })
             .map(|(id, _)| id.clone())
             .collect();
+        for orphan in &self.book.orphans {
+            if orphan.seen_at.saturating_add(timeout) > now {
+                continue;
+            }
+            let Ok(envelope) = Envelope::from_bytes(&orphan.item.payload) else {
+                continue;
+            };
+            if self.device.epoch(&envelope.thread).is_none() {
+                due.insert(hex(&envelope.thread));
+            }
+        }
         for thread in due {
             self.resync(&thread, now, effects);
         }

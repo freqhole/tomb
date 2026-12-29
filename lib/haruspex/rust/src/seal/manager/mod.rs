@@ -2,9 +2,8 @@
 //! [`Effects`] out. no clock, no network, no storage: `now` is passed in, the effects say what to
 //! hand over, and `Effects.state` is the whole state to persist before anything leaves (6.2).
 //!
-//! the committer rules R1 to R5 of contracts 6.6 are implemented as written there. they have
-//! not been model-checked yet: assumption (CHAT): pending CHAT-ORDER (HP-1), at every place that
-//! depends on them (`members` R1, `tick` R2 and the re-key, `settle` R3 and R5, `intents` R4).
+//! the committer rules R1 to R8 of contracts 6.6 are implemented in the manager modules. `now` is
+//! injected throughout; the manager only returns effects and does not contact peers or relays.
 
 mod book;
 mod intents;
@@ -98,7 +97,7 @@ impl Seal {
     ) -> Effects {
         self.begin_operation();
         let effects = self.devices_changed(identity, active, now);
-        self.finish(effects)
+        self.finish(effects, now)
     }
 
     pub fn on_tickets(
@@ -109,7 +108,7 @@ impl Seal {
     ) -> Effects {
         self.begin_operation();
         let effects = self.tickets_received(bundle, allowed, now);
-        self.finish(effects)
+        self.finish(effects, now)
     }
 
     pub fn send(
@@ -122,7 +121,7 @@ impl Seal {
     ) -> Effects {
         self.begin_operation();
         let effects = self.send_to(to, content_type, body, opts, now);
-        self.finish(effects)
+        self.finish(effects, now)
     }
 
     pub fn on_items(
@@ -133,7 +132,7 @@ impl Seal {
     ) -> Effects {
         self.begin_operation();
         let effects = self.items_received(items, allowed, now);
-        self.finish(effects)
+        self.finish(effects, now)
     }
 
     /// a successful ack of a commit releases its gated welcomes and merges it; a failed or
@@ -159,7 +158,7 @@ impl Seal {
             }
         }
         self.intent_acked(out, &result, now, &mut effects);
-        self.finish(effects)
+        self.finish(effects, now)
     }
 
     /// in the order of contracts 6.3: retention expiry, takeover (R1), lazy rotation (R2),
@@ -167,7 +166,7 @@ impl Seal {
     pub fn tick(&mut self, now: u64) -> Effects {
         self.begin_operation();
         let effects = self.ticked(now);
-        self.finish(effects)
+        self.finish(effects, now)
     }
 
     pub(crate) fn thread_peer(&self, thread: &str) -> Option<&str> {
@@ -253,8 +252,9 @@ impl Seal {
     }
 
     /// persists: sets `state` when anything changed, or refuses the whole change past the cap.
-    fn finish(&mut self, mut effects: Effects) -> Effects {
+    fn finish(&mut self, mut effects: Effects, now: u64) -> Effects {
         debug_assert!(self.operation_active);
+        self.resend_sent(now, &mut effects);
         let blob = Zeroizing::new(self.book.encode(&self.device.export_state()));
         if blob.as_slice() == self.last.as_slice() && !self.needs_initial_state {
             self.operation_active = false;

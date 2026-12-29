@@ -10,15 +10,13 @@ import type { AppInviteStatus } from "../apps/app-directory.js";
 
 const log = logger("solid.request.join-invite");
 
-// needs: authority-backed app and hub invite inspection and redemption. the source must strictly
-// validate and bound invite payloads before decoding, and inspect without redeeming.
 export interface JoinInviteSource {
   /** reads what the pasted or scanned text offers; the person never supplies anything else. */
   inspect(text: string): Promise<{
     /** the inviter's card, when the invite carries one. */
     inviter?: PersonView;
     resource: string;
-    role: string;
+    role?: string;
     /** the invite as the authority last reported it; absent reads as open. only an open invite can be used. */
     status?: AppInviteStatus;
     /** the inviter is already a friend, so there is nothing to offer. */
@@ -27,16 +25,18 @@ export interface JoinInviteSource {
     otherApp?: string;
     /**
      * `befriend` also asks the inviter to be friends; off unless the person ticks it. "waiting": the app
-     * could not be reached, so the join is kept on this device and tried again whenever this opens.
+     * could not be reached, so the opened text is kept on this device.
      */
-    join(options: { befriend: boolean }): Promise<boolean | "waiting">;
+    join(options: { befriend: boolean }): Promise<boolean | "waiting" |
+      { status: "joined"; role: string; storageCleanupFailed?: boolean; friendRequestFailed?: boolean } |
+      { status: "used" | "expired" | "revoked" }>;
   } | null>;
 }
 
 const MAX_INPUT = 8192;
 
 /** `text` fills the box, for example from an opened link, and previews it; previewing never joins. */
-export function JoinInvite(props: { source?: JoinInviteSource; text?: string; onClose(): void }) {
+export function JoinInvite(props: { source?: JoinInviteSource; text?: string; onClose(outcome?: "joined" | "waiting", text?: string): void }) {
   const t = useT();
   const [text, setText] = createSignal(props.text ?? "");
   const [befriend, setBefriend] = createSignal(false);
@@ -45,6 +45,8 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
   const [joining, setJoining] = createSignal(false);
   const [error, setError] = createSignal(false);
   const [done, setDone] = createSignal<"joined" | "waiting">();
+  const [grantedRole, setGrantedRole] = createSignal<string>();
+  const [warnings, setWarnings] = createSignal<{ storageCleanupFailed?: boolean; friendRequestFailed?: boolean }>({});
   const [scanning, setScanning] = createSignal(false);
   const [camera, setCamera] = createSignal(false);
   let generation = 0;
@@ -92,8 +94,14 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
     try {
       const joined = await invitation.join({ befriend: befriend() });
       if (current !== generation) return;
-      setDone(joined === "waiting" ? "waiting" : joined ? "joined" : undefined);
-      setError(!joined);
+      if (typeof joined === "object" && joined.status !== "joined") {
+        setPreview({ ...invitation, status: joined.status });
+      } else {
+        setGrantedRole(typeof joined === "object" ? joined.role : invitation.role);
+        setWarnings(typeof joined === "object" ? joined : {});
+        setDone(joined === "waiting" ? "waiting" : joined ? "joined" : undefined);
+        setError(!joined);
+      }
     } catch {
       if (current !== generation) return;
       log.error("redeem", "invitation redemption failed");
@@ -106,7 +114,7 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
     }
   };
 
-  return <Screen title={t("invite-join-title")} onBack={props.onClose}>
+  return <Screen title={t("invite-join-title")} onBack={() => props.onClose(done(), text())}>
     <Show when={done()} fallback={<>
       <Show when={!props.source}><p role="status">{t("invite-join-unavailable")}</p></Show>
       <Show when={scanning()} fallback={<>
@@ -124,9 +132,14 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
             // only an open invite for this app can be used; anything else says why and who to ask.
             const blocked = () => invitation().otherApp ? t("invite-join-other-app", { app: invitation().otherApp! })
               : invitation().status && invitation().status !== "open"
-                ? t(`invite-join-${invitation().status as "used" | "expired" | "revoked"}`, { name: inviter() ?? "" }) : undefined;
+                ? inviter()
+                  ? t(`invite-join-${invitation().status as "used" | "expired" | "revoked"}`, { name: inviter()! })
+                  : t(`invite-join-${invitation().status as "used" | "expired" | "revoked"}-generic`)
+                : undefined;
             return <div class="hx-join-invite__preview">
-              <p><i>{t("invite-join-preview", { resource: invitation().resource, role: invitation().role })}</i></p>
+              <p><i>{invitation().role
+                ? t("invite-join-preview", { resource: invitation().resource, role: invitation().role! })
+                : invitation().resource}</i></p>
               <Show when={invitation().inviter}>{person => <><p>{t("invite-join-preview-from")}</p><PersonRow person={person()} /></>}</Show>
               <Show when={blocked()} fallback={<>
                 <Show when={!invitation().friend && invitation().inviter}>{person => <Checkbox label={t("invite-join-befriend", { name: person().name })}
@@ -147,8 +160,10 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
     </>}>
       <p role="status">{done() === "waiting"
         ? t("invite-join-waiting", { resource: preview()?.resource ?? "" })
-        : t("invite-join-success", { resource: preview()?.resource ?? "", role: preview()?.role ?? "" })}</p>
-      <Button variant="secondary" onClick={props.onClose}>{t("invite-join-close")}</Button>
+        : t("invite-join-success", { resource: preview()?.resource ?? "", role: grantedRole() ?? "" })}</p>
+      <Show when={warnings().friendRequestFailed}><p role="alert">{t("invite-join-friend-failed")}</p></Show>
+      <Show when={warnings().storageCleanupFailed}><p role="alert">{t("invite-join-cleanup-failed")}</p></Show>
+      <Button variant="secondary" onClick={() => props.onClose(done(), text())}>{t("invite-join-close")}</Button>
     </Show>
   </Screen>;
 }

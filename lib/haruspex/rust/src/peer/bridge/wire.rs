@@ -14,7 +14,12 @@ use zod_gen_derive::ZodSchema;
 use crate::{
     inbox::{AppEntry, AppVisibility},
     knock::{KnockDecision, KnockDirection, KnockRecord, KnockStatus},
-    peer::{AppRegistration, ConsentRequest, KnockErrorCode},
+    peer::{
+        admin::{
+            AdminInvite, AdminInviteOptions, AdminInvitePayload, AdminRequest, AdminRequestTrust,
+        },
+        AppRegistration, ConsentRequest, KnockErrorCode,
+    },
     protocol::kinds::knock::WireKnockScope,
     record::Enveloped,
     social::AppGrantBody,
@@ -86,6 +91,8 @@ pub(crate) struct BridgeKnockRecord {
     #[serde(rename = "processedBy")]
     processed_by: Option<String>,
     decisions: Vec<BridgeKnockDecision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) trust: Option<AdminRequestTrust>,
 }
 
 impl From<&KnockRecord> for BridgeKnockRecord {
@@ -101,6 +108,7 @@ impl From<&KnockRecord> for BridgeKnockRecord {
             processed_at: row.processed_at.map(|at| at.saturating_mul(1000)),
             processed_by: row.processed_by.clone(),
             decisions: row.decisions.iter().map(Into::into).collect(),
+            trust: None,
         }
     }
 }
@@ -192,6 +200,11 @@ pub(crate) fn register_types(generator: &mut ZodGenerator) {
     generator.add_schema::<BridgeAccess>("BridgeAccess");
     generator.add_schema::<BridgeRegisteredApp>("BridgeRegisteredApp");
     generator.add_schema::<AppRegistration>("AppRegistration");
+    generator.add_schema::<AdminInvite>("AdminInvite");
+    generator.add_schema::<AdminInviteOptions>("AdminInviteOptions");
+    generator.add_schema::<AdminInvitePayload>("AdminInvitePayload");
+    generator.add_schema::<AdminRequest>("AdminRequest");
+    generator.add_schema::<AdminRequestTrust>("AdminRequestTrust");
     notifications::register_types(generator);
     backup::register_types(generator);
     chat::register_types(generator);

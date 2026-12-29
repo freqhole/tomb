@@ -343,6 +343,8 @@ jobs:
     name: haruspex example (iroh smoke)
     if: github.head_ref != 'changeset-release/main'
     runs-on: ${{ vars.LINUX_X86_64_RUNNER || 'ubuntu-24.04' }}
+    # a flaky public relay must not fail a PR.
+    continue-on-error: true
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7

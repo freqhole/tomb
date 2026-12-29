@@ -436,7 +436,7 @@ it("notifies app subscribers after commits, not after a refused or replayed regi
     expect(await nancy.apps.update(app.id, { description: " ", icon: null })).toEqual({ ok: true });
     await vi.runOnlyPendingTimersAsync();
     expect(changed).toHaveBeenCalledTimes(2);
-    expect(await nancy.apps.list()).toStrictEqual({ ok: true, value: [{ id: app.id, name: app.name }] });
+    expect(await nancy.apps.list()).toStrictEqual({ ok: true, value: [{ id: app.id, name: app.name, relayUse: "use" }] });
     expect(await nancy.apps.remove(app.id)).toEqual({ ok: true });
     await vi.runOnlyPendingTimersAsync();
     expect(changed).toHaveBeenCalledTimes(3);
@@ -471,19 +471,22 @@ it("keeps invite-only metadata local and out of direct request hints", async () 
   const { peers: { nancy, sluggo }, network } = buildWorld(["nancy", "sluggo"]);
   const { id, name } = registration;
   const publicApp = { id: "public", name: "public garden" };
+  const listedPublic = { ...publicApp, relayUse: "use" };
   try {
     expect(await nancy.apps.register(registration)).toEqual({ ok: true });
     expect(await nancy.apps.register({ id, name })).toEqual({ ok: true }); // startup replay cannot make it public
     expect(await sluggo.apps.register({ id, name })).toEqual({ ok: true });
     for (const peer of [nancy, sluggo]) expect(await peer.apps.register(publicApp)).toEqual({ ok: true });
-    expect(await nancy.apps.list()).toEqual({ ok: true, value: [registration, publicApp] });
+    expect(await nancy.apps.list()).toEqual({ ok: true, value: [{ ...registration, relayUse: "use" }, listedPublic] });
     await nancy.addFriend(sluggo.key);
     await network.settle();
     expect((await sluggo.snapshot()).requests.incoming[0]?.sharedApps).toEqual({
       apps: [{ app: publicApp.id, name: publicApp.name }], moreCount: 0, claim: "unverified",
     });
     expect(await nancy.apps.update(id, { visibility: "public" })).toEqual({ ok: true });
-    expect(await nancy.apps.list()).toEqual({ ok: true, value: [{ id, name, visibility: "public" }, publicApp] });
+    expect(await nancy.apps.list()).toEqual({
+      ok: true, value: [{ id, name, visibility: "public", relayUse: "use" }, listedPublic],
+    });
   } finally {
     await Promise.all([nancy.close(), sluggo.close()]);
   }

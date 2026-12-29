@@ -3,11 +3,11 @@ use serde_json::Value;
 
 use crate::{
     acl::Role,
-    knock::StrongAssertion,
+    knock::{KnockRecord, StrongAssertion},
     peer::{admin::*, PeerCore},
 };
 
-use super::{params, BridgeError};
+use super::{params, wire::BridgeKnockRecord, BridgeError};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -75,6 +75,9 @@ enum Request {
     ShareInviteText {
         code: String,
     },
+    InvitePayload {
+        code: String,
+    },
 }
 
 impl From<AdminError> for BridgeError {
@@ -93,6 +96,44 @@ pub(super) async fn list(core: &PeerCore, input: Value) -> Result<Value, BridgeE
     struct Empty {}
     let Empty {} = params(input)?;
     encode(core.administered_resources().await)
+}
+
+pub(super) async fn snapshot_knocks(
+    core: &PeerCore,
+    inbound: &[KnockRecord],
+) -> Result<Vec<BridgeKnockRecord>, AdminError> {
+    const MAX_KNOCKS: usize = 256;
+    let resources = core.administered_resources().await?;
+    if resources.is_empty() {
+        return Ok(inbound.iter().map(Into::into).collect());
+    }
+    let mut rows: std::collections::HashMap<_, _> = inbound
+        .iter()
+        .map(|row| (row.id, (row.clone(), None)))
+        .collect();
+    for resource in resources {
+        let admin = match core.admin(resource).await {
+            Ok(admin) => admin,
+            Err(AdminError::NotAdmin) => continue,
+            Err(error) => return Err(error),
+        };
+        match admin.request_rows(true, MAX_KNOCKS).await {
+            Ok(projected) => rows.extend(projected.into_iter().map(|pair| (pair.0.id, pair))),
+            Err(AdminError::NotAdmin) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    let mut rows: Vec<_> = rows.into_values().collect();
+    rows.sort_unstable_by_key(|(row, _)| (std::cmp::Reverse(row.created_at), row.id));
+    Ok(rows
+        .into_iter()
+        .take(MAX_KNOCKS)
+        .map(|(row, trust)| {
+            let mut wire = BridgeKnockRecord::from(&row);
+            wire.trust = trust;
+            wire
+        })
+        .collect())
 }
 
 pub(super) async fn call(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
@@ -128,5 +169,6 @@ pub(super) async fn call(core: &PeerCore, input: Value) -> Result<Value, BridgeE
             encode(admin.change_invite_role(&code, role, proof.as_ref()).await)
         }
         Request::ShareInviteText { code } => encode(admin.share_invite_text(&code).await),
+        Request::InvitePayload { code } => encode(admin.invite_payload(&code).await),
     }
 }
