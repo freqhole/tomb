@@ -105,7 +105,8 @@ async fn authorize(ctx: &Context, item: OpenedChat) -> Result<Option<(Scope, Vec
                 ChatErrorCode::NotAFriend | ChatErrorCode::Blocked
             ) =>
         {
-            return Ok(None)
+            tracing::debug!("dropped chat content from an unauthorized peer");
+            return Ok(None);
         }
         Err(error) => return Err(error),
     }
@@ -134,6 +135,7 @@ async fn apply_parsed(
         }
         return Ok(());
     };
+    tracing::debug!("chat content accepted");
     let message_id = id(&scope.sender, &content.nonce)?;
     let own = scope.sender == *ctx.key();
     let guard = ctx.chat.mutation.lock().await;
@@ -201,7 +203,7 @@ async fn apply_parsed(
         let available = match ensure_pair(ctx, tx, thread, &scope.peer, message.sent_at).await {
             Ok(()) => true,
             Err(error) if error.code == ChatErrorCode::LimitReached => {
-                tracing::debug!(count = 1, %error, "dropped chat content at the thread limit");
+                tracing::debug!(count = 1, "dropped chat content at the thread limit");
                 false
             }
             Err(error) => return Err(error),

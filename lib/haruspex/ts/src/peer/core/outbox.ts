@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { logger } from "../../log.js";
 
 import { peerKeyText } from "../../devices/schema.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
@@ -12,6 +13,7 @@ import type {
 import type { Cancel, Clock } from "../ports.js";
 
 const kind = "peer_outbox";
+const log = logger("peer.chat.outbox");
 const recordLimits = DEFAULT_RECORD_LIMITS;
 const schedule = [60_000, 300_000, 1_800_000, 7_200_000, 43_200_000];
 const integer = z.number().int().safe().nonnegative();
@@ -137,6 +139,7 @@ export function createOutbox(options: {
   }
 
   async function attempt(id: string, trigger: Trigger): Promise<OutboxResult> {
+    log.debug("attempt", "attempting outbox delivery", { trigger });
     const found = await transaction((tx) => load(tx, id));
     if (!found) return error("not_found", "no such outbox item");
     const { body } = found;
@@ -153,6 +156,7 @@ export function createOutbox(options: {
     if (!handler) return error("invalid", "unknown outbox kind");
     const automatic = body.automatic + (body.automatic === 0 || trigger === "scheduled" ? 1 : 0);
     const item = { ...body, attempts: body.attempts + 1, automatic };
+    if (body.attempts > 0) log.warn("retry", "retrying outbox delivery", { trigger, attempt: item.attempts });
     const started = await transaction(async (tx) => {
       const current = await load(tx, id);
       if (current?.row.revision !== found.row.revision) return undefined;
@@ -165,6 +169,7 @@ export function createOutbox(options: {
     publish(ok(started.body).value);
     if (body.attempts > 0) options.attempted(ok(item).value);
     const sent = await send(handler, ok(item).value);
+    if (sent.status !== "accepted") log.warn("delivery", "outbox delivery not accepted", { status: sent.status });
     if (!running) return ok(started.body);
     const expired = clock.now() >= body.expiresAt;
     const exhausted = body.status === "failed" || (handler.maxAttempts !== undefined && automatic >= body.maxAttempts);

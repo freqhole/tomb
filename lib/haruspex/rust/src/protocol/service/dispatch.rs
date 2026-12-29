@@ -89,8 +89,7 @@ pub(super) async fn handle_unsupported(
         let key = (caller.node_id.clone(), unsupported.message_type.clone());
         if seen.len() < 1024 && seen.insert(key) {
             tracing::warn!(
-                peer = %caller.node_id,
-                message_type = %unsupported.message_type,
+                code = "protocol.unsupported_message",
                 reason = unsupported.reason.as_str(),
                 "unsupported friendz message"
             );

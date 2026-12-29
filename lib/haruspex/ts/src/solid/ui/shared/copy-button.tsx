@@ -1,8 +1,11 @@
 import { createSignal, onCleanup } from "solid-js";
+import { logger } from "../../../log.js";
 import { useT } from "../i18n/context.jsx";
 import { joinClasses } from "../join-classes.js";
 
 const COPIED_FOR_MS = 5000;
+
+const log = logger("solid.shared.copy");
 
 /**
  * a copy button that reads "copied!" in place for five seconds, then resets. both labels share one
@@ -29,8 +32,8 @@ export function CopyButton(props: {
       await navigator.clipboard.writeText(props.value);
       setState("copied");
       props.onCopied?.(props.value);
-    } catch (error) {
-      console.error("could not copy value", error);
+    } catch {
+      log.error("value", "copy failed");
       setState("failed");
     }
     timer = setTimeout(() => setState(undefined), COPIED_FOR_MS);

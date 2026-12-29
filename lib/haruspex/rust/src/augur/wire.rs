@@ -285,7 +285,10 @@ pub(super) fn deliver_resolved(
         return;
     };
     let Ok(ip) = host.parse::<IpAddr>() else {
-        tracing::warn!("augur: resolved peer with unparseable host {host:?}");
+        tracing::warn!(
+            code = "augur.host_invalid",
+            "resolved peer with unparseable host"
+        );
         return;
     };
     // per-event, not session-level - fires on EVERY mdns resolve
@@ -309,13 +312,19 @@ pub(super) fn deliver_resolved(
     if !relay_url.is_empty() {
         match relay_url.parse() {
             Ok(relay_url) => data.add_relay_url(relay_url),
-            Err(err) => tracing::warn!("augur: resolved unparseable relay url: {err}"),
+            Err(_) => tracing::warn!(
+                code = "augur.relay_url_invalid",
+                "resolved unparseable relay url"
+            ),
         }
     }
     if !user_data.is_empty() {
         match user_data.parse() {
             Ok(user_data) => data.set_user_data(Some(user_data)),
-            Err(err) => tracing::warn!("augur: resolved unparseable user data: {err}"),
+            Err(_) => tracing::warn!(
+                code = "augur.user_data_invalid",
+                "resolved unparseable user data"
+            ),
         }
     }
     let endpoint_info = EndpointInfo::from_parts(endpoint_id, data);

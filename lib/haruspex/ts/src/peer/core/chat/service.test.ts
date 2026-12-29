@@ -1,14 +1,20 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { setLogSink } from "../../../log.js";
+import { SocialStoreError, type SocialStoreErrorCode } from "../../../social/core/store-error.js";
 import { settleScenario } from "../../../testing/peer/scenario.js";
+import { cast } from "../../../testing/peer/cast.js";
 import { buildAddressWorld, buildWorld } from "../../../testing/peer/world.js";
 import type { PeerKey } from "../../../identity/index.js";
 import { ciphertextFromSealed, type PeerChatOptions } from "../../chat.js";
 import { writeChatHistory } from "./records.js";
 import { encode, id, pairThread, textContent } from "./content.js";
+import { createChat } from "./service.js";
 
 const worlds: { peers: Record<string, { close(): Promise<void> }> }[] = [];
 afterEach(async () => {
   for (const { peers } of worlds.splice(0)) await Promise.all(Object.values(peers).map((peer) => peer.close()));
+  setLogSink(undefined);
 });
 
 async function seeded() {
@@ -54,6 +60,8 @@ it("pages history in both directions with a cursor that continues the walk", asy
 });
 
 it("answers send and open with typed failures and never sends", async () => {
+  const logs: string[] = [];
+  setLogSink((_level, line) => logs.push(line));
   const { world, nancy, sluggo } = await seeded();
   expect(await nancy.chat.send("older", { text: "x".repeat(4001) }))
     .toMatchObject({ ok: false, reason: "limit_reached", limit: "chatText", max: 4000, current: 4001 });
@@ -68,6 +76,37 @@ it("answers send and open with typed failures and never sends", async () => {
   await settleScenario(world.env);
   expect(await nancy.chat.open(sluggo.key)).toMatchObject({ ok: false, reason: "unavailable" });
   expect((await nancy.chat.messages("older").before(undefined, 10)).items).toHaveLength(3);
+  expect(logs).toContain('[hx peer.core.chat.text-limit] chat queue refused {"reason":"limit_reached"}');
+  expect(logs).toContain('[hx peer.core.chat.text-invalid] chat queue refused {"reason":"invalid_text"}');
+  expect(logs.join(" ")).not.toContain("😀");
+});
+
+it("logs typed store and validation failures without details, preserving the result", async () => {
+  const validation = z.string().min(20, "private validation").safeParse("short");
+  if (validation.success) throw new Error("expected invalid test input");
+  const codes: SocialStoreErrorCode[] = [
+    "conflict", "claim_conflict", "claim_mismatch", "unavailable", "unsupported_version", "corrupt_record",
+  ];
+  const cases: { error: Error; reason: string }[] = [
+    ...codes.map(code => ({ error: new SocialStoreError(code, "private store", undefined, "private key"), reason: code })),
+    { error: validation.error, reason: "zod_error" },
+    { error: new Error("private exception"), reason: "failed" },
+  ];
+  const logs: string[] = [];
+  setLogSink((_level, line) => logs.push(line));
+  for (const { error, reason } of cases) {
+    const chat = createChat(async () => { throw error; });
+    expect(await chat.api.send("private thread", { text: "private draft" }))
+      .toEqual({ ok: false, reason: "failed", detail: error.message });
+    expect(logs.at(-1)).toBe(`[hx peer.core.chat.thread-failed] chat action failed {"reason":"${reason}"}`);
+    expect(await chat.api.open(cast.sluggo.key))
+      .toEqual({ ok: false, reason: "failed", detail: error.message });
+    expect(logs.at(-1)).toBe(`[hx peer.core.chat.open-failed] chat open failed {"reason":"${reason}"}`);
+    expect(await chat.api.receive(ciphertextFromSealed(new Uint8Array([1]))))
+      .toEqual({ ok: false, reason: "failed", detail: error.message });
+    expect(logs.at(-1)).toBe(`[hx peer.core.chat.receive-failed] chat receive failed {"reason":"${reason}"}`);
+  }
+  expect(logs.join(" ")).not.toContain("private");
 });
 
 it("caps active reactions and replaces an unsealed register without adding an outbox item", async () => {
@@ -162,6 +201,7 @@ it("returns a pending message before an unreachable carrier finishes, then deliv
           await blocked;
           return { ok: false, reason: "offline" };
         }
+        if (attempts === 2) throw new SocialStoreError("conflict", "private carrier failure");
         return { ok: true, receipt: "delivered" };
       },
     },
@@ -175,6 +215,8 @@ it("returns a pending message before an unreachable carrier finishes, then deliv
   await settleScenario(world.env);
   const opened = await nancy.chat.open(sluggo.key);
   if (!opened.ok) throw new Error(opened.detail);
+  const logs: string[] = [];
+  setLogSink((_level, line) => logs.push(line));
   try {
     const sent = await Promise.race([
       nancy.chat.send(opened.value, { text: "hello" }),
@@ -186,6 +228,9 @@ it("returns a pending message before an unreachable carrier finishes, then deliv
       .toMatchObject({ id: sent.value, status: "pending" });
     release();
     await settleScenario(world.env);
+    expect(await nancy.outbox.retry(sent.value)).toMatchObject({ ok: true, value: { status: "waiting" } });
+    expect(logs).toContain('[hx peer.core.chat.carry-retry] chat delivery will retry {"reason":"conflict"}');
+    expect(logs.join(" ")).not.toContain("private");
     expect(await nancy.outbox.retry(sent.value)).toMatchObject({ ok: true, value: { status: "delivered" } });
     expect((await nancy.chat.messages(opened.value).before(undefined, 1)).items[0].status).toBe("delivered");
   } finally {

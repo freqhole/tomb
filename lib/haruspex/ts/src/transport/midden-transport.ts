@@ -1,8 +1,11 @@
 import type { PeerKey } from "../identity/foundation/types.js";
+import { logger } from "../log.js";
 import { acceptMiddenStream, openMiddenStream } from "./midden-stream.js";
 import type { MiddenNodeLike, MiddenStream } from "./midden-stream.js";
 import { nodeIdFromPeerKey, peerKeyFromNodeId } from "./node-key.js";
 import type { DialError, Stream, Transport, TransportStatus } from "./ports.js";
+
+const log = logger("transport.midden");
 
 export interface MiddenTransport extends Transport {
   /** incoming streams rejected because their node id has no unambiguous mapping. */
@@ -70,6 +73,7 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
   }
 
   async function acceptLoop(): Promise<void> {
+    log.debug("accept-start", "accepting streams");
     try {
       while (registration && !ended) {
         const stream = await acceptMiddenStream(node, options);
@@ -84,6 +88,7 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
         }
         const from = peerKeyFromNodeId(stream.peerNodeId);
         if (from === undefined) {
+          log.warn("peer-unmappable", "stream peer refused", { reason: "invalid" });
           unmappableNodeIds++;
           stream.close();
           continue;
@@ -94,13 +99,13 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
             return;
           }
           return registered.handler(from, asStream(stream));
-        }).catch(error => {
+        }).catch(_error => {
           stream.close();
-          console.error("midden stream handler failed", error);
+          log.error("stream-handler", "stream handler failed");
         });
       }
-    } catch (error) {
-      if (!ended) console.error("midden accept failed", error);
+    } catch (_error) {
+      if (!ended) log.error("stream-accept", "stream accept failed");
       ended = true;
     } finally {
       accepting = false;
@@ -124,16 +129,22 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
       return () => { statusListeners.delete(listener); };
     },
     async dial(to) {
+      log.debug("dial-start", "dialing peer");
       const nodeId = nodeIdFromPeerKey(to);
-      if (nodeId === undefined) return { ok: false, error: { kind: "refused", detail: "unsupported peer key" } };
+      if (nodeId === undefined) {
+        log.warn("dial-invalid", "peer dial refused", { reason: "invalid" });
+        return { ok: false, error: { kind: "refused", detail: "unsupported peer key" } };
+      }
       try {
         const stream = await openMiddenStream(node, book?.lookup(to) ?? nodeId, alpn, options);
         if (stream.alpn !== alpn || peerKeyFromNodeId(stream.peerNodeId) !== to) {
+          log.warn("dial-mismatch", "peer dial refused", { reason: "invalid" });
           stream.close();
           return { ok: false, error: { kind: "refused", detail: "remote node key or ALPN does not match" } };
         }
         return { ok: true, stream: asStream(stream) };
       } catch (error) {
+        log.warn("dial-failed", "peer dial failed", { reason: "failed" });
         return { ok: false, error: dialError(error) };
       }
     },

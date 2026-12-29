@@ -221,7 +221,7 @@ struct ApiError(StatusCode, String);
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let message = if self.0.is_server_error() {
-            tracing::error!(error = %self.1, "account request failed");
+            tracing::error!(code = "account.request_failed", "account request failed");
             "account request failed; retry or sign in".to_string()
         } else {
             self.1

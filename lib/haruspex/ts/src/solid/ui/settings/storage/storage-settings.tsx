@@ -1,6 +1,9 @@
 import { createSignal, createUniqueId, For, Show } from "solid-js";
+import { logger } from "../../../../log.js";
 import { useT } from "../../i18n/context.jsx";
 import { formatStorageBytes, StorageUsageBar } from "../../relays/storage-usage.jsx";
+
+const log = logger("solid.settings.storage");
 
 // needs: peer.storage
 export type StorageReport = {
@@ -46,8 +49,8 @@ export function StorageSettings(props: {
       triggers.delete(id);
       setConfirmId(undefined);
       queueMicrotask(() => status?.focus());
-    } catch (error) {
-      console.error("could not delete storage", error);
+    } catch {
+      log.error("delete", "storage deletion failed");
       setFailed(true);
     } finally {
       setBusy(false);

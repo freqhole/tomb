@@ -1,7 +1,10 @@
 import QrScanner from "qr-scanner";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { parsePeerKey } from "../../../identity/foundation/index.js";
+import { logger } from "../../../log.js";
 import { useT } from "../i18n/context.jsx";
+
+const log = logger("solid.friend.peer-id");
 
 export function PeerIdScanner(props: {
   onScan(value: string): void;
@@ -47,10 +50,10 @@ export function PeerIdScanner(props: {
       scanner = current;
       await current.start();
       if (!active || currentAttempt !== attempt) stop(current);
-    } catch (cause) {
+    } catch {
       if (current) stop(current);
       if (!active || currentAttempt !== attempt) return;
-      console.error("could not start peer id scanner", cause);
+      log.error("scanner-start", "scanner failed");
       setError("camera");
     }
   };

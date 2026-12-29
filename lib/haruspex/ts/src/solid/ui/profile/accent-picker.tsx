@@ -1,7 +1,10 @@
 import { createSignal, createUniqueId, onMount, Show } from "solid-js";
+import { logger } from "../../../log.js";
 import { ACCENT_TONES, accentToHex } from "../../../state/accent-color.js";
 import { useT } from "../i18n/context.jsx";
 import { AccentSwatchRow, type AccentSwatchOption } from "./accent-swatch-row.jsx";
+
+const log = logger("solid.profile.accent");
 
 function colorToHex(value: string): string | undefined {
   if (/^#[\da-f]{6}$/iu.test(value)) return value.toLowerCase();
@@ -39,7 +42,7 @@ export function AccentPicker(props: {
       if (value) choices.push({ value, tone, label: t(`profile-accent-${tone}`) });
     }
     if (choices.length !== ACCENT_TONES.length) {
-      if (!paletteError()) console.error("profile accent palette contains an invalid or transparent color");
+      if (!paletteError()) log.error("palette", "invalid accent palette");
       setPaletteError(true);
       return;
     }

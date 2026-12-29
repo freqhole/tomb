@@ -1,4 +1,5 @@
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show, untrack, useContext, type ComponentProps, type JSX } from "solid-js";
+import { logger } from "../../../log.js";
 import type { Peer, PeerDeviceLink, PeerResult, PeerSnapshot, SettingsPatch } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
 import { deviceViews } from "../../../panel/view-models/devices.js";
@@ -12,6 +13,8 @@ import { Loading } from "../primitives/loading/index.jsx";
 import { createHostBack, HostBackProvider, useHostBack } from "../shared/host-back.jsx";
 import { SettingsHub, type SettingsHubProps, type SettingsHubScreen } from "../settings/hub/settings-hub.jsx";
 import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
+
+const log = logger("solid.social.settings");
 
 export function SettingsTab(props: {
   view: Pick<PeerSnapshot, "settings" | "self" | "devices" | "access">;
@@ -85,9 +88,9 @@ export function SettingsTab(props: {
     async () => {
       try {
         return await peer.apps.list();
-      } catch (error) {
-        console.error("could not load registered apps", error);
-        return { ok: false as const, reason: "failed" as const, detail: String(error) };
+      } catch {
+        log.error("apps-load", "registered apps failed");
+        return { ok: false as const, reason: "failed" as const, detail: "registered app load failed" };
       }
     },
   );
@@ -104,7 +107,7 @@ export function SettingsTab(props: {
         }));
         return Object.fromEntries(values);
       } catch (error) {
-        console.error("could not load app activity", error);
+        log.error("app-activity", "app activity failed");
         throw error;
       }
     },
@@ -264,7 +267,7 @@ function PeerDevices(props: {
   const state = () => { revision(); return link()?.state(); };
   createEffect(() => {
     const current = state();
-    if (current?.phase === "failed") console.error("device link failed", current.reason);
+    if (current?.phase === "failed") log.error("device-link", "device link failed");
   });
   const start = () => {
     const currentAttempt = ++attempt;

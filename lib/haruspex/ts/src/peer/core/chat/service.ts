@@ -3,7 +3,10 @@
 // `receive.ts`. without a seal port, `open` and `send` answer `unavailable`: chat never falls back
 // to plaintext.
 
+import { ZodError } from "zod";
 import { parsePeerKey, type PeerKey } from "../../../identity/index.js";
+import { logger } from "../../../log.js";
+import { SocialStoreError } from "../../../social/core/store-error.js";
 import { ORDERED_PAGE_MAX, OrderedCursorSchema } from "../../../social/core/ordered.js";
 import {
   CHAT_UNAVAILABLE, CHAT_UNREAD_SCAN, chatFailure, type ChatCursor, type ChatEvent, type ChatHistory,
@@ -17,6 +20,9 @@ import { carrierOf, carry, detail, failed, friendCheck, reading, sendText, threa
 import { sendReaction } from "./reaction.js";
 
 const noThread = chatFailure("not_found", "no such chat thread");
+const log = logger("peer.core.chat");
+const reasonFor = (error: unknown) =>
+  error instanceof SocialStoreError ? error.code : error instanceof ZodError ? "zod_error" : "failed";
 
 /** every thread, the most recent activity first, at most `chatThreads` of them. */
 export async function readThreads(ctx: CoreContext): Promise<ThreadSummary[]> {
@@ -81,7 +87,7 @@ export function createChat(ctx: () => Promise<CoreContext>) {
   function emit(current: CoreContext, event: ChatEvent): void {
     for (const listener of [...listeners]) {
       try { listener(event); }
-      catch (error) { console.error("chat listener failed", error); }
+      catch { log.error("listener", "chat listener failed"); }
     }
     current.options.onChange?.();
   }
@@ -90,8 +96,10 @@ export function createChat(ctx: () => Promise<CoreContext>) {
     try {
       const current = await ctx();
       const held = await reading(current.store, (tx) => loadThread(tx, thread));
+      if (!held) log.warn("thread-missing", "chat thread unavailable", { reason: "not_found" });
       return held ? await work(current) : noThread;
     } catch (error) {
+      log.warn("thread-failed", "chat action failed", { reason: reasonFor(error) });
       return chatFailure("failed", detail(error));
     }
   }
@@ -132,19 +140,28 @@ export function createChat(ctx: () => Promise<CoreContext>) {
         if (refused) return refused;
         return current.options.chat ? await threadWith(current, friend) : CHAT_UNAVAILABLE;
       } catch (error) {
+        log.warn("open-failed", "chat open failed", { reason: reasonFor(error) });
         return chatFailure("failed", detail(error));
       }
     },
     send: (thread, input) => withThread(thread, async (current) => {
       const { text } = input;
       const length = textLength(text);
-      if (text.trim() === "") return chatFailure("invalid_text", "a chat message needs text");
+      if (text.trim() === "") {
+        log.warn("text-invalid", "chat queue refused", { reason: "invalid_text" });
+        return chatFailure("invalid_text", "a chat message needs text");
+      }
       const max = current.limits.chatText;
       if (length > max) {
+        log.warn("text-limit", "chat queue refused", { reason: "limit_reached" });
         return { ok: false, reason: "limit_reached", limit: "chatText", max, current: length,
           detail: `chatText limit reached (${length} of ${max})` };
       }
-      return current.options.chat ? sendText(current, emit, thread, input) : CHAT_UNAVAILABLE;
+      if (!current.options.chat) {
+        log.warn("seal-unavailable", "chat queue refused", { reason: "unavailable" });
+        return CHAT_UNAVAILABLE;
+      }
+      return sendText(current, emit, thread, input);
     }),
     react: (thread, message, key, on) => withThread(thread, (current) =>
       current.options.chat ? sendReaction(current, emit, thread, message, key, on) : Promise.resolve(CHAT_UNAVAILABLE)),
@@ -153,6 +170,7 @@ export function createChat(ctx: () => Promise<CoreContext>) {
         const received = await receiver.receive(await ctx(), sealed);
         return received.ok ? { ok: true } : received;
       } catch (error) {
+        log.warn("receive-failed", "chat receive failed", { reason: reasonFor(error) });
         return chatFailure("failed", detail(error));
       }
     },
@@ -176,6 +194,7 @@ export function createChat(ctx: () => Promise<CoreContext>) {
           try {
             return await carry(current, emit, chat, item);
           } catch (error) {
+            log.warn("carry-retry", "chat delivery will retry", { reason: reasonFor(error) });
             return { status: "retry", reason: detail(error) };
           }
         } });

@@ -1,4 +1,5 @@
 import type { LinkBundle } from "../devices/link/messages.js";
+import { logger } from "../log.js";
 import { awaitLink, type NewDeviceLink, type NewDeviceOptions } from "../devices/link/new-device.js";
 import { createOffer, encodeOffer, type LinkOffer } from "../devices/link/offer.js";
 import { agreesOnLink, decodeLink } from "../devices/link/wire.js";
@@ -8,6 +9,8 @@ import type { Stream, Transport } from "../transport/ports.js";
 import type { LinkOfferOptions } from "./core/devices/link.js";
 import { createInboundBudget } from "./core/reachability/budget.js";
 import { createTrace } from "./core/trace.js";
+
+const log = logger("peer.link-host");
 
 export interface LinkHostOptions extends Pick<NewDeviceOptions, "clock" | "signer" | "ops" | "verify" | "limits"> {
   readonly transport: Transport;
@@ -71,9 +74,9 @@ export function createLinkHost({ importBundle, random, ops, ...ports }: LinkHost
       void current.accept(from, stream, hello, frames).finally(() => {
         if (active === stream) active = undefined;
       });
-    } catch (error) {
+    } catch (_error) {
       drop(from, "link_host_stream_error");
-      console.error("link host could not read a stream", error);
+      log.error("stream", "link host stream failed");
     } finally {
       pending.delete(stream);
       if (active !== stream) {

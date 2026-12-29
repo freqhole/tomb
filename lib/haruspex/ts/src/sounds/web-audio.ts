@@ -1,5 +1,7 @@
+import { logger } from "../log.js";
 import type { NotificationSound, SoundPort } from "./sounds.js";
 
+const log = logger("sound.web-audio");
 const notes: Record<NotificationSound, readonly { freq: number; duration: number }[]> = {
   friendOnline: [{ freq: 520, duration: 0.09 }],
   notification: [{ freq: 440, duration: 0.08 }, { freq: 550, duration: 0.08 }, { freq: 660, duration: 0.12 }],
@@ -14,7 +16,7 @@ export function createWebAudioSoundPort(options: {
   let context: AudioContext | undefined;
   let disposed = false;
   let closing: Promise<void> | undefined;
-  const report = options.onError ?? ((error: unknown) => console.error("notification audio failed", error));
+  const report = options.onError ?? (() => log.error("notification-audio", "notification audio failed"));
   return {
     async unlock() {
       if (disposed) return;

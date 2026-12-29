@@ -1154,7 +1154,7 @@ async fn created_identities_exchange_a_friend_request_through_bootstrap_start() 
     }
     let [(alpha_key, alpha), (bravo_key, bravo)] = <[_; 2]>::try_from(peers).ok().unwrap();
 
-    alpha.add_friend(bravo_key, None).await.unwrap();
+    alpha.add_friend(bravo_key.clone(), None).await.unwrap();
     network.settle().await.unwrap();
     let request = bravo
         .snapshot()
@@ -1173,6 +1173,62 @@ async fn created_identities_exchange_a_friend_request_through_bootstrap_start() 
     assert!(edges
         .iter()
         .any(|edge| edge.status == crate::friend::FriendStatus::Accepted));
+
+    #[cfg(feature = "seal")]
+    {
+        use crate::peer::PeerBridge;
+        use serde_json::json;
+        use std::time::Duration;
+
+        let sender = PeerBridge::new(alpha);
+        let receiver = PeerBridge::new(bravo);
+        let sent_thread = sender
+            .handle(json!({"method": "chat_open", "params": {"friend": bravo_key}}))
+            .await;
+        let received_thread = receiver
+            .handle(json!({"method": "chat_open", "params": {"friend": alpha_key}}))
+            .await;
+        assert_eq!(sent_thread["ok"], true, "{sent_thread}");
+        assert_eq!(received_thread["ok"], true, "{received_thread}");
+        let sent = sender
+            .handle(json!({"method": "chat_send", "params": {
+                "thread": sent_thread["value"], "text": "hello"
+            }}))
+            .await;
+        assert_eq!(sent["ok"], true, "{sent}");
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                network.settle().await.unwrap();
+                let received = receiver
+                    .handle(json!({"method": "chat_messages", "params": {
+                        "thread": received_thread["value"], "limit": 50
+                    }}))
+                    .await;
+                let own = sender
+                    .handle(json!({"method": "chat_messages", "params": {
+                        "thread": sent_thread["value"], "limit": 50
+                    }}))
+                    .await;
+                let arrived = received["value"]["items"].as_array().is_some_and(|items| {
+                    items.iter().any(|message| message["id"] == sent["value"])
+                });
+                let delivered = own["value"]["items"].as_array().is_some_and(|items| {
+                    items.iter().any(|message| {
+                        message["id"] == sent["value"]
+                            && matches!(message["status"].as_str(), Some("sent" | "delivered"))
+                    })
+                });
+                if arrived && delivered {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("chat did not arrive after the friend request");
+        sender.shutdown().await.unwrap();
+        receiver.shutdown().await.unwrap();
+    }
 }
 
 #[tokio::test]

@@ -2,6 +2,7 @@
 // the scenario runner can reach core-level methods the facade does not offer yet.
 
 import { parsePeerKey } from "../identity/index.js";
+import { logger } from "../log.js";
 import type { LocalPeer, PeerFailure, PeerResult } from "./api.js";
 import { IMPLEMENTED_CAPABILITIES } from "./capabilities.js";
 import type { CoreContextOptions } from "./core/context.js";
@@ -13,6 +14,8 @@ import { listRequestOutbox, projectSnapshot, type PeerDirectory } from "./snapsh
 import { LinkHostError, type LinkHost, type LinkHostResult } from "./link-host.js";
 import type { NotifyOptions } from "./core/notifications/service.js";
 import { bindPeerAdmin, type LocalAdminAuthority } from "./admin.js";
+
+const log = logger("peer.assemble");
 
 const failed = (error: unknown) =>
   ({ ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) }) as const;
@@ -41,8 +44,8 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
           if (!listeners.has(listener)) continue;
           try {
             listener();
-          } catch (error) {
-            console.error("peer change listener failed", error);
+          } catch (_error) {
+            log.error("listener-change", "peer change listener failed");
           }
         }
       }, 0);
@@ -130,8 +133,8 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     async snapshot() {
       const current = await core.read();
       const requestOutbox = await listRequestOutbox(core.outbox);
-      if (!core.retired) void options.chat?.seal.start?.().catch((error: unknown) => {
-        console.error("seal initialization failed", error instanceof Error ? error.message : String(error));
+      if (!core.retired) void options.chat?.seal.start?.().catch((_error: unknown) => {
+        log.error("seal-init", "seal initialization failed");
       });
       const snapshot = {
         ...projectSnapshot({ ...current, requestOutbox }, options.directory), access: current.access, outbox: current.outbox,
@@ -143,9 +146,9 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
           transportStartTimer = undefined;
           if (core.retired || closed || transportStartAttempted) return;
           transportStartAttempted = true;
-          void Promise.resolve(options.transport.start?.()).catch((error: unknown) => {
+          void Promise.resolve(options.transport.start?.()).catch((_error: unknown) => {
             if (closed) return;
-            console.error("transport startup failed", error instanceof Error ? error.message : String(error));
+            log.error("transport-start", "transport startup failed");
           });
         });
       }

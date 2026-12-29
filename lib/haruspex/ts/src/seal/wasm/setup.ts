@@ -2,6 +2,9 @@
 // skips the seal tests with a message instead of building here.
 import { existsSync } from "node:fs";
 import type { TestProject } from "vitest/node";
+import { logger } from "../../log.js";
+
+const log = logger("seal.wasm");
 
 declare module "vitest" {
   interface ProvidedContext { sealWasm: boolean }
@@ -9,6 +12,6 @@ declare module "vitest" {
 
 export default function setup(project: TestProject) {
   const built = existsSync(new URL("./pkg/seal_bg.wasm", import.meta.url));
-  if (!built) console.warn("the seal wasm is not built, so the seal tests are skipped: run `npm run build:seal-wasm` in lib/haruspex/ts");
+  if (!built) log.warn("missing", "seal wasm unavailable");
   project.provide("sealWasm", built);
 }

@@ -3,6 +3,7 @@
 // this identity, and lands in the thread derived from the pair.
 
 import { base64url, fromBase64url } from "../../../identity/foundation/base64url.js";
+import { logger } from "../../../log.js";
 import type { OpaqueSocialRecord } from "../../../social/core/contracts.js";
 import { HARUSPEX_VERSION } from "../../../index.js";
 import { CHAT_CONTENT_TYPE, CHAT_UNAVAILABLE, type ChatCarrierEnvelope, type ChatResult, type Ciphertext, type OpenedChat } from "../../chat.js";
@@ -20,6 +21,7 @@ import { applyReaction, cursorOf, corrupt, findMessage, putMessage, rememberQuot
 import { ensurePair, friendCheck, writing, type Emit } from "./send.js";
 
 type Parser = (body: Uint8Array, textMax: number) => Parsed;
+const log = logger("peer.chat.receive");
 
 function readerVersion(current: CoreContext): string {
   if (current.options.chatReader) return current.options.chatReader.version;
@@ -119,6 +121,7 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
   }
 
   async function receive(current: CoreContext, sealed: Ciphertext): Promise<ChatResult<boolean>> {
+    log.debug("start", "receiving chat");
     const chat = current.options.chat;
     if (!chat) return CHAT_UNAVAILABLE;
     const now = current.clock.now();
@@ -127,13 +130,17 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
       // assumption (CHAT): other content types wait for the app registry (SEAL-ONE).
       if (item.contentType !== CHAT_CONTENT_TYPE) continue;
       const scope = await authorize(current, item);
-      if (!scope) continue;
+      if (!scope) {
+        log.warn("unauthorized", "chat receive refused", { reason: "failed" });
+        continue;
+      }
       const parsed = (current.options.chatReader?.parse ?? parse)(item.body, current.limits.chatText);
       if (parsed.type !== "unknown") {
         await chatMutation(current, () => applyParsed(current, scope, parsed, now));
         continue;
       }
       // newer versions need not have a readable nonce; dedupe those by raw body.
+      log.warn("unknown-content", "chat content deferred", { reason: "unknown" });
       const kept: Unknown = {
         scope, id: contentId(scope.sender, nonceOf(item.body)), body: base64url(item.body), bytes: item.body.length,
         version: readerVersion(current),

@@ -1,9 +1,10 @@
 import { createEffect, createMemo, createResource, createSignal, onCleanup, Show, useContext, type JSX } from "solid-js";
+import { logger } from "../../../log.js";
 import { parsePeerKey } from "../../../identity/index.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { chatMessage } from "../../../panel/view-models/chat.js";
 import type { Peer, PeerSnapshot } from "../../../peer/api.js";
-import type { ChatCursor, ChatThreadView, StoredChatMessage } from "../../../peer/chat.js";
+import type { ChatCursor, ChatFailureReason, ChatThreadView, StoredChatMessage } from "../../../peer/chat.js";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { Button } from "../primitives/index.js";
 import { Loading } from "../primitives/loading/index.js";
@@ -14,6 +15,16 @@ import { isChatSealBlocked, type ChatSealStatus } from "./composer/seal-status.j
 import { ChatThread } from "./thread/thread.jsx";
 import { ChatThreadMenu } from "./conversation-header.jsx";
 import type { ChatMessage, ChatMessageDay } from "./types.js";
+
+const log = logger("solid.chat.peer");
+type ChatReason = ChatFailureReason | "limit_reached";
+const chatFailureKeys = {
+  unavailable: "chat-failure-unavailable", not_found: "chat-failure-not-found", not_a_friend: "chat-failure-not-a-friend",
+  blocked: "chat-failure-blocked", invalid_text: "chat-failure-invalid-text", invalid_reaction: "chat-failure-invalid-reaction",
+  limit_reached: "chat-failure-limit-reached", failed: "chat-failure-failed",
+} as const satisfies Record<ChatReason, string>;
+const safeChatReason = (reason?: string): ChatReason =>
+  reason && Object.hasOwn(chatFailureKeys, reason) ? reason as ChatReason : "failed";
 
 export interface PeerChatBinding {
   peer: Pick<Peer, "chat" | "outbox" | "subscribe"> & Partial<Pick<Peer, "key" | "apps" | "capabilities">>;
@@ -50,9 +61,12 @@ export function PeerChatThread(props: PeerChatBinding & {
       && isFriend() && person.ok && person.peer_key;
   }, async person => {
     try {
-      return await props.peer.chat.open(person);
-    } catch (cause) {
-      console.error("could not open remote chat", cause);
+      log.debug("open-stage", "opening chat");
+      const result = await props.peer.chat.open(person);
+      if (!result.ok) log.warn("open-refused", "chat open refused", { reason: safeChatReason(result.reason) });
+      return result;
+    } catch (_cause) {
+      log.error("open-failed", "chat open failed");
       return { ok: false, reason: "failed", detail: "" } as const;
     }
   });
@@ -71,6 +85,7 @@ export function PeerChatThread(props: PeerChatBinding & {
   const [sending, setSending] = createSignal(false);
   const [retrying, setRetrying] = createSignal<string>();
   const [error, setError] = createSignal<string>();
+  const [errorReason, setErrorReason] = createSignal<ChatReason>();
   const [refused, setRefused] = createSignal(false);
   const sealStatus = (): ChatSealStatus => {
     if (refused() || props.snapshot.chat.sealStatus === "unavailable") return "unavailable";
@@ -94,6 +109,7 @@ export function PeerChatThread(props: PeerChatBinding & {
     return thread ? { thread, pages: pages(), revision: revision() } : false;
   }, async ({ thread, pages }) => {
     try {
+      log.debug("history-stage", "reading chat history");
       const query = props.peer.chat.messages(thread);
       const items: StoredChatMessage[] = [];
       const anchor = oldest?.thread === thread ? oldest : undefined;
@@ -107,8 +123,8 @@ export function PeerChatThread(props: PeerChatBinding & {
         if (!next) break;
       }
       return { thread, items: items.reverse(), next };
-    } catch (cause) {
-      console.error("could not read chat history", cause);
+    } catch (_cause) {
+      log.error("history-failed", "chat history failed");
       return { error: true } as const;
     }
   });
@@ -146,18 +162,24 @@ export function PeerChatThread(props: PeerChatBinding & {
 
   const perform = async (action: () => Promise<{ ok: boolean; reason?: string }>, failure: string, disableOnUnavailable = false) => {
     setError(undefined);
+    setErrorReason(undefined);
     try {
       const result = await action();
       if (result.ok) return;
+      const reason = safeChatReason(result.reason);
+      log.warn("action-refused", "chat action refused", { reason });
       if (disableOnUnavailable && result.reason === "unavailable") setRefused(true);
+      setErrorReason(reason);
       setError(failure);
-    } catch (cause) {
-      console.error("chat action failed", cause);
+    } catch (_cause) {
+      log.error("action-failed", "chat action failed");
+      setErrorReason("failed");
       setError(failure);
     }
   };
   const send = async (text: string) => {
     if (blocked() || sending() || !text.trim()) return;
+    log.debug("send-stage", "sending chat");
     setSending(true);
     try {
       await perform(async () => {
@@ -183,6 +205,7 @@ export function PeerChatThread(props: PeerChatBinding & {
     const thread = id();
     const message = history.latest?.items?.find(item => item.id === messageId);
     if (thread && message && !same(props.thread?.readUpTo, message)) {
+      log.debug("read-stage", "marking chat read");
       void perform(() => props.peer.chat.markRead(thread, { at: message.sentAt, id: message.id }), t("chat-read-failed"));
     }
   };
@@ -190,6 +213,7 @@ export function PeerChatThread(props: PeerChatBinding & {
     const outbox = props.peer.outbox;
     if (!outbox || retrying() || blocked()) return;
     setRetrying(message);
+    log.debug("retry-stage", "retrying chat");
     try {
       await perform(() => outbox.retry(message), t("chat-retry-failed"));
       update();
@@ -200,7 +224,10 @@ export function PeerChatThread(props: PeerChatBinding & {
   const react = (on: boolean) => (message: string, key: string) => {
     const thread = id();
     const chat = props.peer.chat;
-    if (thread && chat.react) void perform(() => chat.react!(thread, message, key, on), t("chat-react-failed")).then(update);
+    if (thread && chat.react) {
+      log.debug("reaction-stage", "changing reaction");
+      void perform(() => chat.react!(thread, message, key, on), t("chat-react-failed")).then(update);
+    }
   };
   const body = () => <Show when={!history.latest?.error} fallback={<p role="alert">{t("chat-history-failed")}</p>}>
     <Show when={!id() || history.latest} fallback={<Loading variant="skeleton" rows={5} />}>
@@ -222,7 +249,9 @@ export function PeerChatThread(props: PeerChatBinding & {
   const composer = () => <ChatComposer draft={draft()} onDraftChange={setDraft} onSend={send}
     state={sending() ? "sending" : !blocked() && props.snapshot.connection === "offline" ? "offline" : "ready"}
     sealStatus={sealStatus()} maxLength={props.snapshot.limits?.effective.chatText}
-    panel={!refused() && error() ? <p role="alert">{error()}</p> : undefined} />;
+    panel={!refused() && error() ? <p role="alert">{error()} <Show when={errorReason()}>
+      {reason => <> · {t("chat-failure-reason", { reason: t(chatFailureKeys[reason()]) })}</>}
+    </Show></p> : undefined} />;
   const actions = <Show when={id()}>{thread => <ChatThreadMenu name={other()?.name ?? ""}
     muted={props.thread?.muted} onOpenPerson={props.onOpenPerson}
     onMute={() => void perform(() => props.peer.chat.mute(thread(), !props.thread?.muted), t("panel-command-failed"))} />}</Show>;

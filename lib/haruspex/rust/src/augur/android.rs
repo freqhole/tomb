@@ -141,8 +141,8 @@ fn with_jni<R>(f: impl FnOnce(&mut Env, &JObject) -> jni::errors::Result<R>) -> 
     });
     match result {
         Ok(value) => Some(value),
-        Err(err) => {
-            tracing::warn!("augur: android jni call failed: {err}");
+        Err(_err) => {
+            tracing::warn!(code = "augur.android_jni_failed", "android jni call failed");
             None
         }
     }
@@ -247,7 +247,10 @@ fn start_advertising(instance_name: &str, port: u16, user_data: &str, relay_url:
         Ok(())
     });
     if result.is_none() {
-        tracing::warn!("augur: android mdns advertise jni call did not complete - see above");
+        tracing::warn!(
+            code = "augur.android_advertise_failed",
+            "android mdns advertise jni call did not complete"
+        );
     }
 }
 
@@ -268,7 +271,10 @@ fn start_discovery() {
         Ok(())
     });
     if result.is_none() {
-        tracing::warn!("augur: android mdns discovery jni call did not complete - see above");
+        tracing::warn!(
+            code = "augur.android_discovery_failed",
+            "android mdns discovery jni call did not complete"
+        );
     }
 }
 

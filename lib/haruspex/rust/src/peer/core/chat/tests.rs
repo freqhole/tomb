@@ -388,11 +388,31 @@ fn cursor(n: i64) -> ChatCursor {
 
 #[tokio::test]
 async fn send_checks_the_thread_and_text_before_answering_unavailable() {
+    #[derive(Clone)]
+    struct Capture(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Capture {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let output = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let writer = Capture(output.clone());
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _subscriber = tracing::subscriber::set_default(subscriber);
     let (core, _) = seeded().await;
     let chat = core.chat();
     let code = |result: Result<String, ChatError>| result.unwrap_err().code;
     assert_eq!(
-        code(chat.send("missing", "hi").await),
+        code(chat.send("missing", "sensitive-chat-input").await),
         ChatErrorCode::NotFound
     );
     assert_eq!(
@@ -410,6 +430,12 @@ async fn send_checks_the_thread_and_text_before_answering_unavailable() {
         code(chat.send("t1", "hi").await),
         ChatErrorCode::Unavailable
     );
+    let logs = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+    assert!(logs.contains("chat.send_refused"));
+    assert!(logs.contains("invalid_text"));
+    assert!(logs.contains("limit_reached"));
+    assert!(logs.contains("chatText"));
+    assert!(!logs.contains("sensitive-chat-input"));
 }
 
 #[tokio::test]

@@ -680,8 +680,8 @@ impl PeerCore {
                     biased;
                     _ = context.network_stopped.cancelled() => {}
                     result = transport.start() => {
-                        if let Err(error) = result {
-                            tracing::warn!(%error, "peer transport startup failed");
+                        if let Err(_error) = result {
+                            tracing::warn!(code = "peer.transport_start_failed", "peer transport startup failed");
                         }
                     }
                 }
@@ -761,8 +761,11 @@ impl Context {
         // the transport may wait for its inbound handlers to return.
         let transport = self.options.transport.clone();
         self.runtime.spawn(async move {
-            if let Err(error) = transport.shutdown().await {
-                tracing::warn!(%error, "retired peer transport shutdown failed");
+            if let Err(_error) = transport.shutdown().await {
+                tracing::warn!(
+                    code = "peer.transport_shutdown_failed",
+                    "retired peer transport shutdown failed"
+                );
             }
         });
     }
@@ -880,6 +883,11 @@ impl Context {
     }
 
     fn finding(&self, code: &'static str, detail: impl ToString) {
+        tracing::warn!(
+            code = "peer.finding",
+            finding = code,
+            "peer finding recorded"
+        );
         self.findings.lock().unwrap().push(PeerFinding {
             code,
             detail: detail.to_string(),

@@ -34,7 +34,11 @@ impl Extra {
         let values = match value {
             Value::Object(object) => object.into_iter().collect(),
             _ => {
-                tracing::warn!(bag = "extra", "discarded non-object extension bag");
+                tracing::warn!(
+                    code = "record.extra_invalid",
+                    bag = "extra",
+                    "discarded non-object extension bag"
+                );
                 return Self {
                     values: BTreeMap::new(),
                     dropped: true,
@@ -135,7 +139,11 @@ impl Ext {
                 bounded_map(object.into_iter().collect(), "ext", limits).into()
             }
             _ => {
-                tracing::warn!(bag = "ext", "discarded non-object extension bag");
+                tracing::warn!(
+                    code = "record.ext_invalid",
+                    bag = "ext",
+                    "discarded non-object extension bag"
+                );
                 Self {
                     values: BTreeMap::new(),
                     dropped: true,
@@ -238,7 +246,11 @@ fn bounded_map(
             limits,
         }
     } else {
-        tracing::warn!(bag, "discarded over-limit record data");
+        tracing::warn!(
+            code = "record.over_limit",
+            bag,
+            "discarded over-limit record data"
+        );
         impl_bag::Bag {
             values: BTreeMap::new(),
             dropped: true,

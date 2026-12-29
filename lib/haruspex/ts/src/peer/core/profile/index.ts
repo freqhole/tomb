@@ -6,6 +6,7 @@ import { blake3 } from "@noble/hashes/blake3.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import { isAvatarHash } from "../../../avatar/value.js";
 import { parsePeerKey, type PeerKey } from "../../../identity/index.js";
+import { logger } from "../../../log.js";
 import { decodeMessageTolerant, encodeMessage } from "../../../protocol/codec.js";
 import type { ProfileResponseMessage } from "../../../protocol/messages.js";
 import { canonicalJson } from "../../../record/canonical.js";
@@ -31,12 +32,14 @@ const OWN_KIND = "peer_core_own_ext";
 const OWN_ID = RecordIdSchema.parse("own_ext");
 const FRIEND_KIND = "peer_core_friend_ext";
 const FRIEND_STATUS_KIND = "peer_core_friend_status";
+const log = logger("peer.profile");
 
 function revision(body: unknown): string | undefined {
   try {
     // hash the wire value, skipping undefined optionals added by the decoder.
     return bytesToHex(blake3(canonicalJson(JSON.parse(JSON.stringify(body)))));
   } catch {
+    log.warn("revision-failed", "profile revision failed");
     return undefined;
   }
 }
@@ -87,6 +90,7 @@ export function pruneProfileRevisions(ctx: CoreContext, snapshot: SocialSnapshot
 
 export async function observeProfileRevision(ctx: CoreContext, device: PeerKey, offered: string | undefined) {
   if (offered === undefined) return;
+  log.debug("observe", "checking profile revision");
   const entry = state(ctx);
   if (entry.closed) return;
   const peer = await profileIdentity(ctx, device);
@@ -116,7 +120,10 @@ export async function observeProfileRevision(ctx: CoreContext, device: PeerKey, 
     }
     if (entry.closed) return;
     stream = await dialDevice(ctx, peer, device);
-    if (!stream || entry.closed) return;
+    if (!stream || entry.closed) {
+      if (!entry.closed) log.warn("dial-unavailable", "profile request unavailable", { reason: "unavailable" });
+      return;
+    }
     pending.set(peer, stream);
     const opened = stream;
     cancel = ctx.clock.schedule((ctx.clock.now() + 10_000) as UnixMillis, () => {
@@ -241,6 +248,7 @@ export const profileReply = (ctx: CoreContext, from: PeerKey, friendOnly = false
 
 /** a push and a requested reply take the same authenticated contact-card path. */
 export async function receiveProfile(ctx: CoreContext, from: PeerKey, device: PeerKey, message: ProfileResponseMessage) {
+  log.debug("receive", "receiving profile");
   const edge = liveEdge(await ctx.readSender(from), from);
   if (!isFriend(edge?.status)) return;
   const { avatarDataUrl, bio, username, accentColor, ext, status } = message;
@@ -250,6 +258,7 @@ export async function receiveProfile(ctx: CoreContext, from: PeerKey, device: Pe
     card: { name: username || edge?.card?.name || from, bio, accent: accentColor ?? null, avatar },
   }, scopeFor(ctx.key, [from]), ctx.clock.now());
   if (!stored.ok) {
+    log.warn("store-refused", "profile storage refused", { reason: "failed" });
     ctx.emergent("profile_response_failed", ctx.describe(stored.error), from);
     return;
   }
@@ -283,7 +292,10 @@ export async function updateProfile(
     disclosedFields(policy, ctx.options.profileDisclosure, { audiences: ["friend"], groups: [] }));
   for (const edge of snapshot.edges) {
     if (edge.deleted_at == null && edge.peer_key !== null && isFriend(edge.status)) {
-      ctx.track(ctx.send(edge.peer_key, body).catch(() => "failed"));
+      ctx.track(ctx.send(edge.peer_key, body).catch(() => {
+        log.warn("push-failed", "profile push failed", { reason: "failed" });
+        return "failed";
+      }));
     }
   }
   ctx.options.onChange?.();

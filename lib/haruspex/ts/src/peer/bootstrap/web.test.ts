@@ -390,7 +390,7 @@ it("reports transport startup failure through offline status and change events",
 
   expect(middenFactory).toHaveBeenCalledTimes(1);
   expect(changed).toHaveBeenCalled();
-  expect(log).toHaveBeenCalledWith("transport startup failed", failure.message);
+  expect(log).toHaveBeenCalledWith("[hx peer.assemble.transport-start] transport startup failed");
   await state.peer.close();
   log.mockRestore();
 });

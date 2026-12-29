@@ -86,8 +86,11 @@ async fn list(
     } else {
         api.knocks.list_pending().await
     }
-    .map_err(|error| {
-        tracing::warn!(%error, "could not list resource requests");
+    .map_err(|_error| {
+        tracing::warn!(
+            code = "admin.requests_list_failed",
+            "could not list resource requests"
+        );
         AdminError::Failed
     })?;
     Ok(rows
@@ -281,7 +284,10 @@ impl PeerAdmin<'_> {
                         KnockErrorCode::NotFound => AdminError::NotFound,
                         KnockErrorCode::Unavailable => AdminError::NotImplemented,
                         _ => {
-                            tracing::warn!(%error, "could not ignore resource request");
+                            tracing::warn!(
+                                code = "admin.request_ignore_failed",
+                                "could not ignore resource request"
+                            );
                             AdminError::Failed
                         }
                     })?;
@@ -292,8 +298,11 @@ impl PeerAdmin<'_> {
 
     async fn publish_app_decision(&self, id: Uuid) {
         if let Some(access) = &self.access {
-            if let Err(error) = access.publish_knock_decision(id).await {
-                tracing::warn!(%error, %id, "could not publish committed request decision");
+            if let Err(_error) = access.publish_knock_decision(id).await {
+                tracing::warn!(
+                    code = "admin.request_publish_failed",
+                    "could not publish committed request decision"
+                );
             }
         }
     }
@@ -302,8 +311,11 @@ impl PeerAdmin<'_> {
 fn request_store_error(error: StoreError) -> AdminError {
     match error {
         StoreError::NotFound => AdminError::NotFound,
-        error => {
-            tracing::warn!(%error, "could not decide resource request");
+        _error => {
+            tracing::warn!(
+                code = "admin.request_decide_failed",
+                "could not decide resource request"
+            );
             AdminError::Failed
         }
     }

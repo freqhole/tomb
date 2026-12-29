@@ -1,11 +1,14 @@
 import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import QRCode from "qrcode";
+import { logger } from "../../../log.js";
 import { useT } from "../i18n/context.jsx";
 import { Divider } from "../primitives/divider/index.jsx";
 import { Icon } from "../primitives/icon/index.jsx";
 import { Loading } from "../primitives/loading/index.js";
 import { CopyButton } from "./copy-button.jsx";
+
+const log = logger("solid.shared.peer-key");
 
 type PeerKeyKind = "peer-id" | "profile" | "link-offer" | "invite";
 
@@ -89,7 +92,7 @@ export function QrLightboxButton(props: { value: string; label: string; class?: 
     lightbox?.showPopover?.();
     if (src()) return;
     void QRCode.toDataURL(props.value, { errorCorrectionLevel: "M", margin: 4, width: 1024 })
-      .then(setSrc, error => console.error("could not draw qr code", error));
+      .then(setSrc, () => log.error("qr", "qr code failed"));
   };
   return <>
     <button type="button" class={props.children ? props.class : `hx-button hx-button--ghost ${props.class ?? ""}`}

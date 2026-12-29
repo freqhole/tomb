@@ -10,7 +10,7 @@ INSTANCE_NAME = $(if $(NAME),$(NAME),default)
 CLI_COMMAND ?= help
 TAURI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-tauri/.data/$(INSTANCE_NAME))
 CLI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-cli/.data/$(INSTANCE_NAME))
-RUST_LOG ?= info
+RUST_LOG ?= warn,haruspex=info
 export RUST_LOG
 
 .PHONY: help install seal-wasm pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-cast-reset necropolis-rust necropolis-help check-necropolis-name

@@ -3,6 +3,7 @@
 // the bridge answers raw records and this side projects them, so the view-models are built once.
 
 import { z } from "zod";
+import { logger } from "../log.js";
 import type { ExistingDeviceState } from "../devices/link/machine.js";
 import { friendEdgeSchema } from "../record/friend-edge.js";
 import { outboundRequestFromWire, pendingRequestFromWire } from "../social/core/model/codec.js";
@@ -19,6 +20,7 @@ import type { ShareCounts } from "./shares.js";
 import type {
   EraseNotice, LocalPeer, Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerResult, PeerSnapshot,
 } from "./api.js";
+const log = logger("peer.remote");
 import type { BridgeReply, Cancel, Channel } from "./ports.js";
 import { listRequestOutbox, projectSnapshot } from "./snapshot.js";
 import { createRemoteChat } from "./chat-remote.js";
@@ -102,7 +104,7 @@ function remoteLink(channel: Channel, initial: unknown): PeerDeviceLink {
   const listeners = new Set<(state: ExistingDeviceState) => void>();
   let tail = Promise.resolve();
   const enqueue = (work: () => Promise<void>) => {
-    tail = tail.then(work).catch((error) => { console.error("device link bridge call failed", error); });
+    tail = tail.then(work).catch(() => { log.error("device-link-bridge", "device link bridge call failed"); });
   };
   const call = async (method: string, extra?: Record<string, unknown>) => {
     const reply = await channel.call({ method, params: extra === undefined ? params : { ...params, ...extra } });
@@ -277,8 +279,8 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       const outboundRequests = wire.outboundRequests.map((record) => outboundRequestFromWire(record));
       // only pending requests show how far they got; a bridge that cannot list its outbox still gets a snapshot.
       const requestOutbox = wire.outbox === undefined || !outboundRequests.some((request) => request.status === "pending")
-        ? [] : await listRequestOutbox(remote.outbox).catch((error: unknown) => {
-          console.warn("request outbox unavailable", error);
+        ? [] : await listRequestOutbox(remote.outbox).catch((_error: unknown) => {
+          log.warn("request-outbox", "request outbox unavailable");
           return [];
         });
       const snapshot = projectSnapshot({

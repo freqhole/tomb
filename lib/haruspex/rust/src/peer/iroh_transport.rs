@@ -291,12 +291,18 @@ impl Drop for IrohTransport {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let router = self.router.clone();
             runtime.spawn(async move {
-                if let Err(error) = router.shutdown().await {
-                    tracing::error!(%error, "could not shut down iroh transport");
+                if let Err(_error) = router.shutdown().await {
+                    tracing::error!(
+                        code = "transport.shutdown_failed",
+                        "could not shut down iroh transport"
+                    );
                 }
             });
         } else {
-            tracing::warn!("iroh transport dropped without a runtime for shutdown");
+            tracing::warn!(
+                code = "transport.shutdown_no_runtime",
+                "iroh transport dropped without a runtime for shutdown"
+            );
         }
     }
 }
@@ -308,27 +314,30 @@ impl Transport for IrohTransport {
     }
 
     async fn dial(&self, to: &PeerKey) -> Result<Box<dyn Stream>, DialError> {
-        let node_id = node_id_from_peer_key(to).ok_or_else(|| {
-            DialError::new(
-                DialErrorKind::Refused,
-                Some("peer key uses an unsupported key scheme or format".to_owned()),
-            )
-        })?;
-        let addr = self
-            .address_book
-            .as_ref()
-            .and_then(|book| book.resolve(to))
-            .unwrap_or_else(|| EndpointAddr::from(node_id));
-        if addr.id != node_id {
-            return Err(DialError::new(
-                DialErrorKind::Refused,
-                Some("address book returned an address for a different node id".to_owned()),
-            ));
-        }
+        let result: Result<Box<dyn Stream>, DialError> = async {
+            let node_id = node_id_from_peer_key(to).ok_or_else(|| {
+                DialError::new(
+                    DialErrorKind::Refused,
+                    Some("peer key uses an unsupported key scheme or format".to_owned()),
+                )
+            })?;
+            let addr = self
+                .address_book
+                .as_ref()
+                .and_then(|book| book.resolve(to))
+                .unwrap_or_else(|| EndpointAddr::from(node_id));
+            if addr.id != node_id {
+                return Err(DialError::new(
+                    DialErrorKind::Refused,
+                    Some("address book returned an address for a different node id".to_owned()),
+                ));
+            }
 
-        let connection =
-            match tokio::time::timeout(DIAL_TIMEOUT, self.endpoint.connect(addr, HARUSPEX_ALPN))
-                .await
+            let connection = match tokio::time::timeout(
+                DIAL_TIMEOUT,
+                self.endpoint.connect(addr, HARUSPEX_ALPN),
+            )
+            .await
             {
                 Ok(Ok(connection)) => connection,
                 Ok(Err(error)) => return Err(connect_error(error)),
@@ -339,23 +348,37 @@ impl Transport for IrohTransport {
                     ));
                 }
             };
-        let (send, recv) = match tokio::time::timeout(DIAL_TIMEOUT, connection.open_bi()).await {
-            Ok(Ok(streams)) => streams,
-            Ok(Err(error)) => return Err(connection_error(error)),
-            Err(_) => {
-                return Err(DialError::new(
-                    DialErrorKind::Timeout,
-                    Some("iroh stream open timed out".to_owned()),
-                ));
-            }
-        };
+            let (send, recv) = match tokio::time::timeout(DIAL_TIMEOUT, connection.open_bi()).await
+            {
+                Ok(Ok(streams)) => streams,
+                Ok(Err(error)) => return Err(connection_error(error)),
+                Err(_) => {
+                    return Err(DialError::new(
+                        DialErrorKind::Timeout,
+                        Some("iroh stream open timed out".to_owned()),
+                    ));
+                }
+            };
 
-        Ok(Box::new(IrohStream::new(
-            connection,
-            send,
-            recv,
-            Arc::clone(&self.closing),
-        )))
+            Ok::<Box<dyn Stream>, DialError>(Box::new(IrohStream::new(
+                connection,
+                send,
+                recv,
+                Arc::clone(&self.closing),
+            )))
+        }
+        .await;
+        let peer = hex::encode(&to.public_key[..to.public_key.len().min(4)]);
+        match &result {
+            Ok(_) => tracing::debug!(%peer, "iroh transport dial succeeded"),
+            Err(error) => tracing::warn!(
+                code = "transport.dial_failed",
+                %peer,
+                error_kind = %error.kind,
+                "iroh transport dial failed"
+            ),
+        }
+        result
     }
 
     fn on_stream(&self, handler: StreamHandler) -> Cancel {
@@ -404,11 +427,22 @@ impl ProtocolHandler for IrohProtocolHandler {
         let node_id = connection.remote_id().to_string();
         let Some(from) = peer_key_from_node_id(&node_id) else {
             self.unmapped_node_id_count.fetch_add(1, Ordering::Relaxed);
-            tracing::warn!(peer = %node_id, "iroh transport closed a connection with an unmapped node id");
+            tracing::warn!(
+                code = "transport.unmapped_peer",
+                "iroh transport closed a connection with an unmapped node id"
+            );
             connection.close(0u32.into(), b"unmapped node id");
             return Ok(());
         };
-        let (send, recv) = connection.accept_bi().await?;
+        let peer = hex::encode(&from.public_key[..from.public_key.len().min(4)]);
+        tracing::debug!(%peer, "iroh transport accepted a mapped connection");
+        let (send, recv) = connection.accept_bi().await.inspect_err(|_| {
+            tracing::warn!(
+                code = "peer_transport.accept_stream_failed",
+                %peer,
+                "iroh transport could not accept a stream"
+            );
+        })?;
         let stream = Box::new(IrohStream::new(
             connection,
             send,
@@ -422,8 +456,17 @@ impl ProtocolHandler for IrohProtocolHandler {
             .as_ref()
             .map(|(_, handler)| Arc::clone(handler));
         if let Some(handler) = handler {
-            handler(from, stream).await.map_err(AcceptError::from_err)?;
+            handler(from, stream).await.map_err(|error| {
+                tracing::warn!(
+                    code = "transport.handler_failed",
+                    %peer,
+                    error_kind = ?error.kind(),
+                    "iroh transport stream handler failed"
+                );
+                AcceptError::from_err(error)
+            })?;
         } else {
+            tracing::debug!(%peer, "iroh transport refused a stream without a handler");
             stream.close();
         }
         Ok(())
@@ -493,13 +536,13 @@ async fn close_stream(
 ) {
     let stopped = {
         let mut send = send.lock().await;
-        if let Err(error) = send.finish() {
-            tracing::debug!(%error, "iroh transport could not finish the send stream");
+        if send.finish().is_err() {
+            tracing::debug!("iroh transport could not finish the send stream");
         }
         send.stopped()
     };
-    if let Err(error) = recv.lock().await.stop(0u32.into()) {
-        tracing::debug!(%error, "iroh transport could not stop the receive stream");
+    if recv.lock().await.stop(0u32.into()).is_err() {
+        tracing::debug!("iroh transport could not stop the receive stream");
     }
     // dropping the last handle closes the connection at once and discards
     // whatever the peer has not acknowledged, so hold it until then.

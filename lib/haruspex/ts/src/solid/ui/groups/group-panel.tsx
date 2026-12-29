@@ -1,4 +1,5 @@
 import { createMemo, createSignal, createUniqueId, For, Show, useContext, type JSX } from "solid-js";
+import { logger } from "../../../log.js";
 import { accentFromHex, accentToHex } from "../../../state/accent-color.js";
 import type { FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
 import type { GroupResult, PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
@@ -18,6 +19,7 @@ import { Row } from "../patterns/row/index.jsx";
 import { SearchField } from "../patterns/search-field/index.jsx";
 import { WorkspaceDetail, WorkspaceLayout } from "../social-panel/workspace-layout.jsx";
 
+const log = logger("solid.group.panel");
 type OwnedGroup = PeerGroupsSnapshot["owned"][number];
 type MemberGroup = PeerGroupsSnapshot["memberOf"][number];
 type Group = OwnedGroup | MemberGroup;
@@ -122,8 +124,8 @@ export function GroupPanel(props: GroupPanelProps) {
       }
       setError(result.reason);
       return false;
-    } catch (cause) {
-      console.error("group panel action failed", cause);
+    } catch {
+      log.error("action", "group action failed");
       setError("failed");
       return false;
     } finally {
@@ -136,7 +138,7 @@ export function GroupPanel(props: GroupPanelProps) {
   const invite = async (group: OwnedGroup, friend: FriendView, onSuccess: () => void = () => { setInvitePicker(false); }) => {
     const key = parsePeerKey(friend.person.id);
     if (!key.ok) {
-      console.error("cannot invite a friend with an invalid peer id");
+      log.error("invite-invalid-peer", "invalid peer");
       setError("failed");
       return;
     }
@@ -338,7 +340,7 @@ export function GroupPanel(props: GroupPanelProps) {
                           setRemoveTarget(undefined);
                           if (key.ok) void run(() => props.groups.removeMember(group().id, key.peer_key));
                           else {
-                            console.error("cannot remove a member with an invalid peer id");
+                            log.error("remove-invalid-peer", "invalid peer");
                             setError("failed");
                           }
                         }} />

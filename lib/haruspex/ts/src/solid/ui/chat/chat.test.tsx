@@ -8,6 +8,12 @@ import { ChatConversationHeader } from "./conversation-header.jsx";
 import { ChatMessageList, type ChatMessageDay } from "./thread/message-list.jsx";
 import { UiI18nProvider } from "../i18n/context.jsx";
 import { defaultUiTranslator } from "../../../i18n/index.js";
+import { setLogSink } from "../../../log.js";
+import { cast } from "../../../testing/peer/cast.js";
+import { buildWorld } from "../../../testing/peer/world.js";
+import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import { PeerChatThread, type PeerChatBinding } from "./peer-chat.jsx";
+import type { ChatResult, ChatThreadView } from "../../../peer/chat.js";
 
 describe("chat previews", () => {
   it("shows supplied days in order and only describes delivery for own messages", () => {
@@ -94,6 +100,51 @@ describe("chat previews", () => {
     } finally {
       dispose();
       host.remove();
+    }
+  });
+
+  it("shows a translated safe refusal reason without exposing its detail", async () => {
+    const world = buildWorld(["nancy"]);
+    const original = world.peers.nancy;
+    const base = await original.snapshot();
+    const person: PersonView = { id: cast.sluggo.key, name: "sluggo", initials: "S", tone: "violet", description: "" };
+    const snapshot: PeerChatBinding["snapshot"] = {
+      ...base, connection: "online",
+      friends: { groups: [{ id: "friends", heading: "friends", friends: [{ person, presence: "online" }] }] },
+      chat: { ...base.chat, sealStatus: "ready",
+        sealed: [{ peer: cast.sluggo.key, state: "ready", devices: [], suite: "test", classicalOnly: false }] },
+    };
+    const send = vi.fn(async (): Promise<ChatResult<string>> => ({
+      ok: false, reason: "limit_reached", limit: "chatText", max: 1, current: 2, detail: "private secret",
+    }));
+    const peer: PeerChatBinding["peer"] = {
+      key: original.key, subscribe: original.subscribe, chat: { ...original.chat, send },
+    };
+    const thread: ChatThreadView = {
+      id: "thread", members: [person], createdAt: 0, lastActivityAt: 0, unread: 0, muted: false,
+    };
+    const lines: string[] = [];
+    setLogSink((_level, line) => lines.push(line));
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const dispose = render(() => <PeerChatThread peer={peer} snapshot={snapshot} thread={thread}>
+      {(body, composer) => <>{body}{composer}</>}
+    </PeerChatThread>, host);
+    try {
+      const input = host.querySelector("textarea")!;
+      input.value = "private draft";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("limit reached"));
+      expect(input.value).toBe("private draft");
+      expect(host.textContent).not.toContain("private secret");
+      expect(lines.join(" ")).not.toContain("private");
+      expect(lines).toContain('[hx solid.chat.peer.action-refused] chat action refused {"reason":"limit_reached"}');
+    } finally {
+      dispose();
+      host.remove();
+      setLogSink(undefined);
+      await original.close();
     }
   });
 });

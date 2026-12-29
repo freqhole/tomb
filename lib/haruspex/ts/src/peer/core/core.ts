@@ -1,4 +1,5 @@
 import type { PeerKey } from "../../identity/index.js";
+import { logger } from "../../log.js";
 import { RelayLimitsSchema } from "../../protocol/codegen/schema.js";
 import type { AppEntry, InboxItemDelivery } from "../../inbox/model.js";
 import { createMemoryAvatarStore } from "../../avatar/memory.js";
@@ -52,6 +53,8 @@ import { entry } from "./notifications/entry.js";
 import { createShares, receiveShare } from "./shares.js";
 import type { PeerShares, ShareCounts } from "../shares.js";
 import { personView, type DeviceProjectionInput } from "../projections.js";
+
+const log = logger("peer.core");
 
 // how often an open device refreshes its own activity entry, besides at start and at close.
 const ACTIVITY_INTERVAL_MS = 10 * 60_000;
@@ -197,13 +200,13 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         chat.outboxChanged(current, event.item);
         for (const listener of [...outboxListeners]) {
           try { listener(event); }
-          catch (error) { console.error("outbox change listener failed", error); }
+          catch { log.error("outbox-change-listener", "outbox change listener failed"); }
         }
         settings.onChange?.();
       },
       failed(entry) {
         try { options.onOutboxFailure?.(entry); }
-        catch (error) { console.error("outbox failure listener failed", error); }
+        catch { log.error("outbox-failure-listener", "outbox failure listener failed"); }
       },
       attempted(item) {
         if (trace.active && item.kind === "friend-request") {

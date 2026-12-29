@@ -1,6 +1,7 @@
 import { Dialog } from "@kobalte/core/dialog";
 import { createEffect, createMemo, mergeProps, on, untrack, createResource, createSignal, createUniqueId, onCleanup, onMount, For, Show, useContext, type ComponentProps, type JSX } from "solid-js";
 import { Dynamic, Portal } from "solid-js/web";
+import { logger } from "../../../log.js";
 import type { Peer, PeerFailure, PeerResult, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
@@ -26,6 +27,7 @@ import type { NotificationSink } from "../../../inbox/read-model/contracts.js";
 import { NotificationThread, useNotificationContext } from "./notification-context.js";
 import type { JoinInviteSource } from "../requests/join-invite.jsx";
 
+const log = logger("solid.social.panel");
 
 // PROFILE_PRESENTATION_NAMESPACE, written out so the core UI chunk stays free of zod.
 const PRESENTATION_NAMESPACE = "presentation";
@@ -244,10 +246,10 @@ function ConnectedPanel(props: SocialPanelProps & {
     try {
       const result = await command();
       if (result.ok) return true;
-      console.error("social panel command refused", result);
+      log.error("command-refused", "social command refused");
       setFailure(explain?.(result));
-    } catch (error) {
-      console.error("social panel command failed", error);
+    } catch {
+      log.error("command-failed", "social command failed");
     } finally {
       setBusy(false);
     }
@@ -265,14 +267,14 @@ function ConnectedPanel(props: SocialPanelProps & {
     try {
       const result = await command();
       if (!result.ok && result.reason !== "invalid_profile") {
-        console.error("social panel profile update failed", result);
+        log.error("profile-refused", "profile update refused");
         setFailed(true);
       }
       return result;
-    } catch (error) {
-      console.error("social panel profile update failed", error);
+    } catch {
+      log.error("profile-failed", "profile update failed");
       setFailed(true);
-      return { ok: false, reason: "failed", detail: String(error) };
+      return { ok: false, reason: "failed", detail: "profile update failed" };
     } finally {
       setBusy(false);
     }
@@ -356,7 +358,7 @@ function ConnectedPanel(props: SocialPanelProps & {
       try {
         storage = notificationPreferenceStorage(window.localStorage, view.snapshot.self.id);
         initial = storage.load();
-      } catch (error) { console.error("could not load notification preferences", error); }
+      } catch { log.error("notification-prefs", "notification preferences failed"); }
     }
     const notifications = props.notifications ?? createNotificationControls({
       initial, save: storage?.save, sound: audio, focused, show: props.notificationSink,

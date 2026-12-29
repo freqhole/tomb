@@ -1,7 +1,10 @@
 import { z } from "zod";
+import { logger } from "../../log.js";
 import { createRemotePeer, type BridgeReply, type Channel, type RemotePeer } from "../remote.js";
 import type { Bootstrap, BootstrapError, BootstrapResult, BootstrapState } from "./bootstrap.js";
 import { bootstrapErrorSchema, bootstrapStateSchema } from "./schema.js";
+
+const log = logger("peer.bootstrap.remote");
 
 type RemoteBootstrapState = Exclude<BootstrapState, { phase: "ready" }> |
   { readonly phase: "ready"; readonly peer: RemotePeer };
@@ -35,7 +38,7 @@ export function createRemoteBootstrap(call: Channel | Channel["call"]): RemoteBo
     state = next;
     for (const listener of listeners) {
       try { listener(next); }
-      catch (error) { console.error("bootstrap change listener failed", error); }
+      catch (_error) { log.error("listener", "bootstrap change listener failed"); }
     }
   }
 

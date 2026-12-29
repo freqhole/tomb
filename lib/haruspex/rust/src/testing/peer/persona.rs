@@ -294,7 +294,10 @@ pub async fn start_persona(
                 break;
             }
             if let Err(error) = runtime.handle(event).await {
-                tracing::error!("persona action failed: {error}");
+                tracing::error!(
+                    code = "testing.persona_action_failed",
+                    "persona action failed"
+                );
                 runtime.failures.push(error);
             }
         }

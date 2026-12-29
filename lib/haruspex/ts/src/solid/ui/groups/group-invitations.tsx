@@ -1,9 +1,12 @@
 import { createSignal, For, Show } from "solid-js";
+import { logger } from "../../../log.js";
 import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
 import { useT } from "../i18n/context.jsx";
 import { PersonProfileRef } from "../people/person-profile-ref.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { Button } from "../primitives/index.js";
+
+const log = logger("solid.group.invitations");
 
 export function GroupInvitations(props: {
   invitations: PeerGroupsSnapshot["invites"];
@@ -19,8 +22,8 @@ export function GroupInvitations(props: {
     try {
       const result = await props.groups.respondToInvite(...args);
       setError(!result.ok);
-    } catch (cause) {
-      console.error("group invitation response failed", cause);
+    } catch {
+      log.error("response", "invitation response failed");
       setError(true);
     } finally {
       setBusy(false);

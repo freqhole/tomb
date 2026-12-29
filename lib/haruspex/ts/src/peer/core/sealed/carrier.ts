@@ -2,6 +2,7 @@
 // it answers and agrees on the ticket exchange, else handed to the peer's relays (plan 2.8).
 
 import { fromBase64url } from "../../../identity/foundation/base64url.js";
+import { logger } from "../../../log.js";
 import type { PeerKey } from "../../../identity/index.js";
 import { relayKind } from "../../../seal/kinds.js";
 import type { HeldItem } from "../../../seal/wasm/index.js";
@@ -18,6 +19,7 @@ export interface Greeted {
 }
 
 type Greet = (identity: PeerKey, device: PeerKey) => Promise<Greeted | undefined>;
+const log = logger("peer.chat.carrier");
 
 /**
  * hands the item to the device itself; true once the device answered for it (an item it keeps to
@@ -41,17 +43,32 @@ async function direct(greet: Greet, identity: PeerKey, device: PeerKey, item: He
 export function createWireCarrier(ctx: CoreContext, greet: Greet): CiphertextCarrier {
   return {
     async deliver(envelope) {
+      log.debug("start", "delivering sealed item");
       const item = unframe(envelope.sealed, 0);
-      if (!item) return { ok: false, reason: "a malformed sealed item" };
+      if (!item) {
+        log.warn("frame-invalid", "sealed item refused", { reason: "malformed" });
+        return { ok: false, reason: "a malformed sealed item" };
+      }
       const device = envelope.device as PeerKey;
       // a device that does not answer is the relays' to reach.
-      if (await direct(greet, envelope.to, device, item).catch(() => false)) return { ok: true, receipt: "delivered" };
+      if (await direct(greet, envelope.to, device, item).catch(() => {
+        log.warn("direct-failed", "direct delivery failed", { reason: "failed" });
+        return false;
+      })) return { ok: true, receipt: "delivered" };
+      log.debug("relay-stage", "trying relay delivery");
       const payload = fromBase64url(item.payload);
-      if (!payload) return { ok: false, reason: "a malformed sealed item" };
+      if (!payload) {
+        log.warn("payload-invalid", "sealed item refused", { reason: "malformed" });
+        return { ok: false, reason: "a malformed sealed item" };
+      }
       const held = await ctx.relay.handOffItem({
         kind: item.kind, suite: item.suite, target: device, ...(item.slot !== null && { slot: item.slot }),
         ttlMs: relayKind(item.kind)?.caps.defaultTtlMs ?? 0, payload,
-      }).catch(() => 0);
+      }).catch(() => {
+        log.warn("relay-failed", "relay delivery failed", { reason: "failed" });
+        return 0;
+      });
+      if (!held) log.warn("delivery-refused", "sealed item not accepted", { reason: "unavailable" });
       return held > 0 ? { ok: true, receipt: "held" } : { ok: false, reason: "no device or relay took the item" };
     },
   };

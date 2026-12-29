@@ -1,5 +1,6 @@
 import { isAvatarData } from "../../avatar/value.js";
 import type { LinkBundle } from "../../devices/link/messages.js";
+import { logger } from "../../log.js";
 import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import type { DeviceOp, IdentityRef } from "../../devices/ops.js";
 import { createGenesis } from "../../devices/statement.js";
@@ -13,6 +14,8 @@ import { createPeerFromLink, type PeerFromLinkOptions, type PeerOptions } from "
 import type { LocalPeer } from "../api.js";
 import type { Cancel, Clock, IdSource } from "../ports.js";
 import type { ProfilePatch } from "../core/profile/rules.js";
+
+const log = logger("peer.bootstrap");
 
 export interface CreateIdentityInput {
   readonly name: string;
@@ -176,8 +179,8 @@ export function createBootstrap<Key>(ports: BootstrapPorts<Key>): Bootstrap {
     for (const listener of listeners) {
       try {
         listener(next);
-      } catch (error) {
-        console.error("bootstrap change listener failed", error);
+      } catch (_error) {
+        log.error("change-listener", "bootstrap change listener failed");
       }
     }
   }

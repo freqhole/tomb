@@ -138,8 +138,11 @@ impl LocalAdminAuthority for SqliteAdminAuthority {
     }
 }
 
-fn failed(error: impl std::fmt::Display) -> AdminError {
-    tracing::warn!(%error, "resource administration failed");
+fn failed(_error: impl std::fmt::Display) -> AdminError {
+    tracing::warn!(
+        code = "admin.sqlite_failed",
+        "resource administration failed"
+    );
     AdminError::Failed
 }
 

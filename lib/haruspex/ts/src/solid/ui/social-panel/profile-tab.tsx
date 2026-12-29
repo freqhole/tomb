@@ -1,4 +1,5 @@
 import { createEffect, createSignal, createUniqueId, on, Show } from "solid-js";
+import { logger } from "../../../log.js";
 import type { PeerResult, PeerSnapshot, ProfilePatch, ProfileUpdateError } from "../../../peer/api.js";
 import type { MessageKey } from "../../../i18n/generated.js";
 import { accentFromHex, accentToHex } from "../../../state/accent-color.js";
@@ -10,6 +11,8 @@ import { HxPresentationCard } from "../presentation/index.js";
 import { HxPersonAbout } from "../presentation/presentation-card.jsx";
 import { Button, TextField } from "../primitives/index.js";
 import { PeerKeyDisplay, ShareProfile } from "../shared/peer-key-display.jsx";
+
+const log = logger("solid.profile");
 
 const errorMessages: Record<ProfileUpdateError, { key: MessageKey; field?: keyof ProfileDraft }> = {
   display_name_too_long: { key: "profile-error-display-name-too-long", field: "name" },
@@ -166,14 +169,17 @@ export function ProfileTab(props: {
         return;
       }
       if (result.reason === "invalid_profile") {
+        log.warn("save-invalid", "profile update invalid");
         const error = errorMessages[result.error];
         const message = t(error.key);
         if (error.field) setErrors({ [error.field]: message });
         else setFormError(message);
       } else {
+        log.warn("save-refused", "profile update refused");
         setFormError(t("profile-error-save-failed"));
       }
     } catch {
+      log.error("save-caught", "profile update failed");
       setFormError(t("profile-error-save-failed"));
     } finally {
       setSaving(false);
@@ -183,6 +189,7 @@ export function ProfileTab(props: {
     try {
       change("avatar", await readDataUrl(resized ?? file));
     } catch {
+      log.warn("avatar-caught", "profile avatar failed");
       setErrors(current => ({ ...current, avatar: t("profile-error-avatar-invalid") }));
     }
   };
@@ -311,8 +318,12 @@ function StatusEditor(props: {
         text: text(), ...(emoji().trim() && { emoji: emoji().trim() }), ...(clearAt && { clearAt }),
       } });
       if (result.ok) props.close();
-      else setError(t(result.reason === "invalid_profile" ? errorMessages[result.error].key : "profile-error-save-failed"));
+      else {
+        log.warn("status-refused", "profile status refused");
+        setError(t(result.reason === "invalid_profile" ? errorMessages[result.error].key : "profile-error-save-failed"));
+      }
     } catch {
+      log.error("status-caught", "profile status failed");
       setError(t("profile-error-save-failed"));
     } finally {
       setSaving(false);

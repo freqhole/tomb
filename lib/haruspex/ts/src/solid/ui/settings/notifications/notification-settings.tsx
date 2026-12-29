@@ -1,7 +1,10 @@
 import { createSignal, For, onCleanup, Show } from "solid-js";
+import { logger } from "../../../../log.js";
 import type { NotificationControls, NotificationPreferences } from "../../../../sounds/sounds.js";
 import { useT } from "../../i18n/context.jsx";
 import { ToggleRow } from "../toggle-row.jsx";
+
+const log = logger("solid.settings.notifications");
 
 export function NotificationSettings(props: { controls: NotificationControls }) {
   const t = useT();
@@ -18,8 +21,8 @@ export function NotificationSettings(props: { controls: NotificationControls }) 
     try {
       props.controls.update({ [key]: checked });
       setFailed(false);
-    } catch (error) {
-      console.error("could not save notification preferences", error);
+    } catch {
+      log.error("preferences-save", "notification preferences failed");
       setFailed(true);
     }
   };

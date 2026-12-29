@@ -142,7 +142,7 @@ impl FriendzProtocolHandler {
         // short timeout as a safety net) before letting the connection
         // close on drop.
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), send.stopped()).await;
-        tracing::debug!(peer = %peer_node_id, "friendz: sent message on new outbound stream");
+        tracing::debug!(peer = %peer_node_id.chars().take(8).collect::<String>(), "friendz: sent message on new outbound stream");
         Ok(())
     }
 
@@ -174,13 +174,13 @@ impl FriendzProtocolHandler {
         for peer_id in get_friend_ids() {
             let addr = match bare_addr(&peer_id) {
                 Ok(addr) => addr,
-                Err(e) => {
-                    tracing::debug!(peer = %peer_id, error = %e, "friendz: invalid friend node id");
+                Err(_) => {
+                    tracing::debug!("friendz: invalid friend node id");
                     continue;
                 }
             };
-            if let Err(e) = self.send_heartbeat_to(&endpoint, addr).await {
-                tracing::debug!(peer = %peer_id, error = %e, "friendz: initial announce failed");
+            if self.send_heartbeat_to(&endpoint, addr).await.is_err() {
+                tracing::debug!("friendz: initial announce failed");
             }
         }
 
@@ -190,17 +190,17 @@ impl FriendzProtocolHandler {
                     for peer_id in self.service.online_peers().await {
                         let addr = match bare_addr(&peer_id) {
                             Ok(addr) => addr,
-                            Err(e) => {
-                                tracing::debug!(peer = %peer_id, error = %e, "friendz: invalid friend node id");
+                            Err(_) => {
+                                tracing::debug!("friendz: invalid friend node id");
                                 continue;
                             }
                         };
-                        if let Err(e) = self.send_heartbeat_to(&endpoint, addr).await {
-                            tracing::debug!(peer = %peer_id, error = %e, "friendz: heartbeat failed");
+                        if self.send_heartbeat_to(&endpoint, addr).await.is_err() {
+                            tracing::debug!("friendz: heartbeat failed");
                         }
                     }
-                    for id in self.service.sweep_timeouts().await {
-                        tracing::debug!(peer = %id, "friendz: peer offline (timeout)");
+                    for _id in self.service.sweep_timeouts().await {
+                        tracing::debug!("friendz: peer offline (timeout)");
                     }
                 }
                 _ = discovery_interval.tick() => {
@@ -235,7 +235,7 @@ fn bare_addr(peer_id: &str) -> Result<EndpointAddr, FriendzTransportError> {
 impl ProtocolHandler for FriendzProtocolHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let node_id = connection.remote_id().to_string();
-        tracing::info!(peer = %node_id, "friendz: accepted inbound connection");
+        tracing::info!(peer = %node_id.chars().take(8).collect::<String>(), "friendz: accepted inbound connection");
 
         // the caller's role is a transport/app concern this handler does
         // not resolve (haruspex's acl evaluator needs an identity lookup +
@@ -244,16 +244,18 @@ impl ProtocolHandler for FriendzProtocolHandler {
         // with its own resolution before calling `dispatch`.
         let caller = Caller::new(node_id.clone(), Role::Viewer);
 
-        let (mut send, mut recv) = connection.accept_bi().await.map_err(|e| {
-            tracing::warn!(peer = %node_id, error = %e, "friendz: failed to accept bi stream");
-            e
+        let (mut send, mut recv) = connection.accept_bi().await.inspect_err(|_| {
+            tracing::warn!(
+                code = "transport.accept_stream_failed",
+                "failed to accept bi stream"
+            );
         })?;
 
-        if let Err(error) =
+        if let Err(_error) =
             serve_registered_stream(&self.service, &caller, &self.router, &mut recv, &mut send)
                 .await
         {
-            tracing::warn!(peer = %node_id, %error, "friendz: stream failed");
+            tracing::warn!(code = "transport.stream_failed", "stream failed");
         }
 
         Ok(())

@@ -108,7 +108,10 @@ fn create(path: &Path, material: &BootstrapMaterial) -> Result<(), BootstrapErro
     };
     let result = publish();
     if let Err(error) = fs::remove_file(&staging) {
-        tracing::error!(%error, "could not remove staged identity key");
+        tracing::error!(
+            code = "identity.staging_remove_failed",
+            "could not remove staged identity key"
+        );
         return result.and(Err(BootstrapError::failed(error)));
     }
     #[cfg(unix)]

@@ -35,27 +35,43 @@ impl PeerChat<'_> {
         thread: &str,
         input: impl Into<ChatSendInput<'a>>,
     ) -> Result<String, ChatError> {
-        let input = input.into();
-        known_thread(self.0, thread).await?;
-        if input.text.trim().is_empty() {
-            return Err(ChatError::new(
-                ChatErrorCode::InvalidText,
-                "a chat message needs text",
-            ));
+        let result = async {
+            let input = input.into();
+            known_thread(self.0, thread).await?;
+            if input.text.trim().is_empty() {
+                return Err(ChatError::new(
+                    ChatErrorCode::InvalidText,
+                    "a chat message needs text",
+                ));
+            }
+            let length = input.text.chars().count();
+            let max = self.0.options.limits.get(SocialLimitName::ChatText);
+            if length > max {
+                return Err(ChatError::limited(LimitReached {
+                    limit: SocialLimitName::ChatText,
+                    max,
+                    current: length,
+                }));
+            }
+            if self.0.options.chat.is_none() {
+                return Err(ChatError::unavailable());
+            }
+            send(self.0, thread, input).await
         }
-        let length = input.text.chars().count();
-        let max = self.0.options.limits.get(SocialLimitName::ChatText);
-        if length > max {
-            return Err(ChatError::limited(LimitReached {
-                limit: SocialLimitName::ChatText,
-                max,
-                current: length,
-            }));
+        .await;
+        if let Err(error) = &result {
+            tracing::warn!(
+                code = "chat.send_refused",
+                reason = error.code.as_str(),
+                limit = error
+                    .limit
+                    .as_ref()
+                    .map(|limit| limit.limit.as_str())
+                    .unwrap_or("none"),
+                "chat send refused"
+            );
         }
-        if self.0.options.chat.is_none() {
-            return Err(ChatError::unavailable());
-        }
-        send(self.0, thread, input).await
+        result
     }
 }
 
@@ -232,6 +248,7 @@ pub(super) async fn send(
         error => error.into(),
     })?;
     super::backlog::report_evictions(evicted);
+    tracing::debug!(message = %id.chars().take(8).collect::<String>(), "chat message queued");
     ctx.chat_emit(ChatEvent::Message {
         thread: thread.to_owned(),
         message: id.clone(),

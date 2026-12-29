@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import { logger } from "../../../log.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { PeerIdScanner } from "../friends/peer-id-scanner.jsx";
 import { useT } from "../i18n/context.jsx";
@@ -6,6 +7,8 @@ import { PersonRow } from "../people/person-row.jsx";
 import { Screen } from "../patterns/screen/index.jsx";
 import { Button, Checkbox } from "../primitives/index.js";
 import type { AppInviteStatus } from "../apps/app-directory.js";
+
+const log = logger("solid.request.join-invite");
 
 // needs: authority-backed app and hub invite inspection and redemption. the source must strictly
 // validate and bound invite payloads before decoding, and inspect without redeeming.
@@ -72,7 +75,7 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
       setError(!result);
     } catch {
       if (current !== generation) return;
-      console.error("could not inspect invitation");
+      log.error("inspect", "invitation inspection failed");
       setError(true);
     } finally {
       if (current === generation) setBusy(false);
@@ -93,7 +96,7 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
       setError(!joined);
     } catch {
       if (current !== generation) return;
-      console.error("could not join invitation");
+      log.error("redeem", "invitation redemption failed");
       setError(true);
     } finally {
       if (current === generation) {

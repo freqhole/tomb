@@ -319,6 +319,7 @@ pub fn decode_with_registry<M: RegisteredKind>(
             let dropped = super::kinds::gossip::drop_unsupported_digest_entries(object);
             if dropped > 0 {
                 tracing::warn!(
+                    code = "protocol.digest_entry_unsupported",
                     count = dropped,
                     "dropped gossip digest entries with unsupported authorizing values"
                 );

@@ -1,5 +1,8 @@
 import { createContext, createEffect, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
+import { logger } from "../../../log.js";
 import type { PeerNotifications } from "../../../inbox/read-model/contracts.js";
+
+const log = logger("solid.social.notification");
 
 export const NotificationThread = createContext<{
   focused: Accessor<boolean>;
@@ -28,9 +31,9 @@ export function useNotificationContext(
   const report = (context: { focused: boolean; thread?: string }) => {
     try {
       void Promise.resolve(notifications?.setContext(context)).then(result => {
-        if (result?.ok === false) console.error("notification viewing context refused", result);
-      }).catch(error => console.error("notification viewing context failed", error));
-    } catch (error) { console.error("notification viewing context failed", error); }
+        if (result?.ok === false) log.error("context-refused", "notification context refused");
+      }).catch(() => log.error("context-failed", "notification context failed"));
+    } catch { log.error("context-threw", "notification context failed"); }
   };
   const currentFocus = () => hostFocused?.() ?? focused();
   createEffect(() => report({ focused: currentFocus(), thread: thread() }));

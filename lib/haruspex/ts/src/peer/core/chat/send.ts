@@ -4,6 +4,7 @@
 // far the message got.
 
 import type { PeerKey } from "../../../identity/index.js";
+import { logger } from "../../../log.js";
 import type { SocialStore, SocialTransaction } from "../../../social/core/contracts.js";
 import { checkLimit } from "../../../social/core/limits.js";
 import { liveEdge } from "../../../social/friend/edge.js";
@@ -24,6 +25,8 @@ import {
 } from "./records.js";
 
 export type Emit = (current: CoreContext, event: ChatEvent) => void;
+
+const log = logger("peer.chat.send");
 
 export const detail = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -93,17 +96,33 @@ async function pendingTo(current: CoreContext, friend: PeerKey): Promise<number>
 }
 
 export async function sendText(current: CoreContext, emit: Emit, thread: string, input: ChatSendInput): Promise<ChatResult<string>> {
+  log.debug("start", "queuing chat");
   const me = current.key;
   const [record, newest] = await reading(current.store, async (tx) =>
     [await loadThread(tx, thread), (await tx.pageOrdered(MESSAGE_KIND, thread, { limit: 1 }))[0]?.at] as const);
-  if (!record) return chatFailure("not_found", "no such chat thread");
+  if (!record) {
+    log.warn("thread-missing", "chat queue refused", { reason: "not_found" });
+    return chatFailure("not_found", "no such chat thread");
+  }
   const friend = pairPeer(record, me);
-  if (!friend) return chatFailure("unavailable", "sealing needs a derived pair thread");
-  if (pairThread(me, friend) !== thread) return chatFailure("not_found", "no such chat thread");
+  if (!friend) {
+    log.warn("pair-unavailable", "chat queue refused", { reason: "unavailable" });
+    return chatFailure("unavailable", "sealing needs a derived pair thread");
+  }
+  if (pairThread(me, friend) !== thread) {
+    log.warn("thread-mismatch", "chat queue refused", { reason: "not_found" });
+    return chatFailure("not_found", "no such chat thread");
+  }
   const refused = await friendCheck(current, friend);
-  if (refused) return refused;
+  if (refused) {
+    log.warn("friend-refused", "chat queue refused", { reason: refused.reason });
+    return refused;
+  }
   const limited = checkLimit(current.limits, "chatPending", await pendingTo(current, friend));
-  if (limited) return limited;
+  if (limited) {
+    log.warn("pending-limit", "chat queue refused", { reason: "limit_reached" });
+    return limited;
+  }
   // a message sorts after everything its sender has seen, even in the same millisecond or on a
   // clock that runs behind a peer's, so a reply never lands above what it answers.
   const now = Math.max(current.clock.now(), (newest ?? -Infinity) + 1);
@@ -112,10 +131,16 @@ export async function sendText(current: CoreContext, emit: Emit, thread: string,
   const id = contentId(me, nonce);
   const parent = input.replyTo === undefined ? undefined
     : await reading(current.store, (tx) => findMessage(tx, thread, input.replyTo!));
-  if (input.replyTo !== undefined && !parent) return chatFailure("not_found", "no such chat message");
+  if (input.replyTo !== undefined && !parent) {
+    log.warn("reply-missing", "chat queue refused", { reason: "not_found" });
+    return chatFailure("not_found", "no such chat message");
+  }
   const content = { ...textContent(nonce, now, input.text), ...(input.ext && { ext: input.ext }),
     ...(parent && { reply: { to: parent.id, quote: [...parent.text].slice(0, CHAT_QUOTE_MAX).join("") } }) };
-  if (parse(encode(content), current.limits.chatText).type !== "known") return chatFailure("failed", "invalid chat content");
+  if (parse(encode(content), current.limits.chatText).type !== "known") {
+    log.warn("content-invalid", "chat queue refused", { reason: "invalid_text" });
+    return chatFailure("failed", "invalid chat content");
+  }
   const message = { ...applyText(thread, id, me, content, now)!, status: "pending" as const };
   const inserted = await chatMutation(current, () => writing(current.store, async (tx) => {
     if (!await putMessage(tx, message)) throw new Error("chat message id already exists");
@@ -128,7 +153,11 @@ export async function sendText(current: CoreContext, emit: Emit, thread: string,
     const result = await current.outbox.insert(tx, { id, kind: CHAT_OUTBOX, target: friend, payloadRef: id });
     return result.ok ? { ...result, changed, reactionChanged } : result;
   }));
-  if (!inserted.ok) return inserted.reason === "limit_reached" ? inserted : chatFailure("failed", inserted.detail);
+  if (!inserted.ok) {
+    log.warn("outbox-refused", "chat queue refused", { reason: inserted.reason });
+    return inserted.reason === "limit_reached" ? inserted : chatFailure("failed", inserted.detail);
+  }
+  log.debug("queued", "chat queued");
   emit(current, { type: "chat.message", thread, message: id });
   for (const reply of inserted.changed) emit(current, { type: "chat.changed", thread, message: reply });
   if (inserted.reactionChanged) emit(current, { type: "chat.changed", thread, message: id });
@@ -154,6 +183,7 @@ export const failed = (current: CoreContext, emit: Emit, item: OutboxItem) => se
  * item still waiting to the carrier, in order, until one is refused.
  */
 export async function carry(current: CoreContext, emit: Emit, chat: PeerChatOptions, item: OutboxItem): Promise<OutboxDelivery> {
+  log.debug("carry-start", "carrying chat");
   const now = current.clock.now();
   const thread = pairThread(current.key, item.target);
   const staged = await chatMutation(current, async () => {
@@ -165,14 +195,20 @@ export async function carry(current: CoreContext, emit: Emit, chat: PeerChatOpti
     if (body.conversation !== thread) throw new Error("chat outbox conversation does not match its audience");
     let items: readonly ChatCarrierEnvelope[];
     try { items = await chat.seal.seal(item.target, CHAT_CONTENT_TYPE, encode(body.content), now); }
-    catch (error) { return { result: { status: "retry", reason: detail(error) } as OutboxDelivery }; }
+    catch (error) {
+      log.warn("seal-retry", "chat sealing will retry", { reason: "failed" });
+      return { result: { status: "retry", reason: detail(error) } as OutboxDelivery };
+    }
     const row = await writing(current.store, (tx) => putOut(tx, item.id, { items }, stored.row, now));
     return { row, waiting: items };
   });
   if ("result" in staged && staged.result) return staged.result;
   const { row, waiting } = staged;
   const carrier = carrierOf(current, chat);
-  if (!carrier) return { status: "retry", reason: "chat has no carrier" };
+  if (!carrier) {
+    log.warn("carrier-missing", "chat carrier unavailable", { reason: "unavailable" });
+    return { status: "retry", reason: "chat has no carrier" };
+  }
   const queue: ChatCarrierEnvelope[] = [...waiting];
   let held = false;
   let refused: string | undefined;
@@ -189,6 +225,7 @@ export async function carry(current: CoreContext, emit: Emit, chat: PeerChatOpti
   }
   const previous = row;
   if (refused !== undefined) {
+    log.warn("carry-retry", "chat delivery will retry", { reason: "failed" });
     await writing(current.store, (tx) => putOut(tx, item.id, { items: queue }, previous, now));
     return { status: "retry", reason: refused };
   }
