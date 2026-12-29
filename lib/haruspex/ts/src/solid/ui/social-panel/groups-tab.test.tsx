@@ -95,12 +95,12 @@ it("shows owner controls and limits the invite picker to friends who are not mem
     ui.host.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
     expect(ui.host.textContent).toContain("sluggo");
     ui.host.querySelector<HTMLButtonElement>('[data-tour="group-invite-picker"]')?.click();
-    expect(ui.host.querySelector('[data-tour="group-invite-picker"]')?.textContent).toContain("groups-invite-picker");
+    expect(ui.host.querySelector('[data-tour="group-invite-picker"]')?.textContent).toContain("friend-picker-title");
     expect(ui.host.textContent).toContain("fritzi");
     expect(ui.host.textContent).not.toContain("butch");
-    Array.from(ui.host.querySelectorAll<HTMLElement>(".hx-group-panel__invite .hx-group-panel__member"))
+    Array.from(ui.host.querySelectorAll<HTMLElement>(".hx-friend-picker__item"))
       .find(row => row.textContent?.includes("fritzi"))
-      ?.querySelector<HTMLButtonElement>(".hx-group-panel__invite-button")?.click();
+      ?.querySelector<HTMLButtonElement>(".hx-friend-picker__send")?.click();
     await vi.waitFor(() => expect(ui.groups.invite).toHaveBeenCalledWith("group-one", fritzi.id));
     await chooseMemberRemove(ui.host, "sluggo");
     await vi.waitFor(() => expect(ui.groups.removeMember).toHaveBeenCalledOnce());
@@ -198,8 +198,8 @@ it("reports invalid stored peer ids when inviting or removing", async () => {
   try {
     inviteUi.host.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
     inviteUi.host.querySelector<HTMLButtonElement>('[data-tour="group-invite-picker"]')?.click();
-    Array.from(inviteUi.host.querySelectorAll<HTMLElement>(".hx-group-panel__invite .hx-group-panel__member"))
-      .find(row => row.textContent?.includes("fritzi"))?.querySelector<HTMLButtonElement>(".hx-group-panel__invite-button")?.click();
+    Array.from(inviteUi.host.querySelectorAll<HTMLElement>(".hx-friend-picker__item"))
+      .find(row => row.textContent?.includes("fritzi"))?.querySelector<HTMLButtonElement>(".hx-friend-picker__send")?.click();
     expect(inviteUi.host.querySelector('[role="alert"]')?.textContent).toBe("groups-error-failed");
     expect(inviteUi.groups.invite).not.toHaveBeenCalled();
 
@@ -245,9 +245,9 @@ it("retries an unreachable friend invite", async () => {
   try {
     ui.host.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
     ui.host.querySelector<HTMLButtonElement>('[data-tour="group-invite-picker"]')?.click();
-    Array.from(ui.host.querySelectorAll<HTMLElement>(".hx-group-panel__invite .hx-group-panel__member"))
+    Array.from(ui.host.querySelectorAll<HTMLElement>(".hx-friend-picker__item"))
       .find(row => row.textContent?.includes("fritzi"))
-      ?.querySelector<HTMLButtonElement>(".hx-group-panel__invite-button")?.click();
+      ?.querySelector<HTMLButtonElement>(".hx-friend-picker__send")?.click();
     await vi.waitFor(() => expect(ui.host.textContent).toContain("groups-invite-unreachable"));
     Array.from(ui.host.querySelectorAll<HTMLButtonElement>("button"))
       .find(button => button.textContent === "groups-invite-retry")?.click();

@@ -103,13 +103,25 @@ pub(super) async fn knocks(ctx: &Context) -> Result<Vec<InboxEntry>, PeerError> 
                     )
                 });
             }
+            // a resource knock names the app it asks into; the others keep the general line.
+            let app = match &knock.scope {
+                KnockScope::Resource { resource_id, .. } => Some(resource_id.clone()),
+                _ => None,
+            };
             let mut row = entry(
                 "knock",
                 &id,
                 knock.created_at.saturating_mul(1000),
                 Some(person(&peer, None)),
-                "inbox-notification-access-request",
+                if app.is_some() {
+                    "inbox-notification-access-request-app"
+                } else {
+                    "inbox-notification-access-request"
+                },
             );
+            if let Some(app) = app {
+                row.summary.values.insert("app".to_owned(), json!(app));
+            }
             if knock.status == KnockStatus::Pending {
                 row.actions = invite_actions();
                 if matches!(knock.scope, KnockScope::Resource { .. }) {

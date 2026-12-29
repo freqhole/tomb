@@ -75,8 +75,8 @@ export function GroupAvatarPicker(props: {
   };
   return <AvatarPicker name={props.name} initials={memberInitial(props.name)} accent={props.accent} value={props.picture}
     state={props.busy ? "saving" : state() ?? (props.picture ? "preview" : "empty")} error={error()}
-    maxBytes={PROFILE_AVATAR_MAX_BYTES} showSave={false} onSave={() => {}} onPick={file => { void pick(file); }}
-    canClear={Boolean(error())} onClear={() => {
+    maxBytes={PROFILE_AVATAR_MAX_BYTES} onPick={file => { void pick(file); }}
+    onClear={() => {
       setError(undefined);
       setState(undefined);
       if (props.picture) props.onChange(null);

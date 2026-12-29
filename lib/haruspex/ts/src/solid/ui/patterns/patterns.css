@@ -4,7 +4,8 @@
   font: var(--hx-font-label)/var(--hx-line-tight) var(--hx-font);
   color: var(--hx-text);
 }
-[data-hx-pattern="row"][data-unread] { background: color-mix(in srgb, var(--hx-accent) 14%, transparent); }
+[data-hx-pattern="row"][data-unread] { border-radius: var(--hx-radius-sm); background: color-mix(in srgb, var(--hx-accent) 14%, transparent); }
+[data-hx-pattern="row"][data-unread] [data-row-title] { font-weight: 600; }
 [data-hx-pattern="row"] [data-row-main] {
   flex: 1;
   display: flex;
@@ -30,6 +31,7 @@
   background: var(--hx-surface-raised);
   border: var(--hx-border-thin) solid var(--hx-focus);
 }
+[data-hx-pattern="row"] [data-row-trigger]:disabled { border-color: transparent; background: transparent; }
 [data-hx-pattern="row"] [data-row-trigger]:disabled ~ * { color: var(--hx-text-muted); }
 [data-hx-pattern="row"] :is([data-row-text], [data-row-side]) { pointer-events: none; min-inline-size: 0; }
 [data-hx-pattern="row"] [data-row-text] { flex: 1; overflow-wrap: anywhere; }
@@ -135,15 +137,17 @@
   color: var(--hx-focus);
 }
 [data-hx-pattern="tab-bar"] > [role="tabpanel"]:focus-visible { outline: var(--hx-border-focus) solid var(--hx-focus); outline-offset: calc(-1 * var(--hx-border-focus)); }
-[data-hx-pattern="accordion"] > [data-hxp="heading"] > button { inline-size: 100%; justify-content: start; text-align: start; }
-[data-hx-pattern="accordion"] > [data-hxp="heading"] > button { gap: var(--hx-gap-sm); }
-[data-hx-pattern="accordion"] [data-accordion-count] { color: var(--hx-text-muted); font-weight: 400; }
-[data-hx-pattern="tab-bar"] [data-hxp="badge-count"] {
+[data-hx-pattern="accordion"] > [data-accordion-header] { display: flex; align-items: center; gap: var(--hx-gap-sm); }
+[data-hx-pattern="accordion"] > [data-accordion-header] > [data-hxp="heading"] { flex: 1 1 auto; min-inline-size: 0; }
+[data-hx-pattern="accordion"] > [data-accordion-header] > [data-hxp="heading"] > button { inline-size: 100%; justify-content: start; text-align: start; gap: var(--hx-gap-sm); }
+[data-hx-pattern="accordion"] [data-accordion-count] { flex: none; white-space: nowrap; color: var(--hx-text-muted); font-weight: 400; }
+/* a count next to a label (a tab, a screen title) sits after the text instead of on its corner. */
+:is([data-hx-pattern="tab-bar"], [data-hxp="heading"]) [data-hxp="badge-count"] {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--hx-gap-sm);
 }
-[data-hx-pattern="tab-bar"] [data-hxp="badge-count"] > [data-count] { position: static; }
+:is([data-hx-pattern="tab-bar"], [data-hxp="heading"]) [data-hxp="badge-count"] > [data-count] { position: static; }
 [data-hx-pattern="tab-bar"] [data-tab-icon] { display: none; }
 /* the first icon tab and the ones after it sit at the end of the bar. */
 [data-hx-pattern="tab-bar"] [data-tab-end] { margin-inline-start: auto; }

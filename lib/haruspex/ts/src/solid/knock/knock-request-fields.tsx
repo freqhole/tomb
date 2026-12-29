@@ -4,6 +4,8 @@ export interface KnockRequestFieldsProps {
   idPrefix: string;
   initialUsername?: string;
   scope?: "group";
+  /** what is being asked for (an app or a group); the message hint names its admin. */
+  resource?: string;
   /** omit to let the textarea manage its own value. */
   message?: string;
   onMessageChange?(message: string): void;
@@ -40,7 +42,7 @@ export function KnockRequestFields(props: KnockRequestFieldsProps) {
           value={props.message ?? ""}
           onInput={(event) => props.onMessageChange?.(event.currentTarget.value)}
           maxLength={props.maxMessageLength}
-          placeholder={t("knock-request-message-placeholder")}
+          placeholder={props.resource ? t("knock-request-message-placeholder-named", { name: props.resource }) : t("knock-request-message-placeholder")}
           rows={3}
           class={props.classes?.message}
         />

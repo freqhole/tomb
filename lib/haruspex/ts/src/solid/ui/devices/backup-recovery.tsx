@@ -2,13 +2,14 @@ import { Match, Show, Switch } from "solid-js";
 import type { BackupRecoveryView } from "../../../panel/view-models/devices.js";
 import { useT } from "../i18n/context.jsx";
 import { Loading } from "../primitives/loading/index.js";
+import { CopyButton } from "../shared/copy-button.jsx";
 
 export function BackupRecovery(props: {
   model: BackupRecoveryView;
   onAction: (action: "create" | "saved" | "open-restore" | "cancel-restore") => void;
-  onCopy: (code: string) => void;
+  /** called once the recovery code is on the clipboard. */
+  onCopy?: (code: string) => void;
   onRestore: (code: string) => void;
-  copyStatus?: string;
   /** open a backup for review without applying it. */
   previewOnly?: boolean;
 }) {
@@ -32,10 +33,9 @@ export function BackupRecovery(props: {
             <p>{t("devices-backup-save-code")}</p>
             <code class="hx-device-code">{model().code}</code>
             <div class="hx-actions">
-              <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onCopy(model().code)}>{t("devices-backup-copy")}</button>
+              <CopyButton value={model().code} label={t("devices-backup-copy")} failed={t("backup-code-copy-failed")} onCopied={code => props.onCopy?.(code)} />
               <button type="button" class="hx-button hx-button--primary" onClick={() => props.onAction("saved")}>{t("devices-backup-saved-it")}</button>
             </div>
-            <Show when={props.copyStatus}><p role="status">{props.copyStatus}</p></Show>
           </>
         )}</Match>
         <Match when={props.model.status === "saved"}><p role="status">{t("devices-backup-saved")}</p></Match>

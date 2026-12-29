@@ -72,3 +72,4 @@
 [data-back-layout] > [data-back]:first-child + :has(> .hx-avatar-status:first-child) {
   padding-inline-start: calc(var(--hx-control-size) + var(--hx-space-1) - var(--hx-back-inset, 0rem));
 }
+.hx-emphasis { color: var(--hx-accent-text); font-weight: 700; }

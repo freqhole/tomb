@@ -481,6 +481,9 @@ it("reports an invalid friend id instead of silently ignoring it", async () => {
     const input = host.querySelector<HTMLInputElement>(".hx-sheet input")!;
     input.value = "not a peer id";
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    const intro = host.querySelector<HTMLTextAreaElement>(".hx-sheet textarea")!;
+    intro.value = "hi";
+    intro.dispatchEvent(new Event("input", { bubbles: true }));
     host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("panel-add-id-invalid");
     input.value = "another id";
@@ -505,6 +508,9 @@ it("explains a refused or unsaved friend request instead of the generic failure"
     const input = host.querySelector<HTMLInputElement>(".hx-sheet input")!;
     input.value = `ed25519-v1:${"5678abcd".repeat(8)}`;
     input.dispatchEvent(new Event("input", { bubbles: true }));
+    const intro = host.querySelector<HTMLTextAreaElement>(".hx-sheet textarea")!;
+    intro.value = "hi";
+    intro.dispatchEvent(new Event("input", { bubbles: true }));
     host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe(expected));
   };

@@ -41,5 +41,5 @@ it("lets an admin decide pending requests and hides admin sections from members"
   expect(onKnockDecision).toHaveBeenCalledWith("freqhole", "k1", "decline");
   cleanup?.();
   const member = mount({ id: "skein", name: "skein", access: "member", knocks: [knock] }, { onKnockDecision });
-  expect(button(member, "apps-knock-approve")).toBeUndefined();
+  expect(button(member, "apps-knock-decline")).toBeUndefined();
 });

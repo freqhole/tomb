@@ -9,7 +9,8 @@ const destinations = {
   app: ["apps", "app"],
   conversation: ["conversations", "conversation"],
   "chat-message": ["conversations", "conversation"],
-  "admin-event": ["inbox", "entry"],
+  // an admin event is about one app (someone joined it), so it opens that app; the target id is the app.
+  "admin-event": ["inbox", "app"],
   security: ["settings", "security"],
   "device-link": ["settings", "device-link"],
   "request-failed": ["inbox", "outgoing"],

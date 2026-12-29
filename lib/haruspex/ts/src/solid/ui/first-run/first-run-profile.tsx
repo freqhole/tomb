@@ -88,11 +88,8 @@ export function FirstRunProfile(props: {
         value={draft().avatar}
         accent={draft().accent}
         error={avatarState() === "invalid" ? t("profile-error-avatar-invalid") : undefined}
-        canClear={avatarState() === "invalid"}
-        showSave={false}
         maxBytes={PROFILE_AVATAR_MAX_BYTES}
         onPick={file => { void pickAvatar(file); }}
-        onSave={props.onNext}
         onClear={() => {
           pick++;
           setAvatarState(undefined);

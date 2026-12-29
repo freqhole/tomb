@@ -7,6 +7,7 @@ import { parsePeerKey } from "../../../identity/index.js";
 import { CreateGroupSheet, GroupAvatarPicker } from "./create-group-sheet.jsx";
 import type { PanelGroup } from "./group-row.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
+import { FriendPicker } from "../people/friend-picker.jsx";
 import { PersonProfileRef, PersonProfiles } from "../people/person-profile-ref.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { ConfirmRemoval } from "../shared/confirm-removal.jsx";
@@ -267,29 +268,9 @@ export function GroupPanel(props: GroupPanelProps) {
                 onClick={() => setDeleteConfirm(open => !open)}>{t("groups-delete")}</button>
             </div>
             <Show when={invitePicker()}>
-              <section class="hx-group-panel__invite" aria-label={t("groups-invite-picker")} data-tour="group-invite-picker"
-                data-group-action="invite" tabIndex={-1}>
-                <h3 class="hx-group-panel__members-title">{t("groups-invite-picker")}</h3>
-                <ul class="hx-group-panel__list">
-                  <For each={friends().filter(friend => canInvite(group() as OwnedGroup, friend.person.id))}
-                    fallback={<li class="hx-group-panel__empty">{t("groups-invite-none")}</li>}>{friend => {
-                    const name = () => friend.alias ? `${friend.person.name} (${friend.alias})` : friend.person.name;
-                    return <li class="hx-group-panel__member">
-                      <Row class="hx-people-row" label={profiles?.friend(friend.person.id) ? t("friends-open-details-for", { name: name() })
-                        : name()}
-                        leading={<PersonProfileRef person={friend.person} name={name()} avatarOnly presence={friend.presence}
-                          avatarClass="hx-people-row__avatar" />}
-                        title={<strong class="hx-people-row__name">{name()}</strong>}
-                        subtitle={friend.person.bio || friend.person.description}
-                        actions={{ primary: () => profiles?.friend(friend.person.id) ? profiles.open(friend.person.id)
-                          : void invite(group() as OwnedGroup, friend) }}
-                        trailing={<Button variant="primary" class="hx-group-panel__invite-button" disabled={busy()}
-                          onClick={() => { void invite(group() as OwnedGroup, friend); }}>{t("groups-send-invite")}</Button>} />
-                    </li>;
-                  }}</For>
-                </ul>
-                <button type="button" class="hx-button hx-button--secondary" onClick={() => setInvitePicker(false)}>{t("groups-invite-cancel")}</button>
-              </section>
+              <FriendPicker data-tour="group-invite-picker" data-group-action="invite" tabIndex={-1} busy={busy()}
+                friends={friends().filter(friend => canInvite(group() as OwnedGroup, friend.person.id))}
+                onPick={friend => { void invite(group() as OwnedGroup, friend); }} onCancel={() => setInvitePicker(false)} />
             </Show>
             <Show when={retryTarget() && targetFriend() && targetGroup()}>
               <button type="button" class="hx-button hx-button--secondary" disabled={busy()}

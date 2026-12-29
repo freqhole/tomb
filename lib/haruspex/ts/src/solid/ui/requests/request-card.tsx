@@ -76,7 +76,9 @@ export function RequestCard(props: RequestCardProps) {
           <For each={actions.filter(action => (props.actions ?? actions).includes(action))}>{action => (
             <button
               type="button"
-              class={joinClasses("hx-button", action === "accept" ? "hx-button--primary" : "hx-button--secondary", props.classes?.action)}
+              class={joinClasses("hx-button", action === "accept" ? "hx-button--primary" : action === "ignore" ? undefined : "hx-button--secondary", props.classes?.action)}
+              // ignore is the quiet choice, the same ghost button as on an app's access requests.
+              data-hxp={action === "ignore" ? "button" : undefined} data-variant={action === "ignore" ? "ghost" : undefined}
               disabled={!props.onAction}
               onClick={() => props.onAction?.(action, props.request.id)}
             >{t(`requests-action-${action}`)}</button>

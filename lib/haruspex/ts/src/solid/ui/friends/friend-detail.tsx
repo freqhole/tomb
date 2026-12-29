@@ -11,6 +11,7 @@ import { Combobox } from "../patterns/combobox/index.jsx";
 import { BackButton, Button, Icon } from "../primitives/index.js";
 import { AppRows, type AppRowView } from "../apps/app-row.jsx";
 import { LimitNotice } from "../shared/limit-notice.jsx";
+import { PeerKeyDisplay } from "../shared/peer-key-display.jsx";
 
 export type FriendDetailRemoveStep = "idle" | "confirming" | "removing";
 
@@ -42,9 +43,7 @@ export interface FriendDetailProps {
   aliasEditing?: boolean;
   aliasDraft?: string;
   initialFocus?: "profile" | "alias" | "tags" | "remove";
-  shortId: string;
   fullId: string;
-  copied?: boolean;
   tags: readonly string[];
   tagsFull?: boolean;
   tagLimits?: FriendDetailView["limits"];
@@ -67,7 +66,6 @@ export interface FriendDetailProps {
   onAliasDraftChange: (value: string) => void;
   onAliasSave: () => void;
   onAliasCancel: () => void;
-  onCopyId: (fullId: string) => void;
   onAddTag: (tag: string) => void;
   onRemoveTag: (tag: string) => void;
   /** called with the trimmed, non-empty name typed into the "+ new" field. */
@@ -183,11 +181,8 @@ export function FriendDetail(props: FriendDetailProps) {
         </Show>
 
         <div class={rowClass()}>
-          <dt class={labelClass()}>{t("friends-detail-peer-id")}</dt>
           <dd class="hx-friend-detail__value">
-            <code title={props.fullId}>{props.shortId}</code>
-            <button type="button" class={buttonClass()} onClick={() => props.onCopyId(props.fullId)}>{t("friends-detail-copy-id")}</button>
-            <span role="status" class="hx-friend-detail__copied">{props.copied ? t("friends-detail-copied") : ""}</span>
+            <PeerKeyDisplay value={props.fullId} />
           </dd>
         </div>
 

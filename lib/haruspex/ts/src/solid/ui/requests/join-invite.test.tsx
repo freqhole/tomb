@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 function button(text: string) {
-  const found = Array.from(document.querySelectorAll("button")).find(item => item.textContent?.trim() === text);
+  const found = Array.from(document.querySelectorAll("button")).find(item => item.textContent?.replace(/[\u2068\u2069]/g, "").trim() === text);
   if (!found) throw new Error(`button not found: ${text}`);
   return found;
 }
@@ -54,29 +54,45 @@ it("offers the invite entry in the add menu when people are listed", async () =>
   await vi.waitFor(() => expect(host.textContent).toContain("joining with an invite is not available"));
 });
 
-it("reviews before joining, forwards context, and invalidates a preview on edit", async () => {
+it("reviews before joining, sends only the text, and invalidates a preview on edit", async () => {
   const join = vi.fn(async () => true);
-  const inspect = vi.fn<JoinInviteSource["inspect"]>(async () => ({
-    authority: "example hub", resource: "wall", role: "viewer", join,
-  }));
+  const inspect = vi.fn<JoinInviteSource["inspect"]>(async () => ({ resource: "wall", role: "viewer", join }));
   const host = document.body.appendChild(document.createElement("div"));
   dispose = render(() => <JoinInvite source={{ inspect }} onClose={() => {}} />, host);
   const text = host.querySelector("textarea")!;
-  const [authority, resource] = Array.from(host.querySelectorAll("input"));
+  expect(host.querySelectorAll("input")).toHaveLength(0);
   input(text, "sample words");
-  input(authority, "example hub");
-  input(resource, "wall");
   button("review invite").click();
-  await vi.waitFor(() => expect(host.textContent).toMatch(/role:.*viewer/));
-  expect(inspect).toHaveBeenCalledWith({ text: "sample words", authority: "example hub", resource: "wall" });
+  await vi.waitFor(() => expect(host.textContent).toMatch(/as\W*viewer/));
+  expect(inspect).toHaveBeenCalledWith("sample words");
   expect(join).not.toHaveBeenCalled();
-  input(resource, "another wall");
-  expect(host.textContent).not.toMatch(/role:.*viewer/);
+  expect(host.querySelector('input[type="checkbox"]')).toBeNull();
+  input(text, "other words");
+  expect(host.textContent).not.toMatch(/as\W*viewer/);
   button("review invite").click();
-  await vi.waitFor(() => expect(host.textContent).toMatch(/role:.*viewer/));
-  button("join").click();
-  await vi.waitFor(() => expect(host.textContent).toContain("invite accepted"));
-  expect(join).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(host.textContent).toMatch(/as\W*viewer/));
+  button("join wall").click();
+  await vi.waitFor(() => expect(host.textContent?.replace(/[\u2068\u2069]/g, "")).toContain("you joined wall as viewer"));
+  expect(join).toHaveBeenCalledWith({ befriend: false });
+});
+
+it("offers befriending the inviter, unchecked, and forwards the choice", async () => {
+  const join = vi.fn(async () => true);
+  const inviter = { id: "nancy", name: "nancy", initials: "N", tone: "pink" as const, description: "" };
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <JoinInvite source={{ inspect: async () => ({ inviter, resource: "freqhole", role: "member", join }) }}
+    onClose={() => {}} />, host);
+  input(host.querySelector("textarea")!, "sample");
+  button("review invite").click();
+  const befriend = await vi.waitFor(() => {
+    const found = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  expect(befriend.checked).toBe(false);
+  befriend.click();
+  button("join freqhole").click();
+  await vi.waitFor(() => expect(join).toHaveBeenCalledWith({ befriend: true }));
 });
 
 it("does not display a late preview after the input changes", async () => {
@@ -87,21 +103,30 @@ it("does not display a late preview after the input changes", async () => {
   input(host.querySelector("textarea")!, "first");
   button("review invite").click();
   input(host.querySelector("textarea")!, "second");
-  resolve({ authority: "old", resource: "old", role: "viewer", join: async () => true });
+  resolve({ resource: "old", role: "viewer", join: async () => true });
   await Promise.resolve();
-  expect(host.textContent).not.toContain("authority: old");
+  expect(host.textContent).not.toContain("old");
 });
 
 it("reports a refused invite without claiming success", async () => {
-  const source: JoinInviteSource = { inspect: async () => ({
-    authority: "hub", resource: "wall", role: "viewer", join: async () => false,
-  }) };
+  const source: JoinInviteSource = { inspect: async () => ({ resource: "wall", role: "viewer", join: async () => false }) };
   const host = document.body.appendChild(document.createElement("div"));
   dispose = render(() => <JoinInvite source={source} onClose={() => {}} />, host);
   input(host.querySelector("textarea")!, "sample");
   button("review invite").click();
-  await vi.waitFor(() => expect(host.textContent).toMatch(/role:.*viewer/));
-  button("join").click();
+  await vi.waitFor(() => expect(host.textContent).toMatch(/as\W*viewer/));
+  button("join wall").click();
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull());
-  expect(host.textContent).not.toContain("invite accepted");
+  expect(host.textContent).not.toContain("you joined");
+});
+
+it("shows a closed invite without a way to join it", async () => {
+  const join = vi.fn(async () => true);
+  const source: JoinInviteSource = { inspect: async () => ({ resource: "wall", role: "viewer", status: "revoked", join }) };
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <JoinInvite source={source} onClose={() => {}} />, host);
+  input(host.querySelector("textarea")!, "sample");
+  button("review invite").click();
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("cancelled this invite"));
+  expect(() => button("join wall")).toThrow();
 });

@@ -1,5 +1,6 @@
 AVATAR_ACCEPT
 AVATAR_MAX_PX
+AccentPicker
 AccentSwatchOption
 AccentSwatchRow
 AccentSwatchRowClasses
@@ -17,7 +18,6 @@ AddFriendSheet
 AddFriendSheetClasses
 AddFriendSheetProps
 AddFriendState
-AddFriendTab
 AddFriendViewModel
 AddSecurityKeyFlow
 AddSecurityKeyProps
@@ -30,6 +30,9 @@ AppDetailActions
 AppDetailProps
 AppDetailsPatch
 AppDirectory
+AppInviteDraft
+AppInviteStatus
+AppInviteView
 AppKnockCard
 AppKnockDecision
 AppKnockView
@@ -303,9 +306,6 @@ PrimitiveEmptyState
 PrimitiveEmptyStateProps
 PrimitiveGap
 ProfileAccentOption
-ProfileCard
-ProfileCardClasses
-ProfileCardProps
 ProfileDraft
 ProfileEditor
 ProfileEditorClasses

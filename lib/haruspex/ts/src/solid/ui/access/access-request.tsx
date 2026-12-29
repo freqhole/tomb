@@ -24,7 +24,7 @@ export function AccessRequest(props: {
             const data = new FormData(event.currentTarget);
             props.onSubmit(String(data.get("username") ?? ""), String(data.get("message") ?? ""));
           }}>
-            <HxKnockRequestFields idPrefix={id} initialUsername={props.name} scope={props.scope} />
+            <HxKnockRequestFields idPrefix={id} initialUsername={props.name} scope={props.scope} resource={props.resource} />
             {props.children}
             <button type="submit" class="hx-button hx-button--primary">{label()}</button>
           </form>

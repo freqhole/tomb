@@ -161,7 +161,7 @@ export function projectSnapshot(
     if (!previous || previous.at <= request.sent_at) {
       attempts.set(target.id, {
         at: request.sent_at,
-        view: { state: status, tab: "id", person: target, introduction: introduction ?? "", peerId: target.id,
+        view: { state: status, person: target, introduction: introduction ?? "", peerId: target.id,
           status, detail: "" },
       });
     }

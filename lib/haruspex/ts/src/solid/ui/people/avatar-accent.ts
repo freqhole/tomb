@@ -24,10 +24,14 @@ export function avatarAccentStyle(accent: string | undefined): Record<string, st
 
 // the one color rule for avatar circles: a chosen accent (#rrggbb or rgb integer) wins; otherwise a
 // palette tone name given as the accent, then the given tone, then the tone derived from the id.
+// only a chosen accent draws the ring; "no accent" means no ring.
 export function avatarColor(person: { id?: string; accent?: number | string | null; tone?: AccentTone }): {
   class: string | undefined;
   style: Record<string, string>;
 } {
-  const tone = isAccentTone(person.accent) ? person.accent : person.tone ?? (person.id ? accentToneFor(person.id) : undefined);
+  if (isAccentTone(person.accent)) {
+    return { class: `hx-avatar--${person.accent}`, style: { "--hx-avatar-ring-tone": `var(--hx-avatar-${person.accent})` } };
+  }
+  const tone = person.tone ?? (person.id ? accentToneFor(person.id) : undefined);
   return { class: tone && `hx-avatar--${tone}`, style: avatarAccentStyle(avatarAccent(person.accent)) };
 }

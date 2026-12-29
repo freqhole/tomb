@@ -1,7 +1,8 @@
-import { createUniqueId, Match, Show, Switch } from "solid-js";
+import { Match, Switch } from "solid-js";
 import type { UiTranslator } from "../../../i18n/index.js";
 import type { GrantLifetime } from "../../../panel/view-models/grant-lifetime.js";
 import { useT } from "../i18n/context.jsx";
+import { TextField } from "../primitives/text-field/index.jsx";
 import { SegmentedChoice } from "../settings/segmented-choice.jsx";
 
 function today() {
@@ -28,8 +29,7 @@ const kinds = ["never", "until", "inactive"] as const;
 
 export function LifetimeChoice(props: { value: GrantLifetime; onChange: (value: GrantLifetime) => void }) {
   const t = useT();
-  const errorId = createUniqueId();
-  const error = () => lifetimeError(props.value);
+  const message = () => { const key = lifetimeError(props.value); return key && t(key); };
 
   return (
     <div class="hx-flow__stack">
@@ -38,20 +38,15 @@ export function LifetimeChoice(props: { value: GrantLifetime; onChange: (value: 
       }} />
       <Switch>
         <Match when={props.value.kind === "until" && props.value}>{value => (
-          <label>{t("access-lifetime-date")}
-            <input type="date" min={today()} value={value().at} aria-invalid={!!error()} aria-describedby={error() ? errorId : undefined}
-              onInput={event => props.onChange({ kind: "until", at: event.currentTarget.value })} />
-          </label>
+          <TextField type="date" label={t("access-lifetime-date")} min={today()} value={value().at}
+            error={message()} onInput={event => props.onChange({ kind: "until", at: event.currentTarget.value })} />
         )}</Match>
         <Match when={props.value.kind === "inactive" && props.value}>{value => (
-          <label>{t("access-lifetime-days")}
-            <input type="number" min={1} max={3650} step={1} value={Number.isNaN(value().days) ? "" : value().days}
-              aria-invalid={!!error()} aria-describedby={error() ? errorId : undefined}
-              onInput={event => props.onChange({ kind: "inactive", days: event.currentTarget.valueAsNumber })} />
-          </label>
+          <TextField type="number" inputMode="numeric" label={t("access-lifetime-days")} min={1} max={3650} step={1}
+            value={Number.isNaN(value().days) ? "" : value().days} error={message()}
+            onInput={event => props.onChange({ kind: "inactive", days: event.currentTarget.valueAsNumber })} />
         )}</Match>
       </Switch>
-      <Show when={error()}>{key => <p id={errorId} role="alert">{t(key())}</p>}</Show>
     </div>
   );
 }

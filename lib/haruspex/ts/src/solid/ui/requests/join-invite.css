@@ -1,0 +1,4 @@
+/* the preview stacks evenly, so the join button never sits flush against the inviter row. */
+.hx-join-invite__preview { display: grid; gap: var(--hx-space-3); margin-block-start: var(--hx-space-3); }
+.hx-join-invite__preview > p { margin: 0; }
+.hx-join-invite__preview > button { justify-self: start; }

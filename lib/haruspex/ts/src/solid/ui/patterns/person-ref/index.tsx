@@ -22,6 +22,8 @@ export interface PersonRefCardProps {
   apps?: readonly string[];
   groups?: readonly string[];
   onOpenPerson?: () => void;
+  /** shown under the summary, outside the open-person button. */
+  footer?: JSX.Element;
 }
 
 export function PersonRef(props: PersonRefProps) {
@@ -53,5 +55,6 @@ export function PersonRefCard(props: PersonRefCardProps) {
       </span>
       </span>
     </Dynamic>
+    {props.footer}
   </Stack>;
 }

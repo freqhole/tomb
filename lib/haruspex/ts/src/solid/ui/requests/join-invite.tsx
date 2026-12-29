@@ -1,32 +1,47 @@
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
+import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { PeerIdScanner } from "../friends/peer-id-scanner.jsx";
 import { useT } from "../i18n/context.jsx";
+import { PersonRow } from "../people/person-row.jsx";
 import { Screen } from "../patterns/screen/index.jsx";
-import { Button } from "../primitives/index.js";
+import { Button, Checkbox } from "../primitives/index.js";
+import type { AppInviteStatus } from "../apps/app-directory.js";
 
 // needs: authority-backed app and hub invite inspection and redemption. the source must strictly
 // validate and bound invite payloads before decoding, and inspect without redeeming.
 export interface JoinInviteSource {
-  inspect(input: { text: string; authority: string; resource: string }): Promise<{
-    authority: string;
+  /** reads what the pasted or scanned text offers; the person never supplies anything else. */
+  inspect(text: string): Promise<{
+    /** the inviter's card, when the invite carries one. */
+    inviter?: PersonView;
     resource: string;
     role: string;
-    join(): Promise<boolean>;
+    /** the invite as the authority last reported it; absent reads as open. only an open invite can be used. */
+    status?: AppInviteStatus;
+    /** the inviter is already a friend, so there is nothing to offer. */
+    friend?: boolean;
+    /** set when the invite belongs to an app other than the one it was opened in: that app's name. */
+    otherApp?: string;
+    /**
+     * `befriend` also asks the inviter to be friends; off unless the person ticks it. "waiting": the app
+     * could not be reached, so the join is kept on this device and tried again whenever this opens.
+     */
+    join(options: { befriend: boolean }): Promise<boolean | "waiting">;
   } | null>;
 }
 
 const MAX_INPUT = 8192;
 
-export function JoinInvite(props: { source?: JoinInviteSource; onClose(): void }) {
+/** `text` fills the box, for example from an opened link, and previews it; previewing never joins. */
+export function JoinInvite(props: { source?: JoinInviteSource; text?: string; onClose(): void }) {
   const t = useT();
-  const [text, setText] = createSignal("");
-  const [authority, setAuthority] = createSignal("");
-  const [resource, setResource] = createSignal("");
+  const [text, setText] = createSignal(props.text ?? "");
+  const [befriend, setBefriend] = createSignal(false);
   const [preview, setPreview] = createSignal<Awaited<ReturnType<JoinInviteSource["inspect"]>>>();
   const [busy, setBusy] = createSignal(false);
   const [joining, setJoining] = createSignal(false);
   const [error, setError] = createSignal(false);
-  const [done, setDone] = createSignal(false);
+  const [done, setDone] = createSignal<"joined" | "waiting">();
   const [scanning, setScanning] = createSignal(false);
   const [camera, setCamera] = createSignal(false);
   let generation = 0;
@@ -36,13 +51,14 @@ export function JoinInvite(props: { source?: JoinInviteSource; onClose(): void }
     generation++;
     setBusy(false);
     setPreview(undefined);
+    setBefriend(false);
     setError(false);
     update();
   };
   const inspect = async () => {
     const source = props.source;
     const value = text().trim();
-    if (!source || !value || value.length > MAX_INPUT || authority().length > MAX_INPUT || resource().length > MAX_INPUT) {
+    if (!source || !value || value.length > MAX_INPUT) {
       setError(true);
       return;
     }
@@ -50,7 +66,7 @@ export function JoinInvite(props: { source?: JoinInviteSource; onClose(): void }
     setBusy(true);
     setError(false);
     try {
-      const result = await source.inspect({ text: value, authority: authority().trim(), resource: resource().trim() });
+      const result = await source.inspect(value);
       if (current !== generation) return;
       setPreview(result);
       setError(!result);
@@ -62,6 +78,7 @@ export function JoinInvite(props: { source?: JoinInviteSource; onClose(): void }
       if (current === generation) setBusy(false);
     }
   };
+  onMount(() => { if (text()) void inspect(); });
   const join = async () => {
     const invitation = preview();
     if (!invitation) return;
@@ -70,9 +87,9 @@ export function JoinInvite(props: { source?: JoinInviteSource; onClose(): void }
     setJoining(true);
     setError(false);
     try {
-      const joined = await invitation.join();
+      const joined = await invitation.join({ befriend: befriend() });
       if (current !== generation) return;
-      setDone(joined);
+      setDone(joined === "waiting" ? "waiting" : joined ? "joined" : undefined);
       setError(!joined);
     } catch {
       if (current !== generation) return;
@@ -88,31 +105,33 @@ export function JoinInvite(props: { source?: JoinInviteSource; onClose(): void }
 
   return <Screen title={t("invite-join-title")} onBack={props.onClose}>
     <Show when={done()} fallback={<>
-      <p>{t("invite-join-detail")}</p>
       <Show when={!props.source}><p role="status">{t("invite-join-unavailable")}</p></Show>
       <Show when={scanning()} fallback={<>
         <label class="hx-label">{t("invite-join-input")}
-          <textarea value={text()} maxLength={MAX_INPUT} disabled={joining()} onInput={event => change(() => setText(event.currentTarget.value))} />
+          <textarea value={text()} placeholder={t("invite-join-placeholder")} maxLength={MAX_INPUT} disabled={joining()} onInput={event => change(() => setText(event.currentTarget.value))} />
         </label>
-        <p class="hx-hint">{t("invite-join-context")}</p>
-        <label class="hx-label">{t("invite-join-authority")}
-          <input value={authority()} maxLength={MAX_INPUT} disabled={joining()} onInput={event => change(() => setAuthority(event.currentTarget.value))} />
-        </label>
-        <label class="hx-label">{t("invite-join-resource")}
-          <input value={resource()} maxLength={MAX_INPUT} disabled={joining()} onInput={event => change(() => setResource(event.currentTarget.value))} />
-        </label>
-        <Show when={camera()} fallback={<p class="hx-hint">{t("friends-add-scan-camera-unavailable")}</p>}>
-          <Button variant="secondary" disabled={joining()} onClick={() => setScanning(true)}>{t("friends-add-scan")}</Button>
-        </Show>
+        <Show when={!camera()}><p class="hx-hint">{t("friends-add-scan-camera-unavailable")}</p></Show>
         <Show when={error()}><p role="alert">{t("invite-join-error")}</p></Show>
-        <Show when={preview()} fallback={<Button variant="primary" disabled={!props.source || !text().trim() || busy()}
-          onClick={() => { void inspect(); }}>{t("invite-join-review")}</Button>}>
-          {invitation => <div>
-            <p>{t("invite-join-preview-authority", { authority: invitation().authority })}</p>
-            <p>{t("invite-join-preview-resource", { resource: invitation().resource })}</p>
-            <p>{t("invite-join-preview-role", { role: invitation().role })}</p>
-            <Button variant="primary" disabled={busy()} onClick={() => { void join(); }}>{t("invite-join-confirm")}</Button>
-          </div>}
+        <Show when={preview()} fallback={<div class="hx-actions">
+          <Show when={camera()}><Button variant="secondary" onClick={() => setScanning(true)}>{t("friends-add-scan")}</Button></Show>
+          <Button variant="primary" disabled={!props.source || !text().trim() || busy()} onClick={() => { void inspect(); }}>{t("invite-join-review")}</Button>
+        </div>}>
+          {invitation => {
+            const inviter = () => invitation().inviter?.name;
+            // only an open invite for this app can be used; anything else says why and who to ask.
+            const blocked = () => invitation().otherApp ? t("invite-join-other-app", { app: invitation().otherApp! })
+              : invitation().status && invitation().status !== "open"
+                ? t(`invite-join-${invitation().status as "used" | "expired" | "revoked"}`, { name: inviter() ?? "" }) : undefined;
+            return <div class="hx-join-invite__preview">
+              <p><i>{t("invite-join-preview", { resource: invitation().resource, role: invitation().role })}</i></p>
+              <Show when={invitation().inviter}>{person => <><p>{t("invite-join-preview-from")}</p><PersonRow person={person()} /></>}</Show>
+              <Show when={blocked()} fallback={<>
+                <Show when={!invitation().friend && invitation().inviter}>{person => <Checkbox label={t("invite-join-befriend", { name: person().name })}
+                  checked={befriend()} disabled={busy()} onChange={setBefriend} />}</Show>
+                <Button variant="primary" disabled={busy()} onClick={() => { void join(); }}>{t("invite-join-confirm", { resource: invitation().resource })}</Button>
+              </>}>{reason => <p role="alert">{reason()}</p>}</Show>
+            </div>;
+          }}
         </Show>
       </>}>
         <PeerIdScanner instructions={t("invite-join-scan-instructions")} invalid={t("invite-join-scan-invalid")}
@@ -123,7 +142,9 @@ export function JoinInvite(props: { source?: JoinInviteSource; onClose(): void }
           }} />
       </Show>
     </>}>
-      <p role="status">{t("invite-join-success")}</p>
+      <p role="status">{done() === "waiting"
+        ? t("invite-join-waiting", { resource: preview()?.resource ?? "" })
+        : t("invite-join-success", { resource: preview()?.resource ?? "", role: preview()?.role ?? "" })}</p>
       <Button variant="secondary" onClick={props.onClose}>{t("invite-join-close")}</Button>
     </Show>
   </Screen>;

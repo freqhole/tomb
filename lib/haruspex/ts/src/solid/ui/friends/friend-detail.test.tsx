@@ -13,7 +13,6 @@ function detailProps(overrides: Partial<FriendDetailProps> = {}): FriendDetailPr
   return {
     person: sluggo,
     presence: "online",
-    shortId: "5a1d…5a1d",
     fullId: "ed25519-v1:5a1d",
     tags: ["neighbors"],
     availableTags: [],
@@ -25,7 +24,6 @@ function detailProps(overrides: Partial<FriendDetailProps> = {}): FriendDetailPr
     onAliasDraftChange: vi.fn(),
     onAliasSave: vi.fn(),
     onAliasCancel: vi.fn(),
-    onCopyId: vi.fn(),
     onAddTag: vi.fn(),
     onRemoveTag: vi.fn(),
     onCreateTag: vi.fn(),

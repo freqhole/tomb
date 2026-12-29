@@ -15,7 +15,6 @@
 .hx-friend-detail__value { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-2); margin: 0; }
 .hx-friend-detail__value code { padding: 0 var(--hx-space-1); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); }
 .hx-friend-detail__muted, .hx-friend-detail__added { margin: 0; color: var(--hx-text-muted); font-size: var(--hx-type-small); }
-.hx-friend-detail__copied { color: var(--hx-success); font-size: var(--hx-type-small); }
 .hx-friend-detail__alias-form { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); }
 .hx-friend-detail__input { padding: var(--hx-space-1) var(--hx-inset-sm); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-background); color: var(--hx-text); font: inherit; }
 .hx-friend-detail__input:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-thin); }

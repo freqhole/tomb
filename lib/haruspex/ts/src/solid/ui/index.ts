@@ -19,7 +19,7 @@ export { HxKnockRequestFields, type HxKnockRequestFieldsProps } from "./access/k
 export { AccessRequest } from "./access/access-request.jsx";
 export { AppConsent, type AppConsentChoice, ConnectedApps } from "./consent/app-consent.jsx";
 export { AppDetail, type AppDetailActions, type AppDetailProps } from "./apps/app-detail.jsx";
-export type { AppAccess, AppAddedView, AppDetailsPatch, AppDirectory, AppKnockDecision, AppKnockView, AppMemberView, AppRelayView, AppRole, AppView } from "./apps/app-directory.js";
+export type { AppAccess, AppAddedView, AppDetailsPatch, AppDirectory, AppInviteDraft, AppInviteStatus, AppInviteView, AppKnockDecision, AppKnockView, AppMemberView, AppRelayView, AppRole, AppView } from "./apps/app-directory.js";
 export { AppKnockCard } from "./apps/app-knock-card.jsx";
 export { AppRow, AppRows, type AppRowView } from "./apps/app-row.jsx";
 export { BackupRecovery } from "./devices/backup-recovery.jsx";
@@ -166,6 +166,7 @@ export {
   type AccentSwatchRowProps,
   type AccentSwatchTone,
 } from "./profile/accent-swatch-row.jsx";
+export { AccentPicker } from "./profile/accent-picker.jsx";
 export { HxInboxPanel, type HxInboxPanelProps } from "./inbox/inbox-panel.jsx";
 export { InboxAppCard, type InboxAppCardAction, type InboxAppCardProps } from "./inbox/app-card.jsx";
 export { InboxList, type InboxFilter, type InboxListProps, type InboxRowView } from "./inbox/inbox-list.jsx";
@@ -179,7 +180,6 @@ export {
   type MemberAvatarTone,
 } from "./people/member-avatar-stack.jsx";
 export { PresenceDot, type PresenceDotClasses, type PresenceDotProps } from "./people/presence-dot.jsx";
-export { ProfileCard, type ProfileCardClasses, type ProfileCardProps } from "./people/profile-card.jsx";
 export { HxPresentationCard, AvatarWithStatus, type AvatarPresence, type AvatarWithStatusProps, type PresentationCard } from "./presentation/index.js";
 export { StatusBadge, type StatusBadgeClasses, type StatusBadgeProps } from "./people/status-badge.jsx";
 export {
@@ -244,7 +244,7 @@ export {
   type SettingsReachability,
   type SettingsRequests,
 } from "./settings/hub/settings-hub.jsx";
-export type { AddFriendState, AddFriendTab, AddFriendViewModel, PersonView } from "../../panel/view-models/add-friend.js";
+export type { AddFriendState, AddFriendViewModel, PersonView } from "../../panel/view-models/add-friend.js";
 export type { FriendAction, FriendListViewModel, FriendPresence, FriendView } from "../../panel/view-models/friend-list.js";
 export type { ConnectedAppView, ConsentRequestView } from "../../panel/view-models/consent.js";
 export type {

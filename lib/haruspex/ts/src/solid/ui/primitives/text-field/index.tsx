@@ -6,7 +6,7 @@ export interface TextFieldProps extends Omit<JSX.InputHTMLAttributes<HTMLInputEl
   prefix?: JSX.Element;
   suffix?: JSX.Element;
   error?: string;
-  type?: "text" | "search" | "email" | "password" | "tel" | "url";
+  type?: "text" | "search" | "email" | "password" | "tel" | "url" | "date" | "number";
 }
 
 export function TextField(props: TextFieldProps) {

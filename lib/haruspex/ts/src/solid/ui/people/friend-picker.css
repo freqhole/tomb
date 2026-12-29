@@ -1,0 +1,9 @@
+.hx-friend-picker { display: grid; gap: var(--hx-gap-sm); padding-top: var(--hx-inset-lg); border-top: var(--hx-border-thin) solid var(--hx-border); }
+.hx-friend-picker > .hx-button { justify-self: start; }
+.hx-friend-picker__title { margin: 0; font-size: var(--hx-type-body); }
+.hx-friend-picker__list { display: grid; margin: 0; padding: 0; list-style: none; }
+.hx-friend-picker__item { display: grid; gap: var(--hx-gap-sm); min-inline-size: 0; }
+.hx-friend-picker__item + .hx-friend-picker__item { border-top: var(--hx-border-thin) solid var(--hx-border); }
+.hx-friend-picker__empty { margin: 0; padding: var(--hx-inset-sm) var(--hx-inset-md); color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-friend-picker .hx-people-row [data-row-text] [data-hxp="text"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hx-friend-picker__send { flex-shrink: 0; white-space: nowrap; }

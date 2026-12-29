@@ -34,7 +34,7 @@ export interface AppHostDirectoryOptions {
   /** an administered host added later loads on `refresh(appId)`. */
   hosts: readonly AppHost[] | Accessor<readonly AppHost[]>;
   usedBy?: AppDirectory["usedBy"];
-  /** the role an approved request is granted; default "member". */
+  /** the role an approved request is granted when the admin picked none; default "member". */
   approveRole?: string;
   /** the person an app account or request shows as; default derives one from the username. */
   person?: (appId: string, account: { id: string; username: string }) => PersonView;
@@ -88,7 +88,8 @@ function imageDataUrl(data: string): string {
   return `data:${mime};base64,${data}`;
 }
 
-const appRole = (role: string): AppRole => role === "admin" || role === "root" ? "admin" : "member";
+// root administers the app like any admin; every other role keeps the name the app gave it.
+const appRole = (role: string): AppRole => role === "root" ? "admin" : role;
 
 /** binds `AppDirectory` to app hosts; call it inside a component or root. */
 export function createAppHostDirectory(options: AppHostDirectoryOptions): AppHostDirectory {
@@ -195,7 +196,7 @@ export function createAppHostDirectory(options: AppHostDirectoryOptions): AppHos
     };
   };
 
-  const decide = (appId: string, knockId: string, decision: AppKnockDecision) => {
+  const decide = (appId: string, knockId: string, decision: AppKnockDecision, role?: AppRole) => {
     const knock = states()[appId]?.admin?.knocks?.find(entry => entry.id === knockId);
     if (!knock) return;
     // ignoring leaves the request unanswered on the app; it is only hidden here.
@@ -205,7 +206,7 @@ export function createAppHostDirectory(options: AppHostDirectoryOptions): AppHos
     }
     void run(appId, decision, admin => decision === "approve"
       ? admin.dispatchOrThrow("knocks_accept", {
-        knock_id: knock.row.id, role: options.approveRole ?? "member", username: knock.row.username, user_id: null,
+        knock_id: knock.row.id, role: role ?? options.approveRole ?? "member", username: knock.row.username, user_id: null,
       })
       : admin.dispatchOrThrow("knocks_reject", { knock_id: knock.row.id }));
   };

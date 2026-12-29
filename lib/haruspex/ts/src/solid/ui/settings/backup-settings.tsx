@@ -19,7 +19,6 @@ export function BackupSettings(props: {
   const [status, { mutate }] = createResource(() => props.backup.status().catch(() => backupFailure({ code: "failed" })));
   const [busy, setBusy] = createSignal(false);
   const [code, setCode] = createSignal<string>();
-  const [copyStatus, setCopyStatus] = createSignal<string>();
   const [restoring, setRestoring] = createSignal(false);
   const [showDatasets, setShowDatasets] = createSignal(false);
   const [preview, setPreview] = createSignal<Pick<BackupRestored, "identityId" | "friends" | "generation">>();
@@ -51,21 +50,12 @@ export function BackupSettings(props: {
         else {
           mutate({ ok: true, value: result.value.status });
           setCode(result.value.recoveryCode ?? undefined);
-          setCopyStatus(undefined);
         }
       }
     } catch {
       setError(t("backup-failed"));
     } finally {
       setBusy(false);
-    }
-  };
-  const copy = async (value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopyStatus(t("backup-code-copied"));
-    } catch {
-      setCopyStatus(t("backup-code-copy-failed"));
     }
   };
   const current = () => {
@@ -83,10 +73,10 @@ export function BackupSettings(props: {
     <Show when={error() && !restoring()}>{text => <p role="alert">{text()}</p>}</Show>
     <Switch>
       <Match when={code()}>{value => <BackupRecovery previewOnly model={{ status: "show-code", code: value() }}
-        onAction={() => setCode(undefined)} onCopy={value => void copy(value)} copyStatus={copyStatus()} onRestore={() => {}} />}</Match>
+        onAction={() => setCode(undefined)} onRestore={() => {}} />}</Match>
       <Match when={restoring()}><BackupRecovery previewOnly
         model={busy() ? { status: "restoring" } : error() ? { status: "restore-failed", detail: error()! } : { status: "restore" }}
-        onAction={() => { setRestoring(false); setError(undefined); }} onCopy={() => {}} onRestore={value => void act("restore", value)} /></Match>
+        onAction={() => { setRestoring(false); setError(undefined); }} onRestore={value => void act("restore", value)} /></Match>
       <Match when={preview()}>{opened => <>
         <p role="status">{t("backup-preview-summary", opened())}</p>
         <p>{t("backup-preview-not-applied")}</p>

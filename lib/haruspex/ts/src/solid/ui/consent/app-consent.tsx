@@ -138,9 +138,10 @@ export function ConnectedApps(props: {
           <Show when={!hosted}><BackButton label={t("consent-back")} onClick={back} /></Show>
           <HxPresentationCard card={{ ...appCard(app()), bio: description(app()) }} heading kindLabel={t("consent-app-detail")} />
           <Scopes read={app().read} write={app().write} expires={app().expires} />
-          <Show when={app().relay}>{relay => (
-            <ToggleRow label={t("apps-relay-use")} checked={app().relayUse !== "off"} disabled={!relay().provides || !props.onRelayUse}
-              description={relay().provides ? undefined : t("apps-relay-not-providing")}
+          {/* shown once the app relays or the person has chosen; a choice outlives a pause in relaying. */}
+          <Show when={app().relay?.provides || (app().relay && app().relayUse) ? app().relay : undefined}>{relay => (
+            <ToggleRow label={t("apps-relay-use")} help={t("apps-relay-use-help", { app: app().app })} checked={app().relayUse !== "off"} disabled={!props.onRelayUse}
+              description={relay().provides ? undefined : t("apps-relay-not-providing", { app: app().app })}
               onChange={use => props.onRelayUse?.(app().id, use ? "use" : "off")} />
           )}</Show>
           <Show when={props.onActivity}>

@@ -4,6 +4,7 @@ import type { PeerGroupsSnapshot } from "../../../peer/groups.js";
 import { PersonRef, PersonRefCard } from "../patterns/person-ref/index.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { HxPersonAbout, statusLineText } from "../presentation/presentation-card.jsx";
+import { PeerKeyDisplay } from "../shared/peer-key-display.jsx";
 
 export const PersonProfiles = createContext<{
   friend(id: string): FriendView | undefined;
@@ -56,5 +57,6 @@ export function PersonProfileRef(props: {
     card={onOpenPerson => <PersonRefCard name={visibleName()} avatar={avatar()}
       summary={<HxPersonAbout person={person()} />}
       groups={props.groups ?? (props.person.id ? profiles?.groups(props.person.id) : undefined)}
-      apps={props.apps} onOpenPerson={open() ? onOpenPerson : undefined} />} />;
+      apps={props.apps} onOpenPerson={open() ? onOpenPerson : undefined}
+      footer={props.person.id ? <PeerKeyDisplay value={props.person.id} /> : undefined} />} />;
 }

@@ -16,7 +16,7 @@ it("blocks invalid lifetime drafts and approves with the selected lifetime", () 
     onRoleChange={vi.fn()} onLifetimeChange={setLifetime} onDecision={decision}
   />, host);
   try {
-    const approve = host.querySelector<HTMLButtonElement>(".hx-button--primary")!;
+    const approve = host.querySelector<HTMLButtonElement>(".hx-approve-as > button")!;
     const [never, until] = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"]:last-child > [role="radio"]')).slice(-3);
     expect(never.getAttribute("aria-checked")).toBe("true");
     never.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
@@ -24,7 +24,7 @@ it("blocks invalid lifetime drafts and approves with the selected lifetime", () 
     const date = host.querySelector<HTMLInputElement>('input[type="date"]')!;
     date.value = "2000-01-01";
     date.dispatchEvent(new Event("input", { bubbles: true }));
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe("enter today or a future date");
+    expect(host.querySelector("[data-field-error]")?.textContent).toBe("enter today or a future date");
     expect(approve.disabled).toBe(true);
     expect(host.querySelector<HTMLButtonElement>(".hx-button--secondary")?.disabled).toBe(false);
 

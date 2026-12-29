@@ -19,7 +19,7 @@ interface SampleUser { id: string; username: string; role: string; haruspex_user
 interface SampleKnock { id: string; node_id: string; username: string; message: string; status: "pending" | "accepted" | "rejected"; created_at: number }
 
 /** an app host held in memory that answers the admin commands the binding sends. */
-function sampleAdminHost(person: (name: CastName) => PersonView): AdminDispatch {
+function sampleAdminHost(person: (name: CastName) => PersonView, knockCount = 2): AdminDispatch {
   const user = (name: CastName, role: string): SampleUser => ({
     id: `user-${name}`, username: person(name).name, role, haruspex_user_id: person(name).id, created_at: 1, updated_at: 1,
   });
@@ -35,7 +35,8 @@ function sampleAdminHost(person: (name: CastName) => PersonView): AdminDispatch 
   let knocks = [
     knock("knock-agnes", "agnes", "could i get in? i want to hear the tape you made.", "2026-12-24T09:30:00Z"),
     knock("knock-phil", "phil", "", "2026-12-23T18:05:00Z"),
-  ];
+    knock("knock-irma", "irma", "sluggo sent me the link to the mixtape.", "2026-12-22T21:40:00Z"),
+  ].slice(0, knockCount);
   const decide = (id: string, status: SampleKnock["status"]) => {
     const found = knocks.find(entry => entry.id === id);
     knocks = knocks.map(entry => entry.id === id ? { ...entry, status } : entry);
@@ -83,10 +84,15 @@ function sampleKnockTarget(nodeId: string) {
   return { store, transport, nodeId };
 }
 
+export interface SampleAppOptions {
+  /** how many people are asking to get into freqhole (0 to 3; two unless set). */
+  knocks?: number;
+}
+
 /** nancy's apps, each a host the binding reaches like a real one. */
-export function sampleAppHosts(person: (name: CastName) => PersonView): AppHost[] {
+export function sampleAppHosts(person: (name: CastName) => PersonView, options: SampleAppOptions = {}): AppHost[] {
   return [
-    { id: "freqhole", name: "freqhole", icon: freqholeIcon, admin: sampleAdminHost(person) },
+    { id: "freqhole", name: "freqhole", icon: freqholeIcon, admin: sampleAdminHost(person, options.knocks) },
     { id: "skein", name: "skein", icon: skeinIcon, access: "member", description: "threads and shares for your friends and groups." },
     { id: "playlistz", name: "playlistz", description: "playlists passed hand to hand.", knock: sampleKnockTarget("playlistz-host") },
     { id: "record-shelf", name: "record shelf", description: "catalog the records on your shelf and lend them out.", knock: sampleKnockTarget("record-shelf-host") },
@@ -95,10 +101,10 @@ export function sampleAppHosts(person: (name: CastName) => PersonView): AppHost[
 }
 
 /** the sample apps behind the real binding; app accounts and requesters show as cast members when they are one. */
-export function createSampleAppDirectory(person: (name: CastName) => PersonView, cast: readonly CastName[]): AppDirectory {
+export function createSampleAppDirectory(person: (name: CastName) => PersonView, cast: readonly CastName[], options: SampleAppOptions = {}): AppDirectory {
   const byId = new Map(cast.map(name => [person(name).id, person(name)]));
   return createAppHostDirectory({
-    hosts: sampleAppHosts(person),
+    hosts: sampleAppHosts(person, options),
     person: (_app, account) => byId.get(account.id) ?? appAccountPerson(account.id, account.username),
   });
 }

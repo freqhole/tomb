@@ -17,7 +17,6 @@ const fritzi = panelFriends.fritzi;
 const tagged = {
   person: people.sluggo,
   presence: sluggo.presence,
-  shortId: sluggo.shortId,
   fullId: sluggo.peerId,
   ...tagArgs(sluggo.tags),
   addedLabel: sluggo.addedLabel,
@@ -47,16 +46,11 @@ const states = {
       alias: fritzi.alias,
       aliasEditing: true,
       aliasDraft: fritzi.alias,
-      shortId: fritzi.shortId,
       fullId: fritzi.peerId,
       ...tagArgs(fritzi.tags),
       addedLabel: fritzi.addedLabel,
       addedAt: fritzi.addedAt,
     },
-  },
-  copied: {
-    caption: "after copying, a status message confirms the full peer id was copied.",
-    args: { copied: true },
   },
   tagged: {
     caption:
@@ -124,7 +118,6 @@ const meta = {
   args: {
     person: people.rollo,
     presence: panelFriends.rollo.presence,
-    shortId: panelFriends.rollo.shortId,
     fullId: panelFriends.rollo.peerId,
     ...tagArgs(),
     addedLabel: panelFriends.rollo.addedLabel,
@@ -135,7 +128,6 @@ const meta = {
     onAliasDraftChange: fn(),
     onAliasSave: fn(),
     onAliasCancel: fn(),
-    onCopyId: fn(),
     onAddTag: fn(),
     onRemoveTag: fn(),
     onCreateTag: fn(),
@@ -164,10 +156,6 @@ const meta = {
           onAliasCancel={() => {
             args.onAliasCancel();
             updateArgs({ aliasEditing: false });
-          }}
-          onCopyId={(id) => {
-            args.onCopyId(id);
-            updateArgs({ copied: true });
           }}
           onAddTag={(tag) => {
             args.onAddTag(tag);
@@ -220,8 +208,9 @@ export const Default: Story = {
     await userEvent.click(canvas.getByRole("button", { name: t("friends-detail-add-alias") }));
     await expect(args.onAliasEdit).toHaveBeenCalled();
 
-    await userEvent.click(canvas.getByRole("button", { name: t("friends-detail-copy-id") }));
-    await expect(args.onCopyId).toHaveBeenCalledWith(args.fullId);
+    // the peer id row is the shared one: copy plus a QR code that opens full screen.
+    await expect(canvas.getByRole("button", { name: t("panel-copy-peer-id") })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: t("panel-peer-id-qr") })).toBeVisible();
 
     // the tag picker: the chevron lists every remaining tag, typing filters them, and a new name becomes a tag.
     await userEvent.click(canvas.getByRole("button", { name: t("friends-detail-add-tag") }));

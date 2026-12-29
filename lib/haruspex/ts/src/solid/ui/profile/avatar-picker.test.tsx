@@ -9,7 +9,6 @@ const base = {
   initials: "N",
   tone: "pink",
   maxBytes: 2048,
-  onSave: () => {},
   onClear: () => {},
 } satisfies Partial<AvatarPickerProps>;
 
@@ -39,18 +38,20 @@ describe("avatar picker", () => {
   it("shows initials when empty and the image with an alert-free status when previewing", () => {
     const empty = mount({ state: "empty", onPick: vi.fn() });
     const preview = mount({ state: "preview", value: "data:image/png;base64,AA==", onPick: vi.fn() });
-    const embedded = mount({ state: "preview", value: "data:image/png;base64,AA==", showSave: false, onPick: vi.fn() });
+    const stored = mount({ state: "empty", canClear: true, onPick: vi.fn() });
     try {
       expect(empty.host.querySelector(".hx-avatar-picker__fallback")?.textContent).toBe("N");
       expect(empty.host.querySelector("img")).toBeNull();
       expect(empty.host.querySelector('[role="status"]')?.textContent).toBe("png, webp or jpeg, up to \u20682\u2069 kb");
       expect(preview.host.querySelector("img")?.getAttribute("alt")).toBe("avatar preview: \u2068nancy\u2069");
-      expect(preview.host.querySelector<HTMLButtonElement>(".hx-avatar-picker__save")?.disabled).toBe(false);
-      expect(embedded.host.querySelector(".hx-avatar-picker__save")).toBeNull();
+      // one action at a time: choose a file while empty, clear once there is a picture.
+      expect(empty.host.querySelector(".hx-avatar-picker__button")?.textContent).toBe("choose file");
+      expect(preview.host.querySelector(".hx-avatar-picker__button")?.textContent).toBe("clear image");
+      expect(stored.host.querySelector(".hx-avatar-picker__button")?.textContent).toBe("clear image");
     } finally {
       empty.dispose();
       preview.dispose();
-      embedded.dispose();
+      stored.dispose();
     }
   });
 
@@ -80,6 +81,12 @@ describe("avatar picker", () => {
       choose(withResize.host, file);
       await vi.waitFor(() => expect(resizePick).toHaveBeenCalledWith(file, resized));
       expect(resize).toHaveBeenCalledWith(file, 64);
+      // solid delegates clicks to the document, so the host has to be attached.
+      document.body.append(plain.host);
+      const click = vi.spyOn(plain.host.querySelector<HTMLInputElement>('input[type="file"]')!, "click");
+      plain.host.querySelector<HTMLButtonElement>(".hx-avatar-picker__preview")!.click();
+      expect(click).toHaveBeenCalledTimes(1);
+      plain.host.remove();
     } finally {
       plain.dispose();
       withResize.dispose();

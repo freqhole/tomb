@@ -3,6 +3,9 @@ import type {
 } from "@freqhole/haruspex/solid/ui";
 import { nancyAvatar, people } from "../../_data/cast";
 
+// a chosen accent is stored as a hex; this is the palette's pink.
+export const nancyAccent = "#ff8fe0";
+
 export const accentOptions = [
   { value: "pink", label: "pink" },
   { value: "violet", label: "violet" },
@@ -19,7 +22,7 @@ export const profileDrafts = {
     name: people.nancy.name,
     bio: "record collector and occasional radio host.",
     avatar: "nancy-avatar",
-    accent: people.nancy.tone,
+    accent: nancyAccent,
   },
 } satisfies Record<string, ProfileDraft>;
 

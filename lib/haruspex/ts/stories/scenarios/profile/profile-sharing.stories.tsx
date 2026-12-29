@@ -1,4 +1,4 @@
-import { AccentSwatchRow, AvatarPicker, ChatConversationList, ProfileEditor, ProfileView, SocialPanel,
+import { AccentPicker, AvatarPicker, ChatConversationList, ProfileEditor, ProfileView, SocialPanel,
   type AvatarPickerProps, type ProfileEditorProps } from "@freqhole/haruspex/solid/ui";
 import { cast, settleScenario } from "@freqhole/haruspex/testing";
 import { autoplay } from "../../_support/autoplay";
@@ -7,10 +7,10 @@ import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, waitFor, within } from "storybook/test";
 import { nancyAvatar, people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
-import { onCleanup } from "solid-js";
+import { createSignal, onCleanup } from "solid-js";
 import { closeSocialScenarioWorld, createSocialScenarioWorld, type SocialScenarioWorld } from "../friends/scenario-world";
 import {
-  audiencePreviews, profileDrafts, swatchOptions,
+  audiencePreviews, nancyAccent, profileDrafts,
 } from "../../components/profile/fixtures";
 
 type ScenarioArgs = {
@@ -18,45 +18,49 @@ type ScenarioArgs = {
   "nancy.onSave": ProfileEditorProps["onSave"];
   "nancy.onCancel": NonNullable<ProfileEditorProps["onCancel"]>;
   "nancy.onAvatarPick": AvatarPickerProps["onPick"];
-  "nancy.onAvatarSave": AvatarPickerProps["onSave"];
   "nancy.onAvatarClear": AvatarPickerProps["onClear"];
 };
+
+// the same pickers the social panel uses; the accent and the picture update live, and both save with the form.
+function NancyEditor(props: { args: ScenarioArgs }) {
+  const [accent, setAccent] = createSignal(nancyAccent);
+  const [picture, setPicture] = createSignal<string | undefined>(nancyAvatar);
+  return (
+    <ProfileEditor
+      draft={{ ...profileDrafts.filled, accent: accent() }}
+      accentPicker={<AccentPicker value={accent()} onChange={value => { setAccent(value); props.args["nancy.onFieldChange"]("accent", value); }} />}
+      avatarPicker={
+        <AvatarPicker
+          name={people.nancy.name} initials={people.nancy.initials} tone={people.nancy.tone}
+          accent={accent()} state={picture() ? "preview" : "empty"} value={picture()} maxBytes={256 * 1024}
+          onPick={(file, resized) => { props.args["nancy.onAvatarPick"](file, resized); setPicture(URL.createObjectURL(resized ?? file)); }}
+          onClear={() => { props.args["nancy.onAvatarClear"](); setPicture(undefined); }}
+        />
+      }
+      onFieldChange={props.args["nancy.onFieldChange"]}
+      onSave={props.args["nancy.onSave"]}
+      onCancel={props.args["nancy.onCancel"]}
+    />
+  );
+}
 
 const meta = {
   title: "Scenarios/Profile/Profile sharing",
   parameters: { haruspex: { flow: "F5" } },
-  args: { "nancy.onFieldChange": fn(), "nancy.onSave": fn(), "nancy.onCancel": fn(), "nancy.onAvatarPick": fn(), "nancy.onAvatarSave": fn(), "nancy.onAvatarClear": fn() },
+  args: { "nancy.onFieldChange": fn(), "nancy.onSave": fn(), "nancy.onCancel": fn(), "nancy.onAvatarPick": fn(), "nancy.onAvatarClear": fn() },
   render: args => (
     <Stage ariaLabel="editing and viewing nancy's profile">
       <Pane cast="nancy" name={`${people.nancy.name} · editing`}>
-        <ProfileEditor
-          draft={profileDrafts.filled}
-          accentPicker={
-            <AccentSwatchRow
-              options={swatchOptions} selected={profileDrafts.filled.accent}
-              onSelect={value => args["nancy.onFieldChange"]("accent", value)}
-            />
-          }
-          avatarPicker={
-            <AvatarPicker
-              name={people.nancy.name} initials={people.nancy.initials} tone={people.nancy.tone}
-              state="preview" value={nancyAvatar} maxBytes={256 * 1024}
-              onPick={args["nancy.onAvatarPick"]} onSave={args["nancy.onAvatarSave"]} onClear={args["nancy.onAvatarClear"]}
-            />
-          }
-          onFieldChange={args["nancy.onFieldChange"]}
-          onSave={args["nancy.onSave"]}
-          onCancel={args["nancy.onCancel"]}
-        />
+        <NancyEditor args={args} />
       </Pane>
       <Pane cast="sluggo" name={`${people.sluggo.name} · friend`}>
-        <ProfileView profile={audiencePreviews.friend} />
+        <ProfileView profile={audiencePreviews.friend} id={cast.nancy.key} />
       </Pane>
       <Pane cast="fritzi" name={`${people.fritzi.name} · stranger`}>
-        <ProfileView profile={audiencePreviews.stranger} />
+        <ProfileView profile={audiencePreviews.stranger} id={cast.nancy.key} />
       </Pane>
       <Pane cast="irma" name={`${people.irma.name} · requester`}>
-        <ProfileView profile={audiencePreviews.requester} />
+        <ProfileView profile={audiencePreviews.requester} id={cast.nancy.key} />
       </Pane>
     </Stage>
   ),

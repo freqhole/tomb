@@ -17,6 +17,14 @@ describe("HxKnockRequestFields", () => {
     expect(host.querySelector("#k-message")?.className).toBe("hx-knock-fields__message c-message");
     expect(host.querySelector(".hx-knock-fields__description")).not.toBeNull();
     expect(host.querySelectorAll(".hx-knock-fields__label")).toHaveLength(2);
+    expect(host.querySelector("textarea")?.placeholder).toContain("only the admin would know");
+    dispose();
+  });
+
+  it("names the admin of the resource in the message hint", () => {
+    const host = document.createElement("div");
+    const dispose = render(() => <HxKnockRequestFields idPrefix="k" resource="freqhole" />, host);
+    expect(host.querySelector("textarea")?.placeholder).toMatch(/only the \u2068?freqhole\u2069? admin would know/);
     dispose();
   });
 

@@ -58,6 +58,7 @@ const states = {
   welcome: { caption: "the first screen.", args: {} },
   "create identity": { caption: "choose to create an identity.", args: { model: fixtures.choice } },
   "link existing": { caption: "with a link handler, the choice also offers linking an existing device.", args: { model: fixtures.choice, onLink: fn() } },
+  "pending invite": { caption: "opened from an invite on a device with no identity: create or link, then the invite comes back.", args: { model: fixtures.choice, onLink: fn(), invite: { from: "nancy", to: "freqhole" } } },
   checking: { caption: "checking for an identity on this device.", args: { model: fixtures.checking } },
   creating: { caption: "the identity is being created.", args: { model: fixtures.creating } },
   "name identity": { caption: "name and profile for the new identity.", args: { model: fixtures.name } },
@@ -65,7 +66,7 @@ const states = {
   fresh: { caption: "a fresh identity is ready.", args: { model: fixtures.fresh } },
   "backup reminder": { caption: "a reminder to make a recovery backup.", args: { model: fixtures.backup } },
   restoring: { caption: "restoring from a backup.", args: { model: fixtures.restoring } },
-  "restore error": { caption: "setup could not be completed.", args: { model: fixtures.error } },
+  error: { caption: "setup failed; the message says why.", args: { model: fixtures.error } },
   done: { caption: "setup is done.", args: { model: fixtures.done } },
 } satisfies Record<string, { caption: string; args: Partial<FirstRunProps> }>;
 

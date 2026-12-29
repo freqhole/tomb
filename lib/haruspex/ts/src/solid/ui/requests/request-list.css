@@ -1,6 +1,10 @@
 .hx-request-list { display: grid; gap: var(--hx-space-3); min-inline-size: 0; --hx-list-height: 32rem; }
 .hx-request-list__heading { display: flex; align-items: center; gap: var(--hx-space-2); margin: 0; }
 .hx-request-list .hx-list__row { padding-block-end: var(--hx-space-2); }
+/* a small gap keeps neighboring unread tints apart; the sender is a compact byline under the summary. */
+.hx-inbox-entries .hx-list__row { padding-block-end: var(--hx-space-1); }
+.hx-inbox-entries [data-row-text] .hx-person__avatar { inline-size: 1.75rem; block-size: 1.75rem; font-size: var(--hx-type-small); }
+.hx-inbox-entries [data-row-text] [data-hx-pattern="hover-trigger"] { min-block-size: 0; margin: 0; padding-block: var(--hx-space-1) 0; padding-inline: 0; border: 0; }
 /* row tints bleed into the panel padding so the content stays lined up with the search field. */
 :is(.hx-request-list, .hx-inbox-entries) .hx-list__viewport { margin-inline: calc(-1 * var(--hx-inset-sm)); }
 :is(.hx-request-list, .hx-inbox-entries) .hx-list__row { padding-inline: var(--hx-inset-sm); }

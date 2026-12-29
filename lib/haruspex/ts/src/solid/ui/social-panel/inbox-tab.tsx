@@ -1,7 +1,7 @@
 import { Show } from "solid-js";
 import type { PeerSnapshot } from "../../../peer/api.js";
 import type { PeerGroups } from "../../../peer/groups.js";
-import { addedTime, knockTime, type AppDirectory } from "../apps/app-directory.js";
+import { addedTime, knockTime, memberRoles, type AppDirectory } from "../apps/app-directory.js";
 import { AppAddedCard } from "../apps/app-added-card.jsx";
 import { AppKnockCard } from "../apps/app-knock-card.jsx";
 import { AppConsent } from "../consent/app-consent.jsx";
@@ -76,8 +76,8 @@ export function InboxTab(props: {
           at: knockTime(knock),
           text: [knock.person.name, app.name, knock.message].filter(Boolean).join(" "),
           app: app.name,
-          render: () => <AppKnockCard app={app.name} knock={knock}
-            onDecision={props.apps?.onKnockDecision && (decision => props.apps?.onKnockDecision?.(app.id, knock.id, decision))} />,
+          render: () => <AppKnockCard app={app.name} knock={knock} roles={[...memberRoles(app.roles)].reverse()} lifetime={props.apps?.canSetLifetime}
+            onDecision={props.apps?.onKnockDecision && ((...decision) => props.apps?.onKnockDecision?.(app.id, knock.id, ...decision))} />,
         }))),
       }] : [],
       ...props.consent && props.snapshot.access?.consent.length ? [{

@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId, onCleanup, onMount, Show } from "solid-js";
+import { createSignal, createUniqueId, onMount, Show } from "solid-js";
 import { ACCENT_TONES, accentToHex } from "../../../state/accent-color.js";
 import { useT } from "../i18n/context.jsx";
 import { AccentSwatchRow, type AccentSwatchOption } from "./accent-swatch-row.jsx";
@@ -14,6 +14,7 @@ function colorToHex(value: string): string | undefined {
   return alpha === 255 ? accentToHex((red << 16) | (green << 8) | blue) : undefined;
 }
 
+// always expanded: the palette, a clear option and a custom color, with the current accent selected.
 export function AccentPicker(props: {
   value: string;
   error?: string;
@@ -21,15 +22,16 @@ export function AccentPicker(props: {
 }) {
   const t = useT();
   const id = createUniqueId();
-  const [open, setOpen] = createSignal(false);
   const [options, setOptions] = createSignal<AccentSwatchOption[]>([]);
   const [paletteError, setPaletteError] = createSignal(false);
   let root: HTMLDivElement | undefined;
-  let trigger: HTMLButtonElement | undefined;
   const error = () => props.error ?? (paletteError() ? t("profile-error-accent-invalid") : undefined);
-  const toggle = () => {
-    if (open()) return setOpen(false);
-    if (!root) return;
+  const selected = () => props.value.toLowerCase();
+  const custom = () => Boolean(props.value) && !options().some(option => option.value === selected());
+  // the palette comes from the theme's css variables, so it is read again on focus or hover to follow theme changes.
+  const readPalette = () => {
+    // a detached element has no computed theme yet, so wait until it is in the document.
+    if (!root?.isConnected) return;
     const style = getComputedStyle(root);
     const choices: AccentSwatchOption[] = [];
     for (const tone of ACCENT_TONES) {
@@ -37,51 +39,27 @@ export function AccentPicker(props: {
       if (value) choices.push({ value, tone, label: t(`profile-accent-${tone}`) });
     }
     if (choices.length !== ACCENT_TONES.length) {
-      console.error("profile accent palette contains an invalid or transparent color");
+      if (!paletteError()) console.error("profile accent palette contains an invalid or transparent color");
       setPaletteError(true);
       return;
     }
     setPaletteError(false);
-    setOptions(choices);
-    setOpen(true);
+    // keep the same swatch elements when nothing changed, so a re-read on hover never swaps them mid-click.
+    const same = choices.every((choice, index) => choice.value === options()[index]?.value);
+    if (!same || options().length !== choices.length) setOptions(choices);
   };
-  onMount(() => {
-    const outside = (event: PointerEvent) => {
-      if (open() && root && event.target instanceof Node && !root.contains(event.target)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    onCleanup(() => document.removeEventListener("pointerdown", outside));
-  });
+  onMount(() => requestAnimationFrame(readPalette));
 
   return (
-    <div ref={element => { root = element; }} class="hx-accent-picker" onKeyDown={event => {
-      if (open() && event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setOpen(false);
-        trigger?.focus();
-      }
-    }}>
-      <span>{t("profile-accent")}</span>
-      <button ref={element => { trigger = element; }} type="button" class="hx-accent-picker__trigger"
-        aria-label={t("profile-accent")} title={t("profile-accent")} aria-expanded={open()} aria-controls={id}
-        aria-invalid={error() ? "true" : undefined} aria-describedby={error() ? `${id}-error` : undefined}
-        style={props.value ? { "background-color": props.value } : undefined} onClick={toggle}>
-        <Show when={!props.value}>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5" /></svg>
-        </Show>
-      </button>
-      <div id={id} class="hx-accent-picker__choices" hidden={!open()}>
+    <div ref={element => { root = element; }} class="hx-accent-picker" onFocusIn={readPalette} onPointerEnter={readPalette}>
+      <span id={`${id}-label`}>{t("profile-accent")}</span>
+      <div class="hx-accent-picker__choices" aria-describedby={error() ? `${id}-error` : undefined}>
         <AccentSwatchRow allowNone
           options={options()}
-          selected={props.value.toLowerCase()}
-          onSelect={value => {
-            props.onChange(value);
-            setOpen(false);
-            trigger?.focus();
-          }} />
-        <span class="hx-accent-picker__custom"
-          data-selected={props.value && !options().some(option => option.value === props.value.toLowerCase()) ? "true" : undefined}>
+          selected={selected()}
+          onSelect={value => props.onChange(value)} />
+        <span class="hx-accent-picker__custom" data-selected={custom() ? "true" : undefined}
+          style={custom() ? { background: props.value } : undefined}>
           <input type="color" value={props.value || accentToHex(0)}
             aria-label={t("profile-accent-custom")} title={t("profile-accent-custom")}
             onInput={event => props.onChange(event.currentTarget.value)} />

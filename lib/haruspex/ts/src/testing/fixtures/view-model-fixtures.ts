@@ -1,3 +1,4 @@
+import { cast } from "../peer/cast.js";
 import type { AddFriendState, AddFriendViewModel, PersonView } from "../../panel/view-models/add-friend.js";
 
 export const storyPeople = {
@@ -14,23 +15,23 @@ export const storyPeople = {
 
 export const addFriendStateFixtures = {
   composing: {
-    state: "composing", tab: "link", person: storyPeople.sluggo,
-    introduction: "", peerId: "",
-    status: "composing", detail: "review what sluggo shared before sending.",
+    state: "composing", person: storyPeople.sluggo,
+    introduction: "", peerId: cast.sluggo.key,
+    status: "", detail: "",
   },
   sending: {
-    state: "sending", tab: "link", person: storyPeople.sluggo,
-    introduction: "", peerId: "",
+    state: "sending", person: storyPeople.sluggo,
+    introduction: "hi sluggo, it's nancy from the record store.", peerId: cast.sluggo.key,
     status: "sending", detail: "sending your request.",
   },
   pending: {
-    state: "pending", tab: "link", person: storyPeople.sluggo,
-    introduction: "", peerId: "",
+    state: "pending", person: storyPeople.sluggo,
+    introduction: "hi sluggo, it's nancy from the record store.", peerId: cast.sluggo.key,
     status: "pending", detail: "waiting for a response.",
   },
   accepted: {
-    state: "accepted", tab: "link", person: storyPeople.sluggo,
-    introduction: "", peerId: "",
+    state: "accepted", person: storyPeople.sluggo,
+    introduction: "", peerId: cast.sluggo.key,
     status: "accepted", detail: "you are now friends.",
     feedback: {
       time: { label: "dec 20 at 10:15 am UTC", dateTime: "2026-12-20T10:15:00Z" },
@@ -38,8 +39,8 @@ export const addFriendStateFixtures = {
     },
   },
   declined: {
-    state: "declined", tab: "link", person: storyPeople.sluggo,
-    introduction: "", peerId: "",
+    state: "declined", person: storyPeople.sluggo,
+    introduction: "", peerId: cast.sluggo.key,
     status: "declined", detail: "the request was declined.",
     feedback: {
       time: { label: "dec 20 at 10:20 am UTC", dateTime: "2026-12-20T10:20:00Z" },
@@ -47,8 +48,8 @@ export const addFriendStateFixtures = {
     },
   },
   expired: {
-    state: "expired", tab: "link", person: storyPeople.sluggo,
-    introduction: "", peerId: "",
+    state: "expired", person: storyPeople.sluggo,
+    introduction: "", peerId: cast.sluggo.key,
     status: "expired", detail: "the request expired before a response.",
     feedback: {
       time: { label: "dec 20 at 10:25 am UTC", dateTime: "2026-12-20T10:25:00Z" },
@@ -56,8 +57,8 @@ export const addFriendStateFixtures = {
     },
   },
   "queued offline": {
-    state: "queued offline", tab: "link", person: storyPeople.sluggo,
-    introduction: "", peerId: "",
+    state: "queued offline", person: storyPeople.sluggo,
+    introduction: "", peerId: cast.sluggo.key,
     status: "queued offline", detail: "the request is waiting for a connection.",
     feedback: {
       time: { label: "dec 20 at 10:30 am UTC", dateTime: "2026-12-20T10:30:00Z" },
@@ -70,8 +71,8 @@ export const addFriendStage = {
   nancy: { ...addFriendStateFixtures.composing, introduction: "hi sluggo, let's connect!" },
   sluggo: {
     ...addFriendStateFixtures.pending,
-    tab: "id", person: storyPeople.nancy,
-    introduction: "hello nancy!", peerId: storyPeople.nancy.id,
+    person: storyPeople.nancy,
+    introduction: "hello nancy!", peerId: cast.nancy.key,
   },
-  fritzi: { ...addFriendStateFixtures["queued offline"], tab: "nearby", person: storyPeople.nancy },
+  fritzi: { ...addFriendStateFixtures["queued offline"], person: storyPeople.nancy, peerId: cast.nancy.key },
 } satisfies Record<string, AddFriendViewModel>;

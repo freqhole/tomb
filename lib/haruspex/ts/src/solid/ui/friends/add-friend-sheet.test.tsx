@@ -18,7 +18,6 @@ const person: PersonView = {
 
 const model: AddFriendViewModel = {
   state: "composing",
-  tab: "link",
   person,
   introduction: "",
   peerId: "",
@@ -32,15 +31,13 @@ describe("add friend sheet", () => {
     const dispose = render(() => (
       <>
         <AddFriendSheet model={model} />
-        <AddFriendSheet model={model} ariaLabel="add a friend for nancy" navigationAriaLabel="ways to add a friend for nancy" />
+        <AddFriendSheet model={model} ariaLabel="add a friend for nancy" />
       </>
     ), host);
 
     const sheets = host.querySelectorAll(".hx-sheet");
     expect(sheets[0]?.getAttribute("aria-label")).toBe("add a friend");
-    expect(sheets[0]?.querySelector("nav")?.getAttribute("aria-label")).toBe("ways to add a friend");
     expect(sheets[1]?.getAttribute("aria-label")).toBe("add a friend for nancy");
-    expect(sheets[1]?.querySelector("nav")?.getAttribute("aria-label")).toBe("ways to add a friend for nancy");
     dispose();
   });
 
@@ -79,7 +76,7 @@ describe("add friend sheet", () => {
         expect(host.querySelector('[role="status"]')?.textContent).toContain("request update");
         expect(host.querySelector("time")?.dateTime).toBe(time.dateTime);
         expect(host.querySelector("time")?.textContent).toBe("1 hour ago");
-        expect(host.querySelector("nav, input, textarea")).toBeNull();
+        expect(host.querySelector("input, textarea")).toBeNull();
 
         const actions = Array.from(host.querySelectorAll("button"));
         expect(actions.map(button => button.textContent?.trim())).toEqual(["review update", "dismiss update"]);
@@ -91,17 +88,15 @@ describe("add friend sheet", () => {
     );
 
     it("keeps a pending request readable and restores editing when composing again", () => {
-      const onTabChange = vi.fn();
       const onIntroductionChange = vi.fn();
       const onPeerIdChange = vi.fn();
       const onSend = vi.fn();
       const [current, setCurrent] = createSignal<AddFriendViewModel>({
-        ...model, state: "pending", status: "pending", tab: "id", introduction: "hi nancy", peerId: "nancy",
+        ...model, state: "pending", status: "pending", introduction: "hi nancy", peerId: "nancy",
       });
       const dispose = render(() => (
         <AddFriendSheet
           model={current()}
-          onTabChange={onTabChange}
           onIntroductionChange={onIntroductionChange}
           onPeerIdChange={onPeerIdChange}
           onSend={onSend}
@@ -111,18 +106,15 @@ describe("add friend sheet", () => {
       const peerId = host.querySelector("input")!;
       const introduction = host.querySelector("textarea")!;
       const send = host.querySelector<HTMLButtonElement>(".hx-button--primary")!;
-      const tabs = Array.from(host.querySelectorAll<HTMLButtonElement>("nav button"));
       expect(peerId.value).toBe("nancy");
       expect(peerId.readOnly).toBe(true);
       expect(introduction.value).toBe("hi nancy");
       expect(introduction.readOnly).toBe(true);
       expect(send.disabled).toBe(true);
-      expect(tabs.every(button => button.disabled)).toBe(true);
 
       setCurrent({ ...current(), state: "composing" });
       expect(peerId.readOnly).toBe(false);
       expect(introduction.readOnly).toBe(false);
-      expect(tabs[0].disabled).toBe(false);
       expect(send.disabled).toBe(false);
       send.click();
       expect(onSend).toHaveBeenCalledTimes(1);
@@ -147,16 +139,12 @@ describe("add friend sheet", () => {
       dispose();
     });
 
-    it("cancel and send share a line and send follows trimmed text", () => {
+    it("goes back from the header and send follows trimmed text", () => {
       const onSend = vi.fn();
       const onCancel = vi.fn();
-      const [current, setCurrent] = createSignal<AddFriendViewModel>({
-        ...model,
-        tab: "id",
-      });
+      const [current, setCurrent] = createSignal<AddFriendViewModel>({ ...model, introduction: "hi" });
       const dispose = render(() => (
         <AddFriendSheet
-          idOnly
           model={current()}
           onPeerIdChange={value => setCurrent({ ...current(), peerId: value })}
           onSend={onSend}
@@ -165,10 +153,9 @@ describe("add friend sheet", () => {
       ), host);
 
       const send = host.querySelector<HTMLButtonElement>(".hx-button--primary")!;
-      const cancel = host.querySelector<HTMLButtonElement>(".hx-button--secondary")!;
+      const back = host.querySelector<HTMLButtonElement>("header [data-back]")!;
       expect(send.disabled).toBe(true);
-      expect(cancel.textContent?.trim()).toBe("cancel");
-      expect(send.parentElement?.contains(cancel)).toBe(true);
+      expect(host.querySelector(".hx-button--secondary")).toBeNull();
 
       const peerId = host.querySelector<HTMLInputElement>("input")!;
       peerId.value = "  ";
@@ -183,14 +170,14 @@ describe("add friend sheet", () => {
       form.dispatchEvent(new SubmitEvent("submit", { bubbles: true, cancelable: true }));
       expect(onSend).toHaveBeenCalledTimes(1);
 
-      cancel.click();
+      back.click();
       expect(onCancel).toHaveBeenCalledTimes(1);
       dispose();
     });
 
     it("does not render an empty status badge or status container", () => {
-      const [current, setCurrent] = createSignal<AddFriendViewModel>({ ...model, tab: "id", status: "", detail: "" });
-      const dispose = render(() => <AddFriendSheet idOnly model={current()} />, host);
+      const [current, setCurrent] = createSignal<AddFriendViewModel>({ ...model, status: "", detail: "" });
+      const dispose = render(() => <AddFriendSheet model={current()} />, host);
       expect(host.querySelector(".hx-sheet__status")).toBeNull();
       setCurrent({ ...current(), detail: "waiting for a response" });
       expect(host.querySelector('[role="status"]')?.textContent).toBe("waiting for a response");

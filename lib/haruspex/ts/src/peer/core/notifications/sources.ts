@@ -90,7 +90,10 @@ export async function readInboxSources(ctx: CoreContext): Promise<InboxEntry[]> 
       })];
       return [entry(id, {
         kind: "knock", from: personView(peer.peer_key, undefined), createdAt,
-        summary: { key: "inbox-notification-access-request" },
+        // a resource knock names the app it asks into; the others keep the general line.
+        summary: knock.scope.kind === "resource"
+          ? { key: "inbox-notification-access-request-app", values: { app: knock.scope.resourceId } }
+          : { key: "inbox-notification-access-request" },
         ...(status === "pending" ? {
           actions: [
             ...acceptDecline.filter(({ id: action }) => action !== "accept" || knock.scope.kind !== "resource"),

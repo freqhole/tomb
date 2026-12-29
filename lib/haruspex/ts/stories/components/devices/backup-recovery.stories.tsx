@@ -13,14 +13,13 @@ type BackupArgs = Omit<Parameters<typeof BackupRecovery>[0], "onRestore"> & {
 
 function BackupDemo(args: BackupArgs) {
   const [model, setModel] = createSignal<BackupRecoveryView>(args.model);
-  const [copyStatus, setCopyStatus] = createSignal<string>();
   return (
     <FirstRun model={firstRunFixtures.backup} onNameChange={args.onNameChange} onAction={args.onFirstRunAction} backup={<>
       <Show when={model().status === "restore" || model().status === "restore-failed"}>
         <p class="hx-flow-notice">use {demoCode} for this preview. do not enter a real recovery code.</p>
       </Show>
       <BackupRecovery
-        model={model()} copyStatus={copyStatus()}
+        model={model()}
         onAction={action => {
           args.onAction(action);
           if (action === "create") setModel({ status: "show-code", code: demoCode });
@@ -28,14 +27,7 @@ function BackupDemo(args: BackupArgs) {
           if (action === "open-restore") setModel({ status: "restore" });
           if (action === "cancel-restore") setModel({ status: "missing" });
         }}
-        onCopy={code => {
-          args.onCopy(code);
-          if (!navigator.clipboard) { setCopyStatus("could not copy; copy the code by hand."); return; }
-          void navigator.clipboard.writeText(code).then(
-            () => setCopyStatus("demo code copied"),
-            () => setCopyStatus("could not copy; copy the code by hand."),
-          );
-        }}
+        onCopy={args.onCopy}
         onRestore={code => {
           args.onRestore();
           setModel(code === demoCode ? { status: "restored" } : { status: "restore-failed", detail: "that code did not match the demo backup." });

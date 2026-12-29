@@ -21,6 +21,7 @@ import { sharedGroupNames } from "../people/person-profile-ref.jsx";
 import { BadgeCount, Button } from "../primitives/index.js";
 import { LimitNotice } from "../shared/limit-notice.jsx";
 import { JoinInvite, type JoinInviteSource } from "../requests/join-invite.jsx";
+import { ShareProfile } from "../shared/peer-key-display.jsx";
 import { FriendDetailPanel, PendingDetailPanel, type FriendDetailEntry } from "./friend-detail-panel.jsx";
 import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
 
@@ -68,7 +69,7 @@ export function FriendsTab(props: {
   const [peerId, setPeerId] = createSignal("");
   const [intro, setIntro] = createSignal("");
   const [invalid, setInvalid] = createSignal(false);
-  const [form, setForm] = createSignal<"add" | "scan" | "invite">();
+  const [form, setForm] = createSignal<"add" | "scan" | "invite" | "share">();
   const [cameraSupported, setCameraSupported] = createSignal(false);
   const [opened, setOpened] = createSignal<string>();
   const [showing, setShowing] = createSignal(false);
@@ -125,7 +126,7 @@ export function FriendsTab(props: {
     setForm(undefined);
     queueMicrotask(() => (toolsHost() ?? listHost)?.querySelector<HTMLElement>("[data-search-action] button")?.focus());
   };
-  const openForm = (next: "add" | "scan" | "invite") => {
+  const openForm = (next: "add" | "scan" | "invite" | "share") => {
     layout?.activate?.();
     if (layout?.wide()) {
       setShowing(false);
@@ -243,6 +244,7 @@ export function FriendsTab(props: {
         { id: "invite", label: t("invite-join-title"), onSelect: () => openForm("invite") },
         ...(groups ? [{ id: "group", label: t("groups-new"), onSelect: () => { layout?.activate?.(); groups.create(); } }] : []),
         { id: "scan", label: t("friends-add-scan"), onSelect: () => openForm("scan") },
+        ...(props.self ? [{ id: "share", label: t("friends-share-profile"), onSelect: () => openForm("share") }] : []),
         ...(layout?.wide() && (props.rows || props.startConversation) ? [{
           id: "chat", label: t("chat-conversations-new"), onSelect: () => {
             layout.setQuery?.("");
@@ -283,6 +285,7 @@ export function FriendsTab(props: {
           <Show when={groups}>{api => <Button variant="secondary" disabled={props.busy} onClick={() => api().create()}>{t("groups-new")}</Button>}</Show>
           <Button variant="secondary" disabled={props.busy} onClick={() => openForm("invite")}>{t("invite-join-title")}</Button>
           <Button variant="secondary" disabled={props.busy} onClick={() => openForm("scan")}>{t("friends-add-scan")}</Button>
+          <Show when={props.self}><Button variant="secondary" disabled={props.busy} onClick={() => openForm("share")}>{t("friends-share-profile")}</Button></Show>
           <Button variant="primary" data-tour="add-friend" disabled={props.busy} onClick={() => openForm("add")}>{t("friends-list-empty-add")}</Button>
         </div>}
         selectedGroupId={groups?.selectedId} onOpenGroup={id => {
@@ -297,7 +300,7 @@ export function FriendsTab(props: {
       <Show when={props.showUnavailable && friends().length}>
         <Button variant="secondary" disabled>{t("panel-not-available", { capability: "peer.relayMarker" })}</Button>
       </Show>
-      <p role="status" data-visually-hidden>{copied() ? t("friends-detail-copied") : ""}</p>
+      <p role="status" data-visually-hidden>{copied() ? t("copy-copied") : ""}</p>
     </div>
     <Show when={inviteTarget()}>{friend => <WorkspaceDetail>
       <div data-friend-group-picker>
@@ -332,7 +335,7 @@ export function FriendsTab(props: {
     <Show when={form() === "add"}><WorkspaceDetail>
       <LimitNotice limit="friends" limits={props.limits} />
       <Show when={invalid()}><p role="alert">{t("panel-add-id-invalid")}</p></Show>
-      <AddFriendSheet idOnly hideScanner model={{ state: props.busy ? "pending" : "composing", tab: "id",
+      <AddFriendSheet model={{ state: props.busy ? "pending" : "composing",
         introduction: intro(), peerId: peerId(), status: props.busy ? t("requests-status-sending") : "", detail: "" }}
         onPeerIdChange={value => { setPeerId(value); setInvalid(false); }} onIntroductionChange={setIntro}
         onSend={friendsFull() ? undefined : () => { void send(); }} onCancel={closeForm} />
@@ -351,6 +354,11 @@ export function FriendsTab(props: {
     <Show when={form() === "invite"}><WorkspaceDetail>
       <JoinInvite source={props.inviteSource} onClose={closeForm} />
     </WorkspaceDetail></Show>
+    <Show when={form() === "share" && props.self}>{self => <WorkspaceDetail>
+      <Screen title={t("friends-share-profile")} onBack={closeForm}>
+        <ShareProfile id={self().id} />
+      </Screen>
+    </WorkspaceDetail>}</Show>
   </>;
 
   return <Show when={props.groups && props.groupApi} fallback={renderList()}>{api =>

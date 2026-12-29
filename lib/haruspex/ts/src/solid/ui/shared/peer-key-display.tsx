@@ -1,23 +1,35 @@
-import { createEffect, createSignal, createUniqueId, onCleanup, Show } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import { Portal } from "solid-js/web";
 import QRCode from "qrcode";
 import { useT } from "../i18n/context.jsx";
+import { Divider } from "../primitives/divider/index.jsx";
+import { Icon } from "../primitives/icon/index.jsx";
 import { Loading } from "../primitives/loading/index.js";
+import { CopyButton } from "./copy-button.jsx";
 
-export function PeerKeyDisplay(props: { value: string; kind?: "peer-id" | "link-offer"; inlineQr?: boolean }) {
+type PeerKeyKind = "peer-id" | "profile" | "link-offer" | "invite";
+
+const LABELS = {
+  "peer-id": { label: "friends-detail-peer-id", copy: "friends-detail-copy-id", copyName: "panel-copy-peer-id", qr: "panel-peer-id-qr-title", failed: "panel-copy-failed" },
+  // your own id, shown so someone else can add you; same display as "peer-id", plainer labels.
+  profile: { label: "friends-share-profile", copy: "friends-detail-copy-id", copyName: "friends-share-profile-copy", qr: "friends-share-profile-qr", failed: "friends-share-profile-copy-failed" },
+  "link-offer": { label: "devices-link-offer", copy: "devices-link-copy", copyName: "devices-link-copy", qr: "devices-link-offer-qr", failed: "devices-link-copy-failed" },
+  invite: { label: "apps-invite-link", copy: "apps-invite-copy", copyName: "apps-invite-copy", qr: "apps-invite-qr", failed: "apps-invite-copy-failed" },
+} as const;
+
+export function PeerKeyDisplay(props: { value: string; kind?: PeerKeyKind; inlineQr?: boolean }) {
   const t = useT();
-  const [feedback, setFeedback] = createSignal<"copied" | "failed">();
-  const [qrOpen, setQrOpen] = createSignal(false);
+  const labels = () => LABELS[props.kind ?? "peer-id"];
+  const idLike = () => (props.kind ?? "peer-id") === "peer-id" || props.kind === "profile";
   const [qrImage, setQrImage] = createSignal("");
   const [qrFailed, setQrFailed] = createSignal(false);
-  const qrId = createUniqueId();
-  let qrButton: HTMLButtonElement | undefined;
   createEffect(() => {
-    if (!qrOpen() && !props.inlineQr) return;
+    if (!props.inlineQr) return;
     const value = props.value;
     let active = true;
     setQrImage("");
     setQrFailed(false);
-    void QRCode.toDataURL(value, { errorCorrectionLevel: props.inlineQr ? "H" : "M", margin: 4, width: 256 }).then(
+    void QRCode.toDataURL(value, { errorCorrectionLevel: props.inlineQr ? "H" : "M", margin: 4, width: props.inlineQr ? 512 : 256 }).then(
       image => { if (active) setQrImage(image); },
       () => {
         if (active) setQrFailed(true);
@@ -25,54 +37,70 @@ export function PeerKeyDisplay(props: { value: string; kind?: "peer-id" | "link-
     );
     onCleanup(() => { active = false; });
   });
-  const closeQr = () => {
-    setQrOpen(false);
-    qrButton?.focus();
-  };
   const image = () => <Show when={qrImage()} fallback={
     qrFailed() ? <p role="alert">{t("panel-peer-id-qr-error")}</p> : <Loading />
   }>{src => <img src={src()} class={props.inlineQr ? "hx-device-qr" : undefined}
-    alt={t(props.kind === "link-offer" ? "devices-link-offer-qr" : "panel-peer-id-qr-title")} width="256" height="256" />}</Show>;
-  const short = () => props.kind !== "link-offer" && props.value.length > 21
-    ? `${props.value.slice(0, 14)}…${props.value.slice(-6)}` : props.value;
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(props.value);
-      setFeedback("copied");
-    } catch (error) {
-      console.error("could not copy value", error);
-      setFeedback("failed");
-    }
+    alt={t(labels().qr)} width="256" height="256" />}</Show>;
+  // cut in the middle; your own id has the row to itself, so it keeps more of both ends.
+  const short = () => {
+    const [head, tail] = props.kind === "profile" ? [22, 10] : [14, 6];
+    return idLike() && props.value.length > head + tail + 1
+      ? `${props.value.slice(0, head)}…${props.value.slice(-tail)}` : props.value;
   };
   return (
-    <div class={props.kind === "link-offer" ? "hx-peer-key hx-peer-key--offer" : "hx-peer-key"}>
-      <span>{t(props.kind === "link-offer" ? "devices-link-offer" : "friends-detail-peer-id")}</span>
+    <div class={idLike() ? "hx-peer-key" : "hx-peer-key hx-peer-key--offer"}>
+      {/* an id speaks for itself; links and offers keep their label. */}
+      <Show when={!idLike()}><span>{t(labels().label)}</span></Show>
       <code title={props.value}>{short()}</code>
-      <button type="button" class="hx-button hx-button--secondary"
-        aria-label={t(props.kind === "link-offer" ? "devices-link-copy" : "panel-copy-peer-id")}
-        onClick={() => { void copy(); }}>{t(props.kind === "link-offer" ? "devices-link-copy" : "friends-detail-copy-id")}</button>
-      <Show when={props.inlineQr}><div class="hx-peer-key__qr">{image()}</div></Show>
-      <Show when={props.kind !== "link-offer" && !props.inlineQr}>
-        <button ref={element => { qrButton = element; }} type="button" class="hx-button hx-button--secondary"
-          aria-expanded={qrOpen()} aria-controls={qrOpen() ? qrId : undefined}
-          onClick={() => setQrOpen(!qrOpen())}>{t("panel-peer-id-qr")}</button>
-        <Show when={qrOpen()}>
-          <div id={qrId} class="hx-peer-key__qr" role="region" aria-label={t("panel-peer-id-qr-title")}
-            ref={element => {
-              if (typeof element.showPopover !== "function") return;
-              element.setAttribute("popover", "auto");
-              queueMicrotask(() => { if (element.isConnected) element.showPopover(); });
-            }}
-            on:toggle={event => { if (event.newState === "closed") setQrOpen(false); }}
-            onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); closeQr(); } }}>
-            <p>{t("panel-peer-id-qr-detail")}</p>
-            {image()}
-            <button type="button" class="hx-button hx-button--secondary" onClick={closeQr}>{t("panel-peer-id-qr-close")}</button>
-          </div>
-        </Show>
+      <CopyButton value={props.value} label={t(labels().copy)} ariaLabel={t(labels().copyName)} failed={t(labels().failed)} />
+      <Show when={props.inlineQr && props.kind === "profile"}>
+        <div class="hx-peer-key__or"><Divider decorative /><p>{t("friends-share-profile-scan")}</p></div>
       </Show>
-      <span role="status">{feedback() === "copied" ? t("friends-detail-copied") : feedback() === "failed"
-        ? t(props.kind === "link-offer" ? "devices-link-copy-failed" : "panel-copy-failed") : ""}</span>
+      <Show when={props.inlineQr}><div class="hx-peer-key__qr">
+        <Show when={qrImage()} fallback={image()}>
+          <QrLightboxButton value={props.value} label={t(labels().qr)} class="hx-peer-key__enlarge">{image()}</QrLightboxButton>
+        </Show>
+      </div></Show>
+      <Show when={idLike() && !props.inlineQr}>
+        <QrLightboxButton value={props.value} label={t(labels().qr)} />
+      </Show>
     </div>
   );
+}
+
+/** your own id with its qr, so someone else can send you a friend request. */
+export function ShareProfile(props: { id: string }) {
+  const t = useT();
+  return <>
+    <p>{t("friends-share-profile-detail")}</p>
+    <PeerKeyDisplay value={props.id} kind="profile" inlineQr />
+  </>;
+}
+
+/**
+ * a qr code shown as big as the screen allows, for scanning across a room. the trigger is a qr icon
+ * unless `children` gives it something else (the share screen's inline code).
+ */
+export function QrLightboxButton(props: { value: string; label: string; class?: string; children?: JSX.Element }) {
+  const t = useT();
+  const [src, setSrc] = createSignal("");
+  let lightbox: HTMLDivElement | undefined;
+  const open = () => {
+    lightbox?.showPopover?.();
+    if (src()) return;
+    void QRCode.toDataURL(props.value, { errorCorrectionLevel: "M", margin: 4, width: 1024 })
+      .then(setSrc, error => console.error("could not draw qr code", error));
+  };
+  return <>
+    <button type="button" class={props.children ? props.class : `hx-button hx-button--ghost ${props.class ?? ""}`}
+      data-icon-only={props.children ? undefined : ""} aria-label={t(props.children ? "panel-qr-enlarge" : "panel-peer-id-qr")}
+      title={t(props.children ? "panel-qr-enlarge" : "panel-peer-id-qr")}
+      onClick={open}>{props.children ?? <Icon name="qr" />}</button>
+    <Portal><div ref={element => { lightbox = element; element.setAttribute("popover", "auto"); }}
+      class="hx-peer-key__lightbox" role="dialog" aria-label={props.label}>
+      <button type="button" aria-label={t("panel-peer-id-qr-close")} onClick={() => lightbox?.hidePopover?.()}>
+        <Show when={src()} fallback={<Loading />}>{image => <img src={image()} alt={props.label} />}</Show>
+      </button>
+    </div></Portal>
+  </>;
 }

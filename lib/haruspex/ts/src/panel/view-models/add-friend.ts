@@ -2,7 +2,6 @@ import type { ContactProfile } from "../../social/profile/contact-profile.js";
 import type { ProfileStatus } from "../../social/profile/profile.js";
 import type { AccentTone } from "../../state/accent-color.js";
 
-export type AddFriendTab = "link" | "nearby" | "id";
 export type AddFriendState = "composing" | "sending" | "pending" | "accepted" | "declined" | "expired" | "queued offline";
 
 export interface PresentationCard extends Pick<ContactProfile, "name">, Partial<Pick<ContactProfile, "bio">> {
@@ -25,7 +24,6 @@ export interface PersonView extends PresentationCard {
 
 export interface AddFriendViewModel {
   state: AddFriendState; // needs: peer.addFriend
-  tab: AddFriendTab;
   person: PersonView; // needs: peer.profileDisclosure
   introduction: string;
   peerId: string;

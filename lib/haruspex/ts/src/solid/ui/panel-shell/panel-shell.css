@@ -53,12 +53,18 @@
 .hx-social-panel :is(.hx-panel-popover__body, .hx-workspace__detail) > :is(.hx-profile-tab, .hx-sheet),
 .hx-social-panel :is(.hx-panel-popover__body, .hx-workspace__detail) > [data-back-layout="host"] > :is(.hx-profile-tab, .hx-sheet) { inline-size: 100%; }
 .hx-peer-key { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--hx-space-2); overflow-wrap: anywhere; margin-block: var(--hx-space-3); font-size: var(--hx-type-small); }
-.hx-peer-key:not(.hx-peer-key--offer) { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.hx-peer-key:not(.hx-peer-key--offer) { grid-template-columns: minmax(0, 1fr) auto auto; }
 .hx-peer-key code { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hx-peer-key button { padding: var(--hx-space-1) var(--hx-space-2); font-size: inherit; }
 .hx-peer-key__qr { grid-column: 1 / -1; display: grid; justify-items: start; gap: var(--hx-gap-sm); padding: var(--hx-inset-md); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface); }
 .hx-peer-key__qr:popover-open { position: fixed; inset: 0; margin: auto; inline-size: min(20rem, calc(100vw - 2rem)); max-block-size: calc(100vh - 2rem); overflow: auto; color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
 .hx-peer-key__qr p { margin: 0; }
 .hx-peer-key__qr img { display: block; max-inline-size: 100%; block-size: auto; }
-.hx-peer-key [role="status"] { grid-column: 1 / -1; }
-.hx-peer-key [role="status"]:empty { position: absolute; }
+.hx-peer-key__qr:has(.hx-peer-key__enlarge) { justify-items: stretch; padding: 0; border: 0; background: none; }
+.hx-peer-key__or { grid-column: 1 / -1; display: grid; gap: var(--hx-space-3); margin-block-start: var(--hx-space-2); }
+.hx-peer-key__or p { margin: 0; }
+.hx-peer-key__enlarge { display: block; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.hx-peer-key__enlarge img.hx-device-qr { inline-size: 100%; max-inline-size: 24rem; margin-inline: auto; }
+.hx-peer-key__lightbox:popover-open { position: fixed; inset: 0; display: grid; place-items: center; inline-size: 100vw; block-size: 100vh; max-inline-size: none; max-block-size: none; margin: 0; padding: var(--hx-space-4); border: 0; background: rgb(0 0 0 / 0.85); }
+.hx-peer-key__lightbox button { padding: 0; border: 0; background: none; cursor: zoom-out; }
+.hx-peer-key__lightbox img { display: block; inline-size: min(90vw, 90vh); block-size: auto; image-rendering: pixelated; }

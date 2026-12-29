@@ -4,7 +4,6 @@ import type { FriendDetailView } from "../../../panel/view-models/friend-detail.
 import type { OutgoingFriendRequestView } from "../../../panel/view-models/friend-requests.js";
 import { FriendDetail, type FriendDetailProps, type FriendDetailRemoveStep } from "../friends/friend-detail.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
-import { shortId } from "../presentation/presentation-card.jsx";
 
 export type FriendDetailEntry = NonNullable<FriendDetailProps["initialFocus"]>;
 
@@ -26,7 +25,6 @@ export function FriendDetailPanel(props: {
   const formatDate = useDateFormatter();
   const friend = () => props.detail ?? props.friend;
   const [aliasDraft, setAliasDraft] = createSignal(props.entry === "alias" ? friend().alias ?? "" : undefined);
-  const [copied, setCopied] = createSignal(false);
   const [removeStep, setRemoveStep] = createSignal<FriendDetailRemoveStep>(props.entry === "remove" ? "confirming" : "idle");
   const id = () => friend().person.id;
   const tags = () => friend().tags ?? [];
@@ -40,9 +38,7 @@ export function FriendDetailPanel(props: {
       aliasEditing={aliasDraft() !== undefined}
       aliasDraft={aliasDraft()}
       initialFocus={props.entry}
-      shortId={shortId(id())}
       fullId={id()}
-      copied={copied()}
       tags={tags()}
       tagLimits={props.detail?.limits}
       sharedGroups={props.detail?.sharedGroups}
@@ -62,9 +58,6 @@ export function FriendDetailPanel(props: {
         void props.manage("alias", alias).then(ok => { if (ok) setAliasDraft(undefined); });
       }}
       onAliasCancel={() => setAliasDraft(undefined)}
-      onCopyId={fullId => {
-        void navigator.clipboard?.writeText(fullId).then(() => setCopied(true), () => setCopied(false));
-      }}
       onAddTag={tag => { void props.manage("tag", tag); }}
       onCreateTag={tag => { void props.manage("tag", tag); }}
       onRemoveTag={tag => { void props.manage("untag", tag); }}
@@ -91,14 +84,13 @@ export function PendingDetailPanel(props: {
   resend?: (outboxId: string) => Promise<boolean>;
   remove?: () => Promise<boolean>;
 }) {
-  const [copied, setCopied] = createSignal(false);
   const [resending, setResending] = createSignal(false);
   const [removeStep, setRemoveStep] = createSignal<FriendDetailRemoveStep>("idle");
   const id = () => props.request.person.id;
   const outboxId = () => props.request.outboxId;
   return (
     <FriendDetail person={props.request.person} presence="unknown"
-      shortId={shortId(id())} fullId={id()} copied={copied()}
+      fullId={id()}
       tags={[]} availableTags={[]} addedLabel="" addedAt="" removeStep={removeStep()} onBack={props.onBack}
       pending={{
         delivery: props.request.delivery ?? "sent",
@@ -107,9 +99,6 @@ export function PendingDetailPanel(props: {
           setResending(true);
           void props.resend?.(outboxId()!).finally(() => setResending(false));
         } : undefined,
-      }}
-      onCopyId={fullId => {
-        void navigator.clipboard?.writeText(fullId).then(() => setCopied(true), () => setCopied(false));
       }}
       onRemove={() => setRemoveStep("confirming")}
       onRemoveCancel={() => setRemoveStep("idle")}

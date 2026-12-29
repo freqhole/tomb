@@ -24,8 +24,10 @@ const meta = {
     const [step, setStep] = createSignal<"choice" | "code" | "waiting" | "security-key" | "approved" | "denied">("choice");
     const [entered, setEntered] = createSignal("");
     const [mismatch, setMismatch] = createSignal(false);
-    const [profile, setProfile] = createSignal<ProfileDraft>(profileDrafts.filled);
-    const [draft, setDraft] = createSignal<ProfileDraft>(profileDrafts.filled);
+    // this scenario uses the editor's fallback select, whose choices are tone names.
+    const start = { ...profileDrafts.filled, accent: "pink" };
+    const [profile, setProfile] = createSignal<ProfileDraft>(start);
+    const [draft, setDraft] = createSignal<ProfileDraft>(start);
     const [previous, setPrevious] = createSignal<ProfileDraft>();
     const t = useT();
     const approvalStatus = () => {

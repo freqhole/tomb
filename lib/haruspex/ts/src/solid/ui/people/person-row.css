@@ -1,6 +1,7 @@
-/* every avatar circle: a chosen accent (inline --hx-avatar-accent) fills it and draws the ring as is; a palette tone
-   draws the ring in the tone and fills with a muted shade of it (darker in dark, lighter in light). */
-.hx-avatar { display: grid; place-items: center; flex: none; box-sizing: border-box; inline-size: 3rem; block-size: 3rem; overflow: hidden; border-radius: var(--hx-radius-full); outline: var(--hx-border-focus) solid var(--hx-avatar-accent, var(--hx-avatar-tone, transparent)); outline-offset: calc(-1 * var(--hx-border-focus)); background: var(--hx-avatar-accent, var(--hx-avatar-tone-fill, var(--hx-surface-raised))); color: var(--hx-avatar-accent-text, var(--hx-avatar-tone-ink, var(--hx-avatar-text))); font-weight: 700; }
+/* every avatar circle: a chosen accent (inline --hx-avatar-accent, or --hx-avatar-ring-tone for a palette name) draws
+   the ring; with no accent there is no ring. a palette tone, chosen or derived from the id, fills initials with a
+   muted shade of it (darker in dark, lighter in light). */
+.hx-avatar { display: grid; place-items: center; flex: none; box-sizing: border-box; inline-size: 3rem; block-size: 3rem; overflow: hidden; border-radius: var(--hx-radius-full); outline: var(--hx-avatar-ring) solid var(--hx-avatar-accent, var(--hx-avatar-ring-tone, transparent)); outline-offset: calc(-1 * var(--hx-avatar-ring)); background: var(--hx-avatar-accent, var(--hx-avatar-tone-fill, var(--hx-surface-raised))); color: var(--hx-avatar-accent-text, var(--hx-avatar-tone-ink, var(--hx-avatar-text))); font-weight: 700; }
 .hx-avatar:not([class*="hx-avatar--"]) { background: var(--hx-avatar-accent, var(--hx-avatar-empty)); color: var(--hx-avatar-accent-text, var(--hx-text)); }
 .hx-avatar[class*="hx-avatar--"] {
   --hx-avatar-tone-fill: color-mix(in srgb, var(--hx-avatar-tone) var(--hx-avatar-shade), var(--hx-avatar-shade-base));

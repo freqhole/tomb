@@ -11,7 +11,7 @@ const meta = {
   component: AvatarPicker,
   tags: ["autodocs"],
   parameters: {
-    docs: { description: { component: "pick, preview and save a profile picture. the host checks the file and passes the state; the picker only shows it. falls back to colored initials while empty." } },
+    docs: { description: { component: "pick and preview a profile picture: click the picture (or choose file while empty) to pick one; it is saved with the rest of the form. the host checks the file and passes the state; the picker only shows it. falls back to colored initials while empty." } },
     haruspex: { flow: "F5" },
   },
   args: {
@@ -21,7 +21,6 @@ const meta = {
     state: "empty",
     maxBytes: 256 * 1024,
     onPick: fn(),
-    onSave: fn(),
     onClear: fn(),
   },
   render: args => {
@@ -45,7 +44,6 @@ const meta = {
             if (check === "too-big") return updateArgs({ state: "too-big", value: undefined });
             updateArgs({ state: "preview", value: show(file) });
           }}
-          onSave={() => { args.onSave(); updateArgs({ state: "saved" }); }}
           onClear={() => { args.onClear(); updateArgs({ state: "empty", value: undefined }); }}
         />
       </main>
@@ -61,7 +59,7 @@ export const Default: Story = {
 };
 
 const states = {
-  preview: { caption: "a picked picture is previewed before it is saved.", args: { state: "preview", value: nancyAvatar } },
+  preview: { caption: "a picked picture is previewed until the form is saved; hover it to see the pencil.", args: { state: "preview", value: nancyAvatar, accent: "#d94f8a" } },
   "too-big": { caption: "the host found the file over the size limit; the message mentions the limit.", args: { state: "too-big" } },
   "wrong-type": { caption: "the file is not png, webp or jpeg.", args: { state: "wrong-type" } },
   resized: {

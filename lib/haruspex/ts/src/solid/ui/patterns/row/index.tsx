@@ -126,7 +126,7 @@ export function Row(props: RowProps) {
       <Show when={props.leading}><div data-row-side>{props.leading}</div></Show>
       <div data-row-text>
         <Show when={props.unread}><span id={`${id}-unread`} hidden>{t("inbox-share-unread")}</span></Show>
-        <div id={id}>{props.title}</div>
+        <div id={id} data-row-title>{props.title}</div>
         <Show when={props.subtitle}><Text as="div" id={`${id}-subtitle`} size="caption" tone="muted">{props.subtitle}</Text></Show>
         <Show when={props.detail}><div data-row-detail>{props.detail}</div></Show>
       </div>

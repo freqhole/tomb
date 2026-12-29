@@ -1,6 +1,6 @@
 @import "./people/person-row.css";
+@import "./people/friend-picker.css";
 @import "./presentation/presentation-card.css";
-@import "./people/profile-card.css";
 @import "./people/status-badge.css";
 @import "./friends/add-friend-sheet.css";
 @import "./access/group-panel.css";
@@ -37,8 +37,10 @@
 @import "./profile/profile.css";
 @import "./profile/avatar-picker.css";
 @import "./requests/request-card.css";
+@import "./requests/join-invite.css";
 @import "./requests/request-list.css";
 @import "./shared/empty-state.css";
+@import "./shared/copy-button.css";
 @import "./shared/flow.css";
 @import "./network/network.css";
 @import "./devices/devices.css";
@@ -152,6 +154,8 @@
   --hx-border-focus-inset: calc(-1 * var(--hx-border-focus));
   --hx-border-indicator: 3px;
   --hx-border-emphasis: 4px;
+  /* the accent ring around every avatar circle; .hx-avatar in people/person-row.css is the only rule that draws it. */
+  --hx-avatar-ring: var(--hx-border-indicator);
   --hx-visually-hidden-size: 1px;
   /* local decoration and sticky controls, then page-level floating surfaces */
   --hx-layer-behind: -1;
@@ -180,6 +184,7 @@
   /* the accent is magenta, 5.5:1 on white and 5.0:1 on the surface; tints mix from var(--hx-accent). */
   --hx-accent: #c0139a;
   --hx-accent-contrast: #ffffff;
+  --hx-accent-text: var(--hx-accent);
   --hx-danger: #ad1230;
   --hx-success: #006d37;
   --hx-warning: #805100;

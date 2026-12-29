@@ -9,6 +9,7 @@ import { Menu, type MenuAction } from "../patterns/menu/index.jsx";
 import { PillBar, type PillBarOption } from "../patterns/pill-bar/index.jsx";
 import { activateRow } from "../patterns/row/activate-row.js";
 import { Row } from "../patterns/row/index.jsx";
+import { Emphasis } from "../shared/emphasis.jsx";
 import { Screen } from "../patterns/screen/index.jsx";
 import { PersonProfileRef } from "../people/person-profile-ref.jsx";
 import { BadgeCount, Button, Toast } from "../primitives/index.js";
@@ -186,7 +187,15 @@ export function InboxList(props: InboxListProps) {
           : t(`inbox-outbox-${item.status}`),
       ].join(" · ");
     };
-    return <div ref={element => { row = element; }}><Row tabIndex={props.entry ? undefined : -1} unread={entry().state === "unread"} title={translate(entry().summary.key, entry().summary.values)}
+    // an app named in the summary stands out, as on the request it opens.
+    const summary = () => {
+      const { key, values } = entry().summary;
+      const app = (values as { app?: unknown } | undefined)?.app;
+      return typeof app === "string"
+        ? <Emphasis text={marker => translate(key, { ...values, app: marker } as MessageParameters[MessageKey])} value={app} />
+        : translate(key, values);
+    };
+    return <div ref={element => { row = element; }}><Row tabIndex={props.entry ? undefined : -1} unread={entry().state === "unread"} title={summary()}
       subtitle={<Show when={person()}>{value => <PersonProfileRef person={value()} />}</Show>}
       detail={details()} meta={outbox() ? t("inbox-outbox-sent", { when: date(outbox()!.firstSentAt) }) : date(entry().createdAt)}
       trailing={<Show when={props.outbox && retryable()}><Button variant="secondary" onClick={retry}>

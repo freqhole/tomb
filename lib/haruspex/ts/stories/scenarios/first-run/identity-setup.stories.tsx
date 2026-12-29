@@ -171,8 +171,6 @@ export const CreatingWithValidationError: Story = {
     await expect(preview.getByText("collects records")).toBeVisible();
     const avatar = preview.getByText("nancy").closest(".hx-person")?.querySelector<HTMLElement>(".hx-person__avatar");
     await waitFor(() => expect(avatar?.querySelector("img")?.src).toMatch(/^data:image\/webp;/u));
-    const accent = canvas.getByRole("button", { name: t("profile-accent") });
-    await userEvent.click(accent);
     await userEvent.click(canvas.getByRole("radio", { name: t("profile-accent-blue") }));
     const selected = avatar?.style.getPropertyValue("--hx-avatar-accent") ?? "";
     await expect(selected).toMatch(/^#[\da-f]{6}$/u);

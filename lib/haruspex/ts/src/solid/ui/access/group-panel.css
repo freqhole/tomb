@@ -27,7 +27,3 @@
 .hx-group-panel__member { display: grid; gap: var(--hx-gap-sm); min-inline-size: 0; }
 .hx-group-panel__member + .hx-group-panel__member { border-top: var(--hx-border-thin) solid var(--hx-border); }
 .hx-group-panel__empty, .hx-group-panel__pending { margin: 0; padding: var(--hx-inset-sm) var(--hx-inset-md); color: var(--hx-text-muted); font-size: var(--hx-type-small); }
-.hx-group-panel__invite { display: grid; gap: var(--hx-gap-sm); padding-top: var(--hx-inset-lg); border-top: var(--hx-border-thin) solid var(--hx-border); }
-.hx-group-panel__invite > .hx-button { justify-self: start; }
-.hx-group-panel__invite .hx-people-row [data-row-text] [data-hxp="text"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hx-group-panel__invite-button { flex-shrink: 0; white-space: nowrap; }

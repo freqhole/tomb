@@ -266,9 +266,9 @@ export const States: Story = {
       await expect(groups.getByRole("button", { name: t("friends-add-scan") })).toBeVisible();
       await userEvent.click(groups.getByRole("button", { name: t("groups-new") }));
       await expect(groups.getByRole("button", { name: t("groups-create") })).toBeDisabled();
-      const picker = groups.getByRole("button", { name: t("profile-accent") });
-      picker.parentElement?.style.setProperty("--hx-avatar-blue", "rgb(10, 20, 30)");
-      await userEvent.click(picker);
+      const picker = groups.getByRole("radiogroup", { name: t("profile-accent") }).closest<HTMLElement>(".hx-accent-picker");
+      picker?.style.setProperty("--hx-avatar-blue", "rgb(10, 20, 30)");
+      picker?.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
       await userEvent.click(groups.getByRole("radio", { name: t("profile-accent-blue") }));
       await userEvent.type(groups.getByRole("textbox", { name: t("groups-name") }), "color group");
       const image = context.canvasElement.ownerDocument.createElement("canvas");

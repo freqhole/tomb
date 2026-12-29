@@ -10,7 +10,7 @@ import type { ProfileDraft } from "../profile/profile-editor.jsx";
 import { FirstRunPresence } from "./first-run-presence.jsx";
 import { FirstRunProfile } from "./first-run-profile.jsx";
 
-type IdentityPreview = { person: PersonRowProps["person"]; fingerprint?: string };
+type IdentityPreview = { person: PersonRowProps["person"] };
 
 export type FirstRunModel =
   | { step: "welcome" | "choice" | "checking" | "creating" | "restoring" }
@@ -43,6 +43,8 @@ export interface FirstRunProps {
   onAction: (action: FirstRunAction) => void;
   onOpenExisting?: () => void;
   onLink?: () => void;
+  /** an invite opened before this device had an identity; setup comes first, then the invite again. */
+  invite?: { from: string; to: string };
   backup?: JSX.Element; // needs: peer.sealedBackup
   class?: string;
   classes?: FirstRunClasses;
@@ -97,6 +99,9 @@ export function FirstRun(props: FirstRunProps) {
             >
               <p role="status" class={joinClasses("hx-first-run__detail", props.classes?.detail, props.classes?.feedback)}>{detail()}</p>
             </Show>
+            <Show when={(props.model.step === "welcome" || props.model.step === "choice") && props.invite}>
+              {invite => <p role="note" class={joinClasses("hx-first-run__detail", props.classes?.detail)}>{t("first-run-invite-pending", { name: invite().from, resource: invite().to })}</p>}
+            </Show>
             <Show when={props.model.step === "error" && props.model}>
               {model => <p role="alert" class={props.classes?.feedback}>{model().message}</p>}
             </Show>
@@ -104,9 +109,6 @@ export function FirstRun(props: FirstRunProps) {
               {identity => (
                 <div class={joinClasses("hx-first-run__preview", props.classes?.preview)}>
                   <PersonRow person={identity().person} />
-                  <Show when={identity().fingerprint}>
-                    <p>{t("first-run-label-fingerprint")} <code>{identity().fingerprint}</code></p>
-                  </Show>
                 </div>
               )}
             </Show>

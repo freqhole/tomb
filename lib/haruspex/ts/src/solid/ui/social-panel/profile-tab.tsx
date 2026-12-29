@@ -9,7 +9,7 @@ import { ProfileEditor, type ProfileDraft } from "../profile/profile-editor.jsx"
 import { HxPresentationCard } from "../presentation/index.js";
 import { HxPersonAbout } from "../presentation/presentation-card.jsx";
 import { Button, TextField } from "../primitives/index.js";
-import { PeerKeyDisplay } from "../shared/peer-key-display.jsx";
+import { PeerKeyDisplay, ShareProfile } from "../shared/peer-key-display.jsx";
 
 const errorMessages: Record<ProfileUpdateError, { key: MessageKey; field?: keyof ProfileDraft }> = {
   display_name_too_long: { key: "profile-error-display-name-too-long", field: "name" },
@@ -74,6 +74,7 @@ export function ProfileTab(props: {
   const t = useT();
   const [editing, setEditing] = createSignal(false);
   const [statusOpen, setStatusOpen] = createSignal(false);
+  const [sharing, setSharing] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
   const [saved, setSaved] = createSignal(false);
   const [edits, setEdits] = createSignal<ProfileDraft>();
@@ -258,17 +259,20 @@ export function ProfileTab(props: {
               state={draft().avatar.startsWith("data:image/") ? "preview" : "empty"}
               value={draft().avatar.startsWith("data:image/") ? draft().avatar : undefined}
               error={errors().avatar}
-              showSave={false}
-              canClear={Boolean(person().avatar || person().picture || draft().avatar)}
+              canClear={draft().avatar !== ""}
               maxBytes={1_474_560}
               onPick={(file, resized) => { void pickAvatar(file, resized); }}
-              onSave={() => {}}
               onClear={() => change("avatar", "")}
             />
           }
         />
       </Show>
-      <Show when={!editing()}><PeerKeyDisplay value={props.person.id} /></Show>
+      <Show when={!editing()}>
+        <Show when={sharing()} fallback={<PeerKeyDisplay value={props.person.id} kind="profile" />}>
+          <ShareProfile id={props.person.id} />
+        </Show>
+        <Button variant="secondary" aria-expanded={sharing()} onClick={() => setSharing(!sharing())}>{t("friends-share-profile")}</Button>
+      </Show>
       <p class="hx-profile-tab__saved" role="status" data-visible={saved() ? "true" : "false"}>
         {saved() ? t("profile-saved") : ""}
       </p>

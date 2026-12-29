@@ -28,7 +28,7 @@ vi.mock("qr-scanner", () => ({
 }));
 
 const model: AddFriendSheetProps["model"] = {
-  state: "composing", tab: "id", introduction: "", peerId: "", status: "", detail: "",
+  state: "composing", introduction: "", peerId: "", status: "", detail: "",
 };
 const key = `ed25519-v1:${"12".repeat(32)}`;
 let host: HTMLDivElement;
@@ -49,7 +49,7 @@ afterEach(() => {
 });
 
 function button(text: string) {
-  const found = Array.from(host.querySelectorAll("button")).find(item => item.textContent?.trim() === text);
+  const found = Array.from(host.querySelectorAll("button")).find(item => (item.getAttribute("aria-label") ?? item.textContent?.trim()) === text);
   if (!found) throw new Error(`button not found: ${text}`);
   return found;
 }
@@ -57,7 +57,7 @@ function button(text: string) {
 it("populates a valid scanned peer id without sending a request", async () => {
   const onPeerIdChange = vi.fn();
   const onSend = vi.fn();
-  dispose = render(() => <AddFriendSheet idOnly model={model} onPeerIdChange={onPeerIdChange} onSend={onSend} />, host);
+  dispose = render(() => <AddFriendSheet model={model} onPeerIdChange={onPeerIdChange} onSend={onSend} />, host);
   button("scan a qr code").click();
   await vi.waitFor(() => expect(mocks.start).toHaveBeenCalledOnce());
   mocks.instances[0].decode({ data: key });
@@ -87,7 +87,7 @@ it("moves the panel scanner to the add menu and opens the prefilled friend form"
 
 it("rejects invalid codes and permits retrying", async () => {
   const onPeerIdChange = vi.fn();
-  dispose = render(() => <AddFriendSheet idOnly model={model} onPeerIdChange={onPeerIdChange} />, host);
+  dispose = render(() => <AddFriendSheet model={model} onPeerIdChange={onPeerIdChange} />, host);
   button("scan a qr code").click();
   mocks.instances[0].decode({ data: "not a peer id" });
   expect(onPeerIdChange).not.toHaveBeenCalled();
@@ -101,7 +101,7 @@ it("rejects invalid codes and permits retrying", async () => {
 it("reports camera failures and allows retry", async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   mocks.start.mockRejectedValueOnce(new Error("permission denied"));
-  dispose = render(() => <AddFriendSheet idOnly model={model} onPeerIdChange={() => {}} />, host);
+  dispose = render(() => <AddFriendSheet model={model} onPeerIdChange={() => {}} />, host);
   button("scan a qr code").click();
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("camera permission"));
   button("try again").click();
@@ -131,15 +131,15 @@ it("rejects an oversized scanned invite before inspection", async () => {
 
 it("does not offer scanning without camera support", () => {
   vi.stubGlobal("navigator", {});
-  dispose = render(() => <AddFriendSheet idOnly model={model} onPeerIdChange={() => {}} />, host);
-  expect(host.textContent).toContain("camera scanning is not available");
-  expect(Array.from(host.querySelectorAll("button")).some(item => item.textContent?.includes("scan"))).toBe(false);
+  dispose = render(() => <AddFriendSheet model={model} onPeerIdChange={() => {}} />, host);
+  expect(host.textContent).not.toContain("camera scanning is not available");
+  expect(Array.from(host.querySelectorAll("button")).some(item => item.getAttribute("aria-label")?.includes("scan"))).toBe(false);
 });
 
 it("stops a camera even when start finishes after closing", async () => {
   let finish!: () => void;
   mocks.start.mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
-  dispose = render(() => <AddFriendSheet idOnly model={model} onPeerIdChange={() => {}} />, host);
+  dispose = render(() => <AddFriendSheet model={model} onPeerIdChange={() => {}} />, host);
   button("scan a qr code").click();
   const current = mocks.instances[0];
   button("cancel").click();

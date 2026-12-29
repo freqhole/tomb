@@ -60,7 +60,7 @@ it("keeps a stored avatar unless the user clears it", async () => {
 
   try {
     host.querySelector<HTMLButtonElement>(".hx-profile-tab__header button:last-child")!.click();
-    host.querySelector<HTMLButtonElement>(".hx-avatar-picker__button:not(.hx-avatar-picker__save)")!.click();
+    host.querySelector<HTMLButtonElement>(".hx-avatar-picker__button")!.click();
     host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(host.querySelector(".hx-profile-tab__view")).not.toBeNull());
     expect(save).toHaveBeenCalledWith({ avatar: null });
@@ -155,47 +155,31 @@ it("edits the accent with presets, a custom color, and a clear option", async ()
     for (const tone of ["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"]) {
       picker.style.setProperty(`--hx-avatar-${tone}`, accentToHex(tone === "blue" ? 0xa7d6ff : 0xff8fe0));
     }
-    const trigger = picker.querySelector<HTMLButtonElement>(".hx-accent-picker__trigger")!;
-    const choices = picker.querySelector<HTMLElement>(".hx-accent-picker__choices")!;
-    picker.querySelector<HTMLElement>("span")!.click();
-    expect(choices.hidden).toBe(true);
+    // the palette is always shown; it is read again on focus, which picks up the colors set above.
+    picker.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(picker.querySelector(".hx-accent-picker__trigger")).toBeNull();
+    expect(picker.querySelector(".hx-accent-swatch--pink")?.getAttribute("aria-checked")).toBe("true");
 
-    trigger.click();
-    expect(trigger.getAttribute("aria-expanded")).toBe("true");
     picker.querySelector<HTMLButtonElement>(".hx-accent-swatch--blue")!.click();
-    expect(choices.hidden).toBe(true);
-    const expected = document.createElement("span");
-    expected.style.backgroundColor = accentToHex(0xa7d6ff);
-    expect(trigger.style.backgroundColor).toBe(expected.style.backgroundColor);
-    expect(document.activeElement).toBe(trigger);
+    expect(picker.querySelector(".hx-accent-swatch--blue")?.getAttribute("aria-checked")).toBe("true");
 
-    trigger.click();
     picker.querySelector<HTMLButtonElement>(".hx-accent-swatch--none")!.click();
-    expect(trigger.style.backgroundColor).toBe("");
-    expect(picker.querySelector(".hx-accent-picker__trigger svg")).not.toBeNull();
+    expect(picker.querySelector(".hx-accent-swatch--none")?.getAttribute("aria-checked")).toBe("true");
 
-    trigger.click();
     const custom = picker.querySelector<HTMLInputElement>('input[type="color"]')!;
     expect(custom.parentElement?.hasAttribute("data-selected")).toBe(false);
     custom.value = accentToHex(0x123456);
     custom.dispatchEvent(new Event("input", { bubbles: true }));
     expect(custom.parentElement?.getAttribute("data-selected")).toBe("true");
-    expected.style.backgroundColor = custom.value;
-    expect(trigger.style.backgroundColor).toBe(expected.style.backgroundColor);
+    const expected = document.createElement("span");
+    expected.style.background = custom.value;
+    expect(custom.parentElement?.style.background).toBe(expected.style.background);
     custom.value = accentToHex(0xa7d6ff);
     custom.dispatchEvent(new Event("input", { bubbles: true }));
     expect(custom.parentElement?.hasAttribute("data-selected")).toBe(false);
     expect(picker.querySelector(".hx-accent-swatch--blue")?.getAttribute("aria-checked")).toBe("true");
     custom.value = accentToHex(0x123456);
     custom.dispatchEvent(new Event("input", { bubbles: true }));
-    custom.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(choices.hidden).toBe(true);
-    expect(host.querySelector(".hx-profile-editor")).not.toBeNull();
-    expect(document.activeElement).toBe(trigger);
-
-    trigger.click();
-    document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    expect(choices.hidden).toBe(true);
     host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(save).toHaveBeenCalledWith({ accent: 0x123456 }));
   } finally {
@@ -219,7 +203,6 @@ it("clears an existing accent", async () => {
     for (const tone of ["pink", "violet", "blue", "green", "orange", "yellow", "teal", "rose"]) {
       picker.style.setProperty(`--hx-avatar-${tone}`, accentToHex(0xff8fe0));
     }
-    host.querySelector<HTMLButtonElement>(".hx-accent-picker__trigger")!.click();
     host.querySelector<HTMLButtonElement>(".hx-accent-swatch--none")!.click();
     host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(save).toHaveBeenCalledWith({ accent: null }));

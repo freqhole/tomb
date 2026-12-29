@@ -2,13 +2,13 @@ import { Match, Switch } from "solid-js";
 import type { ComponentProps } from "solid-js";
 import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
 import { AppDetail } from "../apps/app-detail.jsx";
+import { AppKnockCard } from "../apps/app-knock-card.jsx";
 import { findApp } from "../apps/app-directory.js";
 import { AppConsent } from "../consent/app-consent.jsx";
 import type { ConsentRequestView } from "../../../panel/view-models/consent.js";
 import { DeviceLink } from "../devices/device-link.jsx";
 import { SecurityDevicesSection } from "../devices/security-devices.jsx";
 import { createHostBack, HostBackProvider } from "../shared/host-back.jsx";
-import { AccessApproval } from "../groups/access-approval.jsx";
 import { GroupInvitations } from "../groups/group-invitations.jsx";
 import { useT } from "../i18n/context.jsx";
 import { InboxList, type InboxListProps, type InboxRowView } from "../inbox/inbox-list.jsx";
@@ -26,7 +26,8 @@ export interface ConsentAnswers {
 
 export interface PanelDestinations {
   inbox?: Omit<InboxListProps, "entry" | "onBack"> & { getEntry(id: string): InboxRowView | undefined };
-  accessApproval?: (id: string) => ComponentProps<typeof AccessApproval> | undefined;
+  /** an access request opens the same card the app's own requests list shows. */
+  knockRequest?: (id: string) => ComponentProps<typeof AppKnockCard> | undefined;
   deviceLink?: (id: string) => ComponentProps<typeof DeviceLink> | undefined;
 }
 
@@ -55,7 +56,7 @@ export function PanelDestination(props: {
     get onAction() { return props.panel.shares?.onAction; },
     get undoMs() { return props.panel.shares?.undoMs; },
   });
-  const approval = () => props.panel.accessApproval?.(id());
+  const knock = () => props.panel.knockRequest?.(id());
   const link = () => props.panel.deviceLink?.(id());
   const nested = createHostBack();
   return <Switch fallback={<Screen title={t("panel-inbox")} onBack={props.onBack}>
@@ -72,8 +73,8 @@ export function PanelDestination(props: {
       <ShareRow share={item()} dismissal={dismissal} canOpen={!!props.panel.shares?.onAction} />
       <ShareUndoToast dismissal={dismissal} />
     </Screen>}</Match>
-    <Match when={screen() === "access-request" && approval()}>{request => <Screen title={t("apps-requests")} onBack={props.onBack}>
-      <AccessApproval {...request()} />
+    <Match when={screen() === "access-request" && knock()}>{request => <Screen title={t("apps-requests")} onBack={props.onBack}>
+      <AppKnockCard {...request()} />
     </Screen>}</Match>
     <Match when={screen() === "security" && props.panel.security}>{security => <Screen title={t("settings-hub-security")}
       backLabel={nested.step()?.label} onBack={() => nested.step()?.run() ?? props.onBack()}>

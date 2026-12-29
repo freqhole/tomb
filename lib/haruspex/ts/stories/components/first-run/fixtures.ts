@@ -1,7 +1,7 @@
 import type { FirstRunModel } from "@freqhole/haruspex/solid/ui";
 import { people } from "../../_data/cast";
 
-const preview = { person: people.nancy, fingerprint: "4cd2:ff81:60b2:09ad" };
+const preview = { person: people.nancy };
 
 export const firstRunFixtures = {
   welcome: { step: "welcome" },
@@ -13,6 +13,6 @@ export const firstRunFixtures = {
   fresh: { step: "fresh", preview },
   backup: { step: "backup" },
   restoring: { step: "restoring" },
-  error: { step: "error", message: "setup could not be completed." },
+  error: { step: "error", message: "an identity already exists on this device." },
   done: { step: "done", preview },
 } satisfies Record<FirstRunModel["step"], FirstRunModel>;

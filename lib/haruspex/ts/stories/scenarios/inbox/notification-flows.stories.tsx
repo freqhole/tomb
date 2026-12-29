@@ -1,7 +1,7 @@
 import { createRemotePeer } from "@freqhole/haruspex/peer";
 import {
   Button, SocialPanel, Toast, memorySource, navigate, useT,
-  type AccessApprovalView, type DeviceLinkView, type InboxRowView,
+  type AppView, type DeviceLinkView, type InboxRowView,
   type SocialPanelProps, type SocialPanelRoute,
 } from "@freqhole/haruspex/solid/ui";
 import { castKey } from "@freqhole/haruspex/testing";
@@ -29,7 +29,13 @@ const group = "tape swap";
 const words = ["parrot", "ocean", "garden", "bluebird"];
 const code = "river moss cedar fern";
 const offer = "hx-link:sample-offer";
-const { nancy, sluggo } = people;
+const { nancy, sluggo, rollo } = people;
+// the app as its admin sees it once sluggo has joined through nancy's invite.
+const joinedApp = (id: string): AppView => ({
+  id, name: app, access: "admin",
+  members: [{ person: nancy, role: "admin" }, { person: rollo, role: "member" }, { person: sluggo, role: "viewer" }],
+  invites: [{ id: "invite", role: "viewer", link: "https://record.club/join#invite", status: "open", uses: 1, maxUses: 5, joined: [sluggo] }],
+});
 
 function NotificationFlow(props: Args) {
   const t = useT();
@@ -46,9 +52,7 @@ function NotificationFlow(props: Args) {
     request: flow.kind === "friend-request" ? { id, person: sluggo, status: "pending", direction: "incoming" } : undefined,
     outbox: flow.kind === "request-failed" ? { target: sluggo, status: "failed", firstSentAt: createdAt, attempts: 8 } : undefined,
   });
-  const [role, setRole] = createSignal<AccessApprovalView["role"]>("member");
-  const [lifetime, setLifetime] = createSignal<AccessApprovalView["lifetime"]>({ kind: "never" });
-  const [decision, setDecision] = createSignal<AccessApprovalView["decision"]>("pending");
+  const [decided, setDecided] = createSignal(false);
   const [link, setLink] = createSignal<DeviceLinkView>(flow.newDevice ? { status: "compare", words } : { status: "code", code });
   const peer = createRemotePeer({
     onEvent: () => noop,
@@ -110,14 +114,14 @@ function NotificationFlow(props: Args) {
     } /></Show>
     <SocialPanel peer={peer} chat="off" open={open()} onOpenChange={setOpen} route={route()} onRouteChange={setRoute}
       dismissOnClickOutside={false}
-        inbox={inbox} appDirectory={{ apps: [{ id, name: app, access: flow.kind === "knock" ? "admin" : "member" }] }}
+        inbox={inbox} appDirectory={{ canSetLifetime: true, apps: [flow.kind === "admin-event" ? joinedApp(id) : { id, name: app, access: flow.kind === "knock" ? "admin" : "member" }] }}
       shares={{ shares: [{ id, title: mix, kind: "share", safe: true, action: "open" }], onAction: props.act }}
       security={{ devices: [{ id: "laptop", name: "nancy laptop", current: true, active: true, kind: "this-device" }],
         onLinkDevice: noop, onEdit: noop, onReplaceKey: noop, onRemove: noop, onLostOrStolen: noop, onAddSecurityKey: noop }}
-      accessApproval={key => key === id ? {
-        request: { person: sluggo, resource: app, message: "", decision: decision(), role: role(), roles: ["member", "admin"], lifetime: lifetime() },
-        onRoleChange: setRole, onLifetimeChange: setLifetime,
-        onDecision: (...[next, selected]) => { props.act(id, next, selected); setDecision(next); },
+      knockRequest={key => key === id ? {
+        app, roles: ["viewer", "member", "admin"], lifetime: true,
+        knock: { id, person: sluggo, receivedAt: createdAt, message: "i'd like to join the listening nights.", trust: { mutualFriends: [rollo.name] } },
+        onDecision: decided() ? undefined : (...[next, selected]) => { props.act(id, next, selected); setDecided(true); },
       } : undefined}
       deviceLink={key => key === id ? {
         model: link(), challengeOffer: { text: offer, expiresAt: createdAt + 300_000 },
@@ -169,12 +173,13 @@ const states = {
     },
   },
   "access request": {
-    caption: "an access request opens the app's requests to pick a role and approve.",
-    args: { flow: { kind: "knock", summary: { key: "inbox-notification-access-request" }, heading: "apps-requests" } },
+    caption: "an access request opens the app's requests; approve names the role, the chevron picks another.",
+    args: { flow: { kind: "knock", summary: { key: "inbox-notification-access-request-app", values: { app } }, heading: "apps-requests" } },
     check: async (canvas, t, act) => {
-      await userEvent.click(canvas.getByRole("radio", { name: t("groups-role-admin") }));
-      await userEvent.click(canvas.getByRole("button", { name: t("groups-approve") }));
-      await expect(act).toHaveBeenCalledWith("knock", "approved", "admin");
+      await userEvent.click(canvas.getByRole("button", { name: t("apps-knock-approve-role", { name: sluggo.name }) }));
+      await userEvent.click(await within(document.body).findByRole("menuitem", { name: t("groups-role-admin") }));
+      await userEvent.click(canvas.getByRole("button", { name: t("apps-knock-approve-as", { role: t("groups-role-admin") }) }));
+      await expect(act).toHaveBeenCalledWith("knock", "approve", "admin");
     },
   },
   "access outcome": {
@@ -213,7 +218,14 @@ const states = {
     check: confirmLink,
   },
   "request outcome": { caption: "a request outcome opens the inbox row.", args: { flow: { kind: "request-outcome", summary: { key: "inbox-notification-request-outcome" }, heading: "panel-inbox" } } },
-  "admin event": { caption: "an admin event opens the inbox row.", args: { flow: { kind: "admin-event", summary: { key: "inbox-notification-admin-event" }, heading: "panel-inbox" } } },
+  "someone joined": {
+    caption: "someone joined an app nancy runs, through her invite; the notice opens the app, where the new member and the used invite show.",
+    args: { flow: { kind: "admin-event", id: "record-club", summary: { key: "inbox-notification-member-joined", values: { name: sluggo.name, app, role: "viewer" } } } },
+    check: async (canvas, t) => {
+      await userEvent.click(canvas.getByRole("button", { name: new RegExp(t("apps-members")) }));
+      await expect(canvas.getByText(sluggo.name)).toBeVisible();
+    },
+  },
   "app notification": { caption: "an app notification opens the inbox row.", args: { flow: { kind: "app:club/update", summary: { key: "inbox-notification-app" }, heading: "panel-inbox" } } },
   "system notification": { caption: "a system notification opens the inbox row.", args: { flow: { kind: "system", summary: { key: "inbox-notification-system" }, heading: "panel-inbox" } } },
 } satisfies Record<string, State>;

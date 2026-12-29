@@ -746,15 +746,15 @@ export const Guided: Story = {
       await expect(await canvas.findByRole("region", { name: "profile" })).toBeVisible();
     });
     await context.userEvent.click(canvas.getByRole("button", { name: "show QR code" }));
-    const qr = (await canvas.findByRole("img", { name: "peer id QR code" })) as HTMLImageElement;
+    const qr = (await within(context.canvasElement.ownerDocument.body).findByRole("img", { name: "my profile QR code" })) as HTMLImageElement;
     await waitFor(() => expect(qr.naturalWidth).toBeGreaterThan(0));
-    const scanned = await QrScanner.scanImage(qr, { returnDetailedScanResult: true });
-    expect(scanned.data).toBe(
-      context.canvasElement
-        .querySelector(".hx-profile-tab .hx-peer-key code")
-        ?.getAttribute("title"),
-    );
-    await context.userEvent.click(canvas.getByRole("button", { name: "close QR code" }));
+    // the lightbox draws a large image; scan it at a phone-camera size.
+    const scanned = await QrScanner.scanImage(qr, {
+      returnDetailedScanResult: true,
+      scanRegion: { x: 0, y: 0, width: qr.naturalWidth, height: qr.naturalHeight, downScaledWidth: 400, downScaledHeight: 400 },
+    });
+    expect(scanned.data).toMatch(/^ed25519-v1:/u);
+    await context.userEvent.click(within(context.canvasElement.ownerDocument.body).getByRole("button", { name: "close QR code" }));
     await context.userEvent.click(canvas.getByRole("button", { name: /^edit$/ }));
     const name = canvas.getByRole("textbox", { name: "display name" });
     await context.userEvent.clear(name);

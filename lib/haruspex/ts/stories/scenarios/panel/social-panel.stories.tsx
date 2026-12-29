@@ -202,6 +202,7 @@ function steps({ canvasElement, globals, userEvent }: Parameters<NonNullable<Sto
     const peerId = sender.getByRole("textbox", { name: t("friends-add-their-id") });
     await userEvent.type(peerId, cast[to].key);
     await expect(peerId).toHaveValue(cast[to].key);
+    await userEvent.type(sender.getByRole("textbox", { name: t("friends-add-introduction") }), "hi");
     await userEvent.click(sender.getByRole("button", { name: t("friends-add-send") }));
     await addControl(sender);
   };
@@ -335,6 +336,7 @@ export const EditProfile: Story = {
       const friends = await pane("nancy");
       await openAdd(friends);
       await context.userEvent.type(friends.getByRole("textbox", { name: t("friends-add-their-id") }), cast.sluggo.key);
+      await context.userEvent.type(friends.getByRole("textbox", { name: t("friends-add-introduction") }), "hi");
       const profile = await pane("fritzi");
       const add = friends.getByRole("button", { name: t("friends-add-send") });
       await openProfile(profile);
@@ -362,14 +364,13 @@ export const EditProfile: Story = {
       const profile = await pane("fritzi");
       await openProfile(profile);
       await context.userEvent.click(profile.getByRole("button", { name: t("profile-edit") }));
-      const trigger = profile.getByRole("button", { name: t("profile-accent") });
-      const picker = trigger.parentElement;
+      // the palette is always shown; it is read again on focus, which picks up the color set here.
+      const group = profile.getByRole("radiogroup", { name: t("profile-accent") });
+      const picker = group.closest<HTMLElement>(".hx-accent-picker");
       if (!picker) throw new Error("missing accent picker");
       picker.style.setProperty("--hx-avatar-blue", "rgb(10, 20, 30)");
-      await context.userEvent.click(profile.getByText(t("profile-accent"), { selector: "span" }));
-      await expect(trigger).toHaveAttribute("aria-expanded", "false");
-      await context.userEvent.click(trigger);
-      const group = profile.getByRole("radiogroup", { name: t("profile-accent") });
+      picker.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      await expect(profile.queryByRole("button", { name: t("profile-accent") })).toBeNull();
       await expect(within(group).getAllByRole("radio")).toHaveLength(9);
       const blue = group.querySelector<HTMLButtonElement>(".hx-accent-swatch--blue");
       if (!blue) throw new Error("missing blue accent");
@@ -382,19 +383,15 @@ export const EditProfile: Story = {
       const customBounds = custom.getBoundingClientRect();
       await expect(customBounds.right).toBeLessThanOrEqual(bounds.right);
       await context.userEvent.click(blue);
-      await expect(trigger).toHaveAttribute("aria-expanded", "false");
-      await waitFor(() => expect(trigger).toHaveStyle({ "background-color": "rgb(10, 20, 30)" }));
-      await context.userEvent.click(trigger);
+      await waitFor(() => expect(group.querySelector(".hx-accent-swatch--blue")).toHaveAttribute("aria-checked", "true"));
       fireEvent.input(custom, { target: { value: "#123456" } });
       await expect(custom.parentElement).toHaveAttribute("data-selected", "true");
-      await waitFor(() => expect(trigger).toHaveStyle({ "background-color": "rgb(18, 52, 86)" }));
+      await waitFor(() => expect(custom.parentElement).toHaveStyle({ "background-color": "rgb(18, 52, 86)" }));
       const profileRoot = profile.getByRole("region", { name: t("profile-view-title") });
       const preview = profileRoot.querySelector<HTMLElement>(".hx-avatar-picker__fallback");
       if (!preview) throw new Error("missing avatar preview");
       await expect(getComputedStyle(preview).backgroundColor).toBe("rgb(18, 52, 86)");
       await expect(getComputedStyle(preview).color).toBe("rgb(255, 255, 255)");
-      await context.userEvent.keyboard("{Escape}");
-      await expect(trigger).toHaveAttribute("aria-expanded", "false");
       await expect(profile.getByRole("button", { name: t("profile-cancel") })).toBeVisible();
       await context.userEvent.click(profile.getByRole("button", { name: t("profile-save") }));
       await waitFor(() => {
@@ -408,10 +405,9 @@ export const EditProfile: Story = {
       });
       await expect(profile.queryByText(/#123456/u)).toBeNull();
       await context.userEvent.click(profile.getByRole("button", { name: t("profile-edit") }));
-      await context.userEvent.click(profile.getByRole("button", { name: t("profile-accent") }));
       await expect(profile.getByLabelText(t("profile-accent-custom")).parentElement).toHaveAttribute("data-selected", "true");
       await context.userEvent.click(profile.getByRole("radio", { name: t("profile-no-accent") }));
-      await expect(profile.getByRole("button", { name: t("profile-accent") }).querySelector("svg")).not.toBeNull();
+      await expect(profile.getByRole("radio", { name: t("profile-no-accent") })).toHaveAttribute("aria-checked", "true");
     });
     await userEvent.click((await pane("fritzi")).getByRole("tab", { name: t("friends-list-title") }));
     await context.step("edit the name and bio", async () => {
@@ -419,16 +415,16 @@ export const EditProfile: Story = {
       await openProfile(fritzi);
       const key = fritzi.getByTitle(cast.fritzi.key);
       await expect(key).toBeVisible();
-      await expect(key).toHaveTextContent(/^ed25519-v1:7d7…13c4bf$/);
+      await expect(key).toHaveTextContent(`${cast.fritzi.key.slice(0, 22)}…${cast.fritzi.key.slice(-10)}`);
       const body = fritzi.getByRole("tabpanel");
       await expect(body.scrollWidth).toBeLessThanOrEqual(body.clientWidth);
-      const copy = fritzi.getByRole("button", { name: t("panel-copy-peer-id") });
+      const copy = fritzi.getByRole("button", { name: t("friends-share-profile-copy") });
       await expect(copy).toBeVisible();
       await expect(copy.getBoundingClientRect().top).toBeLessThan(key.getBoundingClientRect().bottom);
       await expect(copy.getBoundingClientRect().bottom).toBeGreaterThan(key.getBoundingClientRect().top);
       await userEvent.click(fritzi.getByRole("button", { name: t("profile-edit") }));
       await expect(fritzi.queryByTitle(cast.fritzi.key)).toBeNull();
-      await expect(fritzi.queryByRole("button", { name: t("panel-copy-peer-id") })).toBeNull();
+      await expect(fritzi.queryByRole("button", { name: t("friends-share-profile-copy") })).toBeNull();
       const name = fritzi.getByRole("textbox", { name: t("profile-name") });
       await expect(name).toHaveFocus();
       const invalidName = "n".repeat(65);

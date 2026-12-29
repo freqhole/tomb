@@ -1,10 +1,13 @@
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import type { GrantLifetime } from "../../../panel/view-models/grant-lifetime.js";
 import type { ConnectedAppView } from "../../../panel/view-models/consent.js";
+import { FREQHOLE_ROLE_HIERARCHY, type RoleHierarchy } from "../../../permissions/role-table.js";
 import type { StorageUsage } from "../relays/storage-usage.jsx";
 
 /** how the person using the panel relates to an app. */
 export type AppAccess = "admin" | "member" | "pending" | "none";
-export type AppRole = "admin" | "member";
+/** a role on the app's own ladder (`AppView.roles`); haruspex's viewer, member and admin when it names none. */
+export type AppRole = string;
 export type AppKnockDecision = "approve" | "decline" | "ignore";
 
 export interface AppMemberView {
@@ -19,6 +22,52 @@ export interface AppKnockView {
   message?: string;
   /** unix ms or an ISO date. */
   receivedAt?: number | string;
+  /** what this admin already shares with the requester; nothing in common reads as new to you. needs: peer.accessRequests */
+  trust?: { friend?: boolean; mutualFriends?: readonly string[]; apps?: readonly string[] };
+}
+
+/** an invite an admin made; "open" can still be used. */
+export type AppInviteStatus = "open" | "used" | "expired" | "revoked";
+
+/** admins only: an invite to the app and who joined with it. needs: ADMIN-1b invite list */
+export interface AppInviteView {
+  id: string;
+  /** a role from the app's ladder, always below admin (see `inviteRoles`). */
+  role: string;
+  /** the link to share; every form of it (https, app scheme, plain code) carries the same invite. */
+  link: string;
+  status: AppInviteStatus;
+  uses: number;
+  /** no limit when absent. */
+  maxUses?: number;
+  /** unix ms or an ISO date; never expires when absent. */
+  expiresAt?: number | string;
+  joined?: readonly PersonView[];
+}
+
+/** the admin's profile always travels in the invite, so the person joining can also add them as a friend. */
+export interface AppInviteDraft {
+  role: string;
+  /** never expires when absent. */
+  expiresInDays?: number;
+  /** no limit when absent. */
+  maxUses?: number;
+}
+
+/**
+ * the roles an invite may grant: every role on the app's ladder below admin, least privileged first.
+ * admin is never offered, so a leaked link cannot hand out control of the app.
+ */
+export function inviteRoles(hierarchy: RoleHierarchy<string> = FREQHOLE_ROLE_HIERARCHY): string[] {
+  const admin = hierarchy.admin ?? 0;
+  return Object.entries(hierarchy).filter(([role, level]) => level > admin && role !== "blocked")
+    .sort(([, a], [, b]) => b - a).map(([role]) => role);
+}
+
+/** the roles an admin can give a member: every role on the app's ladder, most privileged first. */
+export function memberRoles(hierarchy: RoleHierarchy<string> = FREQHOLE_ROLE_HIERARCHY): string[] {
+  return Object.entries(hierarchy).filter(([role, level]) => level >= (hierarchy.admin ?? 0) && role !== "blocked" && role !== "root")
+    .sort(([, a], [, b]) => a - b).map(([role]) => role);
 }
 
 /** an app that relays (see `ConnectedAppView.relay`), plus what its admins see. */
@@ -49,6 +98,10 @@ export interface AppView {
   members?: readonly AppMemberView[];
   /** admins only: pending requests to get in. */
   knocks?: readonly AppKnockView[];
+  /** admins only, newest first. */
+  invites?: readonly AppInviteView[];
+  /** the app's own role ladder when it names its roles; haruspex's viewer, member, admin otherwise. */
+  roles?: RoleHierarchy<string>;
   relay?: AppRelayView;
   relayUse?: ConnectedAppView["relayUse"];
   added?: AppAddedView;
@@ -77,10 +130,18 @@ export interface AppDirectory {
   /** bound to `peer.apps.setRelayUse`. */
   onRelayUse?: (appId: string, use: "use" | "off") => void;
   onRelayHolding?: (appId: string, holdsForMembers: boolean) => void;
-  onKnockDecision?: (appId: string, knockId: string, decision: AppKnockDecision) => void;
+  /** `role` is what an approval grants; the host picks its default when absent. `lifetime` is sent only with `canSetLifetime`. */
+  onKnockDecision?: (appId: string, knockId: string, decision: AppKnockDecision, role?: AppRole, lifetime?: GrantLifetime) => void;
+  /** the host can end an approved person's access after a while; app hosts cannot take an expiry yet. */
+  canSetLifetime?: boolean;
   onUpdate?: (appId: string, patch: AppDetailsPatch) => void;
   onMemberRole?: (appId: string, personId: string, role: AppRole) => void;
   onRemoveMember?: (appId: string, personId: string) => void;
+  /** resolves to the new invite so it can be shared right away. */
+  onCreateInvite?: (appId: string, draft: AppInviteDraft) => Promise<AppInviteView | undefined>;
+  onRevokeInvite?: (appId: string, inviteId: string) => void;
+  /** delivers an open invite to a friend's inbox. needs: share send to a friend (INVITE-ADMIN-WIRE). */
+  onSendInvite?: (appId: string, inviteId: string, friendId: string) => Promise<boolean>;
   /** false when `onUpdate` cannot clear an icon, so removing one is not offered. */
   canClearIcon?: boolean;
 }
@@ -99,3 +160,4 @@ const viewTime = (value: number | string | undefined) => {
 
 export const knockTime = (knock: AppKnockView) => viewTime(knock.receivedAt);
 export const addedTime = (added: AppAddedView) => viewTime(added.at);
+export const inviteExpiry = (invite: AppInviteView) => viewTime(invite.expiresAt);
