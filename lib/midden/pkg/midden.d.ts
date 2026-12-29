@@ -19,14 +19,8 @@ export type ReadableStreamType = "bytes";
  * and write operations can proceed concurrently (safe because WASM is
  * single-threaded).
  *
- * also holds the parent `Connection` handle, purely to keep the QUIC
- * connection alive for as long as this stream is alive: iroh/quinn tears
- * a connection down once its last `Connection` handle is dropped, and
- * neither `accept()` nor `open_bi()` keep any other handle around after
- * handing a `BiStream` to JS. without this field, the connection was
- * dropped (and the peer's in-flight read failed with "connection lost")
- * the moment `accept()`/`open_bi()` returned - often before a response
- * written moments later on the same stream even finished flushing.
+ * holds the parent `Connection` handle so it stays alive while this stream
+ * is in use, including after an outgoing `open_bi()` returns to JS.
  */
 export class BiStream {
     private constructor();
@@ -233,9 +227,9 @@ export class MiddenNode {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * accept the next incoming connection and bidirectional stream.
+     * accept the next incoming bidirectional stream.
      *
-     * blocks until an incoming connection arrives on any registered ALPN.
+     * blocks until an incoming stream arrives on any registered ALPN.
      * returns a BiStream with the peer's node ID and the negotiated ALPN.
      *
      * returns null (JsValue::NULL) if the endpoint has been closed.

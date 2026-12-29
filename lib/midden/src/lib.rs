@@ -37,6 +37,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use tokio::sync::{mpsc, Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
 use tracing::level_filters::LevelFilter;
 use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
@@ -66,6 +67,9 @@ const EVENTS_ALPN: &[u8] = b"freqhole-events/1";
 /// a bounded failure lets callers retry (or surface an error) promptly. can be
 /// overridden per node via the optional `connect_timeout_ms` constructor arg.
 const DEFAULT_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const MAX_INBOUND_STREAMS: usize = 32;
+const INBOUND_STREAM_QUEUE: usize = 128;
+const MAX_PENDING_HANDSHAKES: usize = 64;
 
 /// resolve an optional caller-supplied connect timeout (in ms) to a Duration,
 /// falling back to DEFAULT_CONNECT_TIMEOUT when omitted or zero.
@@ -179,14 +183,8 @@ pub struct ApiResponse {
 /// and write operations can proceed concurrently (safe because WASM is
 /// single-threaded).
 ///
-/// also holds the parent `Connection` handle, purely to keep the QUIC
-/// connection alive for as long as this stream is alive: iroh/quinn tears
-/// a connection down once its last `Connection` handle is dropped, and
-/// neither `accept()` nor `open_bi()` keep any other handle around after
-/// handing a `BiStream` to JS. without this field, the connection was
-/// dropped (and the peer's in-flight read failed with "connection lost")
-/// the moment `accept()`/`open_bi()` returned - often before a response
-/// written moments later on the same stream even finished flushing.
+/// holds the parent `Connection` handle so it stays alive while this stream
+/// is in use, including after an outgoing `open_bi()` returns to JS.
 #[wasm_bindgen]
 pub struct BiStream {
     send: RefCell<Option<SendStream>>,
@@ -196,6 +194,7 @@ pub struct BiStream {
     // never read directly - held purely so the connection stays alive for
     // as long as this stream does. see the struct doc comment above.
     _connection: Connection,
+    inbound_permit: RefCell<Option<OwnedSemaphorePermit>>,
 }
 
 #[wasm_bindgen]
@@ -444,6 +443,43 @@ impl BiStream {
         }
         // drop the recv half
         self.recv.borrow_mut().take();
+        self.inbound_permit.borrow_mut().take();
+    }
+}
+
+async fn accept_connection_streams(conn: Connection, streams: mpsc::Sender<BiStream>) {
+    let permits = Arc::new(Semaphore::new(MAX_INBOUND_STREAMS));
+    let peer_node_id = conn.remote_id().to_string();
+    let alpn = String::from_utf8_lossy(conn.alpn()).into_owned();
+    while let Ok((mut send, mut recv)) = conn.accept_bi().await {
+        let permit = match Arc::clone(&permits).try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => {
+                let _ = send.reset(0u32.into());
+                let _ = recv.stop(0u32.into());
+                continue;
+            }
+        };
+        let stream = BiStream {
+            send: RefCell::new(Some(send)),
+            recv: RefCell::new(Some(recv)),
+            peer_node_id: peer_node_id.clone(),
+            alpn: alpn.clone(),
+            _connection: conn.clone(),
+            inbound_permit: RefCell::new(Some(permit)),
+        };
+        if let Err(error) = streams.try_send(stream) {
+            let stream = error.into_inner();
+            if let Some(mut send) = stream.send.borrow_mut().take() {
+                let _ = send.reset(0u32.into());
+            }
+            if let Some(mut recv) = stream.recv.borrow_mut().take() {
+                let _ = recv.stop(0u32.into());
+            }
+            if streams.is_closed() {
+                break;
+            }
+        }
     }
 }
 
@@ -888,6 +924,20 @@ pub struct MiddenNode {
     /// this node's own configured relay(s) - attached as connection hints
     /// when dialing a peer by plain node_id, see `parse_peer_addr`.
     own_relay_urls: Vec<RelayUrl>,
+    incoming_tx: RefCell<Option<mpsc::Sender<BiStream>>>,
+    incoming_rx: AsyncMutex<mpsc::Receiver<BiStream>>,
+}
+
+#[cfg(target_family = "wasm")]
+impl Drop for MiddenNode {
+    fn drop(&mut self) {
+        if self.incoming_tx.borrow().is_none() {
+            let endpoint = self.endpoint.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                endpoint.close().await;
+            });
+        }
+    }
 }
 
 /// build a GcConfig that protects any hash present in `protected_hashes`
@@ -1355,6 +1405,7 @@ impl MiddenNode {
         let node_id = endpoint.secret_key().public().to_string();
         info!("midden node ready: {}", &node_id[..16]);
 
+        let (incoming_tx, incoming_rx) = mpsc::channel(INBOUND_STREAM_QUEUE);
         Ok(MiddenNode {
             endpoint,
             secret_key_bytes: bytes,
@@ -1368,6 +1419,8 @@ impl MiddenNode {
             blob_server_running: RefCell::new(false),
             connect_timeout: resolve_connect_timeout(connect_timeout_ms),
             own_relay_urls,
+            incoming_tx: RefCell::new(Some(incoming_tx)),
+            incoming_rx: AsyncMutex::new(incoming_rx),
         })
     }
 
@@ -1494,6 +1547,7 @@ impl MiddenNode {
             peer_node_id,
             alpn: alpn.to_string(),
             _connection: conn,
+            inbound_permit: RefCell::new(None),
         })
     }
 
@@ -1566,9 +1620,9 @@ impl MiddenNode {
         });
     }
 
-    /// accept the next incoming connection and bidirectional stream.
+    /// accept the next incoming bidirectional stream.
     ///
-    /// blocks until an incoming connection arrives on any registered ALPN.
+    /// blocks until an incoming stream arrives on any registered ALPN.
     /// returns a BiStream with the peer's node ID and the negotiated ALPN.
     ///
     /// returns null (JsValue::NULL) if the endpoint has been closed.
@@ -1588,85 +1642,49 @@ impl MiddenNode {
     /// aborted handshakes this can visibly stall new connections from ever
     /// completing.
     pub async fn accept(&self) -> Result<JsValue, JsError> {
-        loop {
-            debug!("accept: awaiting next incoming connection...");
-            // wait for the next incoming connection
-            let incoming = match self.endpoint.accept().await {
-                Some(incoming) => incoming,
-                None => return Ok(JsValue::NULL), // endpoint closed
-            };
-            debug!("accept: got incoming connection, awaiting handshake...");
-
-            // accept the connection (completes TLS handshake). a failure
-            // here is a single bad connection attempt, not an endpoint-wide
-            // problem - log it and keep accepting.
-            let conn = match incoming.await {
-                Ok(conn) => conn,
-                Err(_) => {
-                    warn!("accept: incoming connection failed during handshake");
-                    continue;
+        let sender = self.incoming_tx.borrow_mut().take();
+        if let Some(sender) = sender {
+            let endpoint = self.endpoint.clone();
+            let blobs = self.blobs_protocol.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let handshakes = Arc::new(Semaphore::new(MAX_PENDING_HANDSHAKES));
+                while let Some(incoming) = endpoint.accept().await {
+                    let Ok(permit) = Arc::clone(&handshakes).try_acquire_owned() else {
+                        debug!("accept: refusing excess incoming handshake");
+                        continue;
+                    };
+                    let sender = sender.clone();
+                    let blobs = blobs.clone();
+                    wasm_bindgen_futures::spawn_local(async move {
+                        let result = incoming.await;
+                        drop(permit);
+                        let conn = match result {
+                            Ok(conn) => conn,
+                            Err(_) => {
+                                warn!(
+                                    code = "midden.accept_handshake_failed",
+                                    "accept: incoming connection failed during handshake"
+                                );
+                                return;
+                            }
+                        };
+                        if conn.alpn() == iroh_blobs::ALPN {
+                            let node_id = conn.remote_id().to_string();
+                            let peer = &node_id[..8];
+                            if blobs.accept(conn).await.is_err() {
+                                warn!(code = "midden.blobs_accept_failed", %peer, "iroh-blobs accept failed");
+                            }
+                        } else {
+                            accept_connection_streams(conn, sender).await;
+                        }
+                    });
                 }
-            };
-            let peer_node_id = conn.remote_id().to_string();
-            let short_peer = &peer_node_id[..8];
-            debug!(peer = short_peer, "accept: handshake completed");
-
-            // extract ALPN before deciding how to handle
-            let alpn_bytes = conn.alpn().to_vec();
-
-            // iroh-blobs connections are handled entirely in Rust —
-            // spawn the BlobsProtocol handler and loop back to accept more
-            if alpn_bytes == iroh_blobs::ALPN {
-                let blobs = self.blobs_protocol.clone();
-                let peer = short_peer.to_owned();
-                info!(%peer, "accepting iroh-blobs connection");
-                wasm_bindgen_futures::spawn_local(async move {
-                    if blobs.accept(conn).await.is_err() {
-                        warn!(%peer, "iroh-blobs accept failed");
-                    }
-                });
-                continue; // loop back to accept the next connection
-            }
-
-            // for other ALPNs, return a BiStream to JS as before
-            let alpn = String::from_utf8_lossy(&alpn_bytes).to_string();
-
-            // the peer completed the handshake but then closed before
-            // opening its first stream (or the connection died right
-            // after) - same reasoning as above, this is a single bad
-            // attempt, not a reason to fail the whole accept() call.
-            debug!(
-                "accept: alpn={} peer={}, awaiting first bi stream...",
-                &alpn,
-                &peer_node_id[..std::cmp::min(16, peer_node_id.len())]
-            );
-            let (send, recv) = match conn.accept_bi().await {
-                Ok(streams) => streams,
-                Err(_) => {
-                    warn!(
-                        peer = short_peer,
-                        "accept: connection closed before opening a stream"
-                    );
-                    continue;
-                }
-            };
-
-            info!(
-                "accepted bi stream from {} on ALPN {}",
-                &peer_node_id[..std::cmp::min(16, peer_node_id.len())],
-                &alpn
-            );
-
-            let stream = BiStream {
-                send: RefCell::new(Some(send)),
-                recv: RefCell::new(Some(recv)),
-                peer_node_id,
-                alpn,
-                _connection: conn,
-            };
-
-            return Ok(stream.into());
+            });
         }
+        Ok(match self.incoming_rx.lock().await.recv().await {
+            Some(stream) => stream.into(),
+            None => JsValue::NULL,
+        })
     }
 
     /// connect to a peer
@@ -3147,6 +3165,107 @@ fn parse_relay_urls(relay_urls: &[String]) -> Result<Vec<RelayUrl>, JsError> {
                 .map_err(|e| JsError::new(&format!("invalid relay url '{}': {}", s, e)))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use std::{
+        net::{IpAddr, Ipv4Addr, SocketAddr},
+        time::Duration,
+    };
+
+    #[tokio::test]
+    async fn repeated_streams_are_bounded_and_connection_close_ends_loop() {
+        let sender = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let receiver = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .alpns(vec![FRIENDZ_ALPN.to_vec()])
+            .bind()
+            .await
+            .unwrap();
+        let port = receiver.addr().ip_addrs().next().unwrap().port();
+        let addr = EndpointAddr::new(receiver.id())
+            .with_ip_addr(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port));
+        let (connection, incoming) = tokio::join!(sender.connect(addr, FRIENDZ_ALPN), async {
+            receiver.accept().await.unwrap().await.unwrap()
+        });
+        let connection = connection.unwrap();
+        let (tx, mut rx) = mpsc::channel(1);
+        let task = tokio::spawn(accept_connection_streams(incoming, tx));
+
+        for _ in 0..2 {
+            let (mut send, _recv) = connection.open_bi().await.unwrap();
+            send.write_all(b"x").await.unwrap();
+            let stream = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(stream.alpn(), String::from_utf8_lossy(FRIENDZ_ALPN));
+            stream.close();
+        }
+
+        let (mut queued_send, _queued_recv) = connection.open_bi().await.unwrap();
+        queued_send.write_all(b"x").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while rx.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let (mut rejected_send, mut rejected_recv) = connection.open_bi().await.unwrap();
+        rejected_send.write_all(b"x").await.unwrap();
+        let mut byte = [0];
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), rejected_recv.read(&mut byte))
+                .await
+                .unwrap()
+                .is_err()
+        );
+        rx.recv().await.unwrap().close();
+
+        let mut active = Vec::new();
+        for _ in 0..MAX_INBOUND_STREAMS {
+            let (mut send, recv) = connection.open_bi().await.unwrap();
+            send.write_all(b"x").await.unwrap();
+            let stream = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            active.push((send, recv, stream));
+        }
+        let (mut send, mut recv) = connection.open_bi().await.unwrap();
+        send.write_all(b"x").await.unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), recv.read(&mut byte))
+                .await
+                .unwrap()
+                .is_err()
+        );
+        assert!(rx.try_recv().is_err());
+
+        active.pop().unwrap().2.close();
+        let (mut send, _recv) = connection.open_bi().await.unwrap();
+        send.write_all(b"x").await.unwrap();
+        let stream = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        stream.close();
+
+        connection.close(0u32.into(), b"done");
+        tokio::time::timeout(Duration::from_secs(2), task)
+            .await
+            .expect("connection loop should stop")
+            .unwrap();
+        sender.close().await;
+        receiver.close().await;
+    }
 }
 
 #[cfg(test)]
