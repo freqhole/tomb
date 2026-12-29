@@ -34,6 +34,14 @@ it("opens the invite entry from an empty people list and reports an unavailable 
   expect(button("review invite").disabled).toBe(true);
 });
 
+it("keeps an opened invite without reporting an inspection error when the source is unavailable", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  dispose = render(() => <JoinInvite text="#share/example" onClose={() => {}} />, host);
+  expect(host.querySelector("textarea")?.value).toBe("#share/example");
+  expect(host.textContent).toContain("joining with an invite is not available");
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
 it("offers the invite entry in the add menu when people are listed", async () => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const person = { id: "friend", name: "sluggo", initials: "S", tone: "pink" as const, description: "" };

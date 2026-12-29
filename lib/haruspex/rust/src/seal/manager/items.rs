@@ -1,7 +1,7 @@
 //! `on_items`: the batch algorithm of contracts 6.5 and the ack table of 6.4. dedupe by item id
 //! before any crypto (D13), welcomes first, then per thread by `(epoch, handshake first, hash)`;
 //! items that cannot be read yet wait in `orphans` and are retried until nothing moves. commits
-//! for the current epoch wait in `held` for the settle window (R3, `settle`).
+//! unknown state ids wait in `orphans` until the missing state arrives.
 
 use std::collections::BTreeSet;
 use zeroize::Zeroizing;
@@ -21,8 +21,6 @@ pub(super) enum Fate {
     Held,
     /// may become readable after a commit or welcome.
     Orphan(Option<String>),
-    /// a commit waiting for its settle window (R3); acked once it is decided.
-    Pending,
 }
 
 impl Seal {
@@ -50,8 +48,6 @@ impl Seal {
     ) -> Effects {
         let mut effects = Effects::default();
         self.book.allowed = allowed.clone();
-        // incoming commits are held before any window is decided, so an own commit whose
-        // window passed while offline still competes with them (R3)
         let allowed = self.allowed_refs(allowed);
         let mut in_batch = BTreeSet::new();
         let mut fresh = Vec::new();
@@ -60,8 +56,7 @@ impl Seal {
                 continue;
             }
             if self.book.seen.contains(&item.id) {
-                let waiting = self.book.orphans.iter().any(|o| o.item.id == item.id)
-                    || self.book.held.iter().any(|h| h.item.id == item.id);
+                let waiting = self.book.orphans.iter().any(|o| o.item.id == item.id);
                 if !waiting {
                     effects.taken.push(item.id);
                 }
@@ -101,7 +96,6 @@ impl Seal {
             }
         }
         self.retry_orphans(&allowed, now, &mut effects);
-        self.settle(now, &mut effects);
         effects
     }
 
@@ -150,7 +144,21 @@ impl Seal {
         now: u64,
         effects: &mut Effects,
     ) -> Fate {
-        if let Some(fate) = self.hold_commit(item, envelope, now, effects) {
+        self.intent_item_received(envelope, now, effects);
+        if envelope.kind == EnvelopeKind::Commit {
+            return self.apply_commit(item, envelope, allowed, now, effects);
+        }
+        let thread_id = hex(&envelope.thread);
+        if envelope.state_ids.first().is_some_and(|state| {
+            self.book
+                .threads
+                .get(&thread_id)
+                .is_some_and(|book| book.rejected_ids.contains(&hex(state)))
+        }) {
+            effects.taken.push(item.id.clone());
+            return Fate::Taken;
+        }
+        if let Some(fate) = self.classify_state(envelope, now, effects) {
             return fate;
         }
         let fate = match self.open_checked(envelope, allowed, now) {
@@ -181,9 +189,23 @@ impl Seal {
                 });
                 Fate::Taken
             }
-            Ok(Opened::Commit { .. }) => Fate::Taken,
+            Ok(Opened::Commit { thread, .. }) => {
+                let thread_id = hex(&thread);
+                let state_id = blake3::hash(&envelope.body).to_hex().to_string();
+                let keep = self.options.retention_epochs.saturating_add(1);
+                if let Some(book) = self.book.threads.get_mut(&thread_id) {
+                    if book.lineage.last() != Some(&state_id) {
+                        book.lineage.push(state_id);
+                        if book.lineage.len() > keep {
+                            book.lineage.drain(..book.lineage.len() - keep);
+                        }
+                    }
+                    book.behind_since = None;
+                }
+                Fate::Taken
+            }
             Ok(Opened::Joined { thread, suite }) => {
-                self.joined(&thread, &suite, now, effects);
+                self.joined(&thread, &suite, &envelope.state_ids, now, effects);
                 Fate::Taken
             }
             Ok(Opened::Removed { thread }) => {
@@ -215,9 +237,42 @@ impl Seal {
         fate
     }
 
+    fn classify_state(
+        &mut self,
+        envelope: &Envelope,
+        now: u64,
+        effects: &mut Effects,
+    ) -> Option<Fate> {
+        if envelope.kind == EnvelopeKind::Welcome {
+            return None;
+        }
+        let thread = hex(&envelope.thread);
+        let state_id = envelope.state_ids.first()?;
+        let state = hex(state_id);
+        let Some(book) = self.book.threads.get_mut(&thread) else {
+            return Some(Fate::Orphan(None));
+        };
+        if book.lineage.contains(&state) {
+            return None;
+        }
+        book.behind_since.get_or_insert(now);
+        effects.emit_once(Notice::ThreadState {
+            thread,
+            state: "catching_up".into(),
+        });
+        Some(Fate::Orphan(None))
+    }
+
     /// a welcome made this device a member: book the thread under the other identity in it,
     /// then add this identity's other devices if this device is their committer.
-    fn joined(&mut self, thread: &[u8], suite: &str, now: u64, effects: &mut Effects) {
+    fn joined(
+        &mut self,
+        thread: &[u8],
+        suite: &str,
+        lineage: &[[u8; 32]],
+        now: u64,
+        effects: &mut Effects,
+    ) {
         let members = self.device.members(thread).unwrap_or_default();
         let peer = members
             .iter()
@@ -228,7 +283,9 @@ impl Seal {
         let id = hex(thread);
         // a resynced thread is joined again under the same id (R5): its old book is replaced
         self.book.resync.remove(&id);
-        self.book.threads.insert(id.clone(), ThreadBook::new(&peer));
+        let mut book = ThreadBook::new(&peer);
+        book.lineage = lineage.iter().map(|state| hex(state)).collect();
+        self.book.threads.insert(id.clone(), book);
         effects.emit.push(Notice::ThreadReady {
             thread: id.clone(),
             peer,

@@ -137,6 +137,46 @@ pub(super) async fn knocks(ctx: &Context) -> Result<Vec<InboxEntry>, PeerError> 
         .collect())
 }
 
+pub(super) async fn invite_joins(ctx: &Context) -> Result<Vec<InboxEntry>, PeerError> {
+    let Some(host) = ctx.options.resource_host.as_deref() else {
+        return Ok(Vec::new());
+    };
+    let receipts = host
+        .invite_join_notifications(ctx.key(), ctx.options.clock.now().get() / 1000)
+        .await?;
+    let apps = ctx
+        .inbox()
+        .list_apps()
+        .await
+        .map_err(|_| PeerError::Invalid("app registry unavailable"))?;
+    Ok(receipts
+        .into_iter()
+        .map(|receipt| {
+            let mut row = entry(
+                "admin-event",
+                &receipt.id,
+                receipt.created_at.saturating_mul(1000),
+                Some(person(&receipt.redeemer, Some(&receipt.name))),
+                "inbox-notification-member-joined",
+            );
+            let title = apps
+                .iter()
+                .find(|app| app.app == receipt.app)
+                .map(|app| app.name.as_str())
+                .unwrap_or(&receipt.app);
+            row.summary.values = [
+                ("name".into(), json!(receipt.name)),
+                ("app".into(), json!(title)),
+                ("role".into(), json!(receipt.role.as_str())),
+            ]
+            .into();
+            row.target.id = receipt.app.clone();
+            row.app = Some(receipt.app);
+            row
+        })
+        .collect())
+}
+
 pub(in crate::peer::core) fn invite_actions() -> Vec<InboxEntryAction> {
     vec![
         action("accept", "inbox-action-accept", Primary),

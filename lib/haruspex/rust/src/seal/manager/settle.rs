@@ -1,103 +1,66 @@
-//! R3 and R5: commits of other members are held for the settle window, then the smallest hash
-//! for the epoch is merged (this device's own settling commit included); a smaller commit for an
-//! epoch this device already merged is a fork, and a fork or a long `behind` is repaired by
-//! forgetting the thread and asking to be added again.
-//!
-//! assumption (CHAT): pending CHAT-ORDER (HP-1): the hold, the settle decision, the fork test
-//! and the resync below are R3 and R5 as written in contracts 6.6.
+//! commit application, sibling selection and revert-record retention (contracts 3.5 and 6.6).
 
-use std::collections::BTreeSet;
-
-use super::book::{HeldCommit, IntentState, Merged};
+use super::book::{IntentState, RejectedCommit, RevertRecord, ThreadUndo};
 use super::items::Fate;
-use super::types::{Ask, Effects, HeldItem, Notice, Via};
+use super::types::{Ask, Effects, HeldItem, Notice};
 use super::Seal;
-use crate::seal::device::Device;
+use crate::seal::device::MergeRecord;
 use crate::seal::error::SealError;
-use crate::seal::model::{hex, unhex, Envelope, EnvelopeKind, Opened};
+use crate::seal::model::{hex, unhex, Envelope, Opened};
+use zeroize::Zeroizing;
 
-/// one commit that may win an epoch.
-enum Candidate {
-    Own,
-    Held(Box<HeldCommit>),
-}
+const MAX_REJECTED_COMMITS: usize = 16;
+const MAX_REJECTED_BYTES: usize = 2 * 1024 * 1024;
 
 impl Seal {
-    /// a commit is held when it is for this device's current epoch; one for an earlier epoch is
-    /// dropped (past epoch), or is a fork when this device merged a larger one for that epoch.
-    /// `None`: not a commit this decides about, open it as usual.
-    pub(super) fn hold_commit(
-        &mut self,
-        item: &HeldItem,
-        envelope: &Envelope,
-        now: u64,
-        effects: &mut Effects,
-    ) -> Option<Fate> {
-        if envelope.kind != EnvelopeKind::Commit {
-            return None;
-        }
-        let thread = hex(&envelope.thread);
-        let current = self.device.epoch(&envelope.thread)?;
-        let book = self
-            .book
-            .threads
-            .get(&thread)
-            .filter(|book| !book.archived)?;
-        let (epoch, _) = Device::peek(envelope)?;
-        let hash = blake3::hash(&envelope.body).to_hex().to_string();
-        if epoch == current {
-            if !self.book.held.iter().any(|held| held.item.id == item.id) {
-                self.book.held.push(HeldCommit {
-                    item: item.clone(),
-                    thread,
-                    epoch,
-                    hash,
-                    seen_at: now,
+    /// expires old revert material using only the injected clock.
+    pub(super) fn settle(&mut self, now: u64, _effects: &mut Effects) {
+        let retention = self.options.retention_epochs;
+        let revert_ms = self.options.intents.revert_ms;
+        for book in self.book.threads.values_mut() {
+            let (expired, live): (Vec<_>, Vec<_>) = std::mem::take(&mut book.records)
+                .into_iter()
+                .partition(|record| record.created_at.saturating_add(revert_ms) <= now);
+            book.records = live;
+            book.expired_ids
+                .extend(expired.into_iter().map(|record| record.parent_id));
+            if book.records.len() > retention {
+                let remove = book.records.len() - retention;
+                let dropped: Vec<_> = book.records.drain(..remove).collect();
+                book.expired_ids
+                    .extend(dropped.into_iter().map(|record| record.parent_id));
+            }
+            if book.expired_ids.len() > MAX_REJECTED_COMMITS {
+                let remove = book.expired_ids.len() - MAX_REJECTED_COMMITS;
+                book.expired_ids.drain(..remove);
+            }
+            if let Some(current) = book.lineage.last().cloned() {
+                book.lineage.retain(|state| {
+                    state == &current
+                        || book.records.iter().any(|record| &record.parent_id == state)
                 });
             }
-            return Some(Fate::Pending);
+            while book.rejected.len() > MAX_REJECTED_COMMITS
+                || book
+                    .rejected
+                    .iter()
+                    .map(|rejected| rejected.item.payload.len())
+                    .sum::<usize>()
+                    > MAX_REJECTED_BYTES
+            {
+                if book.rejected.is_empty() {
+                    break;
+                }
+                let dropped = book.rejected.remove(0);
+                book.rejected_ids.retain(|state| state != &dropped.state_id);
+            }
+            if book.rejected_ids.len() > MAX_REJECTED_COMMITS {
+                let remove = book.rejected_ids.len() - MAX_REJECTED_COMMITS;
+                book.rejected_ids.drain(..remove);
+            }
         }
-        if epoch > current {
-            return None;
-        }
-        let forked = book
-            .merged
-            .as_ref()
-            .is_some_and(|merged| merged.epoch == epoch && hash < merged.hash);
-        if forked {
-            self.resync(&thread, now, effects);
-        }
-        // a commit that lost its epoch: useless forever, never applied
-        effects.taken.push(item.id.clone());
-        Some(Fate::Taken)
-    }
 
-    /// merges the winner of every epoch whose settle window passed, until nothing moves.
-    pub(super) fn settle(&mut self, now: u64, effects: &mut Effects) {
-        loop {
-            let threads: BTreeSet<String> = self
-                .book
-                .held
-                .iter()
-                .map(|held| held.thread.clone())
-                .chain(
-                    self.book
-                        .intents
-                        .iter()
-                        .filter(|intent| matches!(intent.state, IntentState::Settling { .. }))
-                        .map(|intent| intent.thread.clone()),
-                )
-                .collect();
-            let mut moved = false;
-            for thread in threads {
-                moved |= self.settle_thread(&thread, now, effects);
-            }
-            if !moved {
-                break;
-            }
-        }
-        // a thread with no item left waiting for a commit is no longer behind
-        let waiting: BTreeSet<String> = self
+        let waiting: std::collections::BTreeSet<String> = self
             .book
             .orphans
             .iter()
@@ -111,177 +74,424 @@ impl Seal {
         }
     }
 
-    fn settle_thread(&mut self, thread: &str, now: u64, effects: &mut Effects) -> bool {
-        let Some(id) = unhex(thread) else {
-            return false;
+    pub(super) fn apply_commit(
+        &mut self,
+        item: &HeldItem,
+        envelope: &Envelope,
+        allowed: &[crate::seal::model::DeviceRef],
+        now: u64,
+        effects: &mut Effects,
+    ) -> Fate {
+        let thread = hex(&envelope.thread);
+        let Some(parent) = envelope.state_ids.first().map(|state| hex(state)) else {
+            effects.errors.push(SealError::MalformedEnvelope);
+            effects.taken.push(item.id.clone());
+            return Fate::Taken;
         };
-        let current = self.device.epoch(&id);
-        let (stale, held): (Vec<HeldCommit>, Vec<HeldCommit>) = std::mem::take(&mut self.book.held)
-            .into_iter()
-            .partition(|held| held.thread == thread && Some(held.epoch) != current);
-        self.book.held = held;
-        let mut moved = !stale.is_empty();
-        for held in stale {
-            effects.taken.push(held.item.id);
+        let state_id = blake3::hash(&envelope.body).to_hex().to_string();
+
+        if self.book.threads.get(&thread).is_some_and(|book| {
+            book.rejected_ids.contains(&parent)
+                || book
+                    .rejected
+                    .iter()
+                    .any(|rejected| rejected.state_id == parent)
+        }) {
+            self.remember_rejected(&thread, item, &state_id, &parent);
+            effects.taken.push(item.id.clone());
+            return Fate::Taken;
         }
-        let Some(current) = current else {
-            return moved;
-        };
-        let held: Vec<HeldCommit> = self
+
+        let Some(parent_at) = self
             .book
-            .held
-            .iter()
-            .filter(|held| held.thread == thread)
-            .cloned()
-            .collect();
-        let own = self.own_intent(thread).cloned();
-        // only an acked own commit competes; one still staged loses to a held commit (HP-8)
-        let settling = own.as_ref().and_then(|intent| match intent.state {
-            IntentState::Settling { until } if intent.built_on_epoch == current => {
-                Some((until, intent.hash.clone()))
+            .threads
+            .get(&thread)
+            .and_then(|book| book.lineage.iter().position(|state| state == &parent))
+        else {
+            if self.book.threads[&thread].expired_ids.contains(&parent) {
+                self.resync(&thread, now, effects);
+                effects.taken.push(item.id.clone());
+                return Fate::Taken;
             }
-            _ => None,
-        });
-        let settle_ms = self.options.intents.settle_ms;
-        let deadline = held
-            .iter()
-            .map(|held| held.seen_at + settle_ms)
-            .chain(settling.as_ref().map(|(until, _)| *until))
-            .min();
-        let Some(deadline) = deadline else {
-            return moved;
+            return Fate::Orphan(None);
         };
-        // the only commit for the epoch, handed over directly, and nothing of this device's
-        // racing it: no window to wait for (6.5 item 4)
-        let immediate = held.len() == 1 && held[0].item.via == Via::Direct && own.is_none();
-        if !immediate && now < deadline {
-            return moved;
-        }
-        let mut candidates: Vec<(String, Candidate)> = held
-            .into_iter()
-            .map(|held| (held.hash.clone(), Candidate::Held(Box::new(held))))
-            .collect();
-        if let Some((_, hash)) = &settling {
-            candidates.push((hash.clone(), Candidate::Own));
-        }
-        candidates.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut changed = false;
-        for (_, candidate) in candidates {
-            match candidate {
-                Candidate::Own => {
-                    if self.merge_settled(thread, &id, now, effects) {
-                        moved = true;
-                        changed = true;
-                        break;
-                    }
+        let current_at = self
+            .book
+            .threads
+            .get(&thread)
+            .map_or(0, |book| book.lineage.len().saturating_sub(1));
+
+        if parent_at < current_at {
+            let existing = self.book.threads[&thread].lineage[parent_at + 1].clone();
+            if state_id >= existing {
+                self.remember_rejected(&thread, item, &state_id, &parent);
+                effects.taken.push(item.id.clone());
+                return Fate::Taken;
+            }
+            let snapshot = Zeroizing::new(self.device.export_state());
+            let old_book = self.book.clone();
+            if self
+                .book
+                .intents
+                .iter()
+                .any(|intent| intent.thread == thread && intent.state == IntentState::Staged)
+            {
+                if let Err(error) = self.device.clear_own(&envelope.thread) {
+                    let _ = self.device.import_state(&snapshot);
+                    self.book = old_book;
+                    effects.errors.push(error);
+                    return Fate::Held;
                 }
-                Candidate::Held(held) => {
-                    moved = true;
-                    match self.open_held(thread, *held, now, effects) {
-                        Some(true) => {
-                            changed = true;
-                            break;
-                        }
-                        None => break,
-                        Some(false) => {}
-                    }
+                self.supersede_own(&thread, now, effects);
+            }
+            match self.revert_to(&thread, parent_at) {
+                Ok(()) => {}
+                Err(error) => {
+                    let _ = self.device.import_state(&snapshot);
+                    self.book = old_book;
+                    effects.errors.push(error);
+                    return Fate::Held;
                 }
             }
+            let reverted_state = Zeroizing::new(self.device.export_state());
+            let reverted_book = self.book.clone();
+            let errors_before = effects.errors.len();
+            match self.open_commit_record(item, envelope, allowed, now, effects) {
+                Fate::Taken => {
+                    if effects.errors.len() > errors_before {
+                        self.device
+                            .import_state(&reverted_state)
+                            .expect("restore reverted state");
+                        self.book = reverted_book;
+                        if let Some(book) = self.book.threads.get_mut(&thread) {
+                            book.behind_since.get_or_insert(now);
+                        }
+                    }
+                    Fate::Taken
+                }
+                Fate::Orphan(wait_for) => {
+                    self.device
+                        .import_state(&reverted_state)
+                        .expect("restore reverted state");
+                    self.book = reverted_book;
+                    if let Some(book) = self.book.threads.get_mut(&thread) {
+                        book.behind_since.get_or_insert(now);
+                    }
+                    Fate::Orphan(wait_for)
+                }
+                Fate::Held => {
+                    self.device
+                        .import_state(&reverted_state)
+                        .expect("restore reverted state");
+                    self.book = reverted_book;
+                    if let Some(book) = self.book.threads.get_mut(&thread) {
+                        book.behind_since.get_or_insert(now);
+                    }
+                    Fate::Held
+                }
+            }
+        } else {
+            if let Some(intent) = self
+                .book
+                .intents
+                .iter()
+                .find(|intent| {
+                    intent.thread == thread
+                        && intent.state == IntentState::Staged
+                        && intent.built_on_epoch == self.device.epoch(&envelope.thread).unwrap_or(0)
+                })
+                .cloned()
+            {
+                if intent.hash < state_id {
+                    self.remember_rejected(&thread, item, &state_id, &parent);
+                    effects.taken.push(item.id.clone());
+                    return Fate::Taken;
+                }
+                if let Err(error) = self.device.clear_own(&envelope.thread) {
+                    effects.errors.push(error);
+                    return Fate::Held;
+                }
+                self.supersede_own(&thread, now, effects);
+            }
+            self.open_commit_record(item, envelope, allowed, now, effects)
         }
-        if changed {
-            let allowed = self.allowed_refs(&self.book.allowed.clone());
-            self.retry_orphans(&allowed, now, effects);
-            if self
+    }
+
+    fn open_commit_record(
+        &mut self,
+        item: &HeldItem,
+        envelope: &Envelope,
+        allowed: &[crate::seal::model::DeviceRef],
+        now: u64,
+        effects: &mut Effects,
+    ) -> Fate {
+        let thread = hex(&envelope.thread);
+        let parent = envelope
+            .state_ids
+            .first()
+            .map(|state| hex(state))
+            .unwrap_or_default();
+        let state_id = blake3::hash(&envelope.body).to_hex().to_string();
+        let undo = self
+            .book
+            .threads
+            .get(&thread)
+            .map(ThreadUndo::capture)
+            .ok_or(SealError::UnknownThread);
+        let undo = match undo {
+            Ok(undo) => undo,
+            Err(error) => {
+                effects.errors.push(error);
+                return Fate::Taken;
+            }
+        };
+        let before = Zeroizing::new(self.device.export_state());
+        let opened = self.device.open_with_record(envelope, allowed, now);
+        if opened.is_err() {
+            self.device
+                .import_state(&before)
+                .expect("restore failed commit open");
+        }
+        match opened {
+            Ok((Opened::Commit { thread: opened, .. }, record)) => {
+                if let Some(record) = record {
+                    self.remember_merge(&thread, &state_id, &parent, now, undo, record);
+                }
+                if let Some(book) = self.book.threads.get_mut(&hex(&opened)) {
+                    if book.lineage.last() != Some(&state_id) {
+                        book.lineage.push(state_id);
+                    }
+                    book.behind_since = None;
+                }
+                self.settle(now, &mut Effects::default());
+                effects.taken.push(item.id.clone());
+                Fate::Taken
+            }
+            Ok((Opened::Removed { thread: removed }, record)) => {
+                if let Some(record) = record {
+                    self.remember_merge(&thread, &state_id, &parent, now, undo, record);
+                }
+                if let Some(book) = self.book.threads.get_mut(&thread) {
+                    book.archived = true;
+                }
+                self.drop_thread_work(&thread, effects);
+                effects.emit.push(Notice::Removed {
+                    thread: hex(&removed),
+                });
+                effects.taken.push(item.id.clone());
+                Fate::Taken
+            }
+            Ok(_) => {
+                let _ = self.device.import_state(&before);
+                effects.errors.push(SealError::MalformedEnvelope);
+                effects.taken.push(item.id.clone());
+                Fate::Taken
+            }
+            Err(SealError::NotAllowed { device }) => Fate::Orphan(Some(device)),
+            Err(SealError::Behind | SealError::UnknownThread) => Fate::Orphan(None),
+            Err(error @ (SealError::UnknownSuite(_) | SealError::SuiteMismatch { .. })) => {
+                effects.errors.push(error);
+                Fate::Held
+            }
+            Err(SealError::AlreadyOpened | SealError::PastEpoch) => {
+                effects.taken.push(item.id.clone());
+                Fate::Taken
+            }
+            Err(error) => {
+                let _ = self.device.import_state(&before);
+                effects.errors.push(error);
+                effects.taken.push(item.id.clone());
+                Fate::Taken
+            }
+        }
+    }
+
+    pub(super) fn remember_merge(
+        &mut self,
+        thread: &str,
+        state_id: &str,
+        parent_id: &str,
+        now: u64,
+        undo: ThreadUndo,
+        record: MergeRecord,
+    ) {
+        if let Some(book) = self.book.threads.get_mut(thread) {
+            book.records.push(RevertRecord {
+                state_id: state_id.to_string(),
+                parent_id: parent_id.to_string(),
+                created_at: now,
+                undo,
+                record,
+            });
+        }
+        self.settle(now, &mut Effects::default());
+    }
+
+    fn revert_to(&mut self, thread: &str, state_at: usize) -> Result<(), SealError> {
+        let discarded = {
+            let book = self
                 .book
                 .threads
                 .get(thread)
-                .is_some_and(|book| !book.archived)
-            {
-                self.reconcile(thread, now, effects);
-            }
-        }
-        moved
-    }
-
-    /// this device's own settling commit won its epoch.
-    fn merge_settled(&mut self, thread: &str, id: &[u8], now: u64, effects: &mut Effects) -> bool {
-        let Some(at) = self.book.intents.iter().position(|intent| {
-            intent.thread == thread && matches!(intent.state, IntentState::Settling { .. })
-        }) else {
-            return false;
+                .ok_or(SealError::UnknownThread)?;
+            book.lineage
+                .get(state_at)
+                .ok_or(SealError::MalformedEnvelope)?;
+            book.lineage[state_at + 1..].to_vec()
         };
-        match self.device.merge_own(id, now) {
-            Ok(epoch) => {
-                let intent = &mut self.book.intents[at];
-                intent.state = IntentState::Merged;
-                let (op, built_on, hash) = (
-                    intent.op.clone(),
-                    intent.built_on_epoch,
-                    intent.hash.clone(),
-                );
-                self.merged_own(thread, &op, built_on, &hash, epoch, effects);
-                true
-            }
-            Err(error) => {
-                effects.errors.push(error);
-                let intent = self.book.intents.remove(at);
-                self.intent_failed(intent, now, effects);
-                false
+        let book = self
+            .book
+            .threads
+            .get_mut(thread)
+            .ok_or(SealError::UnknownThread)?;
+        let (mut reverting, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut book.records)
+            .into_iter()
+            .partition(|record| discarded.contains(&record.state_id));
+        book.records = kept;
+        reverting.sort_by_key(|record| std::cmp::Reverse(record.record.to_epoch));
+        for record in reverting {
+            let undo = record.undo.clone();
+            self.device.revert(record.record)?;
+            if let Some(book) = self.book.threads.get_mut(thread) {
+                undo.restore(book);
             }
         }
+        let book = self
+            .book
+            .threads
+            .get_mut(thread)
+            .ok_or(SealError::UnknownThread)?;
+        book.lineage.truncate(state_at + 1);
+        book.rejected_ids.extend(discarded.iter().cloned());
+        book.rejected_ids.sort();
+        book.rejected_ids.dedup();
+        Ok(())
     }
 
-    /// opens a held commit that won its epoch; `false` when it could not be applied.
-    fn open_held(
+    fn remember_rejected(&mut self, thread: &str, item: &HeldItem, state_id: &str, parent: &str) {
+        let Some(book) = self.book.threads.get_mut(thread) else {
+            return;
+        };
+        if book
+            .rejected
+            .iter()
+            .any(|rejected| rejected.state_id == state_id)
+        {
+            return;
+        }
+        book.rejected_ids.push(state_id.to_string());
+        book.rejected_ids.sort();
+        book.rejected_ids.dedup();
+        book.rejected.push(RejectedCommit {
+            state_id: state_id.to_string(),
+            parent_id: parent.to_string(),
+            item: item.clone(),
+        });
+    }
+
+    pub(super) fn merge_intent(
         &mut self,
-        thread: &str,
-        held: HeldCommit,
+        intent_id: u64,
         now: u64,
         effects: &mut Effects,
-    ) -> Option<bool> {
-        self.book.held.retain(|kept| kept.item.id != held.item.id);
-        let Ok(envelope) = Envelope::from_bytes(&held.item.payload) else {
-            effects.taken.push(held.item.id);
-            return Some(false);
-        };
-        let allowed = self.allowed_refs(&self.book.allowed.clone());
-        let opened = self.open_checked(&envelope, &allowed, now);
-        if let Err(SealError::NotAllowed { device }) = &opened {
-            self.book.orphan(held.item, now, Some(device.clone()));
-            return None;
-        }
-        effects.taken.push(held.item.id);
-        Some(match opened {
-            Ok(Opened::Commit { .. }) => {
-                if let Some(book) = self.book.threads.get_mut(thread) {
-                    book.merged = Some(Merged {
-                        epoch: held.epoch,
-                        hash: held.hash,
-                    });
-                }
-                self.supersede_own(thread, now, effects);
-                true
+    ) -> Result<(), SealError> {
+        let at = self
+            .book
+            .intents
+            .iter()
+            .position(|intent| intent.id == intent_id)
+            .ok_or(SealError::CommitFailed)?;
+        let intent = self.book.intents.remove(at);
+        let thread_id = unhex(&intent.thread).ok_or(SealError::MalformedEnvelope)?;
+        let undo = ThreadUndo::capture(
+            self.book
+                .threads
+                .get(&intent.thread)
+                .ok_or(SealError::UnknownThread)?,
+        );
+        let parent = self
+            .book
+            .threads
+            .get(&intent.thread)
+            .and_then(|book| book.lineage.last())
+            .cloned()
+            .unwrap_or_default();
+        match self.device.merge_own_with_record(&thread_id, now) {
+            Ok((epoch, record)) => {
+                self.remember_merge(&intent.thread, &intent.hash, &parent, now, undo, record);
+                self.merged_own(
+                    &intent.thread,
+                    &intent.op,
+                    intent.built_on_epoch,
+                    &intent.hash,
+                    epoch,
+                    effects,
+                );
+                Ok(())
             }
-            Ok(Opened::Removed { .. }) => {
-                if let Some(book) = self.book.threads.get_mut(thread) {
-                    book.archived = true;
-                }
-                self.drop_thread_work(thread, effects);
-                effects.emit.push(Notice::Removed {
-                    thread: thread.to_string(),
-                });
-                true
-            }
-            Ok(_) => false,
             Err(error) => {
-                effects.errors.push(error);
-                false
+                self.intent_failed(intent, now, effects);
+                Err(error)
             }
-        })
+        }
     }
 
-    /// R5: forget the thread and ask to be added to it again, through a fresh ticket bundle that
-    /// names it (its members' committers re-add this device, R1 ranks).
+    pub(super) fn intent_item_received(
+        &mut self,
+        envelope: &Envelope,
+        now: u64,
+        effects: &mut Effects,
+    ) {
+        let thread = hex(&envelope.thread);
+        let id = self.book.intents.iter().find_map(|intent| {
+            (intent.thread == thread
+                && intent.state == IntentState::Staged
+                && envelope
+                    .state_ids
+                    .first()
+                    .is_some_and(|state| hex(state) == intent.hash))
+            .then_some(intent.id)
+        });
+        if let Some(id) = id {
+            if let Err(error) = self.merge_intent(id, now, effects) {
+                effects.errors.push(error);
+            }
+        }
+    }
+
+    pub(super) fn process_rejected_after_failure(
+        &mut self,
+        thread: &str,
+        now: u64,
+        effects: &mut Effects,
+    ) {
+        let current = self
+            .book
+            .threads
+            .get(thread)
+            .and_then(|book| book.lineage.last())
+            .cloned();
+        let Some(current) = current else { return };
+        let mut retry = Vec::new();
+        if let Some(book) = self.book.threads.get_mut(thread) {
+            let (eligible, retained): (Vec<_>, Vec<_>) = std::mem::take(&mut book.rejected)
+                .into_iter()
+                .partition(|rejected| rejected.parent_id == current);
+            book.rejected = retained;
+            retry = eligible;
+        }
+        let allowed = self.allowed_refs(&self.book.allowed.clone());
+        for rejected in retry {
+            if let Some(book) = self.book.threads.get_mut(thread) {
+                book.rejected_ids
+                    .retain(|state| state != &rejected.state_id);
+            }
+            if let Ok(envelope) = Envelope::from_bytes(&rejected.item.payload) {
+                let _ = self.apply_commit(&rejected.item, &envelope, &allowed, now, effects);
+            }
+        }
+    }
+
     pub(super) fn resync(&mut self, thread: &str, now: u64, effects: &mut Effects) {
         let Some(id) = unhex(thread) else { return };
         if let Some(book) = self.book.threads.get_mut(thread) {
@@ -317,7 +527,6 @@ impl Seal {
         effects.ask.push(Ask::Publish { bundle });
     }
 
-    /// R5: threads behind for longer than `behind_timeout_ms` are resynced.
     pub(super) fn resync_behind(&mut self, now: u64, effects: &mut Effects) {
         let timeout = self.options.behind_timeout_ms;
         let due: Vec<String> = self

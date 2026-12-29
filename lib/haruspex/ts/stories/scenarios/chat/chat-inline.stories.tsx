@@ -61,7 +61,7 @@ async function fakePeer(): Promise<Peer> {
   }
 }
 
-type Args = { chat?: "off" | "tab"; groups?: "tab"; long?: boolean; workspace?: boolean };
+type Args = { chat?: "off" | "tab"; groups?: "tab"; long?: boolean; workspace?: boolean; groupCatchingUp?: boolean };
 
 function Example(props: Args & { peer: Peer }) {
   const [draft, setDraft] = createSignal("");
@@ -69,6 +69,11 @@ function Example(props: Args & { peer: Peer }) {
     props.long ? long : [theirs("direct-first", people.sluggo, at(14, 11, 58), directText)],
   );
   const [unread, setUnread] = createSignal(4);
+  const [groupUnread, setGroupUnread] = createSignal(2);
+  const [groupDraft, setGroupDraft] = createSignal("");
+  const [groupMessages, setGroupMessages] = createSignal<readonly ChatMessage[]>(
+    [theirs("group-first", people.irma, at(14, 11, 57), groupText)],
+  );
   const thread = (id: string, messages: readonly ChatMessage[]) => ({
     conversationId: id,
     groups: byDay(messages),
@@ -119,8 +124,23 @@ function Example(props: Args & { peer: Peer }) {
       [club.id]: {
         lastMessage: groupText,
         lastActivityAt: at(14, 11, 57),
-        unread: 2,
-        thread: thread(club.id, [theirs("group-first", people.irma, at(14, 11, 57), groupText)]),
+        get unread() { return groupUnread(); },
+        get thread() {
+          return {
+            ...thread(club.id, groupMessages()),
+            onReadUpTo: props.groupCatchingUp ? () => setGroupUnread(0) : undefined,
+          };
+        },
+        composer: props.groupCatchingUp ? {
+          state: "ready",
+          sealStatus: "catching-up",
+          get draft() { return groupDraft(); },
+          onDraftChange: setGroupDraft,
+          onSend: text => {
+            setGroupMessages(messages => [...messages, own(`queued-${messages.length}`, now, text, { status: "pending" })]);
+            setGroupDraft("");
+          },
+        } : undefined,
       },
       [neighbors.id]: { lastMessage: "anyone home?", lastActivityAt: at(14, 11, 48) },
     },
@@ -297,6 +317,25 @@ export const SeparateGroups: Story = {
     await context.userEvent.click(groups.getByRole("button", { name: "record club" }));
     const history = within(groups.getByRole("region", { name: t("chat-history") }));
     await expect(await history.findByText(groupText)).toBeVisible();
+  }),
+};
+
+export const GroupCatchingUp: Story = {
+  args: { groupCatchingUp: true },
+  parameters: { docs: { description: { story: "fake group history is still readable while this device catches up. reading clears the badge, but a new send stays queued." } } },
+  play: autoplay(async context => {
+    const { t, friends, row } = await peopleList(context);
+    const badge = t("chat-conversations-unread", { count: 2 });
+    await expect(friends.getByText(badge)).toBeVisible();
+    await context.userEvent.click(row("record club"));
+    const thread = within(friends.getByRole("region", { name: "record club" }));
+    await expect(await thread.findByText(groupText)).toBeVisible();
+    await expect(thread.getByRole("status")).toHaveTextContent(t("chat-seal-catching-up"));
+    await context.userEvent.type(thread.getByRole("textbox", { name: t("chat-message") }), "i can bring a tape{Enter}");
+    const queued = await thread.findByText("i can bring a tape");
+    await expect(queued.closest("[data-message-id]")?.querySelector("[data-status]")).toHaveAttribute("data-status", "pending");
+    await context.userEvent.click(thread.getByRole("button", { name: t("chat-inline-back") }));
+    await expect(friends.queryByText(badge)).not.toBeInTheDocument();
   }),
 };
 

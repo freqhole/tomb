@@ -12,6 +12,7 @@ import type { CoreContext } from "./context.js";
 import { dialIdentity } from "./devices/dial.js";
 import { isFriend } from "./devices/directory.js";
 import { decodeWire, encodeWire } from "./relay/session.js";
+import { acceptAppAccess } from "./app-access.js";
 
 const failure = (reason: KnockFailure["reason"], detail: string): KnockFailure => ({ ok: false, reason, detail });
 const MESSAGE_LIMIT = 280;
@@ -183,7 +184,7 @@ export function createKnocks(ctx: CoreContext): KnockService {
           await store.recordDecision(held.id, { outcome: message.status === "accepted" ? "accepted" : "denied",
             byNodeId: from, at: ctx.clock.now() });
           if (reply.status === "accepted" && heldApp !== undefined) {
-            ctx.track(ctx.relay.refreshAppProvider(heldApp, from));
+            await acceptAppAccess(ctx, heldApp, from);
           }
           changed();
           return;

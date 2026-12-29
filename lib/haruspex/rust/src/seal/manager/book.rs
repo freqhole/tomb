@@ -6,8 +6,10 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde::{Deserialize, Serialize};
 
 use super::types::{b64, AllowedDevices, DeviceKey, HeldItem, IdentityKey, OutId, OutItem};
+use crate::seal::device::MergeRecord;
 use crate::seal::error::SealError;
 use crate::seal::suite::LIBRARY;
+use zeroize::Zeroizing;
 
 const VERSION: u8 = 2;
 /// item ids remembered for dedupe (D13).
@@ -44,9 +46,6 @@ pub(super) struct Book {
     pub intents: Vec<Intent>,
     #[serde(default)]
     pub next_intent: u64,
-    /// commits of others held for their settle window (R3, contracts 6.5 `pending_commits`).
-    #[serde(default)]
-    pub held: Vec<HeldCommit>,
     /// threads this device lost and asks to be added to again (R5); sent in every bundle.
     #[serde(default)]
     pub resync: BTreeSet<String>,
@@ -55,6 +54,9 @@ pub(super) struct Book {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ThreadBook {
     pub peer: IdentityKey,
+    /// the current state id and the retained ancestors, oldest first.
+    #[serde(default)]
+    pub lineage: Vec<String>,
     /// removed from it, or the friend has no devices left (plan 2.5), or lost (R5).
     pub archived: bool,
     /// R1: when this device first saw each identity's devices in the thread differ from the
@@ -70,9 +72,16 @@ pub(super) struct ThreadBook {
     /// when an item of this thread was first held back for a missed commit (R5).
     #[serde(default)]
     pub behind_since: Option<u64>,
-    /// the last commit merged here (R3: a smaller one for the same epoch later is a fork).
+    /// records that can restore each retained ancestor state.
     #[serde(default)]
-    pub merged: Option<Merged>,
+    pub records: Vec<RevertRecord>,
+    /// commits discarded by R3, retained so dependent commits can be classified.
+    #[serde(default)]
+    pub rejected: Vec<RejectedCommit>,
+    #[serde(default)]
+    pub rejected_ids: Vec<String>,
+    #[serde(default)]
+    pub expired_ids: Vec<String>,
     /// the attempts of a superseded intent, carried to the one rebuilt in its place.
     #[serde(default)]
     pub attempts: u32,
@@ -88,12 +97,16 @@ impl ThreadBook {
     pub fn new(peer: &str) -> Self {
         Self {
             peer: peer.to_string(),
+            lineage: Vec::new(),
             archived: false,
             changes: BTreeMap::new(),
             readd: BTreeMap::new(),
             rekey_since: None,
             behind_since: None,
-            merged: None,
+            records: Vec::new(),
+            rejected: Vec::new(),
+            rejected_ids: Vec::new(),
+            expired_ids: Vec::new(),
             attempts: 0,
             rotate_after: 0,
             stalled: false,
@@ -101,24 +114,84 @@ impl ThreadBook {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Merged {
-    pub epoch: u64,
-    pub hash: String,
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct RevertRecord {
+    pub state_id: String,
+    pub parent_id: String,
+    pub created_at: u64,
+    pub undo: ThreadUndo,
+    pub record: MergeRecord,
 }
 
-/// a commit of another member for this device's current epoch, waiting for the settle window.
+impl std::fmt::Debug for RevertRecord {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RevertRecord")
+            .field("state_id", &"[redacted]")
+            .field("parent_id", &"[redacted]")
+            .field("created_at", &self.created_at)
+            .field("record", &self.record)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct HeldCommit {
+pub(super) struct ThreadUndo {
+    archived: bool,
+    changes: BTreeMap<IdentityKey, u64>,
+    readd: BTreeMap<DeviceKey, u64>,
+    rekey_since: Option<u64>,
+    behind_since: Option<u64>,
+    attempts: u32,
+    rotate_after: u64,
+    stalled: bool,
+}
+
+impl ThreadUndo {
+    pub fn capture(book: &ThreadBook) -> Self {
+        Self {
+            archived: book.archived,
+            changes: book.changes.clone(),
+            readd: book.readd.clone(),
+            rekey_since: book.rekey_since,
+            behind_since: book.behind_since,
+            attempts: book.attempts,
+            rotate_after: book.rotate_after,
+            stalled: book.stalled,
+        }
+    }
+
+    pub fn restore(&self, book: &mut ThreadBook) {
+        book.archived = self.archived;
+        book.changes = self.changes.clone();
+        book.readd = self.readd.clone();
+        book.rekey_since = self.rekey_since;
+        book.behind_since = self.behind_since;
+        book.attempts = self.attempts;
+        book.rotate_after = self.rotate_after;
+        book.stalled = self.stalled;
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct RejectedCommit {
+    pub state_id: String,
+    pub parent_id: String,
     pub item: HeldItem,
-    pub thread: String,
-    pub epoch: u64,
-    /// blake3 of the mls message (R3), hex.
-    pub hash: String,
-    pub seen_at: u64,
 }
 
-/// R4. `Settling` starts at the first successful ack (the contracts' `Sent`): the two coincide.
+impl std::fmt::Debug for RejectedCommit {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RejectedCommit")
+            .field("state_id", &"[redacted]")
+            .field("parent_id", &"[redacted]")
+            .field("item_id", &self.item.id)
+            .finish()
+    }
+}
+
+/// R4. the first successful ack, or an item built on the commit, merges the staged intent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Intent {
     pub id: u64,
@@ -155,13 +228,8 @@ pub(super) enum Op {
 pub(super) enum IntentState {
     /// built and pending in the library; no relay has taken it yet.
     Staged,
-    Settling {
-        until: u64,
-    },
     /// a smaller-hash commit won; rebuilt at `next_try_at`.
     Superseded,
-    /// merged; kept only while a put of it is still being retried.
-    Merged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,13 +292,12 @@ impl Book {
             allowed: AllowedDevices::default(),
             intents: Vec::new(),
             next_intent: 1,
-            held: Vec::new(),
             resync: BTreeSet::new(),
         }
     }
 
     pub fn encode(&self, mls: &[u8]) -> Vec<u8> {
-        let json = serde_json::to_vec(self).expect("the book always serializes");
+        let json = Zeroizing::new(serde_json::to_vec(self).expect("the book always serializes"));
         let mut out = Vec::with_capacity(5 + json.len() + mls.len());
         out.push(VERSION);
         out.extend_from_slice(&(json.len() as u32).to_be_bytes());

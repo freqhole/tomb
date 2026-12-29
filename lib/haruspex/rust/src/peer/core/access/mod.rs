@@ -9,6 +9,7 @@ pub use consent::{
     AppExtensions, ConsentAccess, ConsentRequest, ConsentScopes, PeerConsent, ScopedError,
     ScopedPeer,
 };
+pub use invites::{InviteInput, InviteResult, PeerInvites};
 pub use knocks::{KnockAnswer, KnockAnswerOptions, KnockError, KnockErrorCode, PeerAccess};
 
 pub(super) use app_data::{

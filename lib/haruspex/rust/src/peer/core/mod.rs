@@ -80,9 +80,9 @@ use super::{
 
 pub use access::{
     AppData, AppDataListener, AppExtensions, AppSend, ConsentAccess, ConsentRequest, ConsentScopes,
-    KnockAnswer, KnockAnswerOptions, KnockError, KnockErrorCode, PeerAccess, PeerConsent,
-    ScopedError, ScopedPeer, APP_DATA_MAX_BYTES, APP_DATA_PER_SENDER_PER_MINUTE,
-    APP_DATA_SUBSCRIBERS_PER_APP,
+    InviteInput, InviteResult, KnockAnswer, KnockAnswerOptions, KnockError, KnockErrorCode,
+    PeerAccess, PeerConsent, PeerInvites, ScopedError, ScopedPeer, APP_DATA_MAX_BYTES,
+    APP_DATA_PER_SENDER_PER_MINUTE, APP_DATA_SUBSCRIBERS_PER_APP,
 };
 pub use apps::{AppError, AppRegistration, PeerApps};
 #[cfg(feature = "backup")]

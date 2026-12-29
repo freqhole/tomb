@@ -13,12 +13,13 @@ CLI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-cli/.data/$(INSTANCE_
 RUST_LOG ?= warn,haruspex=info
 export RUST_LOG
 
-.PHONY: help install seal-wasm pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-cast-reset necropolis-rust necropolis-help check-necropolis-name
+.PHONY: help install seal-wasm smoke pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-cast-reset necropolis-rust necropolis-help check-necropolis-name
 
 help:
 	@printf '%s\n' \
 		'hello haruspex examples:' \
 		'  make install                 install the two frontend dependency sets' \
+		'  make smoke                   run the opt-in networked example smoke test' \
 		'  make pwa [PORT=5173]         start hello-pwa (use another port for a second identity)' \
 		'  make tauri [NAME=default] [DATA=dir]  start hello-tauri' \
 		'  make cli [CLI_COMMAND=whoami]         run one hello-cli command' \
@@ -38,6 +39,9 @@ install:
 
 seal-wasm:
 	cd ../ts && npm run build:seal-wasm
+
+smoke:
+	npm --prefix ../ts run test:example-smoke
 
 pwa: seal-wasm
 	npm --prefix hello-pwa run dev -- --port $(PWA_PORT) --bypass-lock

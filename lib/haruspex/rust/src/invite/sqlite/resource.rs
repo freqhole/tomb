@@ -21,6 +21,22 @@ use crate::knock::{KnockDecision, KnockStatus};
 
 const APP: &str = "app-membership";
 
+pub(crate) async fn notifications(
+    pool: &SqlitePool,
+    reader: &PeerKey,
+    now: i64,
+) -> Result<Vec<crate::invite::InviteJoinNotification>, StoreError> {
+    let mut tx = pool.begin().await?;
+    let reader = match identity_id_on(&mut tx, reader).await {
+        Ok(reader) => reader,
+        Err(StoreError::NotFound) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let rows = super::notifications::list_on(&mut tx, &reader.to_string(), now).await?;
+    tx.commit().await?;
+    Ok(rows)
+}
+
 /// how a resource is stored in `invite_codez.resource`.
 pub(super) fn resource_text(resource: &Resource) -> String {
     format!("{}:{}", resource.kind, resource.id)
@@ -391,6 +407,8 @@ async fn answer_on(
             now,
         )
         .await?;
+        super::notifications::record_on(connection, resource, &caller_text, grant.role, now)
+            .await?;
     }
     Ok(AppInviteAnswer {
         status: AppInviteStatus::Joined,

@@ -24,6 +24,7 @@ pub use types::{
 };
 
 use std::collections::BTreeSet;
+use zeroize::Zeroizing;
 
 use book::Book;
 
@@ -42,8 +43,9 @@ pub struct Seal {
     rng: SealRng,
     book: Book,
     /// the last state handed out (or loaded): `Effects.state` is set when the new one differs.
-    last: Vec<u8>,
+    last: Zeroizing<Vec<u8>>,
     needs_initial_state: bool,
+    operation_active: bool,
 }
 
 impl Seal {
@@ -78,8 +80,9 @@ impl Seal {
             options,
             rng,
             book,
-            last,
+            last: Zeroizing::new(last),
             needs_initial_state,
+            operation_active: false,
         })
     }
 
@@ -93,6 +96,7 @@ impl Seal {
         active: &BTreeSet<DeviceKey>,
         now: u64,
     ) -> Effects {
+        self.begin_operation();
         let effects = self.devices_changed(identity, active, now);
         self.finish(effects)
     }
@@ -103,6 +107,7 @@ impl Seal {
         allowed: &AllowedDevices,
         now: u64,
     ) -> Effects {
+        self.begin_operation();
         let effects = self.tickets_received(bundle, allowed, now);
         self.finish(effects)
     }
@@ -115,6 +120,7 @@ impl Seal {
         opts: SendOptions,
         now: u64,
     ) -> Effects {
+        self.begin_operation();
         let effects = self.send_to(to, content_type, body, opts, now);
         self.finish(effects)
     }
@@ -125,13 +131,15 @@ impl Seal {
         allowed: &AllowedDevices,
         now: u64,
     ) -> Effects {
+        self.begin_operation();
         let effects = self.items_received(items, allowed, now);
         self.finish(effects)
     }
 
-    /// a successful ack of a commit releases the welcomes gated on it and starts the commit's
-    /// settle window; a failed or refused one is retried or fails the intent (R4).
+    /// a successful ack of a commit releases its gated welcomes and merges it; a failed or
+    /// refused one is retried or fails the intent (R4).
     pub fn on_ack(&mut self, out: OutId, result: AckResult, now: u64) -> Effects {
+        self.begin_operation();
         let mut effects = Effects::default();
         if matches!(
             result,
@@ -154,9 +162,10 @@ impl Seal {
         self.finish(effects)
     }
 
-    /// in the order of contracts 6.3: settle windows, takeover (R1), lazy rotation (R2), re-key
-    /// to the current suite, ticket refill, expiry, behind timeouts (R5).
+    /// in the order of contracts 6.3: retention expiry, takeover (R1), lazy rotation (R2),
+    /// re-key to the current suite, ticket refill, expiry, behind timeouts (R5).
     pub fn tick(&mut self, now: u64) -> Effects {
+        self.begin_operation();
         let effects = self.ticked(now);
         self.finish(effects)
     }
@@ -188,6 +197,7 @@ impl Seal {
                     superseded_by: meta.and_then(|m| m.superseded_by).map(|t| hex(&t)),
                     archived: book.archived,
                     primary: primaries.contains(id),
+                    behind: book.behind_since.is_some(),
                 }
             })
             .collect();
@@ -209,13 +219,8 @@ impl Seal {
             orphans: self.book.orphans.len(),
             dropped_orphans: self.book.dropped_orphans,
             gated: self.book.gated.len(),
-            intents: self
-                .book
-                .intents
-                .iter()
-                .filter(|intent| intent.state != book::IntentState::Merged)
-                .count(),
-            held_commits: self.book.held.len(),
+            intents: self.book.intents.len(),
+            held_commits: 0,
         }
     }
 
@@ -249,8 +254,10 @@ impl Seal {
 
     /// persists: sets `state` when anything changed, or refuses the whole change past the cap.
     fn finish(&mut self, mut effects: Effects) -> Effects {
-        let blob = self.book.encode(&self.device.export_state());
-        if blob == self.last && !self.needs_initial_state {
+        debug_assert!(self.operation_active);
+        let blob = Zeroizing::new(self.book.encode(&self.device.export_state()));
+        if blob.as_slice() == self.last.as_slice() && !self.needs_initial_state {
+            self.operation_active = false;
             return effects;
         }
         if blob.len() > self.options.max_state_bytes {
@@ -259,12 +266,22 @@ impl Seal {
                     self.book = book;
                 }
             }
+            self.operation_active = false;
             return Effects::fail(SealError::StateTooLarge);
         }
-        self.last = blob.clone();
+        self.last = Zeroizing::new(blob.to_vec());
         self.needs_initial_state = false;
-        effects.state = Some(blob);
+        effects.state = Some(blob.to_vec());
+        self.operation_active = false;
         effects
+    }
+
+    fn begin_operation(&mut self) {
+        debug_assert!(
+            !self.operation_active,
+            "device operations must be serialized"
+        );
+        self.operation_active = true;
     }
 
     /// the active devices of an identity as last given; this device alone for its own identity

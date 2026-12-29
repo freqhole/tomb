@@ -433,6 +433,23 @@ impl World {
         )
     }
 
+    fn refuse_not_allowed(&mut self, device: &str, put: &Value) -> Value {
+        let recipient = self.name_of(put["target"].as_str().unwrap());
+        let item_id = self.held(put)["id"].as_str().unwrap().to_string();
+        let effects = self.call(
+            device,
+            "on_ack",
+            json!({
+                "out": put["out"],
+                "result": { "type": "refused", "reason": "not_allowed" },
+            }),
+        );
+        if let Some(inbox) = self.inbox.get_mut(&recipient) {
+            inbox.retain(|(_, item)| item["id"] != item_id);
+        }
+        effects
+    }
+
     fn snapshot(&mut self, device: &str) -> Value {
         self.call(device, "snapshot", json!({}))
     }

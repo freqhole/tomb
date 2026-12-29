@@ -36,6 +36,8 @@ import type { EraseNotice, EraseReport, PeerAccessSnapshot, PeerResult } from ".
 import { PEER_CORE_CALLER } from "./ids.js";
 import { settingsFields } from "../../sync/records.js";
 import { createKnocks } from "./knocks.js";
+import { exchangeInvite } from "./invites.js";
+import type { PeerInvites } from "../invites.js";
 import type { KnockResult, PeerAccess } from "../access.js";
 import { groupFailure, type GroupResult, type PeerGroups } from "../groups.js";
 import { createGroups } from "./groups/service.js";
@@ -102,6 +104,7 @@ export interface PeerCore {
   readonly backup: PeerBackup;
   readonly apps: PeerApps & AppConsent;
   readonly access: PeerAccess;
+  readonly invites: PeerInvites;
   as(app: string): ScopedPeer;
   readonly outbox: PeerOutbox;
   readonly inbox: PeerInbox;
@@ -422,6 +425,10 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       knock: (...args) => accessCommand<string>((access) => access.knock(...args)),
       knockForApp: (...args) => accessCommand<string>((access) => access.knockForApp(...args)),
       respondToKnock: (...args) => accessCommand<void>((access) => access.respondToKnock(...args)),
+    },
+    invites: {
+      inspect: (input) => enqueue(async () => { await ready; return exchangeInvite(ctx, input, "inspect"); }),
+      redeem: (input) => enqueue(async () => { await ready; return exchangeInvite(ctx, input, "redeem"); }),
     },
     chat: chat.api,
     backup: backup.api,

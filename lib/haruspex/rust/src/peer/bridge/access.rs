@@ -14,6 +14,21 @@ use super::{
     BridgeError,
 };
 
+pub(super) async fn invite(
+    core: &PeerCore,
+    input: Value,
+    redeem: bool,
+) -> Result<Value, BridgeError> {
+    let input =
+        params(input).map_err(|_| BridgeError::new("bad_request", "invalid invite request"))?;
+    let result = if redeem {
+        core.invites().redeem(input).await
+    } else {
+        core.invites().inspect(input).await
+    };
+    json_value(result.map_err(|_| BridgeError::new("failed", "invite operation failed"))?)
+}
+
 fn knock_result<T, S: Serialize>(
     result: Result<T, KnockError>,
     success: impl FnOnce(T) -> S,

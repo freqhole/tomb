@@ -1125,6 +1125,34 @@ export const InboxPageSchema = z.object({
 });
 export type InboxPage = z.infer<typeof InboxPageSchema>;
 
+export const InviteInputSchema = z.object({
+  authority: z.string().min(1),
+  resource: z.string().min(1).max(256),
+  code: z.string().min(16).max(128).regex(/^[A-Za-z0-9_-]+$/)
+}).strict();
+export type InviteInput = z.infer<typeof InviteInputSchema>;
+
+export const InviteResultSchema = z.discriminatedUnion('status', [z.object({
+  status: z.literal('available'),
+  role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')]),
+  expiresAt: z.number().nullish(),
+  bound: z.boolean()
+}), z.object({
+  status: z.literal('joined'),
+  role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
+}), z.object({
+  status: z.literal('expired')
+}), z.object({
+  status: z.literal('used_up')
+}), z.object({
+  status: z.literal('revoked')
+}), z.object({
+  status: z.literal('unavailable')
+}), z.object({
+  status: z.literal('unreachable')
+})]);
+export type InviteResult = z.infer<typeof InviteResultSchema>;
+
 export const KnockAudienceSchema = z.union([z.literal('friends'), z.literal('off')]);
 export type KnockAudience = z.infer<typeof KnockAudienceSchema>;
 

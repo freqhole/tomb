@@ -36,6 +36,17 @@ type _BootstrapOfferPhase = Expect<Equal<import("./bootstrap/bootstrap.js").Boot
 import { inboxActionResultSchema, inboxEntrySchema, inboxPageSchema, peerEventSchema } from "./schema.js";
 
 describe("bridge notification schemas", () => {
+  it("preserves joined notification arguments and rejects an incomplete message", () => {
+    const summary = { key: "inbox-notification-member-joined", values: { name: "sluggo", app: "wall", role: "viewer" } };
+    const entry = {
+      id: "admin-event:a", kind: "admin-event", app: "wall", summary, createdAt: 1,
+      state: "unread", actions: [], target: { kind: "admin-event", id: "wall" },
+    };
+    expect(inboxEntrySchema.parse(entry).summary).toEqual(summary);
+    expect(inboxEntrySchema.safeParse({ ...entry, summary: { key: summary.key } }).success).toBe(false);
+    expect(inboxEntrySchema.safeParse({ ...entry, summary: { ...summary, values: { name: "sluggo" } } }).success).toBe(false);
+  });
+
   it("reject null where the bridge omits a field and strip unknown keys", () => {
     const entry = {
       id: "item:a", kind: "share", summary: { key: "inbox-summary-share", values: { title: "t" } }, createdAt: 1,

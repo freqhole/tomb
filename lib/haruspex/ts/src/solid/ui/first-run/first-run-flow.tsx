@@ -9,16 +9,21 @@ import { DeviceLink } from "../devices/device-link.jsx";
 import { useT } from "../i18n/context.jsx";
 import { Screen } from "../patterns/index.js";
 import type { ProfileDraft } from "../profile/profile-editor.jsx";
+import { JoinInvite, type JoinInviteSource } from "../requests/join-invite.jsx";
 import { FirstRun, type FirstRunAction, type FirstRunModel } from "./first-run.jsx";
 import { firstRunModelFromBootstrap } from "./bootstrap-model.js";
+import { clearPendingInvite, readPendingInvite } from "./pending-invite.js";
 
 export interface FirstRunFlowProps {
   bootstrap: Bootstrap | RemoteBootstrap;
   children: (peer: Peer | RemotePeer) => JSX.Element;
+  /** optional authority-backed inspection and redemption, optionally constructed from the ready peer. */
+  inviteSource?: JoinInviteSource | ((peer: Peer | RemotePeer) => JoinInviteSource | undefined);
 }
 
 export function FirstRunFlow(props: FirstRunFlowProps) {
   const t = useT();
+  const [pendingInvite, setPendingInvite] = createSignal(readPendingInvite());
   const [state, setState] = createSignal<BootstrapState | { readonly phase: "ready"; readonly peer: RemotePeer }>(props.bootstrap.state());
   const [step, setStep] = createSignal<"welcome" | "choice" | "presence" | "name">("choice");
   const [privacy, setPrivacy] = createSignal<{ audience: PresenceAudience; requests: RequestsAnswer }>({
@@ -40,7 +45,15 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
     unsubscribe();
     void props.bootstrap.cancel();
   });
-  onMount(() => { void props.bootstrap.open(); });
+  onMount(() => {
+    const onHashChange = () => {
+      const invite = readPendingInvite(false);
+      if (invite) setPendingInvite(invite);
+    };
+    window.addEventListener("hashchange", onHashChange);
+    onCleanup(() => window.removeEventListener("hashchange", onHashChange));
+    void props.bootstrap.open();
+  });
 
   const model = (): FirstRunModel | undefined => {
     const current = state();
@@ -133,6 +146,10 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
             onAction={action}
             onLink={props.bootstrap.capabilities().connectExisting ? () => { void connect(); } : undefined}
             onOpenExisting={currentError()?.reason === "identity_exists" ? () => { void openExisting(); } : undefined}
+            invite={pendingInvite() && {
+              from: pendingInvite()!.payload.inviter?.name ?? t("people-presence-unknown"),
+              to: pendingInvite()!.payload.title ?? t("apps-kind"),
+            }}
           />
         }>
           <Screen class="hx-first-run" title={t("first-run-choice-title")}>
@@ -153,7 +170,14 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
         </Show>
       </div>
     }>
-      {peer => props.children(peer())}
+      {peer => <Show keyed when={pendingInvite()} fallback={props.children(peer())}>
+        {invite => <JoinInvite text={invite.text}
+          source={typeof props.inviteSource === "function" ? props.inviteSource(peer()) : props.inviteSource}
+          onClose={() => {
+          clearPendingInvite(invite.text);
+          setPendingInvite(undefined);
+        }} />}
+      </Show>}
     </Show>
   );
 }

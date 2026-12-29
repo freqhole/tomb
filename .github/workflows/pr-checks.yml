@@ -286,9 +286,19 @@ jobs:
         with:
           node-version: 24
 
+      - name: setup rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cache cargo + target
+        uses: Swatinem/rust-cache@v2
+
       - name: install deps
         working-directory: lib/haruspex/ts
         run: npm ci
+
+      - name: check generated schemas
+        working-directory: lib/haruspex/ts
+        run: npm run check:schemas
 
       - name: typecheck
         working-directory: lib/haruspex/ts
@@ -328,6 +338,52 @@ jobs:
       - name: storybook tests (play functions + accessibility, dark and light)
         working-directory: lib/haruspex/ts
         run: npm run test-storybook
+
+  haruspex-example-smoke:
+    name: haruspex example (iroh smoke)
+    if: github.head_ref != 'changeset-release/main'
+    runs-on: ${{ vars.LINUX_X86_64_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: setup node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: setup rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: cache cargo + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: lib/haruspex/seal-wasm
+
+      - name: install wasm-pack
+        run: cargo install wasm-pack --locked
+
+      - name: install TypeScript dependencies
+        working-directory: lib/haruspex/ts
+        run: npm ci
+
+      - name: install PWA dependencies
+        working-directory: lib/haruspex/examples/hello-pwa
+        run: npm ci
+
+      - name: build seal wasm
+        working-directory: lib/haruspex/ts
+        run: npm run build:seal-wasm
+
+      - name: install playwright chromium
+        working-directory: lib/haruspex/ts
+        run: npx playwright install --with-deps chromium
+
+      - name: run networked example smoke
+        working-directory: lib/haruspex/examples
+        run: make smoke
 
   reliquary-ts-check:
     name: reliquary (typecheck + vitest)

@@ -82,6 +82,8 @@ use InboxResult
 use InboxSelection
 use InboxTarget
 use InboxUndo
+use InviteInput
+use InviteResult
 use IrohAddressBook
 use IrohPeer
 use IrohTransport
@@ -141,6 +143,7 @@ use PeerEventListener
 use PeerFinding
 use PeerGroupsSnapshot
 use PeerInbox
+use PeerInvites
 use PeerLimits
 use PeerNotifications
 use PeerOptions

@@ -854,12 +854,7 @@ impl Context {
                 .await?;
             if accepted {
                 if let Some(app) = app {
-                    if let Some(ctx) = self.weak.upgrade() {
-                        ctx.fire(super::super::timers::Timer::RelayAppBind(
-                            app.to_owned(),
-                            from.clone(),
-                        ));
-                    }
+                    self.accept_app_access(app, from).await?;
                 }
             }
         }

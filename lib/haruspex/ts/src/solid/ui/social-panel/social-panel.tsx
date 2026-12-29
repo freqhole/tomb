@@ -7,7 +7,7 @@ import type { RemotePeer } from "../../../peer/remote.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendView } from "../../../panel/view-models/friend-list.js";
 import { useT } from "../i18n/context.jsx";
-import { findApp } from "../apps/app-directory.js";
+import { findApp, withDirectFriendTrust } from "../apps/app-directory.js";
 import type { SecurityDevicesSectionProps } from "../devices/security-devices.jsx";
 import { InboxList } from "../inbox/inbox-list.jsx";
 import { PanelToolbar } from "../panel-shell/panel-toolbar.jsx";
@@ -286,13 +286,16 @@ function ConnectedPanel(props: SocialPanelProps & {
     const canEdit = () => profile !== undefined && peer.capabilities?.().has("setProfile");
     const friends = createMemo(() => new Map(view.snapshot.friends.groups
       .flatMap(group => group.friends.map(friend => [friend.person.id, friend] as const))));
+    const appDirectory = createMemo(() => props.appDirectory
+      ? withDirectFriendTrust(props.appDirectory, [...friends().values()].map(friend => friend.person))
+      : undefined);
     const sharedGroups = createMemo(() => sharedGroupNames(view.snapshot.groups));
     const label = () => t("panel-region", { name: view.snapshot.self.name });
     // the snapshot has no read state for requests, invitations or knocks, so mark all read is remembered here.
     const waiting = createMemo(() => [
       ...view.snapshot.requests.incoming.filter(request => request.status === "pending").map(request => `request:${request.id}`),
       ...view.snapshot.groups.invites.map(invitation => `invite:${invitation.id}`),
-      ...(props.appDirectory?.apps ?? []).flatMap(app => app.access === "admin"
+      ...(appDirectory()?.apps ?? []).flatMap(app => app.access === "admin"
         ? (app.knocks ?? []).map(knock => `knock:${app.id}:${knock.id}`) : []),
       ...(view.snapshot.access?.consent ?? []).map(request => `consent:${request.id}`),
     ]);
@@ -304,7 +307,7 @@ function ConnectedPanel(props: SocialPanelProps & {
       groups: view.snapshot.groups,
       unreadMessages: panelUnreadMessages(props, view.snapshot.chat.unreadTotal),
       unreadShares: props.shares?.shares.filter(share => share.unread).length ?? 0,
-      appKnocks: (props.appDirectory?.apps ?? []).reduce((sum, app) => sum + (app.access === "admin" ? app.knocks?.length ?? 0 : 0), 0)
+      appKnocks: (appDirectory()?.apps ?? []).reduce((sum, app) => sum + (app.access === "admin" ? app.knocks?.length ?? 0 : 0), 0)
         + (view.snapshot.access?.consent.length ?? 0),
       protection: props.security?.protection,
     }));
@@ -399,7 +402,10 @@ function ConnectedPanel(props: SocialPanelProps & {
           if (item.target) select(navigate({ kind: item.target.kind ?? item.kind, id: item.target.id }));
           else return props.inbox?.onOpen(item);
         }} /> : entry.component({
-          panel: mergeProps(props, { notifications }),
+          panel: mergeProps(props, {
+            notifications,
+            get appDirectory() { return appDirectory(); },
+          }),
           get conversations() { return conversations ?? (typeof props.conversations === "function" ? undefined : props.conversations); },
           get conversation() { return activeConversation(); },
           onConversation: openConversation,
@@ -454,14 +460,14 @@ function ConnectedPanel(props: SocialPanelProps & {
             unreadOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.unread ?? 0 : undefined,
             mutedOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.muted ?? false : undefined,
             previewOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.lastMessage?.text : undefined,
-            get apps() { return layout?.wide() ? directoryRows(props.appDirectory) : undefined; },
+            get apps() { return layout?.wide() ? directoryRows(appDirectory()) : undefined; },
             get selectedApp() { return route().tab === "apps" ? route().screens?.at(-1)?.id : undefined; },
             onOpenApp: id => select(navigate({ kind: "app", id })),
-            get appDirectory() { return props.appDirectory; },
+            get appDirectory() { return appDirectory(); },
             get self() { return { id: view.snapshot.self.id, name: view.snapshot.self.name }; },
             appsOf: id => {
               const friend = friends().get(id);
-              const directory = props.appDirectory;
+              const directory = appDirectory();
               const names = [...publishedApps(friend?.person), ...props.friendApps?.(id) ?? [], ...directory?.usedBy?.(id) ?? []];
               const seen = new Set<string>();
               const entries = names.flatMap(name => {
@@ -647,7 +653,7 @@ function ConnectedPanel(props: SocialPanelProps & {
                     </div>
                   </Show>
                   <Show when={target()} keyed>
-                    {target => <WorkspaceDetail><PanelDestination panel={props} target={target} groups={groupApi}
+                    {target => <WorkspaceDetail><PanelDestination panel={mergeProps(props, { get appDirectory() { return appDirectory(); } })} target={target} groups={groupApi}
                       invites={view.snapshot.groups.invites} self={view.snapshot.self} onBack={back} consent={consent} /></WorkspaceDetail>}
                   </Show>
                 </div>

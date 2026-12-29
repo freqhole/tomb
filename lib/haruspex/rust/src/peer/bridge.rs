@@ -162,6 +162,12 @@ type Method = for<'a> fn(&'a PeerCore, Value) -> Reply<'a>;
 
 // one line per method; adding a method is one line here and one handler below.
 const METHODS: &[(&str, Method)] = &[
+    ("invites_inspect", |core, input| {
+        Box::pin(access::invite(core, input, false))
+    }),
+    ("invites_redeem", |core, input| {
+        Box::pin(access::invite(core, input, true))
+    }),
     ("snapshot", |core, _| Box::pin(snapshot(core))),
     ("inbox_list", |core, input| {
         Box::pin(notifications::list(core, input))

@@ -115,9 +115,13 @@ const inboxMessage = z.union([
   inboxMessageBase.extend({ key: z.literal("inbox-summary-share"), values: z.object({ title: z.union([z.string(), z.number()]) }) }),
   inboxMessageBase.extend({ key: z.literal("inbox-notification-chat-preview"), values: z.object({ text: z.union([z.string(), z.number()]) }) }),
   inboxMessageBase.extend({ key: z.literal("policy-update-required-detail"), values: z.object({ version: z.union([z.string(), z.number()]) }) }),
+  inboxMessageBase.extend({ key: z.literal("inbox-notification-member-joined"), values: z.object({
+    name: z.union([z.string(), z.number()]), app: z.union([z.string(), z.number()]), role: z.union([z.string(), z.number()]),
+  }) }),
   inboxMessageBase.pick({ key: true }).extend({
-    key: z.custom<Exclude<InboxMessage["key"], "inbox-summary-share" | "inbox-notification-chat-preview" | "policy-update-required-detail">>((value) =>
-      typeof value === "string" && value !== "inbox-summary-share" && value !== "inbox-notification-chat-preview" && messageKeys.has(value) &&
+    key: z.custom<Exclude<InboxMessage["key"], "inbox-summary-share" | "inbox-notification-chat-preview" | "policy-update-required-detail" | "inbox-notification-member-joined">>((value) =>
+      typeof value === "string" && value !== "inbox-summary-share" && value !== "inbox-notification-chat-preview" &&
+      value !== "inbox-notification-member-joined" && messageKeys.has(value) &&
       /^inbox-(summary|notification)-/.test(value)),
   }).transform(({ key }) => ({ key }) as InboxMessage),
 ]);

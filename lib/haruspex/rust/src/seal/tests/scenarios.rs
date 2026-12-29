@@ -757,10 +757,36 @@ fn a_device_key_is_the_credentials_key() {
     assert!(a.device_ref().device.starts_with("ed25519-v1:"));
     assert_ne!(device(2, "alice").device_ref(), a.device_ref());
     let kind = EnvelopeKind::Application;
+    let mut envelope = Envelope::new("mls-1", b"t", kind, vec![1, 2]);
+    envelope.state_ids = vec![[7; 32]];
     assert_eq!(
-        Envelope::from_bytes(&Envelope::new("mls-1", b"t", kind, vec![1, 2]).to_bytes())
-            .unwrap()
-            .kind,
+        Envelope::from_bytes(&envelope.to_bytes()).unwrap().kind,
         kind
+    );
+}
+
+#[test]
+fn envelope_v2_round_trips_one_to_three_state_ids_and_rejects_v1() {
+    for count in 1..=3 {
+        let mut envelope = Envelope::new("mls-1", b"thread", EnvelopeKind::Welcome, vec![1, 2]);
+        envelope.state_ids = (0..count).map(|id| [id as u8; 32]).collect();
+        let decoded = Envelope::from_bytes(&envelope.to_bytes()).unwrap();
+        assert_eq!(decoded.state_ids, envelope.state_ids);
+        assert_eq!(decoded.body, envelope.body);
+    }
+
+    let mut malformed = Envelope::new("mls-1", b"thread", EnvelopeKind::Application, vec![1]);
+    malformed.state_ids = vec![[9; 32]];
+    let mut version_one = malformed.to_bytes();
+    version_one[0] = 1;
+    assert_eq!(
+        Envelope::from_bytes(&version_one),
+        Err(SealError::MalformedEnvelope)
+    );
+
+    malformed.state_ids.push([8; 32]);
+    assert_eq!(
+        Envelope::from_bytes(&malformed.to_bytes()),
+        Err(SealError::MalformedEnvelope)
     );
 }

@@ -1,20 +1,19 @@
 //! R4: every handshake this device originates is an intent (D6). it is staged in the library
-//! (not merged), persisted with the state, and put to the other members; its welcomes wait for
-//! the first successful ack, which also starts its settle window (R3, in `settle`). a put that
-//! fails, or is refused as rate limited, is put again with backoff; one refused for any other
-//! reason is given up, and an intent whose every put was given up fails (`commit_failed`).
+//! (not merged), persisted with the state, and put to the other members; the first successful ack
+//! or an item built on the commit merges it and releases its welcomes. a put that fails, or is
+//! refused as rate limited, is put again with backoff; one refused for any other reason is given
+//! up, and an intent whose every put was given up fails (`commit_failed`).
 //!
 //! assumption (CHAT): pending CHAT-ORDER (HP-1): the whole intent life cycle of R4.
 
-use super::book::{Gated, Intent, IntentOut, IntentState, Merged, Op, StoredTicket};
+use super::book::{Gated, Intent, IntentOut, IntentState, Op, StoredTicket, ThreadUndo};
 use super::types::{AckResult, Effects, Gate, IntentPolicy, Notice, OutId, DEFAULT_TTL_MS};
 use super::Seal;
 use crate::seal::error::SealError;
 use crate::seal::model::{unhex, DeviceRef, Envelope, Ticket};
 
 impl Seal {
-    /// a commit in flight in the thread (one at a time, R4): staged, settling or waiting to be
-    /// rebuilt, or a commit of another member held for its settle window.
+    /// a commit in flight in the thread (one at a time, R4): staged or waiting to be rebuilt.
     /// assumption (CHAT): a thread behind (items waiting for a missed commit) commits nothing
     /// either: a commit built on the stale epoch could only lose, or fork (R3, R5).
     pub(super) fn busy(&self, thread: &str) -> bool {
@@ -26,8 +25,7 @@ impl Seal {
                 .book
                 .intents
                 .iter()
-                .any(|intent| intent.thread == thread && intent.state != IntentState::Merged)
-            || self.book.held.iter().any(|held| held.thread == thread)
+                .any(|intent| intent.thread == thread)
     }
 
     /// builds and stages one commit: `adds` from their tickets, `removes` by their leaves. the
@@ -54,7 +52,7 @@ impl Seal {
             .map(|(_, stored)| Ticket::new(&stored.suite, stored.bytes.clone()))
             .collect();
         let allowed = self.known_allowed();
-        let staged = match self
+        let mut staged = match self
             .device
             .stage_commit(&id, &tickets, &removes, &allowed, now)
         {
@@ -75,6 +73,16 @@ impl Seal {
             })
             .collect();
         let hash = blake3::hash(&staged.commit.body).to_hex().to_string();
+        let parent = self
+            .book
+            .threads
+            .get(thread)
+            .and_then(|book| book.lineage.last())
+            .and_then(|state| unhex(state))
+            .and_then(|state| state.try_into().ok());
+        if let Some(parent) = parent {
+            staged.commit.state_ids = vec![parent];
+        }
         let attempts = self
             .book
             .threads
@@ -82,8 +90,22 @@ impl Seal {
             .map(|book| std::mem::take(&mut book.attempts))
             .unwrap_or(0);
         if recipients.is_empty() {
-            match self.device.merge_own(&id, now) {
-                Ok(merged) => {
+            let undo = ThreadUndo::capture(
+                self.book
+                    .threads
+                    .get(thread)
+                    .expect("commit thread was checked"),
+            );
+            match self.device.merge_own_with_record(&id, now) {
+                Ok((merged, record)) => {
+                    let parent = self
+                        .book
+                        .threads
+                        .get(thread)
+                        .and_then(|book| book.lineage.last())
+                        .cloned()
+                        .unwrap_or_default();
+                    self.remember_merge(thread, &hash, &parent, now, undo, record);
                     self.merged_own(thread, &op, epoch, &hash, merged, effects);
                 }
                 Err(error) => {
@@ -91,10 +113,20 @@ impl Seal {
                     return false;
                 }
             }
-            if let Some(welcome) = &staged.welcome {
-                self.welcome(effects, welcome, &new, Vec::new());
+            if let Some(mut welcome) = staged.welcome {
+                welcome.state_ids = self.welcome_lineage(thread, &hash);
+                self.welcome(effects, &welcome, &new, Vec::new());
             }
             return true;
+        }
+        let welcome_ids = self.welcome_lineage(thread, &hash);
+        if let Some(welcome) = staged.welcome.as_mut() {
+            welcome.state_ids = welcome_ids;
+        }
+        if staged.commit.state_ids.len() != 1 {
+            effects.errors.push(SealError::MalformedEnvelope);
+            let _ = self.device.clear_own(&id);
+            return false;
         }
         let outs = self.put_to(effects, &staged.commit, &recipients, DEFAULT_TTL_MS);
         if let Some(welcome) = &staged.welcome {
@@ -134,19 +166,24 @@ impl Seal {
         &mut self,
         thread: &str,
         op: &Op,
-        built_on: u64,
+        _built_on: u64,
         hash: &str,
         epoch: u64,
         effects: &mut Effects,
     ) {
+        let keep = self.options.retention_epochs.saturating_add(1);
         if let Some(book) = self.book.threads.get_mut(thread) {
-            book.merged = Some(Merged {
-                epoch: built_on,
-                hash: hash.to_string(),
-            });
+            let lineage = &mut book.lineage;
+            if let Some(state_id) = unhex(hash) {
+                lineage.push(crate::seal::model::hex(&state_id));
+                if lineage.len() > keep {
+                    lineage.drain(..lineage.len() - keep);
+                }
+            }
             if let Op::Readd { device } = op {
                 book.readd.remove(device);
             }
+
             if let Op::Change { adds, .. } = op {
                 for device in adds {
                     book.readd.remove(device);
@@ -159,6 +196,24 @@ impl Seal {
                 epoch,
             });
         }
+    }
+
+    fn welcome_lineage(&self, thread: &str, commit_id: &str) -> Vec<[u8; 32]> {
+        let mut lineage: Vec<[u8; 32]> = self
+            .book
+            .threads
+            .get(thread)
+            .into_iter()
+            .flat_map(|book| book.lineage.iter())
+            .filter_map(|state| unhex(state)?.try_into().ok())
+            .collect();
+        let next: Option<[u8; 32]> = unhex(commit_id).and_then(|bytes| bytes.try_into().ok());
+        if let Some(state_id) = next.filter(|state_id| lineage.last() != Some(state_id)) {
+            lineage.push(state_id);
+        }
+        let from = lineage.len().saturating_sub(3);
+        lineage.drain(..from);
+        lineage
     }
 
     pub(super) fn intent_acked(
@@ -177,30 +232,40 @@ impl Seal {
         else {
             return;
         };
-        let intent = &mut self.book.intents[at];
-        let Some(put) = intent.outs.iter_mut().find(|o| o.out == out) else {
+        if self.book.intents[at].state != IntentState::Staged {
             return;
-        };
+        }
         match result {
             AckResult::Stored | AckResult::Duplicate | AckResult::Delivered => {
-                put.done = true;
-                put.retry_at = None;
-                if intent.state == IntentState::Staged {
-                    intent.state = IntentState::Settling {
-                        until: now + policy.settle_ms,
-                    };
+                let intent_id = self.book.intents[at].id;
+                if let Err(error) = self.merge_intent(intent_id, now, effects) {
+                    effects.errors.push(error);
                 }
+                return;
             }
-            AckResult::Failed => retry_or_give_up(put, &policy, now),
+            AckResult::Failed => {
+                let Some(put) = self.book.intents[at].outs.iter_mut().find(|o| o.out == out) else {
+                    return;
+                };
+                retry_or_give_up(put, &policy, now);
+            }
             AckResult::Refused { reason } if reason == "rate_limited" => {
+                let Some(put) = self.book.intents[at].outs.iter_mut().find(|o| o.out == out) else {
+                    return;
+                };
                 retry_or_give_up(put, &policy, now)
             }
             AckResult::Refused { .. } => {
+                let Some(put) = self.book.intents[at].outs.iter_mut().find(|o| o.out == out) else {
+                    return;
+                };
                 put.given_up = true;
                 put.retry_at = None;
             }
         }
-        if intent.state == IntentState::Staged && intent.outs.iter().all(|o| o.given_up) {
+        if self.book.intents[at].state == IntentState::Staged
+            && self.book.intents[at].outs.iter().all(|o| o.given_up)
+        {
             let intent = self.book.intents.remove(at);
             self.intent_failed(intent, now, effects);
         }
@@ -208,9 +273,12 @@ impl Seal {
 
     /// drops a commit that cannot go through: its pending state, its gated welcomes, and says so.
     pub(super) fn intent_failed(&mut self, intent: Intent, now: u64, effects: &mut Effects) {
+        let thread = intent.thread.clone();
         if let Some(id) = unhex(&intent.thread) {
             if intent.state != IntentState::Superseded {
-                let _ = self.device.clear_own(&id);
+                if let Err(error) = self.device.clear_own(&id) {
+                    effects.errors.push(error);
+                }
             }
         }
         self.drop_gated(&intent);
@@ -222,6 +290,7 @@ impl Seal {
             }
         }
         effects.errors.push(SealError::CommitFailed);
+        self.process_rejected_after_failure(&thread, now, effects);
     }
 
     /// a commit of another member won the epoch this device's commit was built on: the pending
@@ -229,11 +298,7 @@ impl Seal {
     /// `max_retries` times. a self-update has one retry, then waits for its next interval (R2).
     pub(super) fn supersede_own(&mut self, thread: &str, now: u64, effects: &mut Effects) {
         let Some(at) = self.book.intents.iter().position(|intent| {
-            intent.thread == thread
-                && matches!(
-                    intent.state,
-                    IntentState::Staged | IntentState::Settling { .. }
-                )
+            intent.thread == thread && matches!(intent.state, IntentState::Staged)
         }) else {
             return;
         };
@@ -296,7 +361,7 @@ impl Seal {
             }
         }
         intents.retain(|intent| {
-            intent.state != IntentState::Merged
+            intent.state == IntentState::Superseded
                 || intent.outs.iter().any(|put| !put.done && !put.given_up)
         });
         let (failed, retained): (Vec<_>, Vec<_>) = intents.into_iter().partition(|intent| {
@@ -315,32 +380,14 @@ impl Seal {
             .retain(|gated: &Gated| !gated.commits.iter().any(|out| outs.contains(out)));
     }
 
-    /// the intent of a thread that has been staged or is settling.
-    pub(super) fn own_intent(&self, thread: &str) -> Option<&Intent> {
-        self.book.intents.iter().find(|intent| {
-            intent.thread == thread
-                && matches!(
-                    intent.state,
-                    IntentState::Staged | IntentState::Settling { .. }
-                )
-        })
-    }
-
     /// forgets everything in flight for a thread this device lost (R5) or left.
-    pub(super) fn drop_thread_work(&mut self, thread: &str, effects: &mut Effects) {
+    pub(super) fn drop_thread_work(&mut self, thread: &str, _effects: &mut Effects) {
         let (dropped, kept): (Vec<Intent>, Vec<Intent>) = std::mem::take(&mut self.book.intents)
             .into_iter()
             .partition(|intent| intent.thread == thread);
         self.book.intents = kept;
         for intent in &dropped {
             self.drop_gated(intent);
-        }
-        let (held, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.book.held)
-            .into_iter()
-            .partition(|held| held.thread == thread);
-        self.book.held = kept;
-        for held in held {
-            effects.taken.push(held.item.id);
         }
     }
 }

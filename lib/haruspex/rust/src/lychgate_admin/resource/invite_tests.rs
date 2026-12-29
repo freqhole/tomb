@@ -219,6 +219,26 @@ impl Setup {
         resource_id: &str,
         code: &str,
     ) -> (AppInviteStatus, Option<Role>, bool) {
+        let reply = self.ask_bytes(name, op, resource_id, code).await;
+        let FriendzMessage::Core(CoreMessage::InviteReply {
+            request_id,
+            status,
+            role,
+            resource_id: answered,
+            bound,
+            ..
+        }) = serde_json::from_slice(&reply).unwrap()
+        else {
+            panic!("expected an invite reply");
+        };
+        assert_eq!(
+            (request_id.as_str(), answered.as_str()),
+            ("r1", resource_id)
+        );
+        (status, role, bound)
+    }
+
+    async fn ask_bytes(&self, name: &str, op: InviteOp, resource_id: &str, code: &str) -> Vec<u8> {
         let stream = self
             .net
             .transport_for(self.key(name))
@@ -244,27 +264,390 @@ impl Setup {
         stream.close();
         let raw = String::from_utf8(reply.clone()).unwrap();
         assert!(!raw.contains(code), "a reply must never echo the code");
-        let FriendzMessage::Core(CoreMessage::InviteReply {
-            request_id,
-            status,
-            role,
-            resource_id: answered,
-            bound,
-            ..
-        }) = serde_json::from_slice(&reply).unwrap()
-        else {
-            panic!("expected an invite reply");
-        };
-        assert_eq!(
-            (request_id.as_str(), answered.as_str()),
-            ("r1", resource_id)
-        );
-        (status, role, bound)
+        reply
     }
 }
 
 const UNAVAILABLE: (AppInviteStatus, Option<Role>, bool) =
     (AppInviteStatus::Unavailable, None, false);
+
+#[derive(Clone, Default)]
+struct CapturedLogs(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for CapturedLogs {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct ClientScenario {
+    name: String,
+    state: String,
+    steps: Vec<ClientStep>,
+}
+
+#[derive(Deserialize)]
+struct ClientStep {
+    op: String,
+    status: String,
+    uses: i64,
+    receipts: i64,
+}
+
+#[tokio::test]
+async fn invite_client_shared_scenarios() {
+    use crate::peer::{InviteInput, PeerBridge};
+    let logs = CapturedLogs::default();
+    let writer = logs.clone();
+    let _logging = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+    let scenarios: Vec<ClientScenario> =
+        serde_json::from_str(include_str!("../../../fixtures/invites/client.json")).unwrap();
+    for scenario in scenarios {
+        let setup = Setup::new().await;
+        let code = setup.generate(options(Role::Viewer)).await;
+        match scenario.state.as_str() {
+            "used_up" => {
+                sqlx::query("UPDATE invite_codez SET use_count = 1 WHERE code = ?")
+                    .bind(&code)
+                    .execute(&setup.pool)
+                    .await
+                    .unwrap();
+            }
+            "expired" => {
+                sqlx::query("UPDATE invite_codez SET link_expires_at = ? WHERE code = ?")
+                    .bind(setup.now() - 1)
+                    .bind(&code)
+                    .execute(&setup.pool)
+                    .await
+                    .unwrap();
+            }
+            "revoked" => {
+                setup
+                    .host()
+                    .admin(wall())
+                    .await
+                    .unwrap()
+                    .revoke_invite(&code, None)
+                    .await
+                    .unwrap();
+            }
+            "wrong_resource" => {
+                sqlx::query("UPDATE invite_codez SET resource = 'app:other' WHERE code = ?")
+                    .bind(&code)
+                    .execute(&setup.pool)
+                    .await
+                    .unwrap();
+            }
+            "not_for_you" => {
+                sqlx::query("UPDATE invite_codez SET recipient = ? WHERE code = ?")
+                    .bind(setup.key("zelda").canonical_text().unwrap())
+                    .bind(&code)
+                    .execute(&setup.pool)
+                    .await
+                    .unwrap();
+            }
+            "unreachable" => setup.net.set_online(&setup.key("agnes"), false),
+            _ => {}
+        }
+        let client = setup.peer(if scenario.state == "blocked" {
+            "blocky"
+        } else {
+            "fritzi"
+        });
+        let bridge = PeerBridge::new(client);
+        for step in scenario.steps {
+            let input = InviteInput::new(setup.key("agnes"), "wall".into(), code.clone());
+            assert!(!format!("{input:?}").contains(&code));
+            let reply = bridge
+                .handle(json!({
+                    "method": format!("invites_{}", step.op), "params": input,
+                }))
+                .await;
+            assert_eq!(reply["ok"], true, "{}: {reply}", scenario.name);
+            assert_eq!(reply["value"]["status"], step.status, "{}", scenario.name);
+            if matches!(step.status.as_str(), "available" | "joined") {
+                assert_eq!(reply["value"]["role"], "viewer");
+            }
+            assert!(!reply.to_string().contains(&code));
+            let uses: i64 = sqlx::query_scalar("SELECT use_count FROM invite_codez WHERE code = ?")
+                .bind(&code)
+                .fetch_one(&setup.pool)
+                .await
+                .unwrap();
+            let receipts: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM invite_join_notificationz")
+                    .fetch_one(&setup.pool)
+                    .await
+                    .unwrap();
+            assert_eq!(
+                (uses, receipts),
+                (step.uses, step.receipts),
+                "{}",
+                scenario.name
+            );
+            if step.status == "joined" {
+                let apps = bridge.handle(json!({"method": "listApps"})).await;
+                assert_eq!(apps["value"]["value"][0]["id"], "wall", "{apps}");
+                let inbox = setup.host().inbox().list(Default::default()).await.unwrap();
+                let joins: Vec<_> = inbox
+                    .items
+                    .iter()
+                    .filter(|row| row.kind == "admin-event")
+                    .collect();
+                assert_eq!(joins.len(), 1);
+                assert_eq!(joins[0].summary.values["name"], "fritzi");
+                assert_eq!(joins[0].summary.values["role"], "viewer");
+                assert!(!serde_json::to_string(&joins).unwrap().contains(&code));
+                let id = joins[0].id.clone();
+                setup
+                    .host()
+                    .inbox()
+                    .set_state(&id, crate::peer::InboxEntryState::Read)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    setup
+                        .host()
+                        .inbox()
+                        .list(Default::default())
+                        .await
+                        .unwrap()
+                        .items
+                        .iter()
+                        .find(|row| row.id == id)
+                        .unwrap()
+                        .state,
+                    crate::peer::InboxEntryState::Read
+                );
+            }
+            assert_eq!(
+                bridge.handle(json!({"method": "outboxList"})).await["value"]["items"],
+                json!([])
+            );
+            assert!(!String::from_utf8(logs.0.lock().unwrap().clone())
+                .unwrap()
+                .contains(&code));
+        }
+    }
+}
+
+#[tokio::test]
+async fn invite_notification_is_atomic_private_and_admin_scoped() {
+    use crate::peer::InviteInput;
+    let setup = Setup::new().await;
+    let code = setup.generate(options(Role::Viewer)).await;
+    let client = setup.peer("fritzi");
+    let input = || InviteInput::new(setup.key("agnes"), "wall".into(), code.clone());
+    sqlx::query(
+        "CREATE TRIGGER reject_invite_grant BEFORE INSERT ON role_grantz
+        BEGIN SELECT RAISE(ABORT, 'fixture rejected grant'); END",
+    )
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    assert!(setup
+        .authority
+        .admission()
+        .redeem_invite(
+            &Resource::app("wall"),
+            &code,
+            &setup.key("fritzi"),
+            setup.now(),
+        )
+        .await
+        .is_err());
+    assert_eq!(setup.row(&code).await.use_count, 0);
+    let receipts: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invite_join_notificationz")
+        .fetch_one(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(receipts, 0);
+    sqlx::query("DROP TRIGGER reject_invite_grant")
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER reject_invite_notification BEFORE INSERT ON invite_join_notificationz
+        BEGIN SELECT RAISE(ABORT, 'fixture rejected notification'); END",
+    )
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    assert!(setup
+        .authority
+        .admission()
+        .redeem_invite(
+            &Resource::app("wall"),
+            &code,
+            &setup.key("fritzi"),
+            setup.now(),
+        )
+        .await
+        .is_err());
+    assert_eq!(setup.row(&code).await.use_count, 0);
+    assert!(setup.standing("fritzi").await.is_none());
+    sqlx::query("DROP TRIGGER reject_invite_notification")
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    client.invites().redeem(input()).await.unwrap();
+    client.invites().redeem(input()).await.unwrap();
+    let host = setup.authority.admission();
+    assert!(host
+        .invite_join_notifications(&setup.key("nancy"), setup.now())
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(host
+        .invite_join_notifications(&setup.key("fritzi"), setup.now())
+        .await
+        .unwrap()
+        .is_empty());
+    let persisted: String = sqlx::query_scalar(
+        "SELECT id || app || redeemer || role || created_at || recipients FROM invite_join_notificationz",
+    ).fetch_one(&setup.pool).await.unwrap();
+    assert!(!persisted.contains(&code));
+    assert_eq!(
+        host.invite_join_notifications(&setup.key("agnes"), setup.now())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(host
+        .invite_join_notifications(&setup.key("agnes"), setup.now() + 30 * 86_400)
+        .await
+        .unwrap()
+        .is_empty());
+    sqlx::query(
+        "UPDATE role_grantz SET removed_at = ? WHERE subject_id = ? AND resource_id = 'wall'",
+    )
+    .bind(setup.now())
+    .bind(setup.people["agnes"].1.to_string())
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    assert!(host
+        .invite_join_notifications(&setup.key("agnes"), setup.now())
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn invite_notifications_snapshot_admins_and_bound_retention() {
+    let setup = Setup::new().await;
+    let grants = SqliteGrantStore::new(setup.pool.clone());
+    grants
+        .grant(RoleGrant {
+            subject: Subject::Identity {
+                identity_id: setup.people["nancy"].1,
+            },
+            resource: Resource::app("wall"),
+            role: Role::Admin,
+            granted_by: "fixture".into(),
+            granted_at: 1,
+            expires_at: None,
+            removed_at: None,
+        })
+        .await
+        .unwrap();
+    sqlx::query(
+        "WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 1005)
+        INSERT INTO invite_join_notificationz (id, app, redeemer, role, created_at, recipients)
+        SELECT 'seed-' || n, 'wall', ?1, 'viewer', ?2, '[]' FROM seq",
+    )
+    .bind(setup.key("zelda").canonical_text().unwrap())
+    .bind(setup.now() - 1)
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    let code = setup.generate(options(Role::Viewer)).await;
+    setup.ask("fritzi", InviteOp::Redeem, "wall", &code).await;
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invite_join_notificationz")
+        .fetch_one(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1000);
+    let host = setup.authority.admission();
+    assert_eq!(
+        host.invite_join_notifications(&setup.key("nancy"), setup.now())
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    grants
+        .grant(RoleGrant {
+            subject: Subject::Identity {
+                identity_id: setup.people["sluggo"].1,
+            },
+            resource: Resource::app("wall"),
+            role: Role::Admin,
+            granted_by: "fixture".into(),
+            granted_at: 1,
+            expires_at: None,
+            removed_at: None,
+        })
+        .await
+        .unwrap();
+    assert!(host
+        .invite_join_notifications(&setup.key("sluggo"), setup.now())
+        .await
+        .unwrap()
+        .is_empty());
+    setup.clock.advance(31 * 86_400_000).unwrap();
+    let code = setup.generate(options(Role::Viewer)).await;
+    setup.ask("zelda", InviteOp::Redeem, "wall", &code).await;
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM invite_join_notificationz")
+        .fetch_one(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 1, "old receipts are pruned on redemption");
+}
+
+#[tokio::test]
+async fn invite_unavailable_reply_bytes_preserve_the_privacy_boundary() {
+    let setup = Setup::new().await;
+    let code = setup.generate(options(Role::Viewer)).await;
+    let mut replies = Vec::new();
+    for op in [InviteOp::Inspect, InviteOp::Redeem] {
+        replies.push(setup.ask_bytes("blocky", op, "wall", &code).await);
+        sqlx::query("UPDATE invite_codez SET recipient = ? WHERE code = ?")
+            .bind(setup.key("zelda").canonical_text().unwrap())
+            .bind(&code)
+            .execute(&setup.pool)
+            .await
+            .unwrap();
+        replies.push(setup.ask_bytes("fritzi", op, "wall", &code).await);
+        sqlx::query(
+            "UPDATE invite_codez SET recipient = NULL, resource = 'app:other' WHERE code = ?",
+        )
+        .bind(&code)
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+        replies.push(setup.ask_bytes("fritzi", op, "wall", &code).await);
+        sqlx::query("UPDATE invite_codez SET resource = 'app:wall' WHERE code = ?")
+            .bind(&code)
+            .execute(&setup.pool)
+            .await
+            .unwrap();
+    }
+    assert!(replies.windows(2).all(|pair| pair[0] == pair[1]));
+}
 
 #[tokio::test]
 async fn admin_generates_lists_revokes_and_changes_app_invites() {

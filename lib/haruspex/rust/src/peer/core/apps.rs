@@ -113,6 +113,31 @@ impl Context {
     pub(super) fn inbox(&self) -> SocialInboxStore {
         SocialInboxStore::for_peer(self.options.store.clone())
     }
+
+    pub(in crate::peer::core) async fn accept_app_access(
+        &self,
+        app: &str,
+        authority: &crate::identity::PeerKey,
+    ) -> Result<(), super::PeerError> {
+        if self
+            .inbox()
+            .write_app(AppWrite::Register {
+                entry: AppEntry::new(app.to_owned(), app.to_owned(), 1),
+                if_absent: true,
+            })
+            .await
+            .map_err(|_| super::PeerError::Invalid("app registration failed"))?
+        {
+            self.changed();
+        }
+        if let Some(ctx) = self.weak.upgrade() {
+            ctx.fire(super::timers::Timer::RelayAppBind(
+                app.to_owned(),
+                authority.clone(),
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl PeerApps<'_> {

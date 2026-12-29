@@ -246,6 +246,7 @@ const states = {
     args: { name: "invited with separate groups", setup: "invited", separate: true },
   },
   error: { caption: "an invite to an unreachable friend shows an error with a retry.", args: { name: "error", setup: "error" } },
+  "remove member": { caption: "the founder confirms removing a member from the existing roster.", args: { name: "remove member", setup: "owned" } },
   "older group": { caption: "a group card from an older owner, without a created date or avatar.", args: { name: "older group", setup: "legacy" } },
   separate: { caption: "groups in their own tab, with search and a new group form.", args: { name: "separate", setup: "owned", separate: true } },
 } as const;
@@ -320,6 +321,20 @@ export const States: Story = {
       await userEvent.click(groups.getByRole("button", { name: t("groups-send-invite") }));
       await expect(groups.getByRole("alert")).toHaveTextContent(t("groups-invite-unreachable"));
       await expect(groups.getByRole("button", { name: t("groups-invite-retry") })).toBeVisible();
+    });
+    await context.step("remove member", async () => {
+      const { scope, world } = await state("remove member");
+      const { t, groups } = await groupsView(context, scope);
+      await userEvent.click(groups.getByRole("button", { name: "record club" }));
+      const detail = within(groups.getByRole("region", { name: t("groups-detail") }));
+      const sluggo = detail.getByRole("button", { name: t("friends-open-details-for", { name: "sluggo" }) });
+      await userEvent.pointer({ keys: "[MouseRight]", target: sluggo });
+      const menu = within(await within(context.canvasElement.ownerDocument.body).findByRole("menu"));
+      await userEvent.click(menu.getByRole("menuitem", { name: t("groups-remove-member", { name: "sluggo" }) }));
+      const confirm = within(detail.getByRole("region", { name: t("devices-confirm-removal-of", { name: "sluggo" }) }));
+      await userEvent.click(confirm.getByRole("button", { name: t("devices-confirm-removal") }));
+      await waitFor(async () => expect((await world.peers.nancy.snapshot()).groups.owned[0].members
+        .some(member => member.person.name === "sluggo")).toBe(false));
     });
     await context.step("older group", async () => {
       const { scope } = await state("older group");

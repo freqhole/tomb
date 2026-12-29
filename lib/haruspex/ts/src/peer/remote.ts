@@ -26,6 +26,7 @@ import { listRequestOutbox, projectSnapshot } from "./snapshot.js";
 import { createRemoteChat } from "./chat-remote.js";
 import { createRemoteNotifications } from "./notifications-remote.js";
 import { createRemoteAccess } from "./access-remote.js";
+import { createRemoteInvites } from "./invites.js";
 import { createRemoteAppData } from "./app-data-remote.js";
 import { createRemoteAdmin } from "./admin-remote.js";
 import { createRemoteBackup } from "./backup-remote.js";
@@ -43,7 +44,7 @@ export type { BridgeEvent, BridgeReply, BridgeRequest, Channel } from "./ports.j
 export type RemotePeer = Pick<Peer,
   "subscribe" | "addFriend" | "respondToRequest" | "manageFriend" | "unblock" |
   "setReachability" | "setPresenceAudience" | "profile" | "devices" | "groups" | "chat" | "capabilities"> &
-  Pick<LocalPeer, "outbox" | "inbox" | "shares" | "backup" | "notifications" | "subscribeEvents" | "access" | "admin" | "administeredResources"> & {
+  Pick<LocalPeer, "outbox" | "inbox" | "shares" | "backup" | "notifications" | "subscribeEvents" | "access" | "invites" | "admin" | "administeredResources"> & {
     readonly apps: Peer["apps"] & AppConsent;
     readonly settings: Peer["settings"] & { update(patch: Omit<SettingsPatch, "knocks"> & { knocks?: "friends" | "off" }): Promise<PeerResult> };
     snapshot(): Promise<PeerSnapshot & { readonly outbox: OutboxCounts; readonly inbox: InboxCounts; readonly shares: ShareCounts }>;
@@ -332,6 +333,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       });
     },
     addFriend: (to, introduction) => command("addFriend", { to, introduction }),
+    invites: createRemoteInvites(channel),
     respondToRequest: (requestId, action) => command("respondToRequest", { requestId, action }),
     manageFriend: (personId, action, value) => command("manageFriend", { personId, action, value }),
     unblock: (personId) => command("unblock", { personId }),

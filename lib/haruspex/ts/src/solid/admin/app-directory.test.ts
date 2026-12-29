@@ -4,6 +4,7 @@ import type { AdminDispatch } from "../../admin/dispatch.js";
 import type { KnockRow } from "../../admin/knocks.js";
 import type { KnockStore, KnockTransport } from "../../knock/types.js";
 import { createAppHostDirectory, type AppHost } from "./app-directory.js";
+import { withDirectFriendTrust, type AppDirectory } from "../ui/apps/app-directory.js";
 
 const knock: KnockRow = {
   id: "k1", node_id: "node-agnes", username: "agnes", message: "let me in", status: "pending", created_at: 1_700_000_000,
@@ -43,6 +44,38 @@ function fakeApp() {
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe("createAppHostDirectory", () => {
+  it("adds a positive friend signal only for two directly matching canonical keys", () => {
+    const requesterNode = "ab".repeat(32);
+    const friendIdentity = `ed25519-v1:${"cd".repeat(32)}`;
+    const person = (id: string) => ({ id, name: id, initials: "X", tone: "pink" as const, description: "" });
+    const directory: AppDirectory = {
+      apps: [{
+        id: "freqhole",
+        name: "freqhole",
+        access: "admin",
+        knocks: [{ id: "knock-match", person: person(requesterNode) }],
+      }],
+    };
+
+    expect(withDirectFriendTrust(directory, [person(`ed25519-v1:${requesterNode}`)])
+      .apps[0]?.knocks?.[0]?.trust).toEqual({ friend: true });
+    expect(withDirectFriendTrust(directory, [person(friendIdentity)])
+      .apps[0]?.knocks?.[0]?.trust).toBeUndefined();
+  });
+
+  it("preserves existing trust signals while adding a direct confirmed friend match", () => {
+    const requesterKey = `ed25519-v1:${"ab".repeat(32)}`;
+    const person = (id: string) => ({ id, name: "agnes", initials: "A", tone: "pink" as const, description: "" });
+    const directory: AppDirectory = {
+      apps: [{
+        id: "freqhole", name: "freqhole", access: "admin",
+        knocks: [{ id: "k1", person: person(requesterKey), trust: { apps: ["skein"] } }],
+      }],
+    };
+    expect(withDirectFriendTrust(directory, [person(requesterKey)]).apps[0]?.knocks?.[0]?.trust)
+      .toEqual({ apps: ["skein"], friend: true });
+  });
+
   it("shows an administered app from its admin commands and acts through them", async () => {
     const app = fakeApp();
     const hosts: AppHost[] = [{ id: "freqhole", name: "placeholder", admin: app.dispatch }];

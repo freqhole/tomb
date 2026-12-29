@@ -33,10 +33,19 @@ impl Seal {
             },
         };
         let id = unhex(&thread).unwrap_or_default();
-        let sealed = self
-            .device
-            .members(&id)
-            .and_then(|members| Ok((members, self.device.seal(&id, content_type, body)?)));
+        let sealed = self.device.members(&id).and_then(|members| {
+            let mut envelope = self.device.seal(&id, content_type, body)?;
+            let state_id = self
+                .book
+                .threads
+                .get(&thread)
+                .and_then(|book| book.lineage.last())
+                .and_then(|state| unhex(state))
+                .and_then(|state| state.try_into().ok())
+                .ok_or(SealError::Behind)?;
+            envelope.state_ids = vec![state_id];
+            Ok((members, envelope))
+        });
         match sealed {
             Ok((members, envelope)) => {
                 let ttl_ms = opts.ttl_ms.unwrap_or(DEFAULT_TTL_MS);

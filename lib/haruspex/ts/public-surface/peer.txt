@@ -53,6 +53,8 @@ InboxListOptions
 InboxListSource
 InboxMessage
 InboxResult
+InviteInput
+InviteResult
 KnockFailure
 KnockResult
 KnocksAnswer
@@ -102,6 +104,7 @@ PeerFromLinkOptions
 PeerGroups
 PeerGroupsSnapshot
 PeerInbox
+PeerInvites
 PeerLinkOffer
 PeerNotifications
 PeerOptions

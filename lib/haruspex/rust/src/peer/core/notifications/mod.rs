@@ -551,6 +551,7 @@ impl Context {
         let now = self.options.clock.now().get();
         let mut rows = sources::requests(social, now);
         rows.extend(sources::knocks(self).await?);
+        rows.extend(sources::invite_joins(self).await?);
         rows.extend(super::groups::inbox_invites(self).await?);
         rows.extend(sources::items(self, now).await);
         rows.extend(sources::device_security(self, now).await?);

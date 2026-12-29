@@ -96,14 +96,15 @@ impl Default for RotationOptions {
     }
 }
 
-/// R3 and R4: how long a commit settles, and how a commit that did not get through is retried.
+/// R4: how a commit that did not get through is retried.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IntentPolicy {
     pub max_retries: u32,
     /// the wait before retry n (the last one repeats).
     pub backoff_ms: Vec<u64>,
-    pub settle_ms: u64,
+    /// how long a merged commit may be reverted.
+    pub revert_ms: u64,
 }
 
 impl Default for IntentPolicy {
@@ -111,7 +112,7 @@ impl Default for IntentPolicy {
         Self {
             max_retries: 3,
             backoff_ms: vec![5_000, 30_000, 300_000],
-            settle_ms: 3_000,
+            revert_ms: 7 * DAY_MS,
         }
     }
 }
@@ -325,7 +326,7 @@ pub enum Notice {
 }
 
 /// what a method returns. persist `state` first (contracts 6.2), then hand over the rest.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Effects {
     #[serde(serialize_with = "b64_option")]
     pub state: Option<StateBlob>,
@@ -335,6 +336,27 @@ pub struct Effects {
     pub ask: Vec<Ask>,
     pub emit: Vec<Notice>,
     pub errors: Vec<SealError>,
+}
+
+impl std::fmt::Debug for Effects {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Effects")
+            .field(
+                "state",
+                &self
+                    .state
+                    .as_ref()
+                    .map(|state| format!("[redacted; {} bytes]", state.len())),
+            )
+            .field("put", &self.put)
+            .field("deliver", &self.deliver)
+            .field("taken", &self.taken)
+            .field("ask", &self.ask)
+            .field("emit", &self.emit)
+            .field("errors", &self.errors)
+            .finish()
+    }
 }
 
 impl Effects {
@@ -368,6 +390,7 @@ pub struct ThreadView {
     pub superseded_by: Option<String>,
     pub archived: bool,
     pub primary: bool,
+    pub behind: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -388,7 +411,7 @@ pub struct SealView {
     pub gated: usize,
     /// this device's commits not merged yet (R4).
     pub intents: usize,
-    /// commits of others held for their settle window (R3).
+    /// retained for the peer-core API until its coordinated ORDER-5 update.
     pub held_commits: usize,
 }
 

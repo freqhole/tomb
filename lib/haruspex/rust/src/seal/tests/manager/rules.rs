@@ -5,6 +5,8 @@
 //! assumption (CHAT): pending CHAT-ORDER (HP-1): these pin the rules as written, not as checked.
 
 use super::*;
+use crate::seal::manager::Effects;
+use crate::seal::model::hex;
 
 const MINUTE: u64 = 60_000;
 
@@ -23,6 +25,450 @@ fn rotating() -> Value {
 
 fn epoch(world: &mut World, device: &str) -> Value {
     world.snapshot(device)["threads"][0]["epoch"].clone()
+}
+
+fn state_book(effects: &Value) -> Value {
+    let bytes = base64url_decode(effects["state"].as_str().unwrap()).unwrap();
+    let json_len = u32::from_be_bytes(bytes[1..5].try_into().unwrap()) as usize;
+    serde_json::from_slice(&bytes[5..5 + json_len]).unwrap()
+}
+
+fn world_with_remote_add_sibling(
+    name: &'static str,
+    a1_options: Value,
+) -> (World, Value, [u8; 32], [u8; 32]) {
+    let mut world = World::new(
+        name,
+        &[("a1", "alice", a1_options), ("b1", "bob", small_options())],
+    );
+    world.introduce();
+    let started = world.send("a1", "bob", "shared state");
+    let welcome = list(&started, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "welcome")
+        .unwrap();
+    let welcome_bytes = base64url_decode(welcome["payload"].as_str().unwrap()).unwrap();
+    let base_state = *Envelope::from_bytes(&welcome_bytes)
+        .unwrap()
+        .state_ids
+        .last()
+        .unwrap();
+    world.deliver("b1");
+
+    let b2_seed = [77; 32];
+    let b2_config = json!({
+        "me": {
+            "seed": base64url_encode(&b2_seed),
+            "identity": "bob",
+        },
+        "options": small_options(),
+    });
+    let b2_seal = build(&b2_config, None);
+    let b2 = b2_seal.device_ref().device.clone();
+    world.seals.insert("b2".into(), b2_seal);
+    world.configs.insert("b2".into(), b2_config);
+    world.keys.insert("b2".into(), ("bob".into(), b2.clone()));
+    world.allowed.get_mut("bob").unwrap().insert(b2.clone());
+    world.tick("b2");
+    world.on_devices("b1", "bob");
+    let adding = world.on_tickets("b1", "b2");
+    let remote_put = list(&adding, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "commit")
+        .unwrap()
+        .clone();
+    let remote_bytes = base64url_decode(remote_put["payload"].as_str().unwrap()).unwrap();
+    let remote = Envelope::from_bytes(&remote_bytes).unwrap();
+    assert_eq!(remote.state_ids, [base_state]);
+    let remote_id = *blake3::hash(&remote.body).as_bytes();
+
+    (world, remote_put, base_state, remote_id)
+}
+
+fn world_with_remote_self_update_sibling(
+    name: &'static str,
+    a1_options: Value,
+) -> (World, Value, [u8; 32], [u8; 32]) {
+    let b1_options = options(json!({ "rotation": { "update_every_ms": 1 } }));
+    let mut world = World::new(
+        name,
+        &[("a1", "alice", a1_options), ("b1", "bob", b1_options)],
+    );
+    world.introduce();
+    let started = world.send("a1", "bob", "shared state");
+    let welcome = list(&started, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "welcome")
+        .unwrap();
+    let welcome_bytes = base64url_decode(welcome["payload"].as_str().unwrap()).unwrap();
+    let base_state = *Envelope::from_bytes(&welcome_bytes)
+        .unwrap()
+        .state_ids
+        .last()
+        .unwrap();
+    world.deliver("b1");
+
+    let update = world.tick("b1");
+    let remote_put = list(&update, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "commit")
+        .unwrap()
+        .clone();
+    let remote_bytes = base64url_decode(remote_put["payload"].as_str().unwrap()).unwrap();
+    let remote = Envelope::from_bytes(&remote_bytes).unwrap();
+    assert_eq!(remote.state_ids, [base_state]);
+    let remote_id = *blake3::hash(&remote.body).as_bytes();
+
+    (world, remote_put, base_state, remote_id)
+}
+
+#[test]
+fn revert_records_expire_by_injected_time_and_effects_debug_redacts_state() {
+    let short_revert = options(json!({ "intents": { "revert_ms": 100 } }));
+    let mut world = World::new(
+        "revert-record-expiry",
+        &[
+            ("a1", "alice", short_revert),
+            ("b1", "bob", small_options()),
+        ],
+    );
+    world.introduce();
+    let created = world.send("a1", "bob", "record");
+    let before = state_book(&created);
+    let snapshot = world.snapshot("a1");
+    let thread = snapshot["threads"][0]["thread"].as_str().unwrap();
+    assert_eq!(
+        before["threads"][thread]["records"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    world.wait(101);
+    let expired = world.tick("a1");
+    let after = state_book(&expired);
+    assert!(after["threads"][thread]["records"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    let debug = format!(
+        "{:?}",
+        Effects {
+            state: Some(vec![0xa5; 32]),
+            ..Effects::default()
+        }
+    );
+    assert!(debug.contains("[redacted; 32 bytes]"));
+    assert!(!debug.contains("165"));
+    world.finish();
+}
+
+#[test]
+fn second_commit_names_the_first_commit_state() {
+    let mut world = World::new(
+        "commit-parent-state-id",
+        &[("a1", "alice", rotating()), ("b1", "bob", rotating())],
+    );
+    world.introduce();
+    let started = world.send("a1", "bob", "first message");
+    let welcome = list(&started, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "welcome")
+        .unwrap();
+    let welcome_bytes = base64url_decode(welcome["payload"].as_str().unwrap()).unwrap();
+    let welcome = Envelope::from_bytes(&welcome_bytes).unwrap();
+    let first_state = *welcome.state_ids.last().unwrap();
+    world.deliver("b1");
+
+    world.wait(11 * MINUTE);
+    let second = world.tick("a1");
+    let commit = list(&second, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "commit")
+        .unwrap();
+    let commit_bytes = base64url_decode(commit["payload"].as_str().unwrap()).unwrap();
+    let commit = Envelope::from_bytes(&commit_bytes).unwrap();
+    assert_eq!(commit.state_ids, [first_state]);
+    world.finish();
+}
+
+#[test]
+fn failed_smaller_sibling_restores_the_reverted_state_and_blocks_sealing() {
+    let quick_rotation = options(json!({ "rotation": { "update_every_ms": 1 } }));
+    let (mut world, remote_put, _, remote_id) =
+        world_with_remote_add_sibling("failed-sibling-rollback", quick_rotation);
+
+    let mut winning_own = None;
+    for _ in 0..64 {
+        let staged = world.tick("a1");
+        let put = list(&staged, "put").first().unwrap().clone();
+        let bytes = base64url_decode(put["payload"].as_str().unwrap()).unwrap();
+        let envelope = Envelope::from_bytes(&bytes).unwrap();
+        if *blake3::hash(&envelope.body).as_bytes() > remote_id {
+            world.ack("a1", &put["out"]);
+            winning_own = Some(put);
+            break;
+        }
+        world.refuse_not_allowed("a1", &put);
+        world.wait(2);
+    }
+    assert!(winning_own.is_some(), "a larger local sibling is available");
+    let remote_item = world.held(&remote_put);
+    let b2 = world.keys["b2"].1.clone();
+    let mut restricted = world.allowed_json();
+    restricted["bob"] = json!(world.allowed["bob"]
+        .iter()
+        .filter(|device| *device != &b2)
+        .cloned()
+        .collect::<Vec<_>>());
+    let failed = world.call(
+        "a1",
+        "on_items",
+        json!({ "items": [remote_item], "allowed": restricted }),
+    );
+    assert_eq!(epoch(&mut world, "a1"), json!(1));
+    assert_eq!(world.snapshot("a1")["threads"][0]["behind"], true);
+    assert!(list(&failed, "taken").is_empty());
+    assert!(codes(&world.send("a1", "bob", "blocked")).contains(&"behind".to_string()));
+
+    let caught_up = world.on_devices("a1", "bob");
+    assert_eq!(list(&caught_up, "taken").len(), 1);
+    assert_eq!(epoch(&mut world, "a1"), json!(2));
+    assert_eq!(world.snapshot("a1")["threads"][0]["behind"], false);
+    let after_revert = world.send("a1", "bob", "on the winning state");
+    let application = list(&after_revert, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "application")
+        .unwrap();
+    let bytes = base64url_decode(application["payload"].as_str().unwrap()).unwrap();
+    let envelope = Envelope::from_bytes(&bytes).unwrap();
+    assert_eq!(envelope.state_ids, [remote_id]);
+    world.finish();
+}
+
+#[test]
+fn rejected_sibling_is_processed_when_the_own_intent_fails() {
+    let quick_rotation = options(json!({ "rotation": { "update_every_ms": 1 } }));
+    let (mut world, _remote_put, _, remote_id) =
+        world_with_remote_add_sibling("rejected-branch-intent-failure", quick_rotation);
+
+    let mut local_out = None;
+    for _ in 0..64 {
+        let staged = world.tick("a1");
+        let put = list(&staged, "put")
+            .iter()
+            .find(|put| envelope_kind(&put["payload"]) == "commit")
+            .unwrap()
+            .clone();
+        let bytes = base64url_decode(put["payload"].as_str().unwrap()).unwrap();
+        let local = Envelope::from_bytes(&bytes).unwrap();
+        if *blake3::hash(&local.body).as_bytes() < remote_id {
+            local_out = Some(put);
+            break;
+        }
+        world.refuse_not_allowed("a1", &put);
+        world.wait(2);
+    }
+    let local_out = local_out.expect("a smaller local sibling is available");
+    let rejected = world.deliver("a1");
+    assert_eq!(list(&rejected, "taken").len(), 1);
+    let rejected_book = state_book(&rejected);
+    let snapshot = world.snapshot("a1");
+    let thread = snapshot["threads"][0]["thread"].as_str().unwrap();
+    assert_eq!(
+        rejected_book["threads"][thread]["rejected"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1,
+        "the incoming sibling is retained while the local intent is staged"
+    );
+    assert_eq!(epoch(&mut world, "a1"), json!(1));
+    world.on_devices("a1", "bob");
+
+    let failed = world.refuse_not_allowed("a1", &local_out);
+    assert!(codes(&failed).contains(&"commit_failed".to_string()));
+    assert_eq!(
+        epoch(&mut world, "a1"),
+        json!(2),
+        "the failed intent processes the commit it rejected"
+    );
+    assert_eq!(world.snapshot("a1")["intents"], 0);
+    assert_eq!(world.snapshot("a1")["threads"][0]["behind"], false);
+    world.finish();
+}
+
+#[test]
+fn expired_revert_record_with_a_smaller_sibling_resyncs() {
+    let options = options(json!({
+        "rotation": { "update_every_ms": 10 * MINUTE },
+        "intents": { "revert_ms": 100 },
+    }));
+    let (mut world, _remote_put, base_state, remote_id) =
+        world_with_remote_add_sibling("expired-sibling-resync", options);
+
+    let mut local_out = None;
+    for _ in 0..64 {
+        world.wait(11 * MINUTE);
+        let staged = world.tick("a1");
+        let put = list(&staged, "put")
+            .iter()
+            .find(|put| envelope_kind(&put["payload"]) == "commit")
+            .unwrap()
+            .clone();
+        let bytes = base64url_decode(put["payload"].as_str().unwrap()).unwrap();
+        let local = Envelope::from_bytes(&bytes).unwrap();
+        if *blake3::hash(&local.body).as_bytes() > remote_id {
+            world.ack("a1", &put["out"]);
+            local_out = Some(put);
+            break;
+        }
+        world.refuse_not_allowed("a1", &put);
+    }
+    assert!(local_out.is_some(), "a larger local sibling is available");
+    world.wait(101);
+    let expired = world.tick("a1");
+
+    let before = state_book(&expired);
+    let snapshot = world.snapshot("a1");
+    let thread = snapshot["threads"][0]["thread"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(before["threads"][&thread]["expired_ids"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(hex(&base_state))));
+    assert!(!before["threads"][&thread]["lineage"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(hex(&base_state))));
+
+    let resynced = world.deliver("a1");
+    assert_eq!(list(&resynced, "taken").len(), 1);
+    assert_eq!(notices(&resynced, "thread_state")[0]["state"], "resync");
+    assert!(world.snapshot("a1")["threads"][0]["archived"]
+        .as_bool()
+        .unwrap());
+    world.finish();
+}
+
+#[test]
+fn three_commit_branch_reverts_to_a_smaller_sibling_and_converges() {
+    let options = options(json!({
+        "rotation": { "update_every_ms": 10 * MINUTE },
+        "retention_epochs": 3,
+    }));
+    let (mut world, remote_put, base_state, remote_id) =
+        world_with_remote_self_update_sibling("past-horizon-converges", options);
+
+    let mut local_commits = 0;
+    let mut third_merge = None;
+    let mut first_candidates = Vec::new();
+    for _ in 0..64 {
+        world.wait(11 * MINUTE);
+        let staged = world.tick("a1");
+        let put = list(&staged, "put")
+            .iter()
+            .find(|put| envelope_kind(&put["payload"]) == "commit")
+            .unwrap()
+            .clone();
+        let bytes = base64url_decode(put["payload"].as_str().unwrap()).unwrap();
+        let local = Envelope::from_bytes(&bytes).unwrap();
+        if local_commits == 0 {
+            first_candidates.push(hex(&blake3::hash(&local.body).as_bytes()[..4]));
+        }
+        if local_commits == 0 && *blake3::hash(&local.body).as_bytes() <= remote_id {
+            world.refuse_not_allowed("a1", &put);
+            continue;
+        }
+        let merged = world.ack("a1", &put["out"]);
+        local_commits += 1;
+        if local_commits == 3 {
+            third_merge = Some(merged);
+            break;
+        }
+    }
+    assert_eq!(
+        local_commits, 3,
+        "three local commits are merged; first candidates: {first_candidates:?}"
+    );
+    world.wait(11 * MINUTE);
+    let pending = world.tick("a1");
+    assert_eq!(
+        list(&pending, "put")
+            .iter()
+            .filter(|put| envelope_kind(&put["payload"]) == "commit")
+            .count(),
+        1,
+        "a fourth own commit is pending when the stale sibling arrives"
+    );
+    let state = world.snapshot("a1");
+    let book = state_book(third_merge.as_ref().unwrap());
+    let thread = state["threads"][0]["thread"].as_str().unwrap();
+    assert_eq!(
+        book["threads"][thread]["records"].as_array().unwrap().len(),
+        3
+    );
+    assert!(
+        book["threads"][thread]["lineage"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(hex(&base_state))),
+        "the oldest ancestor is still inside the three-epoch revert horizon"
+    );
+
+    let caught_up = world.deliver("a1");
+    assert_eq!(
+        list(&caught_up, "taken").len(),
+        1,
+        "errors={:?}; epoch={}; behind={}",
+        codes(&caught_up),
+        epoch(&mut world, "a1"),
+        world.snapshot("a1")["threads"][0]["behind"],
+    );
+    assert_eq!(epoch(&mut world, "a1"), json!(2));
+    assert_eq!(world.snapshot("a1")["intents"], 1);
+    world.ack("b1", &remote_put["out"]);
+    assert_eq!(epoch(&mut world, "b1"), json!(2));
+
+    world.wait(10_000);
+    let rebuilt = world.tick("a1");
+    let rebuilt_put = list(&rebuilt, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "commit")
+        .unwrap()
+        .clone();
+    let rebuilt_bytes = base64url_decode(rebuilt_put["payload"].as_str().unwrap()).unwrap();
+    let rebuilt_envelope = Envelope::from_bytes(&rebuilt_bytes).unwrap();
+    assert_eq!(rebuilt_envelope.state_ids, [remote_id]);
+    let rebuilt_id = *blake3::hash(&rebuilt_envelope.body).as_bytes();
+    world.ack("a1", &rebuilt_put["out"]);
+
+    let sent = world.send("a1", "bob", "after the deep revert");
+    let app = list(&sent, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "application")
+        .unwrap();
+    let app_bytes = base64url_decode(app["payload"].as_str().unwrap()).unwrap();
+    let app_envelope = Envelope::from_bytes(&app_bytes).unwrap();
+    assert_eq!(app_envelope.state_ids, [rebuilt_id]);
+    let received = world.deliver("b1");
+    assert_eq!(
+        texts(&received),
+        ["after the deep revert"],
+        "send={:?}; deliveries={:?}; receive errors={:?}; receive taken={:?}; b1={:?}",
+        codes(&sent),
+        list(&received, "deliver"),
+        codes(&received),
+        list(&received, "taken"),
+        world.snapshot("b1"),
+    );
+    world.send("b1", "alice", "reply on the winning state");
+    assert_eq!(texts(&world.deliver("a1")), ["reply on the winning state"]);
+    world.finish();
 }
 
 #[test]
@@ -144,16 +590,16 @@ fn a_thread_rotates_its_keys_lazily() {
     assert_eq!(puts(&world, &update), pairs(&[("commit", "b1")]));
     assert!(notices(&update, "rotated").is_empty(), "staged, not merged");
     assert_eq!(world.snapshot("a1")["intents"], 1);
-    world.ack_all("a1", &update);
+    let acknowledged = world.ack("a1", &list(&update, "put")[0]["out"]);
+    assert_eq!(notices(&acknowledged, "rotated").len(), 1);
     let held = world.deliver("b1");
     assert_eq!(
         list(&held, "taken").len(),
         1,
         "a lone direct commit merges at once"
     );
-    world.wait(3000);
     let merged = world.tick("a1");
-    assert_eq!(notices(&merged, "rotated").len(), 1);
+    assert!(notices(&merged, "rotated").is_empty());
     assert_eq!(epoch(&mut world, "a1"), epoch(&mut world, "b1"));
     assert_eq!(world.snapshot("a1")["intents"], 0);
 
@@ -244,14 +690,7 @@ fn concurrent_commits_resolve_to_the_smallest_hash() {
     for device in ["a1", "b1", "b2"] {
         world.deliver(device);
     }
-    assert_eq!(
-        world.snapshot("b2")["held_commits"],
-        2,
-        "b2 holds both for the window"
-    );
-    // a1 and b1 decided on delivery (their own windows had passed); b2 decides at its window
-    world.wait(3000);
-    world.tick("b2");
+    assert_eq!(world.snapshot("b2")["held_commits"], 0);
     let at = epoch(&mut world, "b2");
     for device in ["a1", "b1"] {
         assert_eq!(
@@ -260,25 +699,8 @@ fn concurrent_commits_resolve_to_the_smallest_hash() {
             "{device} merged the same commit"
         );
     }
-    let losers: Vec<&str> = ["a1", "b1"]
-        .into_iter()
-        .filter(|device| world.snapshot(device)["intents"] == 1)
-        .collect();
-    assert_eq!(losers.len(), 1, "exactly one commit wins");
-    let loser = losers[0];
-
-    // the loser rebuilds its self-update on the winning epoch after the backoff
-    world.wait(5000);
-    let again = world.tick(loser);
-    assert_eq!(list(&again, "put").len(), 2);
-    world.ack_all(loser, &again);
-    for device in ["a1", "b1", "b2"] {
-        if device != loser {
-            world.deliver(device);
-        }
-    }
-    world.wait(3000);
-    assert_eq!(notices(&world.tick(loser), "rotated").len(), 1);
+    assert_eq!(world.snapshot("a1")["intents"], 0);
+    assert_eq!(world.snapshot("b1")["intents"], 0);
     world.send("b2", "alice", "settled");
     assert_eq!(texts(&world.deliver("a1")), ["settled"]);
     assert_eq!(texts(&world.deliver("b1")), ["settled"]);

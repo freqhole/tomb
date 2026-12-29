@@ -186,6 +186,10 @@ name = "remote-sealed-bridge"
 required-features = ["test-utils", "seal"]
 
 [[example]]
+name = "remote-invite-bridge"
+required-features = ["test-utils"]
+
+[[example]]
 name = "knock-exchange"
 required-features = ["test-utils"]
 

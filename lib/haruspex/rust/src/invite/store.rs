@@ -251,6 +251,18 @@ pub struct AppInviteAnswer {
     pub bound: bool,
 }
 
+/// a notification-only receipt, addressed to the admins selected at commit.
+#[derive(Debug, Clone)]
+pub struct InviteJoinNotification {
+    pub id: String,
+    pub app: String,
+    pub redeemer: crate::identity::PeerKey,
+    pub name: String,
+    pub role: Role,
+    /// unix seconds.
+    pub created_at: i64,
+}
+
 impl AppInviteAnswer {
     pub fn unavailable() -> Self {
         Self {

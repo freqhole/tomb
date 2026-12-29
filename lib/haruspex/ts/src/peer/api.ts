@@ -31,6 +31,7 @@ import type { AppConsent, ScopedPeer } from "./apps.js";
 import type { ConsentRequestView } from "../panel/view-models/consent.js";
 import type { AppGrantRecord } from "../social/access/grant.js";
 import type { PeerAccess } from "./access.js";
+import type { PeerInvites } from "./invites.js";
 import type { KnockRecord } from "../knock/types.js";
 import type { AdminResource, PeerAdmin } from "./admin.js";
 
@@ -286,6 +287,7 @@ export interface Peer {
 
 /** a local peer owns the delivery engine; remote support follows the Rust implementation. */
 export interface LocalPeer extends Peer {
+  readonly invites: PeerInvites;
   admin(resource: AdminResource): Promise<PeerAdmin>;
   administeredResources(): Promise<AdminResource[]>;
   readonly access: PeerAccess;

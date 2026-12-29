@@ -1,4 +1,5 @@
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import { parsePeerKey } from "../../../identity/foundation/index.js";
 import type { GrantLifetime } from "../../../panel/view-models/grant-lifetime.js";
 import type { ConnectedAppView } from "../../../panel/view-models/consent.js";
 import { FREQHOLE_ROLE_HIERARCHY, type RoleHierarchy } from "../../../permissions/role-table.js";
@@ -22,7 +23,12 @@ export interface AppKnockView {
   message?: string;
   /** unix ms or an ISO date. */
   receivedAt?: number | string;
-  /** what this admin already shares with the requester; nothing in common reads as new to you. needs: peer.accessRequests */
+  /**
+   * what this admin already shares with the requester.
+   * other-app and brand-new trust need authoritative identity-to-account plus membership facades;
+   * mutual-friend trust needs an authoritative admin-side friend graph. those facades are gaps,
+   * so this lane emits only direct confirmed-friend matches.
+   */
   trust?: { friend?: boolean; mutualFriends?: readonly string[]; apps?: readonly string[] };
 }
 
@@ -144,6 +150,34 @@ export interface AppDirectory {
   onSendInvite?: (appId: string, inviteId: string, friendId: string) => Promise<boolean>;
   /** false when `onUpdate` cannot clear an icon, so removing one is not offered. */
   canClearIcon?: boolean;
+}
+
+function canonicalPeerKey(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const parsed = parsePeerKey(text);
+  return parsed.ok ? parsed.peer_key : undefined;
+}
+
+/** add only a positive friend signal when requester and friend ids directly canonicalize to the same key. */
+export function withDirectFriendTrust(directory: AppDirectory, friends: readonly PersonView[]): AppDirectory {
+  const friendIds = new Set(friends.flatMap(friend => {
+    const id = canonicalPeerKey(friend.id);
+    return id ? [id] : [];
+  }));
+  return {
+    ...directory,
+    apps: directory.apps.map(app => {
+      if (app.access !== "admin" || !app.knocks?.length) return app;
+      return {
+        ...app,
+        knocks: app.knocks.map(knock => {
+          const requesterId = canonicalPeerKey(knock.person.id);
+          if (!requesterId || !friendIds.has(requesterId)) return knock;
+          return { ...knock, trust: { ...knock.trust, friend: true } };
+        }),
+      };
+    }),
+  };
 }
 
 /** the directory entry for an app id or name, matched without regard to case. */

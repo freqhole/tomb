@@ -248,6 +248,15 @@ pub struct AdmissionReceipt {
 
 #[async_trait]
 pub trait ResourceHost: Send + Sync {
+    /// authority-local notifications, only while the reader remains an admin.
+    async fn invite_join_notifications(
+        &self,
+        _reader: &crate::identity::PeerKey,
+        _now: i64,
+    ) -> Result<Vec<crate::invite::InviteJoinNotification>, StoreError> {
+        Ok(Vec::new())
+    }
+
     /// returns `NotFound` when the resource is not registered at this authority.
     async fn policy(&self, resource: &Resource) -> Result<ResourcePolicy, StoreError>;
 

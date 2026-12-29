@@ -1,7 +1,7 @@
-//! `tick`, in the order of contracts 6.3: settle windows that elapsed, puts to retry and
-//! superseded intents to rebuild (R4), takeover of changes nobody committed (R1), lazy rotation
-//! (R2), re-key to the current suite, ticket refill, expiry, and `behind` past its timeout (R5).
-//! every time is the `now` passed in: nothing here reads a clock.
+//! `tick`, in the order of contracts 6.3: expire revert records, retry puts and rebuild
+//! superseded intents (R4), take over changes nobody committed (R1), lazy rotation (R2), re-key
+//! to the current suite, ticket refill, expiry, and `behind` past its timeout (R5). every time is
+//! the `now` passed in: nothing here reads a clock.
 
 use super::book::{IntentState, Op};
 use super::types::{Ask, Effects, Notice};
@@ -233,9 +233,11 @@ impl Seal {
         }
         let peer = self.book.threads[thread].peer.clone();
         let fresh = hex(&new);
-        self.book
-            .threads
-            .insert(fresh.clone(), super::book::ThreadBook::new(&peer));
+        let mut thread_book = super::book::ThreadBook::new(&peer);
+        if let Some(meta) = self.device.thread_meta(&new) {
+            thread_book.lineage = meta.lineage;
+        }
+        self.book.threads.insert(fresh.clone(), thread_book);
         if let Some(book) = self.book.threads.get_mut(thread) {
             book.rekey_since = None;
         }

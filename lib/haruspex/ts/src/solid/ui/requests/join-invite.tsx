@@ -81,7 +81,7 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
       if (current === generation) setBusy(false);
     }
   };
-  onMount(() => { if (text()) void inspect(); });
+  onMount(() => { if (text() && props.source) void inspect(); });
   const join = async () => {
     const invitation = preview();
     if (!invitation) return;

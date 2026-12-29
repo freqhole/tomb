@@ -151,6 +151,14 @@ pub(crate) async fn admit_on(
 
 #[async_trait]
 impl ResourceHost for SqliteResourceHost {
+    async fn invite_join_notifications(
+        &self,
+        reader: &PeerKey,
+        now: i64,
+    ) -> Result<Vec<crate::invite::InviteJoinNotification>, StoreError> {
+        crate::invite::sqlite::resource::notifications(&self.pool, reader, now).await
+    }
+
     async fn policy(&self, resource: &Resource) -> Result<ResourcePolicy, StoreError> {
         let mut connection = self.pool.acquire().await?;
         policy_on(&mut connection, resource).await

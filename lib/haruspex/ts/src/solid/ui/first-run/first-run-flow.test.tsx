@@ -7,6 +7,7 @@ import { createRemoteBootstrap } from "../../../peer/bootstrap/remote.js";
 import type { BridgeReply, BridgeRequest } from "../../../peer/remote.js";
 import { createBootstrapTestPorts } from "../../../testing/bootstrap/ports.js";
 import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
+import { shareFragment } from "../../../share/codec.js";
 import { FirstRunFlow } from "./first-run-flow.jsx";
 
 it("renders a remote bootstrap and hands its ready peer to children", async () => {
@@ -98,5 +99,150 @@ it("forwards the first-run draft when linking and explains the existing profile"
   } finally {
     dispose();
     host.remove();
+  }
+});
+
+it.each(["create", "link"] as const)("keeps an opened invite through reload and %s", async branch => {
+  const fragment = shareFragment({
+    kind: "invite", nodeId: "a".repeat(64), resourceId: "app:wall", code: "invite_secret_12345",
+    title: "wall", inviter: { name: "nancy", key: "b".repeat(64) },
+  });
+  const oldUrl = location.href;
+  history.replaceState({ existing: true }, "", `/setup?existing=1${fragment}`);
+  const capabilities = { connectExisting: true, restore: false };
+  let phase = "empty";
+  const call = vi.fn((request: BridgeRequest): BridgeReply => {
+    if (request.method === "bootstrap_state") return { ok: true, value: { phase, capabilities } };
+    if (request.method === "bootstrap_create_identity") {
+      phase = "ready";
+      return { ok: true, value: null };
+    }
+    if (request.method === "bootstrap_connect_existing") {
+      phase = "linking";
+      return { ok: true, value: "link-offer" };
+    }
+    if (request.method === "bootstrap_cancel") return { ok: true, value: null };
+    throw new Error(`unexpected call: ${request.method}`);
+  });
+  const join = vi.fn(async () => true);
+  const inspect = vi.fn(async () => ({ resource: "wall", role: "member", join }));
+  const host = document.body.appendChild(document.createElement("div"));
+  const mount = () => {
+    const bootstrap = createRemoteBootstrap(createLoopbackChannel(call));
+    return render(() => <FirstRunFlow bootstrap={bootstrap}
+      inviteSource={branch === "link" ? () => ({ inspect }) : { inspect }}>{() => <p>ready</p>}</FirstRunFlow>, host);
+  };
+  let dispose = mount();
+  const button = (text: string) => Array.from(host.querySelectorAll("button")).find(item =>
+    (item.getAttribute("aria-label") ?? item.textContent) === text)!;
+  try {
+    await vi.waitFor(() => expect(host.textContent).toContain("nancy"));
+    expect(location.hash).toBe("");
+    expect(location.search).toBe("?existing=1");
+    expect(history.state).toEqual({ existing: true });
+    expect(host.textContent).toContain("set up this device first");
+
+    dispose();
+    dispose = mount();
+    await vi.waitFor(() => expect(host.textContent).toContain("set up this device first"));
+    if (branch === "create") {
+      button("create an identity").click();
+      const input = host.querySelector<HTMLInputElement>("input[required]")!;
+      input.value = "rollo";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      button("create identity").click();
+    } else {
+      button("link to an existing identity").click();
+      await vi.waitFor(() => expect(host.textContent).toContain("after linking, this device uses the existing profile"));
+      dispose();
+      phase = "ready";
+      dispose = mount();
+    }
+    await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(fragment));
+    await vi.waitFor(() => expect(inspect).toHaveBeenCalledWith(fragment));
+    expect(join).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("ready");
+    dispose();
+    dispose = mount();
+    await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(fragment));
+    host.querySelector<HTMLButtonElement>("button[data-back]")!.click();
+    expect(host.textContent).toContain("ready");
+    dispose();
+    dispose = mount();
+    await vi.waitFor(() => expect(host.textContent).toContain("ready"));
+    expect(host.querySelector("textarea")).toBeNull();
+  } finally {
+    dispose();
+    host.remove();
+    localStorage.removeItem("haruspex.pending-invite");
+    history.replaceState(null, "", oldUrl);
+  }
+});
+
+it("leaves unrelated hash routes alone", () => {
+  const oldUrl = location.href;
+  history.replaceState(null, "", "/setup#settings");
+  const { ports } = createBootstrapTestPorts("nancy.phone");
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <FirstRunFlow bootstrap={createBootstrap(ports)}>{() => null}</FirstRunFlow>, host);
+  try {
+    expect(location.hash).toBe("#settings");
+  } finally {
+    dispose();
+    host.remove();
+    history.replaceState(null, "", oldUrl);
+  }
+});
+
+it.each(["available", "unavailable"] as const)("uses a generic app label and keeps a second invite with storage %s", async storage => {
+  const first = shareFragment({
+    kind: "invite", nodeId: "a".repeat(64), resourceId: "opaque-private-resource-id", code: "first_invite_secret",
+    inviter: { name: "nancy", key: "b".repeat(64) },
+  });
+  const second = shareFragment({
+    kind: "invite", nodeId: "a".repeat(64), resourceId: "another-id", code: "second_invite_secret",
+    title: "garden", inviter: { name: "sluggo", key: "b".repeat(64) },
+  });
+  const oldUrl = location.href;
+  history.replaceState(null, "", `/setup${first}`);
+  const capabilities = { connectExisting: true, restore: false };
+  let phase = "empty";
+  const call = (request: BridgeRequest): BridgeReply => {
+    if (request.method === "bootstrap_state") return { ok: true, value: { phase, capabilities } };
+    if (request.method === "bootstrap_connect_existing") { phase = "ready"; return { ok: true, value: "offer" }; }
+    if (request.method === "bootstrap_cancel") return { ok: true, value: null };
+    throw new Error(`unexpected call: ${request.method}`);
+  };
+  const bootstrap = createRemoteBootstrap(createLoopbackChannel(call));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <FirstRunFlow bootstrap={bootstrap}>{() => <p>ready</p>}</FirstRunFlow>, host);
+  try {
+    await vi.waitFor(() => expect(host.textContent).toContain("nancy"));
+    expect(host.textContent).toContain("app");
+    expect(host.textContent).not.toContain("opaque-private-resource-id");
+
+    const save = storage === "unavailable"
+      ? vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("storage failed"); })
+      : undefined;
+    history.replaceState(null, "", `/setup${second}`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    save?.mockRestore();
+    expect(location.hash).toBe("");
+    expect(localStorage.getItem("haruspex.pending-invite")).toBe(storage === "available" ? second : null);
+    expect(host.textContent).toContain("sluggo");
+    expect(host.textContent).toContain("garden");
+
+    history.replaceState(null, "", "/setup#settings");
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(host.textContent).toContain("sluggo");
+    Array.from(host.querySelectorAll("button")).find(item => item.textContent === "link to an existing identity")!.click();
+    await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(second));
+  } finally {
+    vi.restoreAllMocks();
+    dispose();
+    host.remove();
+    localStorage.removeItem("haruspex.pending-invite");
+    history.replaceState(null, "", oldUrl);
   }
 });

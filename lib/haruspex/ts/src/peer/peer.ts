@@ -17,6 +17,7 @@ export type { AppConsent, ScopedPeer, ScopedResult } from "./apps.js";
 export type { AppData, AppDataListener, AppDataPeer, AppSend, AppSubscription } from "./apps.js";
 export { APP_DATA_MAX_BYTES, APP_DATA_PER_SENDER_PER_MINUTE, APP_DATA_SUBSCRIBERS_PER_APP } from "./apps.js";
 export type { PeerAccess, KnockFailure, KnockResult } from "./access.js";
+export type { PeerInvites, InviteInput, InviteResult } from "./invites.js";
 export { PeerAdminError } from "./admin.js";
 export type {
   AdminFailureReason, AdminInvite, AdminInviteOptions, AdminMember, AdminMemberListOptions, AdminRequest, AdminRequestDecision,

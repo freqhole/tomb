@@ -10,6 +10,7 @@ use crate::error::StoreError;
 use crate::identity::DeviceNode;
 
 mod admin;
+pub(crate) mod notifications;
 pub(crate) mod resource;
 
 pub struct SqliteInviteStore {

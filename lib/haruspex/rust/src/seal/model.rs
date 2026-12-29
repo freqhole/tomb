@@ -4,9 +4,11 @@
 
 use super::error::SealError;
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
+const TICKET_VERSION: u8 = 1;
 const MAX_SUITE_BYTES: usize = 32;
 const MAX_THREAD_BYTES: usize = 64;
+const MAX_STATE_IDS: usize = 3;
 
 /// one device of one identity, as named by a credential. `device` is the peer key text
 /// (`ed25519-v1:<hex>`); `identity` is the person the device belongs to.
@@ -76,6 +78,7 @@ pub struct Envelope {
     pub suite: String,
     pub thread: Vec<u8>,
     pub kind: EnvelopeKind,
+    pub state_ids: Vec<[u8; 32]>,
     pub body: Vec<u8>,
 }
 
@@ -85,6 +88,7 @@ impl Envelope {
             suite: suite.to_string(),
             thread: thread.to_vec(),
             kind,
+            state_ids: Vec::new(),
             body,
         }
     }
@@ -95,6 +99,10 @@ impl Envelope {
         out.push(self.thread.len() as u8);
         out.extend_from_slice(&self.thread);
         out.push(self.kind.byte());
+        out.push(self.state_ids.len() as u8);
+        for state_id in &self.state_ids {
+            out.extend_from_slice(state_id);
+        }
         out.extend_from_slice(&self.body);
         out
     }
@@ -107,10 +115,27 @@ impl Envelope {
         let suite = reader.text(MAX_SUITE_BYTES)?;
         let thread = reader.sized(MAX_THREAD_BYTES)?.to_vec();
         let kind = EnvelopeKind::from_byte(reader.byte()?).ok_or(SealError::MalformedEnvelope)?;
+        let count = reader.byte()? as usize;
+        if count > MAX_STATE_IDS
+            || (kind == EnvelopeKind::Welcome && count == 0)
+            || (kind != EnvelopeKind::Welcome && count != 1)
+        {
+            return Err(SealError::MalformedEnvelope);
+        }
+        let mut state_ids = Vec::with_capacity(count);
+        for _ in 0..count {
+            state_ids.push(
+                reader
+                    .fixed_32()?
+                    .try_into()
+                    .expect("fixed state id length"),
+            );
+        }
         Ok(Self {
             suite,
             thread,
             kind,
+            state_ids,
             body: reader.0.to_vec(),
         })
     }
@@ -134,7 +159,7 @@ impl Ticket {
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
-        let mut out = vec![VERSION, self.suite.len() as u8];
+        let mut out = vec![TICKET_VERSION, self.suite.len() as u8];
         out.extend_from_slice(self.suite.as_bytes());
         out.extend_from_slice(&self.bytes);
         out
@@ -142,7 +167,7 @@ impl Ticket {
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, SealError> {
         let mut reader = Reader(bytes);
-        if reader.byte()? != VERSION {
+        if reader.byte()? != TICKET_VERSION {
             return Err(SealError::MalformedEnvelope);
         }
         let suite = reader.text(MAX_SUITE_BYTES)?;
@@ -187,6 +212,8 @@ pub struct ThreadMeta {
     pub created_at: u64,
     pub rotated_at: u64,
     pub superseded_by: Option<Vec<u8>>,
+    pub lineage: Vec<String>,
+    pub pending_state_id: Option<String>,
 }
 
 impl ThreadMeta {
@@ -198,14 +225,24 @@ impl ThreadMeta {
             created_at: now,
             rotated_at: now,
             superseded_by: None,
+            lineage: Vec::new(),
+            pending_state_id: None,
         }
     }
 
     pub(super) fn to_text(&self) -> Vec<u8> {
         let superseded = self.superseded_by.as_deref().map(hex).unwrap_or_default();
+        let lineage = self.lineage.join(",");
+        let pending = self.pending_state_id.as_deref().unwrap_or_default();
         format!(
-            "{}\n{}\n{}\n{}\n{}",
-            self.suite, self.library, self.created_at, self.rotated_at, superseded
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            self.suite,
+            self.library,
+            self.created_at,
+            self.rotated_at,
+            superseded,
+            lineage,
+            pending
         )
         .into_bytes()
     }
@@ -218,6 +255,16 @@ impl ThreadMeta {
         let created_at = lines.next()?.parse().ok()?;
         let rotated_at = lines.next()?.parse().ok()?;
         let superseded = lines.next()?;
+        let lineage = lines
+            .next()?
+            .split(',')
+            .filter(|state| !state.is_empty())
+            .map(str::to_string)
+            .collect();
+        let pending_state_id = lines
+            .next()
+            .filter(|state| !state.is_empty())
+            .map(str::to_string);
         let superseded_by = if superseded.is_empty() {
             None
         } else {
@@ -230,6 +277,8 @@ impl ThreadMeta {
             created_at,
             rotated_at,
             superseded_by,
+            lineage,
+            pending_state_id,
         })
     }
 }
@@ -263,6 +312,15 @@ impl<'a> Reader<'a> {
             return Err(SealError::MalformedEnvelope);
         }
         let (head, rest) = self.0.split_at(len);
+        self.0 = rest;
+        Ok(head)
+    }
+
+    fn fixed_32(&mut self) -> Result<&'a [u8], SealError> {
+        let (head, rest) = self
+            .0
+            .split_at_checked(32)
+            .ok_or(SealError::MalformedEnvelope)?;
         self.0 = rest;
         Ok(head)
     }

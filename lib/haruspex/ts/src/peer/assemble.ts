@@ -98,6 +98,7 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     apps: core.apps,
     as: core.as,
     access: core.access,
+    invites: core.invites,
     outbox: core.outbox,
     inbox: core.inbox,
     shares: core.shares,
