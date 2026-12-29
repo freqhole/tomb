@@ -550,6 +550,10 @@ export class MiddenNode {
      */
     secret_key(): Uint8Array;
     /**
+     * closes the endpoint and waits for peers to receive the close notification.
+     */
+    shutdown(): Promise<void>;
+    /**
      * start a background accept loop that handles incoming iroh-blobs connections.
      *
      * call this once after creating the node to allow remote peers to pull blobs

@@ -79,6 +79,7 @@ export const middennode_proxy_admin: (a: number, b: number, c: number, d: number
 export const middennode_release_blob: (a: number, b: number, c: number) => [number, number];
 export const middennode_restrict_blob_to_peers: (a: number, b: number, c: number, d: any) => [number, number];
 export const middennode_secret_key: (a: number) => any;
+export const middennode_shutdown: (a: number) => any;
 export const middennode_start_blob_server: (a: number) => void;
 export const middennode_start_import: (a: number) => number;
 export const middennode_tune_radio: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: any) => any;
