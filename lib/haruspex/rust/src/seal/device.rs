@@ -16,6 +16,8 @@ use openmls::prelude::{
 use openmls_basic_credential::SignatureKeyPair;
 use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::storage::StorageProvider as _;
+use serde::{Deserialize, Serialize};
+use std::{collections::HashMap, fmt};
 
 use super::credential;
 use super::error::SealError;
@@ -31,6 +33,7 @@ const PADDING: usize = 128;
 /// the content type of the notice sent on an old thread when it moves to a new one.
 pub const REKEY_CONTENT_TYPE: &str = "haruspex:seal-rekey";
 const META_PREFIX: &[u8] = b"haruspex-seal/thread/";
+const REVERTED_PREFIX: &[u8] = b"haruspex-seal/reverted/";
 const MAX_CONTENT_TYPE_BYTES: usize = 64;
 
 pub struct Device {
@@ -40,6 +43,34 @@ pub struct Device {
     me: DeviceRef,
     /// past epochs kept for threads this device creates or joins from now on.
     retention: usize,
+}
+
+/// prior values for only the storage entries changed by one merged commit.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct MergeRecord {
+    pub(super) device: DeviceRef,
+    pub(super) thread: Vec<u8>,
+    pub(super) from_epoch: u64,
+    pub(super) to_epoch: u64,
+    pub(super) entries: Vec<StorageEntry>,
+}
+
+impl fmt::Debug for MergeRecord {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MergeRecord")
+            .field("thread", &"[redacted]")
+            .field("from_epoch", &self.from_epoch)
+            .field("to_epoch", &self.to_epoch)
+            .field("entry_count", &self.entries.len())
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct StorageEntry {
+    pub(super) key: Vec<u8>,
+    pub(super) old_value: Option<Vec<u8>>,
 }
 
 /// a commit this device made and has not merged: the group waits in the library's pending state.
@@ -387,18 +418,65 @@ impl Device {
     /// merges this device's pending commit; every own commit replaces its leaf, so it counts as
     /// a rotation. returns the new epoch.
     pub(super) fn merge_own(&self, thread: &[u8], now: u64) -> Result<u64, SealError> {
+        self.merge_own_with_record(thread, now)
+            .map(|(epoch, _)| epoch)
+    }
+
+    pub(super) fn merge_own_with_record(
+        &self,
+        thread: &[u8],
+        now: u64,
+    ) -> Result<(u64, MergeRecord), SealError> {
+        let from_epoch = self.epoch(thread).ok_or(SealError::UnknownThread)?;
+        let before = self.storage_snapshot();
         let epoch = self.merge_pending(thread)?;
         if let Some(mut meta) = self.thread_meta(thread) {
             meta.rotated_at = now;
             self.put_meta(&meta);
         }
-        Ok(epoch)
+        Ok((epoch, self.merge_record(thread, from_epoch, epoch, before)))
     }
 
     fn merge_pending(&self, thread: &[u8]) -> Result<u64, SealError> {
         let (mut group, _) = self.active(thread)?;
         group.merge_pending_commit(&self.provider).map_err(crypto)?;
+        self.clear_reverted(thread);
         Ok(group.epoch().as_u64())
+    }
+
+    #[allow(dead_code)] // the manager's rollback path uses this primitive in its follow-up card
+    pub(super) fn revert(&self, record: MergeRecord) -> Result<(), SealError> {
+        if record.device != self.me || record.from_epoch.checked_add(1) != Some(record.to_epoch) {
+            return Err(SealError::MalformedEnvelope);
+        }
+        let group = MlsGroup::load(
+            self.provider.storage(),
+            &GroupId::from_slice(&record.thread),
+        )
+        .map_err(crypto)?
+        .ok_or(SealError::UnknownThread)?;
+        if group.epoch().as_u64() != record.to_epoch {
+            return Err(SealError::MalformedEnvelope);
+        }
+
+        let mut values = self
+            .provider
+            .storage()
+            .values
+            .write()
+            .expect("storage lock");
+        for entry in record.entries {
+            match entry.old_value {
+                Some(value) => {
+                    values.insert(entry.key, value);
+                }
+                None => {
+                    values.remove(&entry.key);
+                }
+            }
+        }
+        values.insert(reverted_key(&record.thread), Vec::new());
+        Ok(())
     }
 
     /// drops this device's pending commit, if any.
@@ -436,6 +514,7 @@ impl Device {
             .self_update(&self.provider, &self.signer, LeafNodeParameters::default())
             .map_err(crypto)?;
         group.merge_pending_commit(&self.provider).map_err(crypto)?;
+        self.clear_reverted(thread);
         meta.rotated_at = now;
         self.put_meta(&meta);
         self.envelope(&meta, EnvelopeKind::Commit, bundle.commit())
@@ -470,6 +549,9 @@ impl Device {
             return Err(SealError::MalformedEnvelope);
         }
         let (mut group, meta) = self.active(thread)?;
+        if self.is_reverted(thread) {
+            return Err(SealError::Behind);
+        }
         let mut payload = vec![content_type.len() as u8];
         payload.extend_from_slice(content_type.as_bytes());
         payload.extend_from_slice(bytes);
@@ -487,11 +569,23 @@ impl Device {
         allowed: &[DeviceRef],
         now: u64,
     ) -> Result<Opened, SealError> {
+        self.open_with_record(envelope, allowed, now)
+            .map(|(opened, _)| opened)
+    }
+
+    pub(super) fn open_with_record(
+        &self,
+        envelope: &Envelope,
+        allowed: &[DeviceRef],
+        now: u64,
+    ) -> Result<(Opened, Option<MergeRecord>), SealError> {
         let info = suite::lookup(&envelope.suite)?;
         let message = MlsMessageIn::tls_deserialize_exact(&envelope.body)
             .map_err(|_| SealError::MalformedEnvelope)?;
         if envelope.kind == EnvelopeKind::Welcome {
-            return self.join(envelope, info, message, allowed, now);
+            return self
+                .join(envelope, info, message, allowed, now)
+                .map(|opened| (opened, None));
         }
         let (mut group, meta) = self.active(&envelope.thread)?;
         if meta.suite != envelope.suite {
@@ -511,6 +605,8 @@ impl Device {
         if protocol.epoch().as_u64() > group.epoch().as_u64() {
             return Err(SealError::Behind);
         }
+        let merge_state = (protocol.content_type() == ContentType::Commit)
+            .then(|| (group.epoch().as_u64(), self.storage_snapshot()));
         let processed = group
             .process_message_with_lifetime_policy(&self.provider, protocol, self.policy(now))
             .map_err(open_error)?;
@@ -527,12 +623,15 @@ impl Device {
                 if content_type == REKEY_CONTENT_TYPE {
                     self.supersede(&envelope.thread, &bytes);
                 }
-                Ok(Opened::Message {
-                    thread: envelope.thread.clone(),
-                    content_type,
-                    bytes,
-                    sender,
-                })
+                Ok((
+                    Opened::Message {
+                        thread: envelope.thread.clone(),
+                        content_type,
+                        bytes,
+                        sender,
+                    },
+                    None,
+                ))
             }
             ProcessedMessageContent::StagedCommitMessage(staged) => {
                 for add in staged.add_proposals() {
@@ -542,15 +641,26 @@ impl Device {
                 group
                     .merge_staged_commit(&self.provider, *staged)
                     .map_err(crypto)?;
+                self.clear_reverted(&envelope.thread);
+                let epoch = group.epoch().as_u64();
+                let record = merge_state.map(|(from_epoch, before)| {
+                    self.merge_record(&envelope.thread, from_epoch, epoch, before)
+                });
                 if group.is_active() {
-                    Ok(Opened::Commit {
-                        thread: envelope.thread.clone(),
-                        epoch: group.epoch().as_u64(),
-                    })
+                    Ok((
+                        Opened::Commit {
+                            thread: envelope.thread.clone(),
+                            epoch,
+                        },
+                        record,
+                    ))
                 } else {
-                    Ok(Opened::Removed {
-                        thread: envelope.thread.clone(),
-                    })
+                    Ok((
+                        Opened::Removed {
+                            thread: envelope.thread.clone(),
+                        },
+                        record,
+                    ))
                 }
             }
             _ => Err(SealError::Crypto(
@@ -572,6 +682,20 @@ impl Device {
             }
         }
         out
+    }
+
+    #[cfg(test)]
+    pub(super) fn test_exporter_secret(&self, thread: &[u8]) -> Result<Vec<u8>, SealError> {
+        let (group, _) = self.active(thread)?;
+        let secret = group
+            .export_secret(
+                self.provider.crypto(),
+                "haruspex/order-spike",
+                b"same-epoch-check",
+                32,
+            )
+            .map_err(crypto)?;
+        Ok(secret.as_slice().to_vec())
     }
 
     pub fn import_state(&self, state: &[u8]) -> Result<(), SealError> {
@@ -634,6 +758,7 @@ impl Device {
         }
         let group = staged.into_group(&self.provider).map_err(crypto)?;
         let thread = group.group_id().as_slice().to_vec();
+        self.clear_reverted(&thread);
         self.put_meta(&ThreadMeta {
             thread: thread.clone(),
             suite: info.id.to_string(),
@@ -711,6 +836,67 @@ impl Device {
             self.put_meta(&meta);
         }
     }
+
+    fn storage_snapshot(&self) -> HashMap<Vec<u8>, Vec<u8>> {
+        self.provider
+            .storage()
+            .values
+            .read()
+            .expect("storage lock")
+            .clone()
+    }
+
+    fn merge_record(
+        &self,
+        thread: &[u8],
+        from_epoch: u64,
+        to_epoch: u64,
+        before: HashMap<Vec<u8>, Vec<u8>>,
+    ) -> MergeRecord {
+        let after = self.storage_snapshot();
+        let mut entries = Vec::new();
+        for (key, old_value) in &before {
+            if after.get(key) != Some(old_value) {
+                entries.push(StorageEntry {
+                    key: key.clone(),
+                    old_value: Some(old_value.clone()),
+                });
+            }
+        }
+        for key in after.keys() {
+            if !before.contains_key(key) {
+                entries.push(StorageEntry {
+                    key: key.clone(),
+                    old_value: None,
+                });
+            }
+        }
+        MergeRecord {
+            device: self.me.clone(),
+            thread: thread.to_vec(),
+            from_epoch,
+            to_epoch,
+            entries,
+        }
+    }
+
+    fn is_reverted(&self, thread: &[u8]) -> bool {
+        self.provider
+            .storage()
+            .values
+            .read()
+            .expect("storage lock")
+            .contains_key(&reverted_key(thread))
+    }
+
+    fn clear_reverted(&self, thread: &[u8]) {
+        self.provider
+            .storage()
+            .values
+            .write()
+            .expect("storage lock")
+            .remove(&reverted_key(thread));
+    }
 }
 
 /// the lifetime of the leaf a thread's creator starts with (its first commit replaces it).
@@ -728,6 +914,10 @@ fn lifetime_from(now: u64, lifetime_ms: u64) -> Lifetime {
 
 fn meta_key(thread: &[u8]) -> Vec<u8> {
     [META_PREFIX, thread].concat()
+}
+
+fn reverted_key(thread: &[u8]) -> Vec<u8> {
+    [REVERTED_PREFIX, thread].concat()
 }
 
 /// the retention window and the padding are settings of each member, not of the group, so a

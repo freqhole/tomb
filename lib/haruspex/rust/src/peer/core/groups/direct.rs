@@ -39,7 +39,7 @@ pub(super) async fn send(ctx: &Context, to: &PeerKey, body: Value) -> Result<(),
     let local = relay::local_capabilities(ctx);
     let mut unsupported = false;
     for device in ctx.active_devices(to).await.map_err(failed)? {
-        let Ok(stream) = ctx.dial(&device).await else {
+        let Ok(stream) = ctx.dial_friend(&device, to).await else {
             continue;
         };
         let _close = CloseStream(stream.as_ref());

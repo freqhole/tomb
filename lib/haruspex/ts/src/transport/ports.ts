@@ -13,7 +13,7 @@ export interface Stream {
 }
 
 export interface DialError {
-  readonly kind: "unreachable" | "refused" | "timeout";
+  readonly kind: "unreachable" | "refused" | "timeout" | "busy";
   readonly detail?: string;
 }
 

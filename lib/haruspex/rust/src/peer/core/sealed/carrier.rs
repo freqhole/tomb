@@ -34,7 +34,10 @@ impl CiphertextCarrier for WireCarrier {
         let ctx = self.0.upgrade().ok_or("the peer is closed")?;
         let item = unframe(envelope.sealed.as_bytes(), 0).ok_or("a malformed sealed item")?;
         let device = PeerKey::parse(&envelope.device).map_err(|error| error.to_string())?;
-        match ctx.with_deadline(direct(&ctx, &device, &item)).await {
+        match ctx
+            .with_deadline(direct(&ctx, &envelope.to, &device, &item))
+            .await
+        {
             Ok(true) => return Ok(CarrierReceipt::Delivered),
             Ok(false) => {}
             Err(error) => tracing::debug!(%error, "sealed item device unavailable"),
@@ -61,8 +64,13 @@ impl CiphertextCarrier for WireCarrier {
 
 /// hands the item to the device itself; true once the device answered for it (an item it keeps
 /// to open later, after a commit it has not seen, is still the device's).
-async fn direct(ctx: &Context, device: &PeerKey, item: &HeldItem) -> Result<bool, PeerError> {
-    let Some(stream) = greet(ctx, device).await? else {
+async fn direct(
+    ctx: &Context,
+    identity: &PeerKey,
+    device: &PeerKey,
+    item: &HeldItem,
+) -> Result<bool, PeerError> {
+    let Some(stream) = greet(ctx, identity, device).await? else {
         return Ok(false);
     };
     let message = RelayMessage::Items {

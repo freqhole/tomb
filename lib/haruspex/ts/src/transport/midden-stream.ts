@@ -20,6 +20,7 @@ export interface MiddenNodeLike {
   open_bi(peerAddr: string, alpn: string): Promise<MiddenStreamLike>;
   /** resolves to null when the node's endpoint was closed. */
   accept(): Promise<MiddenStreamLike | null>;
+  shutdown?(): Promise<void>;
   free?(): void;
 }
 

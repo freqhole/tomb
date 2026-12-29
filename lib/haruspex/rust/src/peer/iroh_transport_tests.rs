@@ -1,7 +1,10 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -31,6 +34,281 @@ impl IrohAddressBook for TestAddressBook {
     fn resolve(&self, peer: &PeerKey) -> Option<EndpointAddr> {
         self.0.get(peer).cloned()
     }
+}
+
+#[derive(Debug)]
+struct CountingEcho(Arc<AtomicUsize>);
+
+impl iroh::protocol::ProtocolHandler for CountingEcho {
+    async fn accept(
+        &self,
+        connection: iroh::endpoint::Connection,
+    ) -> Result<(), iroh::protocol::AcceptError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+            let payload = crate::protocol::codec::read_raw_payload(&mut recv)
+                .await
+                .map_err(std::io::Error::other)?;
+            let message: FriendzMessage =
+                serde_json::from_slice(&payload).map_err(std::io::Error::other)?;
+            send.write_all(
+                &crate::protocol::codec::encode_message(&message).map_err(std::io::Error::other)?,
+            )
+            .await
+            .map_err(std::io::Error::other)?;
+            send.finish()?;
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn repeated_exchanges_reuse_one_connection() {
+    let signer = Ed25519Signer::from_seed(&[38; 32]);
+    let friend = Ed25519Signer::from_seed(&[41; 32]);
+    let sender = endpoint(&[37; 32]).await;
+    let receiver = endpoint(&[38; 32]).await;
+    let mut book = TestAddressBook::default();
+    book.0.insert(signer.key().clone(), direct_addr(&receiver));
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let router = iroh::protocol::Router::builder(receiver.clone())
+        .accept(super::HARUSPEX_ALPN, CountingEcho(accepted.clone()))
+        .spawn();
+    let transport = IrohTransport::new(
+        sender.clone(),
+        Ed25519Signer::from_seed(&[37; 32]).key().clone(),
+        Some(Arc::new(book)),
+    )
+    .unwrap();
+    let frame = serde_json::to_vec(&FriendzMessage::Core(CoreMessage::Hello {
+        v: 1,
+        node_id: transport.self_key().canonical_text().unwrap(),
+        username: None,
+        avatar_blob_id: None,
+        capabilities: Capabilities::new(BrowseCapability::Knock),
+    }))
+    .unwrap();
+    for _ in 0..3 {
+        let stream = transport
+            .dial_for_identity(signer.key(), friend.key())
+            .await
+            .unwrap();
+        stream.send(frame.clone()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), stream.next_frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        stream.close();
+    }
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        transport
+            .connection_meter
+            .lock()
+            .unwrap()
+            .counts
+            .get(friend.key()),
+        Some(&1)
+    );
+    let pool = transport.pool.lock().unwrap().clone().unwrap();
+    pool.close(receiver.id()).await.unwrap();
+    let stream = transport
+        .dial_for_identity(signer.key(), friend.key())
+        .await
+        .unwrap();
+    stream.send(frame).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), stream.next_frame())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    stream.close();
+    assert_eq!(accepted.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        transport
+            .connection_meter
+            .lock()
+            .unwrap()
+            .counts
+            .get(friend.key()),
+        Some(&2)
+    );
+    transport.shutdown().await.unwrap();
+    assert_eq!(
+        transport.dial(signer.key()).await.err().unwrap().kind,
+        DialErrorKind::Refused
+    );
+    router.shutdown().await.unwrap();
+    receiver.close().await;
+}
+
+#[tokio::test]
+async fn stalled_peers_do_not_block_reachable_peer_and_saturation_is_busy() {
+    let receiver = endpoint(&[45; 32]).await;
+    let sender = endpoint(&[46; 32]).await;
+    let remote = Ed25519Signer::from_seed(&[45; 32]);
+    let blackhole = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut book = TestAddressBook::default();
+    book.0.insert(remote.key().clone(), direct_addr(&receiver));
+    let stalled: Vec<_> = (50..54)
+        .map(|seed| Ed25519Signer::from_seed(&[seed; 32]))
+        .collect();
+    for peer in &stalled {
+        let id = super::node_id_from_peer_key(peer.key()).unwrap();
+        book.0.insert(
+            peer.key().clone(),
+            EndpointAddr::new(id).with_ip_addr(blackhole.local_addr().unwrap()),
+        );
+    }
+    let router = iroh::protocol::Router::builder(receiver.clone())
+        .accept(
+            super::HARUSPEX_ALPN,
+            CountingEcho(Arc::new(AtomicUsize::new(0))),
+        )
+        .spawn();
+    let transport = Arc::new(
+        IrohTransport::new(
+            sender.clone(),
+            Ed25519Signer::from_seed(&[46; 32]).key().clone(),
+            Some(Arc::new(book)),
+        )
+        .unwrap(),
+    );
+    let mut attempts = tokio::task::JoinSet::new();
+    for peer in &stalled {
+        let transport = transport.clone();
+        let key = peer.key().clone();
+        attempts.spawn(async move { transport.dial(&key).await });
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while transport.connection_meter.lock().unwrap().pending.len() != 4 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("four connection attempts should be pending");
+    let stream = tokio::time::timeout(Duration::from_secs(2), transport.dial(remote.key()))
+        .await
+        .expect("reachable peer must not wait for stalled attempts")
+        .unwrap();
+    stream.close();
+    attempts.abort_all();
+    while attempts.join_next().await.is_some() {}
+    transport.shutdown().await.unwrap();
+    router.shutdown().await.unwrap();
+    receiver.close().await;
+
+    let sender = endpoint(&[47; 32]).await;
+    let mut book = TestAddressBook::default();
+    for peer in &stalled {
+        let id = super::node_id_from_peer_key(peer.key()).unwrap();
+        book.0.insert(
+            peer.key().clone(),
+            EndpointAddr::new(id).with_ip_addr(blackhole.local_addr().unwrap()),
+        );
+    }
+    let transport = Arc::new(
+        IrohTransport::new(
+            sender.clone(),
+            Ed25519Signer::from_seed(&[47; 32]).key().clone(),
+            Some(Arc::new(book)),
+        )
+        .unwrap(),
+    );
+    let mut options = iroh_util::connection_pool::Options::default();
+    options.max_pending_connections = 4;
+    *transport.pool.lock().unwrap() = Some(iroh_util::connection_pool::ConnectionPool::new(
+        sender,
+        super::HARUSPEX_ALPN,
+        options,
+    ));
+    let mut attempts = tokio::task::JoinSet::new();
+    for peer in &stalled {
+        let transport = transport.clone();
+        let key = peer.key().clone();
+        attempts.spawn(async move { transport.dial(&key).await });
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while transport.connection_meter.lock().unwrap().pending.len() != 4 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("four connection attempts should be pending");
+    assert_eq!(
+        transport.dial(remote.key()).await.err().unwrap().kind,
+        DialErrorKind::Busy
+    );
+    attempts.abort_all();
+    while attempts.join_next().await.is_some() {}
+    transport.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires IROH_TEST_RELAY to name an accessible test relay"]
+async fn pooled_dial_uses_relay_only_address_hint() {
+    let relay_url: iroh::RelayUrl = std::env::var("IROH_TEST_RELAY")
+        .expect("set IROH_TEST_RELAY to an accessible test relay")
+        .parse()
+        .unwrap();
+    let relay_mode = RelayMode::Custom(iroh::RelayMap::from(relay_url.clone()));
+    let sender = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&[39; 32]))
+        .relay_mode(relay_mode.clone())
+        .clear_ip_transports()
+        .bind()
+        .await
+        .unwrap();
+    let receiver = Endpoint::builder(presets::Minimal)
+        .secret_key(SecretKey::from_bytes(&[40; 32]))
+        .relay_mode(relay_mode)
+        .clear_ip_transports()
+        .bind()
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(sender.online(), receiver.online());
+    })
+    .await
+    .expect("test endpoints should connect to their relay");
+
+    let remote = Ed25519Signer::from_seed(&[40; 32]);
+    let mut book = TestAddressBook::default();
+    book.0.insert(
+        remote.key().clone(),
+        EndpointAddr::new(receiver.id()).with_relay_url(relay_url),
+    );
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let router = iroh::protocol::Router::builder(receiver.clone())
+        .accept(super::HARUSPEX_ALPN, CountingEcho(accepted.clone()))
+        .spawn();
+    let transport = IrohTransport::new(
+        sender,
+        Ed25519Signer::from_seed(&[39; 32]).key().clone(),
+        Some(Arc::new(book)),
+    )
+    .unwrap();
+    let stream = transport.dial(remote.key()).await.unwrap();
+    let frame = serde_json::to_vec(&FriendzMessage::Core(CoreMessage::Hello {
+        v: 1,
+        node_id: transport.self_key().canonical_text().unwrap(),
+        username: None,
+        avatar_blob_id: None,
+        capabilities: Capabilities::new(BrowseCapability::Knock),
+    }))
+    .unwrap();
+    stream.send(frame).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), stream.next_frame())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(accepted.load(Ordering::SeqCst), 1);
+    stream.close();
+    transport.shutdown().await.unwrap();
+    router.shutdown().await.unwrap();
+    receiver.close().await;
 }
 
 #[test]
@@ -164,6 +442,154 @@ async fn send_hello(transport: &IrohTransport, from: &PeerKey, to: &PeerKey) {
     };
     assert_eq!(node_id, to.canonical_text().unwrap());
     stream.close();
+}
+
+#[tokio::test]
+async fn one_connection_serves_multiple_streams() {
+    let signer = Ed25519Signer::from_seed(&[32; 32]);
+    let sender = endpoint(&[31; 32]).await;
+    let receiver = endpoint(&[32; 32]).await;
+    let address = direct_addr(&receiver);
+    let transport = IrohTransport::new(receiver, signer.key().clone(), None).unwrap();
+    let (delivered, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let _registration = transport.on_stream(Arc::new(move |_, stream| {
+        let delivered = delivered.clone();
+        Box::pin(async move {
+            if stream.next_frame().await?.is_some() {
+                delivered.send(()).unwrap();
+            }
+            stream.close();
+            Ok(())
+        })
+    }));
+    let connection = sender.connect(address, super::HARUSPEX_ALPN).await.unwrap();
+    let message = FriendzMessage::Core(CoreMessage::Hello {
+        v: 1,
+        node_id: Ed25519Signer::from_seed(&[31; 32])
+            .key()
+            .canonical_text()
+            .unwrap(),
+        username: None,
+        avatar_blob_id: None,
+        capabilities: Capabilities::new(BrowseCapability::Knock),
+    });
+    let frame = crate::protocol::codec::encode_message(&message).unwrap();
+
+    for _ in 0..2 {
+        let (mut send, _recv) = connection.open_bi().await.unwrap();
+        send.write_all(&frame).await.unwrap();
+        send.finish().unwrap();
+        tokio::time::timeout(Duration::from_secs(2), received.recv())
+            .await
+            .expect("each stream should be delivered")
+            .unwrap();
+    }
+
+    connection.close(0u32.into(), b"done");
+    transport.shutdown().await.unwrap();
+    sender.close().await;
+}
+
+#[tokio::test]
+async fn excess_streams_are_refused_and_connection_close_stops_handlers() {
+    let signer = Ed25519Signer::from_seed(&[34; 32]);
+    let sender = endpoint(&[33; 32]).await;
+    let receiver = endpoint(&[34; 32]).await;
+    let address = direct_addr(&receiver);
+    let transport = IrohTransport::new(receiver, signer.key().clone(), None).unwrap();
+    let (started, mut starts) = tokio::sync::mpsc::unbounded_channel();
+    let (dropped, mut drops) = tokio::sync::mpsc::unbounded_channel();
+    let _registration = transport.on_stream(Arc::new(move |_, stream| {
+        let started = started.clone();
+        let dropped = dropped.clone();
+        Box::pin(async move {
+            struct OnDrop(tokio::sync::mpsc::UnboundedSender<()>);
+            impl Drop for OnDrop {
+                fn drop(&mut self) {
+                    let _ = self.0.send(());
+                }
+            }
+            let _guard = OnDrop(dropped);
+            let _stream = stream;
+            started.send(()).unwrap();
+            std::future::pending::<()>().await;
+            Ok(())
+        })
+    }));
+    let connection = sender.connect(address, super::HARUSPEX_ALPN).await.unwrap();
+    let mut streams = Vec::new();
+    for _ in 0..super::MAX_INBOUND_STREAMS {
+        let (mut send, recv) = connection.open_bi().await.unwrap();
+        send.write_all(b"x").await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), starts.recv())
+            .await
+            .expect("handler should start")
+            .unwrap();
+        streams.push((send, recv));
+    }
+    let (mut send, mut recv) = connection.open_bi().await.unwrap();
+    send.write_all(b"x").await.unwrap();
+    let mut byte = [0];
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), recv.read(&mut byte))
+            .await
+            .expect("excess stream should be refused")
+            .is_err()
+    );
+    assert!(starts.try_recv().is_err());
+
+    connection.close(0u32.into(), b"done");
+    for _ in 0..super::MAX_INBOUND_STREAMS {
+        tokio::time::timeout(super::DIAL_TIMEOUT + Duration::from_secs(2), drops.recv())
+            .await
+            .expect("closing the connection should stop handlers")
+            .unwrap();
+    }
+    drop(streams);
+    transport.shutdown().await.unwrap();
+    sender.close().await;
+}
+
+#[tokio::test]
+async fn connection_close_allows_in_flight_handler_to_finish() {
+    let signer = Ed25519Signer::from_seed(&[36; 32]);
+    let sender = endpoint(&[35; 32]).await;
+    let receiver = endpoint(&[36; 32]).await;
+    let address = direct_addr(&receiver);
+    let transport = IrohTransport::new(receiver, signer.key().clone(), None).unwrap();
+    let (started, mut starts) = tokio::sync::mpsc::unbounded_channel();
+    let (finished, mut finishes) = tokio::sync::mpsc::unbounded_channel();
+    let continue_handler = Arc::new(tokio::sync::Notify::new());
+    let _registration = transport.on_stream(Arc::new({
+        let continue_handler = Arc::clone(&continue_handler);
+        move |_, _stream| {
+            let started = started.clone();
+            let finished = finished.clone();
+            let continue_handler = Arc::clone(&continue_handler);
+            Box::pin(async move {
+                started.send(()).unwrap();
+                continue_handler.notified().await;
+                finished.send(()).unwrap();
+                Ok(())
+            })
+        }
+    }));
+    let connection = sender.connect(address, super::HARUSPEX_ALPN).await.unwrap();
+    let (mut send, _recv) = connection.open_bi().await.unwrap();
+    send.write_all(b"x").await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), starts.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    connection.close(0u32.into(), b"done");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    continue_handler.notify_one();
+    tokio::time::timeout(Duration::from_secs(2), finishes.recv())
+        .await
+        .expect("an in-flight handler should finish after connection closure")
+        .unwrap();
+    transport.shutdown().await.unwrap();
+    sender.close().await;
 }
 
 #[tokio::test]

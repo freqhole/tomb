@@ -130,9 +130,17 @@ impl Transport for DeferredIrohTransport {
     }
 
     async fn dial(&self, to: &PeerKey) -> Result<Box<dyn Stream>, crate::peer::DialError> {
+        self.dial_for_identity(to, to).await
+    }
+
+    async fn dial_for_identity(
+        &self,
+        to: &PeerKey,
+        identity: &PeerKey,
+    ) -> Result<Box<dyn Stream>, crate::peer::DialError> {
         let transport = self.state.lock().unwrap().transport.clone();
         match transport {
-            Some(transport) => transport.dial(to).await,
+            Some(transport) => transport.dial_for_identity(to, identity).await,
             None => Err(crate::peer::DialError::new(
                 crate::peer::DialErrorKind::Unreachable,
                 Some("transport is connecting".to_owned()),

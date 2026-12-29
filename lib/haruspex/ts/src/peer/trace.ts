@@ -8,7 +8,7 @@ import type { SyncFinding } from "../sync/handler.js";
 
 export type TraceEvent = { readonly at: UnixMillis } & (
   /** a dial to `to` failed or was refused. */
-  | { readonly kind: "dial_failed"; readonly to: PeerKey; readonly reason: "unreachable" | "refused" | "timeout" }
+  | { readonly kind: "dial_failed"; readonly to: PeerKey; readonly reason: "unreachable" | "refused" | "timeout" | "busy" }
   /** a signed item was sent straight to its target. */
   | { readonly kind: "sent"; readonly item: string; readonly what: string; readonly to: PeerKey }
   /** a relay acknowledged an item handed to it. */

@@ -94,6 +94,15 @@ pub trait Transport: Send + Sync {
     /// opens a bidirectional stream to the given peer.
     async fn dial(&self, to: &PeerKey) -> Result<Box<dyn Stream>, DialError>;
 
+    /// opens a stream to a device belonging to the given identity.
+    async fn dial_for_identity(
+        &self,
+        to: &PeerKey,
+        _identity: &PeerKey,
+    ) -> Result<Box<dyn Stream>, DialError> {
+        self.dial(to).await
+    }
+
     /// starts network work; peers call this in the background after their first local snapshot.
     async fn start(&self) -> io::Result<()> {
         Ok(())
@@ -133,6 +142,8 @@ pub enum DialErrorKind {
     Refused,
     #[error("timeout")]
     Timeout,
+    #[error("busy")]
+    Busy,
 }
 
 /// a dial failure with an optional transport diagnostic.

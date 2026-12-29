@@ -605,7 +605,7 @@ impl Context {
             }
             known.cloned()
         };
-        let Ok(stream) = self.dial(device).await else {
+        let Ok(stream) = self.dial_friend(device, peer).await else {
             return Ok(());
         };
         let result = self

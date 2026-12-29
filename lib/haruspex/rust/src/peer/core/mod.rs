@@ -400,32 +400,23 @@ struct Context {
     dial_meter: Mutex<DialMeter>,
 }
 
-/// connection attempts per friend in the current clock minute, logged at info so pacing
-/// changes can be measured. `owners` maps a friend's device keys back to the friend.
+/// exchanges per friend in the current clock minute.
 #[derive(Default)]
 struct DialMeter {
-    owners: HashMap<PeerKey, PeerKey>,
     minute: i64,
     counts: HashMap<PeerKey, u32>,
 }
 
 impl DialMeter {
-    fn own(&mut self, identity: &PeerKey, devices: &[PeerKey]) {
-        for device in devices.iter().filter(|device| *device != identity) {
-            self.owners.insert(device.clone(), identity.clone());
-        }
-    }
-
-    fn count(&mut self, device: &PeerKey, now: i64) -> (PeerKey, u32) {
+    fn count(&mut self, identity: &PeerKey, now: i64) -> u32 {
         let minute = now.div_euclid(60_000);
         if self.minute != minute {
             self.minute = minute;
             self.counts.clear();
         }
-        let friend = self.owners.get(device).unwrap_or(device).clone();
-        let attempts = self.counts.entry(friend.clone()).or_default();
-        *attempts += 1;
-        (friend, *attempts)
+        let exchanges = self.counts.entry(identity.clone()).or_default();
+        *exchanges += 1;
+        *exchanges
     }
 }
 
@@ -759,21 +750,29 @@ impl Drop for PeerCore {
 
 impl Context {
     async fn dial(&self, key: &PeerKey) -> Result<Box<dyn super::Stream>, DialError> {
+        self.dial_friend(key, key).await
+    }
+
+    async fn dial_friend(
+        &self,
+        key: &PeerKey,
+        identity: &PeerKey,
+    ) -> Result<Box<dyn super::Stream>, DialError> {
         if !self.network_stopped.is_cancelled() {
-            let (friend, attempts) = self
+            let exchanges = self
                 .dial_meter
                 .lock()
                 .unwrap()
-                .count(key, self.options.clock.now().get());
-            let peer = hex::encode(&friend.public_key[..friend.public_key.len().min(4)]);
-            tracing::info!(%peer, attempts, "connection attempts to this friend this minute");
+                .count(identity, self.options.clock.now().get());
+            let peer = hex::encode(&identity.public_key[..identity.public_key.len().min(4)]);
+            tracing::info!(%peer, exchanges, "exchanges to this friend this minute");
         }
         tokio::select! {
             biased;
             _ = self.network_stopped.cancelled() => Err(DialError::new(
                 super::DialErrorKind::Refused, Some("peer networking is stopped".into()),
             )),
-            result = self.options.transport.dial(key) => result,
+            result = self.options.transport.dial_for_identity(key, identity) => result,
         }
     }
 

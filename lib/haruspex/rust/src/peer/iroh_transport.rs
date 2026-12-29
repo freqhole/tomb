@@ -6,14 +6,15 @@
 //! proof is required. if the node and device keys diverge, use signed bind.
 
 use std::{
+    collections::HashMap,
     fs::OpenOptions,
     io::{self, Write},
     path::Path,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 #[cfg(unix)]
@@ -21,14 +22,16 @@ use std::os::unix::fs::OpenOptionsExt;
 
 use async_trait::async_trait;
 use iroh::{
+    address_lookup::memory::MemoryLookup,
     endpoint::presets,
     endpoint::{
         ConnectError, ConnectWithOptsError, ConnectingError, Connection, ConnectionError,
         RecvStream, SendStream,
     },
     protocol::{AcceptError, ProtocolHandler, Router},
-    Endpoint, EndpointAddr, SecretKey,
+    Endpoint, EndpointAddr, EndpointId, SecretKey,
 };
+use iroh_util::connection_pool::{ConnectionPool, ConnectionRef, Options, PoolConnectError};
 use tokio::{sync::Mutex as AsyncMutex, task::JoinSet};
 
 use crate::{
@@ -50,6 +53,8 @@ use super::iroh_key_map::{node_id_from_peer_key, peer_key_from_node_id};
 
 const HARUSPEX_ALPN: &[u8] = b"haruspex/1";
 const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_INBOUND_STREAMS: usize = 32;
 
 /// resolves a peer key to its iroh endpoint address when direct address hints
 /// are available.
@@ -214,8 +219,95 @@ pub struct IrohTransport {
     closing: Closing,
     router: Router,
     shutdown_lock: AsyncMutex<()>,
-    dial_slots: tokio::sync::Semaphore,
-    next_dial: AsyncMutex<tokio::time::Instant>,
+    pool: Mutex<Option<ConnectionPool>>,
+    hints: MemoryLookup,
+    stopped: AtomicBool,
+    connection_meter: Arc<Mutex<ConnectionMeter>>,
+}
+
+#[derive(Default)]
+struct ConnectionMeter {
+    pending: HashMap<EndpointId, HashMap<PeerKey, usize>>,
+    minute: u64,
+    counts: HashMap<PeerKey, u32>,
+}
+
+struct PendingIdentity {
+    meter: Arc<Mutex<ConnectionMeter>>,
+    node_id: EndpointId,
+    identity: PeerKey,
+}
+
+impl PendingIdentity {
+    fn new(meter: Arc<Mutex<ConnectionMeter>>, node_id: EndpointId, identity: &PeerKey) -> Self {
+        *meter
+            .lock()
+            .unwrap()
+            .pending
+            .entry(node_id)
+            .or_default()
+            .entry(identity.clone())
+            .or_default() += 1;
+        Self {
+            meter,
+            node_id,
+            identity: identity.clone(),
+        }
+    }
+}
+
+impl Drop for PendingIdentity {
+    fn drop(&mut self) {
+        let mut meter = self.meter.lock().unwrap();
+        if let Some(identities) = meter.pending.get_mut(&self.node_id) {
+            if let Some(count) = identities.get_mut(&self.identity) {
+                *count -= 1;
+                if *count == 0 {
+                    identities.remove(&self.identity);
+                }
+            }
+            if identities.is_empty() {
+                meter.pending.remove(&self.node_id);
+            }
+        }
+    }
+}
+
+impl ConnectionMeter {
+    fn record(&mut self, node_id: EndpointId) {
+        let identity = self
+            .pending
+            .get(&node_id)
+            .filter(|identities| identities.len() == 1)
+            .and_then(|identities| identities.keys().next().cloned());
+        let attributed = identity.is_some();
+        let Some(identity) = identity.or_else(|| peer_key_from_node_id(&node_id.to_string()))
+        else {
+            tracing::warn!(
+                code = "transport.connection_meter_unmapped",
+                "iroh connection could not be counted"
+            );
+            return;
+        };
+        let minute = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(now) => now.as_secs() / 60,
+            Err(_) => {
+                tracing::warn!(
+                    code = "transport.connection_meter_clock",
+                    "iroh connection counter clock is invalid"
+                );
+                0
+            }
+        };
+        if self.minute != minute {
+            self.minute = minute;
+            self.counts.clear();
+        }
+        let connections = self.counts.entry(identity.clone()).or_default();
+        *connections += 1;
+        let peer = hex::encode(&identity.public_key[..identity.public_key.len().min(4)]);
+        tracing::info!(code = "transport.connections_opened", %peer, connections, attributed, "iroh connections opened this minute");
+    }
 }
 
 /// streams still flushing their last frames; shutdown waits for them.
@@ -244,6 +336,26 @@ impl IrohTransport {
         let handler = Arc::new(Mutex::new(None));
         let unmapped_node_id_count = Arc::new(AtomicU64::new(0));
         let closing = Closing::default();
+        let connection_meter = Arc::new(Mutex::new(ConnectionMeter::default()));
+        let hints = MemoryLookup::new();
+        endpoint
+            .address_lookup()
+            .map_err(|error| DialError::new(DialErrorKind::Refused, Some(error.to_string())))?
+            .add(hints.clone());
+        let mut options = Options::default();
+        options.idle_timeout = POOL_IDLE_TIMEOUT;
+        options.connect_timeout = DIAL_TIMEOUT;
+        options = options.with_on_connected({
+            let meter = Arc::clone(&connection_meter);
+            move |_endpoint, connection| {
+                let meter = Arc::clone(&meter);
+                async move {
+                    meter.lock().unwrap().record(connection.remote_id());
+                    Ok(())
+                }
+            }
+        });
+        let pool = ConnectionPool::new(endpoint.clone(), HARUSPEX_ALPN, options);
         let router = Router::builder(endpoint.clone())
             .accept(
                 HARUSPEX_ALPN,
@@ -265,8 +377,10 @@ impl IrohTransport {
             closing,
             router,
             shutdown_lock: AsyncMutex::new(()),
-            dial_slots: tokio::sync::Semaphore::new(4),
-            next_dial: AsyncMutex::new(tokio::time::Instant::now()),
+            pool: Mutex::new(Some(pool)),
+            hints,
+            stopped: AtomicBool::new(false),
+            connection_meter,
         })
     }
 
@@ -279,9 +393,11 @@ impl IrohTransport {
     /// closes the listener and all active connections.
     pub async fn shutdown(&self) -> io::Result<()> {
         let _guard = self.shutdown_lock.lock().await;
-        self.dial_slots.close();
+        self.stopped.store(true, Ordering::Release);
+        let pool = self.pool.lock().unwrap().take();
         let closing = std::mem::take(&mut *self.closing.lock().unwrap());
         let _ = tokio::time::timeout(DIAL_TIMEOUT, closing.join_all()).await;
+        drop(pool);
         let result = self.router.shutdown().await.map_err(io::Error::other);
         self.endpoint.close().await;
         result
@@ -312,13 +428,12 @@ impl Drop for IrohTransport {
     }
 }
 
-#[async_trait]
-impl Transport for IrohTransport {
-    fn self_key(&self) -> &PeerKey {
-        &self.self_key
-    }
-
-    async fn dial(&self, to: &PeerKey) -> Result<Box<dyn Stream>, DialError> {
+impl IrohTransport {
+    async fn dial_for(
+        &self,
+        to: &PeerKey,
+        identity: &PeerKey,
+    ) -> Result<Box<dyn Stream>, DialError> {
         let result: Result<Box<dyn Stream>, DialError> = async {
             let node_id = node_id_from_peer_key(to).ok_or_else(|| {
                 DialError::new(
@@ -337,39 +452,33 @@ impl Transport for IrohTransport {
                     Some("address book returned an address for a different node id".to_owned()),
                 ));
             }
-            let _slot = self.dial_slots.acquire().await.map_err(|_| {
-                DialError::new(
-                    DialErrorKind::Refused,
-                    Some("iroh transport has closed".into()),
-                )
-            })?;
-            {
-                let mut next = self.next_dial.lock().await;
-                tokio::time::sleep_until(*next).await;
-                *next = tokio::time::Instant::now() + Duration::from_millis(100);
-            }
-            if self.dial_slots.is_closed() {
+            if self.stopped.load(Ordering::Acquire) {
                 return Err(DialError::new(
                     DialErrorKind::Refused,
                     Some("iroh transport has closed".into()),
                 ));
             }
-
-            let connection = match tokio::time::timeout(
-                DIAL_TIMEOUT,
-                self.endpoint.connect(addr, HARUSPEX_ALPN),
-            )
-            .await
-            {
-                Ok(Ok(connection)) => connection,
-                Ok(Err(error)) => return Err(connect_error(error)),
-                Err(_) => {
-                    return Err(DialError::new(
-                        DialErrorKind::Timeout,
-                        Some("iroh connection timed out".to_owned()),
-                    ));
-                }
-            };
+            if !addr.addrs.is_empty() {
+                self.hints.set_endpoint_info(addr);
+            } else {
+                self.hints.remove_endpoint_info(node_id);
+            }
+            let pool = self.pool.lock().unwrap().clone().ok_or_else(|| {
+                DialError::new(
+                    DialErrorKind::Refused,
+                    Some("iroh transport has closed".into()),
+                )
+            })?;
+            let _identity =
+                PendingIdentity::new(Arc::clone(&self.connection_meter), node_id, identity);
+            let pooled = Arc::new(pool.get_or_connect(node_id).await.map_err(pool_error)?);
+            if self.stopped.load(Ordering::Acquire) {
+                return Err(DialError::new(
+                    DialErrorKind::Refused,
+                    Some("iroh transport has closed".into()),
+                ));
+            }
+            let connection = (**pooled).clone();
             let (send, recv) = match tokio::time::timeout(DIAL_TIMEOUT, connection.open_bi()).await
             {
                 Ok(Ok(streams)) => streams,
@@ -384,6 +493,7 @@ impl Transport for IrohTransport {
 
             Ok::<Box<dyn Stream>, DialError>(Box::new(IrohStream::new(
                 connection,
+                Some(pooled),
                 send,
                 recv,
                 Arc::clone(&self.closing),
@@ -401,6 +511,25 @@ impl Transport for IrohTransport {
             ),
         }
         result
+    }
+}
+
+#[async_trait]
+impl Transport for IrohTransport {
+    fn self_key(&self) -> &PeerKey {
+        &self.self_key
+    }
+
+    async fn dial(&self, to: &PeerKey) -> Result<Box<dyn Stream>, DialError> {
+        self.dial_for(to, to).await
+    }
+
+    async fn dial_for_identity(
+        &self,
+        to: &PeerKey,
+        identity: &PeerKey,
+    ) -> Result<Box<dyn Stream>, DialError> {
+        self.dial_for(to, identity).await
     }
 
     fn on_stream(&self, handler: StreamHandler) -> Cancel {
@@ -459,38 +588,95 @@ impl ProtocolHandler for IrohProtocolHandler {
             return Ok(());
         };
         tracing::debug!(%peer, "iroh transport accepted a mapped connection");
-        let (send, recv) = connection.accept_bi().await.inspect_err(|_| {
+        let mut handlers = JoinSet::new();
+        loop {
+            tokio::select! {
+                completed = handlers.join_next(), if !handlers.is_empty() => {
+                    if let Some(Err(_)) = completed {
+                        tracing::warn!(
+                            code = "transport.handler_task_failed",
+                            %peer,
+                            "iroh transport stream handler task failed"
+                        );
+                    }
+                }
+                incoming = connection.accept_bi() => {
+                    let (mut send, mut recv) = match incoming {
+                        Ok(streams) => streams,
+                        Err(error) => {
+                            if !matches!(
+                                error,
+                                ConnectionError::ApplicationClosed(_)
+                                    | ConnectionError::LocallyClosed
+                                    | ConnectionError::TimedOut
+                            ) {
+                                tracing::warn!(
+                                    code = "peer_transport.accept_stream_failed",
+                                    %peer,
+                                    "iroh transport could not accept a stream"
+                                );
+                            }
+                            break;
+                        }
+                    };
+                    if handlers.len() >= MAX_INBOUND_STREAMS {
+                        let _ = send.reset(0u32.into());
+                        let _ = recv.stop(0u32.into());
+                        tracing::debug!(%peer, "iroh transport refused an excess stream");
+                        continue;
+                    }
+                    let stream = Box::new(IrohStream::new(
+                        connection.clone(),
+                        None,
+                        send,
+                        recv,
+                        Arc::clone(&self.closing),
+                    ));
+                    let handler = self
+                        .handler
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .map(|(_, handler)| Arc::clone(handler));
+                    if let Some(handler) = handler {
+                        let from = from.clone();
+                        let peer = peer.to_owned();
+                        handlers.spawn(async move {
+                            if let Err(error) = handler(from, stream).await {
+                                tracing::warn!(
+                                    code = "transport.handler_failed",
+                                    %peer,
+                                    error_kind = ?error.kind(),
+                                    "iroh transport stream handler failed"
+                                );
+                            }
+                        });
+                    } else {
+                        tracing::debug!(%peer, "iroh transport refused a stream without a handler");
+                        stream.close();
+                    }
+                }
+            }
+        }
+        if tokio::time::timeout(DIAL_TIMEOUT, async {
+            while let Some(result) = handlers.join_next().await {
+                if result.is_err() {
+                    tracing::warn!(
+                        code = "transport.handler_drain_failed",
+                        %peer,
+                        "iroh transport stream handler task failed while draining"
+                    );
+                }
+            }
+        })
+        .await
+        .is_err()
+        {
             tracing::warn!(
-                code = "peer_transport.accept_stream_failed",
+                code = "transport.handler_drain_timeout",
                 %peer,
-                "iroh transport could not accept a stream"
+                "iroh transport stream handlers did not finish in time"
             );
-        })?;
-        let stream = Box::new(IrohStream::new(
-            connection,
-            send,
-            recv,
-            Arc::clone(&self.closing),
-        ));
-        let handler = self
-            .handler
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|(_, handler)| Arc::clone(handler));
-        if let Some(handler) = handler {
-            handler(from, stream).await.map_err(|error| {
-                tracing::warn!(
-                    code = "transport.handler_failed",
-                    %peer,
-                    error_kind = ?error.kind(),
-                    "iroh transport stream handler failed"
-                );
-                AcceptError::from_err(error)
-            })?;
-        } else {
-            tracing::debug!(%peer, "iroh transport refused a stream without a handler");
-            stream.close();
         }
         Ok(())
     }
@@ -500,15 +686,23 @@ impl ProtocolHandler for IrohProtocolHandler {
 
 struct IrohStream {
     connection: Connection,
+    pool_ref: Option<Arc<ConnectionRef>>,
     send: Arc<AsyncMutex<SendStream>>,
     recv: Arc<AsyncMutex<RecvStream>>,
     closing: Closing,
 }
 
 impl IrohStream {
-    fn new(connection: Connection, send: SendStream, recv: RecvStream, closing: Closing) -> Self {
+    fn new(
+        connection: Connection,
+        pool_ref: Option<Arc<ConnectionRef>>,
+        send: SendStream,
+        recv: RecvStream,
+        closing: Closing,
+    ) -> Self {
         Self {
             connection,
+            pool_ref,
             send: Arc::new(AsyncMutex::new(send)),
             recv: Arc::new(AsyncMutex::new(recv)),
             closing,
@@ -541,11 +735,12 @@ impl Stream for IrohStream {
         let send = Arc::clone(&self.send);
         let recv = Arc::clone(&self.recv);
         let connection = self.connection.clone();
+        let pool_ref = self.pool_ref.clone();
         match tokio::runtime::Handle::try_current() {
             Ok(runtime) => {
                 let mut closing = self.closing.lock().unwrap();
                 while closing.try_join_next().is_some() {}
-                closing.spawn_on(close_stream(connection, send, recv), &runtime);
+                closing.spawn_on(close_stream(connection, pool_ref, send, recv), &runtime);
             }
             Err(_) => connection.close(0u32.into(), b"stream closed"),
         }
@@ -554,6 +749,7 @@ impl Stream for IrohStream {
 
 async fn close_stream(
     connection: Connection,
+    _pool_ref: Option<Arc<ConnectionRef>>,
     send: Arc<AsyncMutex<SendStream>>,
     recv: Arc<AsyncMutex<RecvStream>>,
 ) {
@@ -577,7 +773,21 @@ fn invalid_data(error: serde_json::Error) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
 }
 
-fn connect_error(error: ConnectError) -> DialError {
+fn pool_error(error: PoolConnectError) -> DialError {
+    let kind = match &error {
+        PoolConnectError::Shutdown { .. } | PoolConnectError::Closed { .. } => {
+            DialErrorKind::Refused
+        }
+        PoolConnectError::Timeout { .. } => DialErrorKind::Timeout,
+        PoolConnectError::TooManyConnections { .. }
+        | PoolConnectError::TooManyPendingConnections { .. } => DialErrorKind::Busy,
+        PoolConnectError::ConnectError { source, .. } => return connect_error(source),
+        _ => DialErrorKind::Unreachable,
+    };
+    DialError::new(kind, Some(error.to_string()))
+}
+
+fn connect_error(error: &ConnectError) -> DialError {
     let kind = match error {
         ConnectError::Connect {
             source: ConnectWithOptsError::LocallyRejected { .. },

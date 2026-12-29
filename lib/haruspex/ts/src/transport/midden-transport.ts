@@ -1,6 +1,6 @@
 import type { PeerKey } from "../identity/foundation/types.js";
 import { logger } from "../log.js";
-import { acceptMiddenStream, openMiddenStream } from "./midden-stream.js";
+import { acceptMiddenStream, MiddenStreamError, openMiddenStream } from "./midden-stream.js";
 import type { MiddenNodeLike, MiddenStream } from "./midden-stream.js";
 import { nodeIdFromPeerKey, peerKeyFromNodeId } from "./node-key.js";
 import type { DialError, Stream, Transport, TransportStatus } from "./ports.js";
@@ -36,6 +36,9 @@ function asStream(stream: MiddenStream): Stream {
 
 function dialError(error: unknown): DialError {
   const detail = error instanceof Error ? error.message : String(error);
+  if (error instanceof MiddenStreamError && error.cause instanceof Error && error.cause.name === "MiddenPoolBusy") {
+    return { kind: "busy", detail };
+  }
   const kind = /timed?\s*out|timeout/i.test(detail) ? "timeout"
     : /refused/i.test(detail) ? "refused" : "unreachable";
   return { kind, detail };
@@ -62,13 +65,9 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
   let registration: { handler: Parameters<Transport["onStream"]>[0] } | undefined;
   let accepting = false;
   let ended = false;
-  let nodeFreed = false;
+  let closing: Promise<void> | undefined;
   let status: TransportStatus = "connecting";
   const statusListeners = new Set<(status: TransportStatus) => void>();
-  const dialWaiters: (() => void)[] = [];
-  let activeDials = 0;
-  let nextDial = 0;
-  let dialTurn = Promise.resolve();
 
   function setStatus(next: TransportStatus): void {
     if (status === next) return;
@@ -124,6 +123,29 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
     void acceptLoop();
   }
 
+  function shutdown(): Promise<void> {
+    if (closing) return closing;
+    ended = true;
+    registration = undefined;
+    setStatus("offline");
+    if (typeof window !== "undefined") window.removeEventListener("pagehide", onPageHide);
+    closing = (async () => {
+      try {
+        await node.shutdown?.();
+      } finally {
+        node.free?.();
+      }
+    })();
+    return closing;
+  }
+
+  function onPageHide(event: PageTransitionEvent): void {
+    if (event.persisted) return;
+    void shutdown().catch(() => log.error("shutdown-failed", "midden shutdown failed"));
+  }
+
+  if (typeof window !== "undefined") window.addEventListener("pagehide", onPageHide);
+
   return {
     self,
     get unmappableNodeIds() { return unmappableNodeIds; },
@@ -140,18 +162,13 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
         return { ok: false, error: { kind: "refused", detail: "unsupported peer key" } };
       }
       const peer = nodeId.slice(0, 8);
-      if (activeDials === 4) await new Promise<void>(resolve => dialWaiters.push(resolve));
-      else activeDials++;
       try {
-        const turn = dialTurn.then(async () => {
-          const wait = nextDial - performance.now();
-          if (!ended && wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
-          nextDial = performance.now() + 100;
-        });
-        dialTurn = turn;
-        await turn;
         if (ended) return { ok: false, error: { kind: "refused", detail: "midden transport has closed" } };
         const stream = await openMiddenStream(node, book?.lookup(to) ?? nodeId, alpn, options);
+        if (ended) {
+          stream.close();
+          return { ok: false, error: { kind: "refused", detail: "midden transport has closed" } };
+        }
         if (stream.alpn !== alpn || peerKeyFromNodeId(stream.peerNodeId) !== to) {
           log.warn("dial-mismatch", "peer dial refused", { reason: "invalid", peer });
           stream.close();
@@ -161,10 +178,6 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
       } catch (error) {
         log.warn("dial-failed", "peer dial failed", { reason: "failed", peer });
         return { ok: false, error: dialError(error) };
-      } finally {
-        const next = dialWaiters.shift();
-        if (next) next();
-        else activeDials--;
       }
     },
     onStream(next) {
@@ -181,13 +194,6 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
         }
       };
     },
-    async shutdown() {
-      if (nodeFreed) return;
-      nodeFreed = true;
-      ended = true;
-      registration = undefined;
-      setStatus("offline");
-      node.free?.();
-    },
+    shutdown,
   };
 }

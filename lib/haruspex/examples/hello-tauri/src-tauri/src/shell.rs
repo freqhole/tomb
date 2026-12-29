@@ -47,6 +47,12 @@ fn log_from_webview(level: String, message: String) {
     }
 }
 
+fn shutdown_peer(bridge: &PeerBridge) {
+    if let Err(error) = tauri::async_runtime::block_on(bridge.shutdown()) {
+        tracing::error!(code = "hello_tauri.peer_shutdown_failed", %error, "could not shut down peer");
+    }
+}
+
 // electron equivalent: ipcMain.handle forwards a request to PeerBridge::call and
 // PeerCore's change hook sends changed_event() to the renderer.
 pub fn run() {
@@ -116,12 +122,17 @@ pub fn run() {
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
                 if let Some(bridge) = window.try_state::<PeerBridge>() {
-                    if let Err(error) = tauri::async_runtime::block_on(bridge.shutdown()) {
-                        tracing::error!(%error, "could not shut down peer");
-                    }
+                    shutdown_peer(&bridge);
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("failed to start hello-tauri");
+        .build(tauri::generate_context!())
+        .expect("failed to start hello-tauri")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+                if let Some(bridge) = app.try_state::<PeerBridge>() {
+                    shutdown_peer(&bridge);
+                }
+            }
+        });
 }

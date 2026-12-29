@@ -268,7 +268,6 @@ impl Context {
         if let Some(position) = keys.iter().position(|key| key == identity) {
             keys[..=position].rotate_right(1);
         }
-        self.dial_meter.lock().unwrap().own(identity, &keys);
         Ok(keys)
     }
 
@@ -287,7 +286,7 @@ impl Context {
     ) -> Result<(PeerKey, Box<dyn Stream>), PeerError> {
         let mut error = PeerError::Invalid("identity has no active devices");
         for key in self.active_devices(identity).await? {
-            match self.dial(&key).await {
+            match self.dial_friend(&key, identity).await {
                 Ok(stream) => return Ok((key, stream)),
                 Err(failed) => error = failed.into(),
             }

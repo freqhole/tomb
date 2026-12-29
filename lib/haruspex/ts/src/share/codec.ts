@@ -22,6 +22,7 @@ import {
   DocBareLegacySchema,
   DocLegacyV1Schema,
   EntityLegacyV1Schema,
+  InviteWireSchema,
   WireSchema,
 } from "./schema.js";
 
@@ -78,7 +79,19 @@ export interface EntitySharePayload {
   seriesTitle?: string;
 }
 
-export type ShareTokenPayload = NodeSharePayload | DocSharePayload | EntitySharePayload;
+type InviteWireInput = z.input<typeof InviteWireSchema>;
+
+export type InviteSharePayload = {
+  kind: "invite";
+  nodeId: InviteWireInput["n"];
+  resourceId: InviteWireInput["r"];
+  code: InviteWireInput["c"];
+  relayHints?: InviteWireInput["rh"];
+  title?: InviteWireInput["t"];
+  inviter?: InviteWireInput["f"];
+};
+
+export type ShareTokenPayload = NodeSharePayload | DocSharePayload | EntitySharePayload | InviteSharePayload;
 
 type Wire = z.infer<typeof WireSchema>;
 
@@ -111,6 +124,11 @@ function toWire(payload: ShareTokenPayload): z.input<typeof WireSchema> {
         ct: payload.contentType,
         st: payload.seriesTitle,
       };
+    case "invite":
+      return {
+        v: CURRENT_WIRE_VERSION, k: "invite", n: payload.nodeId, r: payload.resourceId,
+        c: payload.code, rh: payload.relayHints, t: payload.title, f: payload.inviter,
+      };
     default: return assertUnreachable(payload, "share token kind");
   }
 }
@@ -134,6 +152,13 @@ function fromWire(wire: Wire): ShareTokenPayload {
         remoteName: wire.rn,
         contentType: wire.ct,
         seriesTitle: wire.st,
+      };
+    case "invite":
+      return {
+        kind: "invite", nodeId: wire.n, resourceId: wire.r, code: wire.c,
+        ...(wire.rh !== undefined && { relayHints: wire.rh }),
+        ...(wire.t !== undefined && { title: wire.t }),
+        ...(wire.f !== undefined && { inviter: wire.f }),
       };
     default: return assertUnreachable(wire, "share wire kind");
   }
@@ -175,6 +200,39 @@ export function encodeShareToken(payload: ShareTokenPayload): string {
 /** build a url fragment for embedding in window.location.hash. */
 export function shareFragment(payload: ShareTokenPayload): string {
   return `#share/${encodeShareToken(payload)}`;
+}
+
+/** build invite links without putting the token in the request url. */
+export function inviteForms(
+  payload: InviteSharePayload,
+  options: { shareUrls?: readonly string[]; deepLinks?: readonly string[] },
+): { https?: string; scheme?: string; plain: string; qr: string } {
+  const plain = encodeShareToken(payload);
+  let https: string | undefined;
+  for (const base of options.shareUrls ?? []) {
+    try {
+      const url = new URL(base);
+      if (url.protocol !== "https:") continue;
+      url.hash = "";
+      if (!url.pathname.endsWith("/")) url.pathname += "/";
+      const requestUrl = url.href;
+      const decoded = decodeURIComponent(requestUrl);
+      if (requestUrl.includes(payload.code) || requestUrl.includes(plain) ||
+          decoded.includes(payload.code) || decoded.includes(plain)) continue;
+      url.hash = `share/${plain}`;
+      https = url.href;
+      break;
+    } catch {
+      continue;
+    }
+  }
+  const schemeName = options.deepLinks?.find((value) =>
+    /^[a-z][a-z0-9+.-]*$/.test(value) &&
+    !["http", "https", "file", "data", "blob", "javascript", "vbscript", "about"].includes(value) &&
+    !value.includes(payload.code) && !value.includes(plain),
+  );
+  const scheme = schemeName ? `${schemeName}://open#share/${plain}` : undefined;
+  return { ...(https && { https }), ...(scheme && { scheme }), plain, qr: https ?? scheme ?? plain };
 }
 
 /**
@@ -235,6 +293,9 @@ export function decodeShareToken(input: string): ShareTokenPayload | null {
 
   const wire = WireSchema.safeParse(json);
   if (wire.success) return fromWire(wire.data);
+
+  if (typeof json === "object" && json !== null && "v" in json && json.v === CURRENT_WIRE_VERSION &&
+      "k" in json && json.k === "invite") return null;
 
   const docLegacy = DocLegacyV1Schema.safeParse(json);
   if (docLegacy.success) {

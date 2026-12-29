@@ -265,7 +265,7 @@ impl Context {
         }
         let mut state = self.state.lock().await;
         self.require_sync_peer(device).await?;
-        let Ok(stream) = self.dial(device).await else {
+        let Ok(stream) = self.dial_friend(device, self.key()).await else {
             return Ok(());
         };
         let result = self.with_deadline(async {

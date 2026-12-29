@@ -87,26 +87,30 @@ function unknownKey(): PeerKey {
 }
 
 describe("midden transport", () => {
-  it("spreads a startup batch and keeps at most four connections opening", async () => {
-    const { a, keyA, keyB } = pair();
+  it("does not let four stalled peers delay a reachable peer", async () => {
+    const { a, b, keyA, keyB } = pair();
     const transport = createMiddenTransport({ node: a, self: keyA });
     let fail!: () => void;
     const blocked = new Promise<never>((_, reject) => { fail = () => reject(new Error("unreachable")); });
-    const open = vi.spyOn(a, "open_bi").mockReturnValue(blocked);
+    const original = a.open_bi.bind(a);
+    const open = vi.spyOn(a, "open_bi").mockImplementation((address, alpn) =>
+      address === b.id ? original(address, alpn) : blocked);
+    const stalled = ["11", "22", "33", "44"].map(byte => {
+      const peer = peerKeyFromNodeId(byte.repeat(32));
+      if (!peer) throw new Error("invalid test peer");
+      return peer;
+    });
     vi.useFakeTimers({ toFake: ["setTimeout", "performance"] });
+    const dials = stalled.map(peer => transport.dial(peer));
     try {
-      const dials = Array.from({ length: 6 }, () => transport.dial(keyB));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(open).toHaveBeenCalledTimes(1);
-      await vi.advanceTimersByTimeAsync(300);
-      expect(open).toHaveBeenCalledTimes(4);
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(open).toHaveBeenCalledTimes(4);
+      const reachable = transport.dial(keyB);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(open).toHaveBeenCalledTimes(5);
+      expect(await reachable).toMatchObject({ ok: true });
+    } finally {
       fail();
       await vi.runAllTimersAsync();
-      expect(await Promise.all(dials)).toHaveLength(6);
-      expect(open).toHaveBeenCalledTimes(6);
-    } finally {
+      await Promise.all(dials);
       vi.useRealTimers();
       await transport.shutdown?.();
     }
@@ -137,6 +141,43 @@ describe("midden transport", () => {
 
     expect(a.freeCalls).toBe(1);
     expect(transport.status?.()).toBe("offline");
+  });
+
+  it("waits for endpoint shutdown before freeing the node", async () => {
+    const { a, keyA } = pair();
+    let finish!: () => void;
+    const endpointClosed = new Promise<void>(resolve => { finish = resolve; });
+    const close = vi.fn(() => endpointClosed);
+    Object.assign(a, { shutdown: close });
+    const transport = createMiddenTransport({ node: a, self: keyA });
+    const closing = transport.shutdown?.();
+    const again = transport.shutdown?.();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(a.freeCalls).toBe(0);
+    finish();
+    await Promise.all([closing, again]);
+    expect(a.freeCalls).toBe(1);
+  });
+
+  it("closes on page exit but not when the page enters the back-forward cache", async () => {
+    const window = new EventTarget();
+    vi.stubGlobal("window", window);
+    try {
+      const { a, keyA } = pair();
+      const close = vi.fn(async () => {});
+      Object.assign(a, { shutdown: close });
+      const transport = createMiddenTransport({ node: a, self: keyA });
+      const cached = new Event("pagehide");
+      Object.defineProperty(cached, "persisted", { value: true });
+      window.dispatchEvent(cached);
+      expect(close).not.toHaveBeenCalled();
+      window.dispatchEvent(new Event("pagehide"));
+      await transport.shutdown?.();
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(a.freeCalls).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("authenticates the sender and exchanges message frames in both directions", async () => {
@@ -273,5 +314,11 @@ describe("midden transport", () => {
     expect(await sender.dial(keyB)).toMatchObject({ ok: false, error: { kind: "refused" } });
     a.open_bi = async () => { throw new Error("unavailable"); };
     expect(await sender.dial(keyB)).toMatchObject({ ok: false, error: { kind: "unreachable" } });
+    a.open_bi = async () => {
+      const error = new Error("pool capacity reached");
+      error.name = "MiddenPoolBusy";
+      throw error;
+    };
+    expect(await sender.dial(keyB)).toMatchObject({ ok: false, error: { kind: "busy" } });
   });
 });

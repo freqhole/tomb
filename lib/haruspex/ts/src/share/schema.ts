@@ -42,7 +42,19 @@ const EntityWireSchema = z.object({
   st: z.string().optional(),
 });
 
-export const WireSchema = z.discriminatedUnion("k", [NodeWireSchema, DocWireSchema, EntityWireSchema]);
+const inviteKey = z.string().max(160).pipe(peerKeyInput).refine((key) => key.length <= 160);
+export const InviteWireSchema = z.strictObject({
+  v: z.literal(CURRENT_WIRE_VERSION),
+  k: z.literal("invite"),
+  n: inviteKey,
+  r: z.string().min(1).max(128),
+  c: z.string().min(16).max(128).regex(/^[A-Za-z0-9_-]+$/),
+  rh: z.array(inviteKey).max(3).optional(),
+  t: z.string().min(1).max(64).optional(),
+  f: z.strictObject({ name: z.string().min(1).max(64), key: inviteKey }).optional(),
+}).refine((wire) => new TextEncoder().encode(JSON.stringify(wire)).length <= 1536);
+
+export const WireSchema = z.discriminatedUnion("k", [NodeWireSchema, DocWireSchema, EntityWireSchema, InviteWireSchema]);
 
 // legacy shapes this codec still decodes, so links handed out before the
 // unified codec existed keep working.

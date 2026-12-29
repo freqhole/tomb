@@ -598,7 +598,7 @@ async fn push_held(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<()
     {
         return Ok(());
     }
-    let stream = ctx.dial(device).await?;
+    let stream = ctx.dial_friend(device, peer).await?;
     // a timeout must close the stream before the transport drains its handlers.
     struct Close(Box<dyn super::super::Stream>);
     impl Drop for Close {

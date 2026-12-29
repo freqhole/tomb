@@ -259,7 +259,7 @@ impl Context {
         };
         let mut delivered = false;
         for device in devices {
-            if let Ok(stream) = self.dial(&device).await {
+            if let Ok(stream) = self.dial_friend(&device, to).await {
                 delivered |= stream.send(frame.clone()).await.is_ok();
                 stream.close();
             }

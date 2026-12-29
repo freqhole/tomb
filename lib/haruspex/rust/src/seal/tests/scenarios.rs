@@ -10,6 +10,7 @@ use crate::testing::conformance::seal::run_store_suite;
 
 const SUITES: [&str; 3] = ["mls-pq-1", "mls-1", "mls-pq-2"];
 const THREAD: &[u8] = b"thread-0001";
+const OTHER_THREAD: &[u8] = b"thread-0002";
 const NOW: u64 = 1_000;
 
 struct Cast {
@@ -476,6 +477,182 @@ async fn state_survives_an_export_and_a_restart() {
         store.save("bob", &snapshot, NOW).await.unwrap();
         assert_eq!(store.load("bob").await.unwrap(), Some(snapshot));
     }
+}
+
+#[test]
+fn merge_records_revert_one_sibling_without_rolling_back_other_threads() {
+    let (a1, b1) = (device(1, "alice"), device(3, "bob"));
+    let everyone = allowed(&[&a1, &b1]);
+    a1.create_thread("mls-1", THREAD, NOW).unwrap();
+    let added = a1
+        .add_devices(THREAD, &[b1.ticket("mls-1", NOW).unwrap()], &everyone, NOW)
+        .unwrap();
+    b1.open(&added.welcome, &everyone, NOW).unwrap();
+    a1.create_thread("mls-1", OTHER_THREAD, NOW).unwrap();
+
+    assert_eq!(a1.epoch(THREAD), b1.epoch(THREAD));
+    assert_eq!(
+        a1.test_exporter_secret(THREAD).unwrap(),
+        b1.test_exporter_secret(THREAD).unwrap()
+    );
+    let at_fork = a1
+        .seal(THREAD, "haruspex:chat", b"before the fork")
+        .unwrap();
+    b1.open(&at_fork, &everyone, NOW).unwrap();
+    let at_fork = b1
+        .seal(THREAD, "haruspex:chat", b"reply before the fork")
+        .unwrap();
+    a1.open(&at_fork, &everyone, NOW).unwrap();
+
+    let sibling_commits = (0..64).find_map(|_| {
+        let own = a1.stage_commit(THREAD, &[], &[], &everyone, NOW).unwrap();
+        let sibling = b1.stage_commit(THREAD, &[], &[], &everyone, NOW).unwrap();
+        if blake3::hash(&sibling.commit.body).as_bytes() < blake3::hash(&own.commit.body).as_bytes()
+        {
+            Some((own.commit, sibling.commit))
+        } else {
+            a1.clear_own(THREAD).unwrap();
+            b1.clear_own(THREAD).unwrap();
+            None
+        }
+    });
+    let (own_commit, sibling_commit) = sibling_commits.expect("a smaller b1 sibling commit");
+    assert!(
+        blake3::hash(&sibling_commit.body).as_bytes() < blake3::hash(&own_commit.body).as_bytes()
+    );
+    let (own_epoch, own_record) = a1.merge_own_with_record(THREAD, NOW + 1).unwrap();
+    assert_eq!(own_epoch, 2);
+    assert_eq!(own_record.from_epoch, 1);
+    assert_eq!(own_record.to_epoch, own_epoch);
+    assert!(!own_record.entries.is_empty());
+    assert!(own_record
+        .entries
+        .iter()
+        .any(|entry| { entry.key.starts_with(b"EpochKeyPairs") && entry.old_value.is_some() }));
+    assert!(own_record
+        .entries
+        .iter()
+        .any(|entry| entry.key.starts_with(b"MessageSecrets")));
+    let own_record = serde_json::from_slice(&serde_json::to_vec(&own_record).unwrap()).unwrap();
+    let losing_branch_secret = a1.test_exporter_secret(THREAD).unwrap();
+    let losing_branch_message = a1
+        .seal(THREAD, "haruspex:chat", b"discarded branch message")
+        .unwrap();
+
+    a1.stage_commit(OTHER_THREAD, &[], &[], &everyone, NOW + 1)
+        .unwrap();
+    a1.merge_own(OTHER_THREAD, NOW + 1).unwrap();
+    assert_eq!(a1.epoch(OTHER_THREAD), Some(1));
+    let other_thread_secret = a1.test_exporter_secret(OTHER_THREAD).unwrap();
+
+    a1.revert(own_record).unwrap();
+    assert_eq!(a1.epoch(THREAD), Some(1));
+    let restored_a1 = device(1, "alice");
+    restored_a1.import_state(&a1.export_state()).unwrap();
+    for device in [&a1, &restored_a1] {
+        assert_eq!(
+            device.seal(
+                THREAD,
+                "haruspex:chat",
+                b"must not reuse the reverted ratchet"
+            ),
+            Err(SealError::Behind)
+        );
+    }
+    assert_eq!(a1.epoch(OTHER_THREAD), Some(1));
+    assert_eq!(
+        a1.test_exporter_secret(OTHER_THREAD).unwrap(),
+        other_thread_secret
+    );
+    a1.clear_own(THREAD).unwrap();
+
+    b1.merge_own(THREAD, NOW + 2).unwrap();
+    let sibling_branch_secret = b1.test_exporter_secret(THREAD).unwrap();
+    assert_ne!(losing_branch_secret, sibling_branch_secret);
+    assert!(
+        b1.open(&losing_branch_message, &everyone, NOW).is_err(),
+        "the sibling branch must not decrypt the discarded branch's message"
+    );
+
+    let (opened, receive_record) = a1
+        .open_with_record(&sibling_commit, &everyone, NOW + 2)
+        .unwrap();
+    assert_eq!(
+        opened,
+        Opened::Commit {
+            thread: THREAD.to_vec(),
+            epoch: 2,
+        }
+    );
+    let receive_record = receive_record.expect("receive-side merge record");
+    assert_eq!(receive_record.from_epoch, 1);
+    assert_eq!(receive_record.to_epoch, 2);
+    assert!(!receive_record.entries.is_empty());
+    assert_eq!(a1.epoch(THREAD), b1.epoch(THREAD));
+    assert_eq!(
+        a1.test_exporter_secret(THREAD).unwrap(),
+        b1.test_exporter_secret(THREAD).unwrap()
+    );
+    a1.revert(receive_record).unwrap();
+    assert_eq!(a1.epoch(THREAD), Some(1));
+    assert_eq!(
+        a1.seal(THREAD, "haruspex:chat", b"must not seal before reapplying"),
+        Err(SealError::Behind)
+    );
+    let (reapplied, _) = a1
+        .open_with_record(&sibling_commit, &everyone, NOW + 2)
+        .unwrap();
+    assert!(matches!(reapplied, Opened::Commit { epoch: 2, .. }));
+    assert_eq!(
+        a1.test_exporter_secret(THREAD).unwrap(),
+        b1.test_exporter_secret(THREAD).unwrap()
+    );
+
+    let resent = a1
+        .seal(THREAD, "haruspex:chat", b"resend on the winning branch")
+        .unwrap();
+    assert_ne!(resent.body, losing_branch_message.body);
+    assert_eq!(
+        message(b1.open(&resent, &everyone, NOW).unwrap()).1,
+        b"resend on the winning branch"
+    );
+    let reply = b1
+        .seal(THREAD, "haruspex:chat", b"winning branch reply")
+        .unwrap();
+    assert_eq!(
+        message(a1.open(&reply, &everyone, NOW).unwrap()).1,
+        b"winning branch reply"
+    );
+
+    let next = a1
+        .stage_commit(THREAD, &[], &[], &everyone, NOW + 3)
+        .unwrap();
+    let (next_epoch, _) = a1.merge_own_with_record(THREAD, NOW + 3).unwrap();
+    assert_eq!(next_epoch, 3);
+    let (opened, next_record) = b1
+        .open_with_record(&next.commit, &everyone, NOW + 3)
+        .unwrap();
+    assert!(matches!(opened, Opened::Commit { epoch: 3, .. }));
+    assert!(next_record.is_some());
+    assert_eq!(a1.epoch(THREAD), b1.epoch(THREAD));
+    assert_eq!(
+        a1.test_exporter_secret(THREAD).unwrap(),
+        b1.test_exporter_secret(THREAD).unwrap()
+    );
+    let next_message = a1
+        .seal(THREAD, "haruspex:chat", b"message at the next epoch")
+        .unwrap();
+    assert_eq!(
+        message(b1.open(&next_message, &everyone, NOW).unwrap()).1,
+        b"message at the next epoch"
+    );
+    let next_reply = b1
+        .seal(THREAD, "haruspex:chat", b"reply at the next epoch")
+        .unwrap();
+    assert_eq!(
+        message(a1.open(&next_reply, &everyone, NOW).unwrap()).1,
+        b"reply at the next epoch"
+    );
 }
 
 #[test]
