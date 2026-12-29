@@ -22,7 +22,12 @@ export async function eraseRecipients(ctx: CoreContext): Promise<[PeerKey, Erase
   };
   for (const key of await ctx.devices?.active(ctx.key) ?? []) add(key, "device");
   if (ctx.options.relay) {
-    for (const { key, policy } of ctx.configuredRelays) if (policy === "use") add(key, "relay");
+    const apps = await ctx.inbox.listApps();
+    if (apps.ok) for (const app of apps.value) {
+      if (app.relay?.provides === true && (ctx.relayUse[app.app] ?? "use") === "use") {
+        add(app.relay.key, "relay");
+      }
+    }
   }
   for (const edge of (await ctx.read()).edges) {
     if (edge.peer_key && edge.deleted_at == null && isFriend(edge.status)) add(edge.peer_key, "friend");

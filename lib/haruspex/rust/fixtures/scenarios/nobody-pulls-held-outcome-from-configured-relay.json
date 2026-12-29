@@ -1,7 +1,7 @@
 {
   "name": "nobody-pulls-held-outcome-from-configured-relay",
   "cast": ["nancy", "sluggo", "rollo", "fritzi"],
-  "peers": { "nancy": { "relays": ["rollo"] }, "sluggo": { "relays": ["rollo", "fritzi"] } },
+  "peers": { "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } }, "sluggo": { "apps": { "garden": { "name": "garden", "relay": "rollo" }, "books": { "name": "books", "relay": "fritzi" } } } },
   "steps": [
     { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },

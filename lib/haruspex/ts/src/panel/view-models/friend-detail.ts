@@ -42,7 +42,7 @@ export function projectFriendApps(access: readonly FriendAppAccess[]): readonly 
     if (typeof ownerRole !== "string" || !isAccessLevel(ownerRole)) return [];
     const shared = typeof viewerRole === "string" && isAccessLevel(viewerRole);
     const discoverable = isDiscoverableApp(app);
-    return shared || discoverable ? [{ id, name, description, icon, visibility, shared, canRequestAccess: discoverable && viewerRole === null }] : [];
+    return shared || discoverable ? [{ id, name, description, icon, visibility, relayUse: "use" as const, shared, canRequestAccess: discoverable && viewerRole === null }] : [];
   }).sort((a, b) => compareInboxIds(a.name, b.name) || compareInboxIds(a.id, b.id));
 }
 

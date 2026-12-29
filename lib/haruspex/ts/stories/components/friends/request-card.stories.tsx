@@ -54,7 +54,10 @@ export const LiveSharedAppHints: Story = {
       for (const name of scenario.cast) {
         const registry = createSocialInboxStore(world.stores[name]);
         for (const [app, displayName] of Object.entries(scenario.peers?.[name]?.apps ?? {})) {
-          const result = await registry.registerApp({ app, name: displayName, kinds: [], version: 1 });
+          const name = typeof displayName === "string" ? displayName : displayName.name;
+          const result = await registry.registerApp({
+            app, name, kinds: [], version: 1,
+          });
           if (!result.ok) throw new Error(`could not register ${app}: ${result.error.kind}`);
         }
       }

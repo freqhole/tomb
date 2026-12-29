@@ -2,7 +2,7 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const __wbg_addeddevices_free: (a: number, b: number) => void;
-export const __wbg_get_addeddevices_commit: (a: number, b: number) => void;
+export const __wbg_get_addeddevices_commit: (a: number) => any;
 export const __wbg_get_addeddevices_welcome: (a: number, b: number) => void;
 export const __wbg_get_openedenvelope_bytes: (a: number, b: number) => void;
 export const __wbg_get_openedenvelope_content_type: (a: number, b: number) => void;
@@ -14,7 +14,7 @@ export const __wbg_get_openedenvelope_thread: (a: number, b: number) => void;
 export const __wbg_openedenvelope_free: (a: number, b: number) => void;
 export const __wbg_sealdevice_free: (a: number, b: number) => void;
 export const __wbg_sealmanager_free: (a: number, b: number) => void;
-export const __wbg_set_addeddevices_commit: (a: number, b: number, c: number) => void;
+export const __wbg_set_addeddevices_commit: (a: number, b: any) => void;
 export const __wbg_set_addeddevices_welcome: (a: number, b: number, c: number) => void;
 export const __wbg_set_openedenvelope_bytes: (a: number, b: number, c: number) => void;
 export const __wbg_set_openedenvelope_content_type: (a: number, b: number, c: number) => void;

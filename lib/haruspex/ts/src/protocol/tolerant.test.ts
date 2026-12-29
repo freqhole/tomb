@@ -180,6 +180,8 @@ describe("unsupported replies and descriptions", () => {
       "knock-request",
       "knock-ack",
       "knock-outcome",
+      "invite-request",
+      "invite-reply",
       "identity-update",
       "acl-change",
       "gossip-digest",

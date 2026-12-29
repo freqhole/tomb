@@ -44,8 +44,10 @@ export const retractProofBytes = ({ relay, locator, seq }: {
 }): Uint8Array => canonicalJson({ domain: "haruspex/backup-retract/v1", relay, locator, seq });
 
 /** the bytes a device key signs so `relay` drops and refuses what it holds for that device. */
-export const forgetProofBytes = ({ relay, device }: { readonly relay: string; readonly device: string }): Uint8Array =>
-  canonicalJson({ domain: "haruspex/relay-forget/v1", relay, device });
+export const forgetProofBytes = ({ relay, device, app }: { readonly relay: string; readonly device: string; readonly app?: string }): Uint8Array =>
+  canonicalJson(app === undefined
+    ? { domain: "haruspex/relay-forget/v1", relay, device }
+    : { domain: "haruspex/relay-forget/v1", relay, device, app });
 
 /** hex(blake3(kind, 0x00, payload)): the same signed statement always gets the same id. */
 export function relayItemId(kind: RelayKind, payload: Uint8Array): string {

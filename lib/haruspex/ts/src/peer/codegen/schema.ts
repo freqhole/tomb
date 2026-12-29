@@ -18,7 +18,8 @@ export const AppRegistrationSchema = z.object({
   key: z.string().min(1),
   provides: z.boolean(),
   checkedAt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullish()
-}).nullish()
+}).nullish(),
+  relayUse: z.union([z.literal('use'), z.literal('off')])
 });
 export type AppRegistration = z.infer<typeof AppRegistrationSchema>;
 
@@ -241,7 +242,8 @@ export const BridgeAccessSchema = z.object({
   read: z.array(z.string()),
   write: z.array(z.string()),
   expires: z.string(),
-  status: z.string()
+  status: z.string(),
+  relay: z.boolean()
 })),
   appGrants: z.array(z.intersection(z.intersection(z.object({
   id: z.string().min(1),
@@ -406,7 +408,8 @@ export const BridgeConsentRequestSchema = z.object({
   read: z.array(z.string()),
   write: z.array(z.string()),
   expires: z.string(),
-  status: z.string()
+  status: z.string(),
+  relay: z.boolean()
 });
 export type BridgeConsentRequest = z.infer<typeof BridgeConsentRequestSchema>;
 
@@ -553,6 +556,7 @@ export const BridgeSnapshotSchema = z.object({
   requests: z.union([z.literal('allowed'), z.literal('not_allowed')]),
   reachability: z.union([z.literal('open'), z.literal('friends'), z.literal('nobody')]),
   knocks: z.union([z.literal('friends'), z.literal('off')]),
+  relay_use: z.record(z.string(), z.union([z.literal('use'), z.literal('off')])),
   locks: z.object({
   presence: z.object({
   value: z.union([z.literal('friends'), z.literal('everyone'), z.literal('nobody')]),
@@ -632,7 +636,8 @@ export const BridgeSnapshotSchema = z.object({
   read: z.array(z.string()),
   write: z.array(z.string()),
   expires: z.string(),
-  status: z.string()
+  status: z.string(),
+  relay: z.boolean()
 })),
   appGrants: z.array(z.intersection(z.intersection(z.object({
   id: z.string().min(1),
@@ -783,7 +788,6 @@ export const BridgeSnapshotSchema = z.object({
   avatarPending: z.boolean()
 })),
   appVisibility: z.boolean(),
-  relaySettings: z.boolean(),
   reactions: z.boolean(),
   deviceOps: z.boolean(),
   deviceLink: z.boolean(),
@@ -1400,6 +1404,7 @@ export const PeerSettingsSchema = z.object({
   requests: z.union([z.literal('allowed'), z.literal('not_allowed')]),
   reachability: z.union([z.literal('open'), z.literal('friends'), z.literal('nobody')]),
   knocks: z.union([z.literal('friends'), z.literal('off')]),
+  relay_use: z.record(z.string(), z.union([z.literal('use'), z.literal('off')])),
   locks: z.object({
   presence: z.object({
   value: z.union([z.literal('friends'), z.literal('everyone'), z.literal('nobody')]),
@@ -1435,25 +1440,8 @@ export const ProfileStatusSchema = z.object({
 });
 export type ProfileStatus = z.infer<typeof ProfileStatusSchema>;
 
-export const RelayConnectionsSchema = z.object({
-  relays: z.array(z.object({
-  key: z.string().min(1),
-  policy: z.union([z.literal('use'), z.literal('off')])
-})),
-  holding: z.object({
-  holdFor: z.union([z.literal('friends'), z.literal('nobody')]),
-  maxItems: z.number(),
-  maxPerPeer: z.number(),
-  maxPerTarget: z.number(),
-  maxPayloadBytes: z.number(),
-  maxTtlMs: z.number(),
-  maxBytes: z.number().nullish(),
-  maxBytesPerPeer: z.number().nullish(),
-  maxBytesPerTarget: z.number().nullish(),
-  slotFloorMs: z.number().nullish()
-})
-});
-export type RelayConnections = z.infer<typeof RelayConnectionsSchema>;
+export const RelayUseSchema = z.union([z.literal('use'), z.literal('off')]);
+export type RelayUse = z.infer<typeof RelayUseSchema>;
 
 export const SealStatusSchema = z.union([z.literal('ready'), z.literal('loading'), z.literal('unavailable')]);
 export type SealStatus = z.infer<typeof SealStatusSchema>;

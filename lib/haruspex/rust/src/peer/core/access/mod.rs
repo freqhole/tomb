@@ -2,6 +2,7 @@
 
 mod app_data;
 mod consent;
+mod invites;
 mod knocks;
 
 pub use consent::{

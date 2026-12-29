@@ -2,8 +2,8 @@
   "name": "backup-opt-out",
   "cast": ["nancy", "rollo", "fritzi"],
   "peers": {
-    "nancy": { "relays": ["rollo"] },
-    "fritzi": { "relays": ["rollo"] }
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "fritzi": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } }
   },
   "steps": [
     { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },

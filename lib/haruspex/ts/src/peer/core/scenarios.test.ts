@@ -7,6 +7,9 @@ import { buildDeviceWorld } from "../../testing/peer/device-world.js";
 import { expectScenarioPasses, parseDeviceScenario, parseScenario, runScenario, settleScenario } from "../../testing/peer/scenario.js";
 import { buildAddressWorld, buildWorld } from "../../testing/peer/world.js";
 import { makeStore, setupKnockStoreTestEnvironment } from "../../testing/knock/idb.test-helpers.js";
+import { cast } from "../../testing/peer/cast.js";
+import type { DeclaredScenario } from "../../testing/peer/declared.js";
+import type { CastName } from "../../testing/peer/types.js";
 
 const scenarioDir = new URL("../../../../rust/fixtures/scenarios/", import.meta.url);
 const files = (dir: string) => readdirSync(new URL(`${dir}/`, scenarioDir))
@@ -14,6 +17,34 @@ const files = (dir: string) => readdirSync(new URL(`${dir}/`, scenarioDir))
 const retry = "devices/unverified-duplicate-gets-no-reply.json";
 const groupDevices = "groups/group-device-authority.json";
 const backupDevices = "backup/erase-device-retracts-backup.json";
+
+function normalizeRelayFixture(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null) return raw;
+  const fixture = raw as { peers?: Record<string, Record<string, unknown>> };
+  if (!fixture.peers) return raw;
+  const peers = Object.fromEntries(Object.entries(fixture.peers).map(([name, setup]) => {
+    const apps = typeof setup.apps === "object" && setup.apps !== null
+      ? { ...(setup.apps as Record<string, unknown>) } : {};
+    const hosted = setup.hostedRelayApps;
+    if (Array.isArray(hosted)) {
+      for (const app of hosted) {
+        if (typeof app === "string") apps[app] = { name: app, relay: name };
+      }
+    }
+    const legacyRelays = setup.relays;
+    if (Array.isArray(legacyRelays)) {
+      for (const relay of legacyRelays) {
+        if (typeof relay === "string") {
+          apps[`relay-${relay}`] = { name: `relay-${relay}`, relay };
+        }
+      }
+    }
+    const { hostedRelayApps: _hosted, relays: _relays, ...rest } = setup;
+    const hasLegacyHosted = Array.isArray(hosted);
+    return [name, { ...rest, ...(Object.keys(apps).length || hasLegacyHosted ? { apps } : {}) }];
+  }));
+  return { ...fixture, peers };
+}
 
 describe("shared access scenarios", () => {
   setupKnockStoreTestEnvironment();
@@ -40,11 +71,11 @@ describe("shared access scenarios", () => {
       ]));
       expect(await nancy.access.knock("invalid", { kind: "account" })).toMatchObject({ ok: false, reason: "refused" });
     } finally {
-      await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+      await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
     }
   });
   it.each(files("access").filter((file) => file !== "access/resource-admission.json"))("%s", async (file) => {
-    const scenario = parseDeviceScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
+    const scenario = parseDeviceScenario(normalizeRelayFixture(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8"))));
     const world = scenario.cast.some((name) => name.includes(".")) ? await buildDeviceWorld(scenario)
       : buildAddressWorld(scenario.cast, previousPeers(scenario), scenario.peers, (name) => {
         const extensions = new Map<string, unknown>([["hello_music", "fixture"]]);
@@ -60,7 +91,7 @@ describe("shared access scenarios", () => {
     try {
       expectScenarioPasses(await runScenario(scenario, world.env));
     } finally {
-      await Promise.all(Object.values(world.peers).map((peer) => peer.close()));
+      await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
     }
   });
 });
@@ -80,7 +111,11 @@ describe.skipIf(!inject("sealWasm"))("shared sealed chat scenarios through the r
 describe("shared scenarios through the peer facade", () => {
   it("uses a bare hub key when enabling backup", async () => {
     const scenario = parseScenario(JSON.parse(readFileSync(new URL("backup/backup-opt-out.json", scenarioDir), "utf8")));
-    const world = buildWorld(scenario.cast, previousPeers(scenario), scenario.peers);
+    const world: any = buildWorld(
+      scenario.cast as readonly CastName[],
+      previousPeers(scenario as DeclaredScenario<CastName>),
+      scenario.peers as never,
+    );
     const { nancy, rollo } = world.peers;
     try {
       expect(await nancy.addFriend(rollo.key)).toMatchObject({ ok: true });
@@ -92,23 +127,36 @@ describe("shared scenarios through the peer facade", () => {
       expect(await nancy.backup.enable(bare)).toMatchObject({ ok: true, value: { status: { hub: rollo.key } } });
       expect(await nancy.backup.enable("invalid")).toMatchObject({ ok: false, detail: "invalid hub peer key" });
     } finally {
-      await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+      await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
     }
   });
   it.each([...files("."), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("app-data"), ...files("outbox"), ...files("chat"), ...files("backup").filter((name) => name !== backupDevices), retry])("%s", async (file) => {
-    const scenario = parseScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
-    const world = buildWorld(scenario.cast, previousPeers(scenario), scenario.peers);
+    const raw = normalizeRelayFixture(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
+    const scenario = Array.isArray((raw as { cast?: unknown }).cast)
+      && ((raw as { cast: unknown[] }).cast).some(address => typeof address === "string" && address.includes("."))
+      ? parseDeviceScenario(raw)
+      : parseScenario(raw);
+    const isAddressed = scenario.cast.some(address => typeof address === "string" && address.includes("."));
+    const world: any = isAddressed
+      ? await buildDeviceWorld(scenario)
+      : buildWorld(scenario.cast as any, previousPeers(scenario as any), scenario.peers as any);
     try {
-      for (const name of scenario.cast) {
-        for (const [id, displayName] of Object.entries(scenario.peers?.[name]?.apps ?? {})) {
-          const result = await world.peers[name].apps.register({ id, name: displayName });
+      for (const name of scenario.cast as readonly string[]) {
+        const apps = ((scenario.peers as any)?.[name]?.apps ?? {}) as Record<string, any>;
+        for (const [id, displayName] of Object.entries(apps)) {
+          const relay = typeof displayName === "string" || displayName.relay === undefined
+            ? undefined : { key: cast[displayName.relay as CastName].key };
+          const result = await world.peers[name].apps.register({
+            id, name: typeof displayName === "string" ? displayName : displayName.name,
+            ...(relay === undefined ? {} : { relay }),
+          });
           if (!result.ok) throw new Error(`could not seed ${name}'s app ${id}: ${result.detail}`);
         }
       }
-      expectScenarioPasses(await runScenario(scenario, world.env));
-      expectDeclaredNotices(scenario);
+      expectScenarioPasses(await runScenario(scenario as any, world.env));
+      expectDeclaredNotices(scenario as any);
     } finally {
-      await Promise.all(Object.values(world.peers).map((peer) => peer.close()));
+      await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
     }
   });
 
@@ -118,7 +166,7 @@ describe("shared scenarios through the peer facade", () => {
     try {
       expectScenarioPasses(await runScenario(scenario, world.env));
     } finally {
-      await Promise.all(Object.values(world.peers).map((peer) => peer.close()));
+      await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
     }
   });
 });

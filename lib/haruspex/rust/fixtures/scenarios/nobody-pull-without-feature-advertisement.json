@@ -1,7 +1,7 @@
 {
   "name": "nobody-pull-without-feature-advertisement",
   "cast": ["nancy", "sluggo", "rollo"],
-  "peers": { "nancy": { "relays": ["rollo"] }, "sluggo": { "relays": ["rollo"] }, "rollo": { "reachability": "friends" } },
+  "peers": { "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } }, "sluggo": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } }, "rollo": { "reachability": "friends", "hostedRelayApps": ["garden"] } },
   "steps": [
     { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
     { "peer": "sluggo", "do": "addFriend", "args": { "to": "rollo" } },

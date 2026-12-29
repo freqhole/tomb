@@ -4,6 +4,7 @@
 //! for the current epoch wait in `held` for the settle window (R3, `settle`).
 
 use std::collections::BTreeSet;
+use zeroize::Zeroizing;
 
 use super::book::{Book, ThreadBook, SEEN_RING};
 use super::types::{AllowedDevices, Delivery, Effects, HeldItem, Notice};
@@ -19,12 +20,28 @@ pub(super) enum Fate {
     /// not readable by this build; left with the relay until its ttl.
     Held,
     /// may become readable after a commit or welcome.
-    Orphan,
+    Orphan(Option<String>),
     /// a commit waiting for its settle window (R3); acked once it is decided.
     Pending,
 }
 
 impl Seal {
+    pub(super) fn open_checked(
+        &mut self,
+        envelope: &Envelope,
+        allowed: &[DeviceRef],
+        now: u64,
+    ) -> Result<Opened, SealError> {
+        let before = Zeroizing::new(self.device.export_state());
+        match self.device.open(envelope, allowed, now) {
+            Ok(opened) => Ok(opened),
+            Err(error) => {
+                self.device.import_state(&before)?;
+                Err(error)
+            }
+        }
+    }
+
     pub(super) fn items_received(
         &mut self,
         items: Vec<HeldItem>,
@@ -63,9 +80,12 @@ impl Seal {
         }
         fresh.sort_by_cached_key(|(item, envelope)| order(item, envelope));
         for (item, envelope) in fresh {
-            if let Fate::Orphan = self.open_item(&item, &envelope, &allowed, now, &mut effects) {
+            if let Fate::Orphan(wait_for) =
+                self.open_item(&item, &envelope, &allowed, now, &mut effects)
+            {
                 // behind on a thread it holds: a state, not an error (plan 2.11)
-                if envelope.kind != EnvelopeKind::Welcome
+                if wait_for.is_none()
+                    && envelope.kind != EnvelopeKind::Welcome
                     && self.device.epoch(&envelope.thread).is_some()
                 {
                     let thread = hex(&envelope.thread);
@@ -77,7 +97,7 @@ impl Seal {
                         state: "catching_up".into(),
                     });
                 }
-                self.book.orphan(item, now);
+                self.book.orphan(item, now, wait_for);
             }
         }
         self.retry_orphans(&allowed, now, &mut effects);
@@ -95,13 +115,24 @@ impl Seal {
                     .ok()
             });
             let mut moved = false;
-            for orphan in orphans {
+            for mut orphan in orphans {
+                if orphan
+                    .wait_for
+                    .as_ref()
+                    .is_some_and(|device| !allowed.iter().any(|allowed| allowed.device == *device))
+                {
+                    self.book.orphans.push(orphan);
+                    continue;
+                }
                 let fate = match Envelope::from_bytes(&orphan.item.payload) {
                     Ok(envelope) => self.open_item(&orphan.item, &envelope, allowed, now, effects),
                     Err(_) => Fate::Taken,
                 };
                 match fate {
-                    Fate::Orphan => self.book.orphans.push(orphan),
+                    Fate::Orphan(wait_for) => {
+                        orphan.wait_for = wait_for;
+                        self.book.orphans.push(orphan);
+                    }
                     _ => moved = true,
                 }
             }
@@ -122,7 +153,7 @@ impl Seal {
         if let Some(fate) = self.hold_commit(item, envelope, now, effects) {
             return fate;
         }
-        let fate = match self.device.open(envelope, allowed, now) {
+        let fate = match self.open_checked(envelope, allowed, now) {
             Ok(Opened::Message {
                 thread,
                 content_type,
@@ -163,8 +194,11 @@ impl Seal {
                 effects.emit.push(Notice::Removed { thread });
                 Fate::Taken
             }
-            Err(SealError::Behind) => Fate::Orphan,
-            Err(SealError::UnknownThread) if envelope.kind != EnvelopeKind::Welcome => Fate::Orphan,
+            Err(SealError::Behind) => Fate::Orphan(None),
+            Err(SealError::NotAllowed { device }) => Fate::Orphan(Some(device)),
+            Err(SealError::UnknownThread) if envelope.kind != EnvelopeKind::Welcome => {
+                Fate::Orphan(None)
+            }
             Err(SealError::AlreadyOpened) => Fate::Taken,
             Err(error @ (SealError::UnknownSuite(_) | SealError::SuiteMismatch { .. })) => {
                 effects.errors.push(error);

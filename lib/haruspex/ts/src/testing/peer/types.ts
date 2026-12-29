@@ -3,7 +3,7 @@
 import type { PeerKey } from "../../identity/index.js";
 import type { DeviceSnapshot, deviceViews } from "../../panel/view-models/devices.js";
 import type { SharedAppsView } from "../../panel/view-models/friend-requests.js";
-import type { PeerSettings, PeerSnapshot, RelayConnections } from "../../peer/api.js";
+import type { PeerSettings, PeerSnapshot } from "../../peer/api.js";
 import type { PeerOptions } from "../../peer/assemble.js";
 import type { AppRegistration } from "../../peer/apps.js";
 import type { Clock } from "../../peer/ports.js";
@@ -116,9 +116,6 @@ export interface ScenarioView {
   readonly reachability?: string;
   /** the privacy answers in effect, with the app's locks. */
   readonly settings?: PeerSettings;
-  readonly connections?: Omit<RelayConnections, "relays"> & {
-    readonly relays: readonly { readonly key: string; readonly policy: RelayConnections["relays"][number]["policy"] }[];
-  };
   /** the limits in effect and how much of each is used. */
   readonly limits?: PeerSnapshot["limits"];
   readonly probe?: { readonly replies: number; readonly closed: number; readonly pullAdvertised: boolean };

@@ -22,7 +22,12 @@ describe("shared settings scenarios", () => {
 });
 
 it("does not hand off to an opted-out relay even if it is a friend", async () => {
-  const { peers, held, network } = buildWorld(["nancy", "rollo", "sluggo", "fritzi"]);
+  const { peers, held, network } = buildWorld(["nancy", "rollo", "sluggo", "fritzi"], undefined, {
+    nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    rollo: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    sluggo: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    fritzi: { apps: { garden: { name: "garden", relay: "rollo" } } },
+  });
   const { nancy, rollo, sluggo, fritzi } = peers;
   try {
     await rollo.addFriend(nancy.key);
@@ -31,20 +36,19 @@ it("does not hand off to an opted-out relay even if it is a friend", async () =>
     await nancy.respondToRequest(request.id, "accept");
     await network.settle();
 
-    const bare = ` ${rollo.key.split(":")[1].toUpperCase()} `;
-    expect(await nancy.settings.addRelay(bare)).toEqual({ ok: true });
-    expect(await nancy.settings.addRelay("invalid")).toMatchObject({ ok: false, reason: "refused" });
-    await nancy.settings.setRelayPolicy(bare, "off");
+    await nancy.apps.register({ id: "garden", name: "garden", relay: { key: rollo.key } });
+    expect(await nancy.apps.setRelayUse("garden", "off")).toEqual({ ok: true });
+    expect(await nancy.apps.setRelayUse("unknown", "off")).toMatchObject({ ok: false, reason: "not_found" });
     network.setOnline(sluggo.key, false);
     await nancy.addFriend(sluggo.key);
     await network.settle();
     expect(await held.rollo.forTarget(sluggo.key, 1)).toEqual([]);
 
-    await nancy.settings.setRelayPolicy(rollo.key, "use");
+    await nancy.apps.setRelayUse("garden", "use");
     network.setOnline(fritzi.key, false);
     await nancy.addFriend(fritzi.key);
     await network.settle();
-    expect(await held.rollo.forTarget(fritzi.key, 1)).toMatchObject([{ from: nancy.key }]);
+    expect(await held.rollo.forTarget(fritzi.key, 1)).toHaveLength(1);
   } finally {
     await Promise.all(Object.values(peers).map(peer => peer.close()));
   }

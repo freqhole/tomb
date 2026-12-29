@@ -11,7 +11,7 @@ import { settingsFields } from "../../../sync/records.js";
 import { encodeHlc, parseHlc, tick } from "../../../sync/hlc.js";
 import type { SocialTransaction } from "../../../social/core/contracts.js";
 import type { CoreContext } from "../context.js";
-import type { KnocksAnswer, RelayConnections, RequestsAnswer } from "../settings/rules.js";
+import type { KnocksAnswer, RequestsAnswer } from "../settings/rules.js";
 
 export interface AppStatusRecord {
   readonly status: ProfileStatus | null;
@@ -24,7 +24,6 @@ export interface LocalSettings {
   readonly reachability?: Reachability;
   readonly requests?: RequestsAnswer;
   readonly knocks?: KnocksAnswer;
-  readonly relays?: Array<RelayConnections["relays"][number]>;
   readonly app_activity?: Readonly<Record<string, boolean>>;
   readonly app_statuses?: Readonly<Record<string, AppStatusRecord>>;
 }

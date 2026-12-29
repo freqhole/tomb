@@ -12,7 +12,7 @@ import type {
   FriendRejectMessage,
   FriendRequestMessage,
 } from "../../protocol/messages.js";
-import type { RelayItems } from "../../relay/messages.js";
+import { RELAY_ITEMS_FEATURE, type RelayItems } from "../../relay/messages.js";
 import { friendRequestOutcomeEventToWire, incomingFriendRequestToWire } from "../../social/core/decision.js";
 import type { UnixMillis } from "../../social/core/primitives.js";
 import { liveEdge } from "../../social/friend/edge.js";
@@ -39,7 +39,8 @@ import { agreesSealed, isSealTickets, MLS_KIND } from "./sealed/service.js";
 import { refuses } from "./version/boundary.js";
 import { FRIEND_OUTCOME_KIND, FRIEND_REQUEST_KIND, readFriendPayload } from "./relay/payload.js";
 import {
-  agrees, decodeWire, encodeWire, hello, isRelayMessage, PULL_TIMEOUT_MS, RELAY_PULL_FEATURE, type WireMessage,
+  agrees, decodeWire, encodeWire, hello, isRelayMessage, PULL_TIMEOUT_MS, RELAY_APP_INFO_FEATURE,
+  RELAY_PULL_FEATURE, type WireMessage,
 } from "./relay/session.js";
 
 type FriendEvent = Parameters<SocialService["handleFriendRelay"]>[0];
@@ -264,6 +265,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
   let groupsAgreed = false;
   let avatarArrival = false;
   let bareHeartbeat = false;
+  let relayAppInfo = false;
   let arrived: PeerKey | undefined;
   let firstFrame = true;
   let handedOff = false;
@@ -376,11 +378,20 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           ? decodeWire(frame) : undefined;
         const hasProof = candidate?.type === "haruspex:device-ops" ||
           (candidate !== undefined && "authority" in candidate && (candidate.authority?.length ?? 0) > 0);
+        const message = candidate ?? decodeWire(frame);
+        const relayAppInfoPeer = resolved?.kind === "unknown" ||
+          (!ctx.devices && liveEdge(await ctx.readSender(from), from)?.status !== "blocked");
+        const relayAppInfoHello = !sibling && ctx.reachability === "friends" && relayAppInfoPeer &&
+          openingHello && message?.type === "hello" &&
+          message.capabilities.features?.[RELAY_APP_INFO_FEATURE] === 1 &&
+          (message.capabilities.features?.[RELAY_ITEMS_FEATURE] ?? 0) >= 2;
+        const relayInfoRequest = relayAppInfo && message?.type === "haruspex:relay-info";
         const admission = sibling ? { silent: true, quiet: true }
-          : await admitFrame(ctx, device, from, kind, quiet ? hasProof ? "proved_payload" : "unproved" : undefined);
+          : relayAppInfoHello || relayInfoRequest ? { silent: true, quiet: true }
+            : await admitFrame(ctx, device, from, kind, quiet ? hasProof ? "proved_payload" : "unproved" : undefined);
         if (admission === undefined) return;
         counted = quiet;
-        const message = candidate ?? decodeWire(frame);
+        if (relayAppInfoHello) relayAppInfo = true;
         if (sibling && kind === "profile" && !isAvatarKind(message?.type)) return;
         // a sibling's sealed frames: the ticket exchange and its own sealed items.
         const sealedFrame = isSealTickets(message) || (message?.type === "haruspex:relay-items"
@@ -415,6 +426,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           const answer = await hello(ctx, "hello-ok", device);
           if (ctx.reachability === "nobody") return;
           await stream.send(encodeWire(answer));
+          if (!relayAppInfoHello && agrees(ctx, features)) ctx.track(ctx.relay.refreshAppsForRelay(from));
           if (avatarAgreed) ctx.track(ctx.avatars.observe(device, message));
           if (sealedAgreed && (!admission.silent || sibling)) ctx.sealed?.startSync(sibling ? ctx.key : from);
           if (!admission.silent) ctx.track(observeProfileRevision(ctx, device, message.capabilities.profileRevision));
@@ -460,7 +472,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           await stream.send(encodeWire({ type: "haruspex:relay-taken", v: 1, ids }));
           arrived = from;
         } else if (isRelayRequest(message)) {
-          if (admission.silent) continue;
+          if (admission.silent && !(relayAppInfo && message.type === "haruspex:relay-info")) continue;
           const reply = await serve(ctx, from, device, message);
           if (reply !== undefined) await stream.send(encodeWire(reply));
           arrived = from;

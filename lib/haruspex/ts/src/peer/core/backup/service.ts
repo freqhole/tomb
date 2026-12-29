@@ -98,9 +98,13 @@ async function save(ctx: CoreContext, stored: Stored, revision: number | null): 
 }
 
 /** the relays this peer uses, in order; the first is the default hub. */
-function hubs(ctx: CoreContext): PeerKey[] {
+async function hubs(ctx: CoreContext): Promise<PeerKey[]> {
   if (!ctx.options.relay) return [];
-  return [...new Set(ctx.configuredRelays.filter(({ policy }) => policy === "use").map(({ key }) => key))];
+  const result = await ctx.inbox.listApps();
+  if (!result.ok) return [];
+  return [...new Set(result.value
+    .filter(app => app.relay?.provides === true && (ctx.relayUse[app.app] ?? "use") === "use")
+    .map(app => app.relay!.key))];
 }
 
 /**
@@ -263,7 +267,7 @@ async function fresh(stored: Stored, hub: PeerKey, generation: number): Promise<
 }
 
 async function status(ctx: CoreContext, stored: Stored): Promise<BackupStatus> {
-  const relays = hubs(ctx);
+  const relays = await hubs(ctx);
   const control = enabled(stored);
   const state: BackupState = stored.opted_out ? "opted_out" : control ? "on" : relays.length === 0 ? "no_hub" : "off";
   return {
@@ -339,7 +343,7 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
       const { stored } = await load(current);
       const control = enabled(stored);
       const targetHubs = [...new Set(
-        (stored.control?.targets.flatMap(({ hubs: target }) => target) ?? hubs(current)).map((hub) => hub),
+        (stored.control?.targets.flatMap(({ hubs: target }) => target) ?? await hubs(current)).map((hub) => hub),
       )];
       const sets = control === undefined ? {} : await datasets(current);
       const datasetsByName = control === undefined ? [] : datasetSizes(sets);
@@ -365,7 +369,7 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
       if (parsed && !parsed.ok) throw new Error("invalid hub peer key");
       const { stored, revision } = await load(current);
       if (enabled(stored)) return { recoveryCode: null, status: await status(current, stored) };
-      const chosen = parsed?.peer_key ?? hubs(current)[0];
+      const chosen = parsed?.peer_key ?? (await hubs(current))[0];
       if (chosen === undefined) throw new Refused({ code: "no_hub" });
       const code = await fresh(stored, chosen, stored.generation + 1);
       await put(current, stored);
@@ -396,7 +400,7 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
     }),
     restore: (text) => step(async (current): Promise<BackupRestored> => {
       const unlock: Unlock = { kind: "recovery_code", code: parseRecoveryCode(text) };
-      const relays = hubs(current);
+      const relays = await hubs(current);
       if (relays.length === 0) throw new Refused({ code: "no_hub" });
       const target = await locator(unlock);
       let reached = false;

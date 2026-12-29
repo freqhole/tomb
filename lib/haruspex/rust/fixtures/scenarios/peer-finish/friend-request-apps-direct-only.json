@@ -2,8 +2,8 @@
   "name": "friend-request-apps-direct-only",
   "cast": ["nancy", "sluggo", "rollo", "fritzi"],
   "peers": {
-    "nancy": { "apps": { "a": "nancy a" }, "relays": ["rollo"] },
-    "sluggo": { "apps": { "a": "alpha", "b": "Zulu", "c": "alpha", "d": "éclair", "f": "f" }, "relays": ["rollo"] },
+    "nancy": { "apps": { "a": { "name": "nancy a", "relay": "rollo" } } },
+    "sluggo": { "apps": { "a": { "name": "alpha", "relay": "rollo" }, "b": "Zulu", "c": "alpha", "d": "éclair", "f": "f" } },
     "fritzi": { "apps": { "a": "sender a", "b": "sender b", "c": "sender c", "d": "sender d", "e": "sender e" } }
   },
   "steps": [

@@ -2,8 +2,6 @@
 // whether strangers may send friend requests are answers the person gives once, synced to their
 // other devices; reachability is how open this one device is, set on the device and never synced.
 
-import type { PeerKey } from "../../../identity/index.js";
-import type { RelayPolicy } from "../../../relay/ports.js";
 import type { SocialPolicy } from "../../../social/policy/types.js";
 import type { PresenceAudience } from "../../../social/profile/presence.js";
 import type { Reachability } from "../../../social/profile/reachability.js";
@@ -32,14 +30,10 @@ export type SettingLocks = { readonly [K in SettingName]?: SettingLock<SettingVa
 export interface PeerSettings extends Omit<SettingValues, "knocks"> {
   /** absent on older bridges. */
   readonly knocks?: KnocksAnswer;
+  readonly relay_use: Readonly<Record<string, "use" | "off">>;
   readonly locks: SettingLocks;
 }
 
-export type RelayUse = "use" | "off";
-export interface RelayConnections {
-  readonly relays: readonly { readonly key: PeerKey; readonly policy: RelayUse }[];
-  readonly holding: RelayPolicy;
-}
 
 /** what the synced peer_settings record holds for these answers; optional answers are absent until set. */
 export interface SyncedSettings {

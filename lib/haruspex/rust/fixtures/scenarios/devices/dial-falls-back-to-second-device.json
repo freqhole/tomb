@@ -3,10 +3,11 @@
   "cast": ["nancy", "nancy.phone", "sluggo"],
   "peers": {
     "nancy.phone": { "identity": "nancy", "device": "phone" },
-    "sluggo": { "knows": ["nancy"], "relays": ["nancy"] }
+    "sluggo": { "knows": ["nancy"] }
   },
   "steps": [
     { "offline": "nancy" },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
     { "settle": true },
     { "peer": "sluggo", "expect": { "dials": { "nancy": 1, "nancy.phone": 1 } } }
   ]

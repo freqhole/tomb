@@ -1,5 +1,5 @@
 import type { ConsentRequestView } from "../../panel/view-models/consent.js";
-import { parsePeerKey } from "../../identity/index.js";
+import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { createExtRegistry } from "../../record/ext_registry.js";
 import { appGrantRecordFromWire, grantsFromRecords } from "../../social/access/grant.js";
 import { authorize, validGrantFields } from "../../social/access/rules.js";
@@ -23,7 +23,9 @@ export function createConsent(
   options: ConsentOptions,
   enqueue: <T>(work: () => Promise<T>) => Promise<T>,
 ) {
-  const pending = new Map<string, { view: ConsentRequestView; scopes: readonly ScopedVerb[]; at: number }>();
+  const pending = new Map<string, {
+    view: ConsentRequestView; scopes: readonly ScopedVerb[]; at: number; relayKey?: PeerKey;
+  }>();
   const registry = options.extensions ?? createExtRegistry();
   const run = <T>(work: (ctx: CoreContext) => Promise<AppResult<T>>): Promise<AppResult<T>> => enqueue(async () => {
     try { return await work(await context()); }
@@ -69,12 +71,14 @@ export function createConsent(
       if (app === PEER_CORE_CALLER.app) return failure("failed", "invalid app activity");
       return { ok: true, value: await getAppActivity(ctx, app) };
     }),
-    request: (app, { read, write }, reason) => run(async (ctx) => {
+    request: (app, { read, write }, reason, relay) => run(async (ctx) => {
+      const relayKey = relay === undefined ? undefined : parsePeerKey(relay);
       const scopes = structuredClone([
         ...read.map((scope) => ({ scope, verb: "read" as const })),
         ...write.map((scope) => ({ scope, verb: "write" as const })),
       ]);
       if (app === PEER_CORE_CALLER.app || !scopes.length || scopes.length > 64 || typeof reason !== "string" || reason.length > 280 ||
+          (relayKey !== undefined && !relayKey.ok) ||
           !validGrantFields({ app, scopes, granted_at: ctx.clock.now(), expires_at: null })) {
         return failure("failed", "invalid consent request");
       }
@@ -82,7 +86,8 @@ export function createConsent(
       const id = ctx.ids.next("consent");
       pending.set(id, { scopes, at: ctx.clock.now(), view: {
         id, app, reason, read: read.map(scopeLabel), write: write.map(scopeLabel), expires: "", status: "pending",
-      } });
+        relay: relay !== undefined,
+      }, ...(relayKey?.ok && { relayKey: relayKey.peer_key }) });
       ctx.options.onChange?.();
       return { ok: true, value: { id, status: "pending" } };
     }),
@@ -97,6 +102,7 @@ export function createConsent(
       if (!grant.scopes.length || !validGrantFields(grant)) return failure("failed", "invalid app grant");
       if (await replace(ctx, grant.app, grant)) await clearAppStatus(ctx, grant.app);
       pending.delete(id);
+      if (request.relayKey !== undefined) ctx.track(ctx.relay.refreshAppProvider(request.view.app, request.relayKey));
       ctx.options.onChange?.();
       return { ok: true };
     }),

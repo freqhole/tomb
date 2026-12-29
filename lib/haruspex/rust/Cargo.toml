@@ -65,6 +65,7 @@ openmls = { version = "=0.10.0", features = ["draft-ietf-mls-pq-ciphersuites"], 
 openmls_rust_crypto = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"], optional = true }
 openmls_basic_credential = { version = "=0.7.0", optional = true }
 openmls_traits = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"], optional = true }
+zeroize = { version = "=1.9.2", optional = true }
 # the `backup` feature's bundle crypto (`src/backup`), pinned exactly. sha-256 is the crate's
 # existing `sha2` dependency; no default features, so no os randomness is pulled in.
 aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "alloc"], optional = true }
@@ -171,6 +172,7 @@ seal = [
     "dep:openmls_rust_crypto",
     "dep:openmls_basic_credential",
     "dep:openmls_traits",
+    "dep:zeroize",
 ]
 # the encrypted identity backup bundle (`src/backup`): slots, datasets, build and import.
 backup = ["dep:aes-gcm", "dep:hkdf"]

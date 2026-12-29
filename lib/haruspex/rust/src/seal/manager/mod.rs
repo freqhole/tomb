@@ -43,6 +43,7 @@ pub struct Seal {
     book: Book,
     /// the last state handed out (or loaded): `Effects.state` is set when the new one differs.
     last: Vec<u8>,
+    needs_initial_state: bool,
 }
 
 impl Seal {
@@ -56,7 +57,9 @@ impl Seal {
         suite::lookup(&options.current_suite)?;
         let device =
             Device::from_seed(&me.seed, &me.identity)?.with_retention(options.retention_epochs);
+        let needs_initial_state = state.as_ref().is_some_and(|blob| blob.first() == Some(&1));
         let book = match &state {
+            Some(blob) if blob.first() == Some(&1) => Book::new(),
             Some(blob) => {
                 let (book, mls) = Book::decode(blob)?;
                 device.import_state(mls)?;
@@ -64,7 +67,11 @@ impl Seal {
             }
             None => Book::new(),
         };
-        let last = state.unwrap_or_else(|| book.encode(&device.export_state()));
+        let last = if needs_initial_state {
+            book.encode(&device.export_state())
+        } else {
+            state.unwrap_or_else(|| book.encode(&device.export_state()))
+        };
         Ok(Seal {
             me: device.device_ref().clone(),
             device,
@@ -72,6 +79,7 @@ impl Seal {
             rng,
             book,
             last,
+            needs_initial_state,
         })
     }
 
@@ -135,6 +143,9 @@ impl Seal {
             self.book.gated = kept;
             for gated in released {
                 let mut item: OutItem = gated.item;
+                if !self.target_allowed(&item.target) {
+                    continue;
+                }
                 item.gate = Gate::None;
                 effects.put.push(item);
             }
@@ -239,7 +250,7 @@ impl Seal {
     /// persists: sets `state` when anything changed, or refuses the whole change past the cap.
     fn finish(&mut self, mut effects: Effects) -> Effects {
         let blob = self.book.encode(&self.device.export_state());
-        if blob == self.last {
+        if blob == self.last && !self.needs_initial_state {
             return effects;
         }
         if blob.len() > self.options.max_state_bytes {
@@ -251,6 +262,7 @@ impl Seal {
             return Effects::fail(SealError::StateTooLarge);
         }
         self.last = blob.clone();
+        self.needs_initial_state = false;
         effects.state = Some(blob);
         effects
     }
@@ -292,6 +304,12 @@ impl Seal {
                     .map(move |device| DeviceRef::new(identity, device))
             })
             .collect()
+    }
+
+    fn target_allowed(&self, device: &str) -> bool {
+        self.known_allowed()
+            .iter()
+            .any(|known| known.device == device)
     }
 
     /// D9: the live thread with the friend with the smallest id.
@@ -349,9 +367,10 @@ impl Seal {
         ttl_ms: u64,
     ) -> Vec<OutId> {
         let me = self.me.clone();
+        let allowed = self.known_allowed();
         targets
             .iter()
-            .filter(|target| **target != me)
+            .filter(|target| **target != me && allowed.contains(target))
             .map(|target| {
                 let item = self.out_item(envelope, &target.device, ttl_ms, Gate::None);
                 effects.put.push(item.clone());

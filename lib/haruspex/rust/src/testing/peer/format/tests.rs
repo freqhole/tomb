@@ -60,7 +60,6 @@ fn all_shared_scenarios_have_known_steps_and_setup_fields() {
         "features",
         "previous",
         "sends",
-        "relays",
         "reachability",
         "alters",
         "device",
@@ -101,7 +100,6 @@ fn parser_rejects_unknown_keys_and_wrong_json_shapes() {
         r#""peers":{"nancy":[]},"steps":[]"#,
         r#""peers":{"unknown":{}},"steps":[]"#,
         r#""peers":{"nancy":{"unknown":true}},"steps":[]"#,
-        r#""peers":{"nancy":{"relays":null}},"steps":[]"#,
         r#""peers":{"nancy":{"agent":{"name":"skein","version":"1.0"}}},"steps":[]"#,
         r#""peers":{"nancy":{"features":{"relay":0}}},"steps":[]"#,
         r#""policy":{"onUnknown":"allow"},"steps":[]"#,
@@ -119,9 +117,8 @@ fn parser_rejects_unknown_keys_and_wrong_json_shapes() {
         );
     }
     assert!(parse_scenario(r#"["strict",[],null,null,[]]"#).is_err());
-    let scenario = parse_scenario(r#"{"name":"strict","cast":["nancy"],"peers":{"nancy":{"holds":"nobody","features":{"relay":1.0}}},"steps":[]}"#).unwrap();
+    let scenario = parse_scenario(r#"{"name":"strict","cast":["nancy"],"peers":{"nancy":{"features":{"relay":1.0}}},"steps":[]}"#).unwrap();
     let peers = scenario.peers.unwrap();
-    assert!(matches!(peers[&CastName::Nancy].holds, Some(Holds::Nobody)));
     assert_eq!(
         peers[&CastName::Nancy].features.as_ref().unwrap()["relay"],
         1

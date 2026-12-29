@@ -233,6 +233,11 @@ pub(super) fn object_matches(expected: &Fields, actual: &Value) -> bool {
         Value::Object(actual) => expected
             .iter()
             .all(|(key, value)| actual.get(key).is_some_and(|actual| matches(value, actual))),
+        Value::Number(actual) if expected.len() == 1 => expected
+            .get("$atLeast")
+            .and_then(Value::as_f64)
+            .zip(actual.as_f64())
+            .is_some_and(|(minimum, actual)| actual >= minimum),
         _ => false,
     }
 }

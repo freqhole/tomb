@@ -187,6 +187,29 @@ pub fn parse_duration(text: &str) -> Result<i64, String> {
 }
 
 /// inputs to a host's peer builder, not effects applied by the runner.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(untagged)]
+pub enum ScenarioApp {
+    Name(String),
+    WithRelay { name: String, relay: CastName },
+}
+
+impl ScenarioApp {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Name(name) => name,
+            Self::WithRelay { name, .. } => name,
+        }
+    }
+
+    pub fn relay(&self) -> Option<CastName> {
+        match self {
+            Self::Name(_) => None,
+            Self::WithRelay { relay, .. } => Some(*relay),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[non_exhaustive]
@@ -206,7 +229,7 @@ pub struct PeerSetup {
     #[serde(default, deserialize_with = "features")]
     pub features: Option<BTreeMap<String, i64>>,
     #[serde(default)]
-    pub apps: BTreeMap<String, String>,
+    pub apps: BTreeMap<String, ScenarioApp>,
     #[serde(default)]
     pub resource_policies: BTreeMap<String, ResourcePolicy>,
     #[serde(default)]
@@ -218,15 +241,11 @@ pub struct PeerSetup {
     #[serde(default, deserialize_with = "present")]
     pub sends: Option<Sends>,
     #[serde(default, deserialize_with = "present")]
-    pub relays: Option<Vec<CastName>>,
-    #[serde(default, deserialize_with = "present")]
     pub hosted_relay_apps: Option<Vec<String>>,
     #[serde(default, deserialize_with = "present")]
     pub reachability: Option<ScenarioReachability>,
     #[serde(default)]
     pub locks: SettingLocks,
-    #[serde(default, deserialize_with = "present")]
-    pub holds: Option<Holds>,
     #[serde(default, deserialize_with = "present")]
     pub alters: Option<Alters>,
     #[serde(default, deserialize_with = "present")]
@@ -290,13 +309,6 @@ pub enum ScenarioReachability {
     Friends,
     Nobody,
     Default,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Holds {
-    Friends,
-    Nobody,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

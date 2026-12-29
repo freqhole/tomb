@@ -70,7 +70,9 @@ impl Seal {
         let new: Vec<DeviceRef> = adds.into_iter().map(|(device, _)| device).collect();
         let recipients: Vec<DeviceRef> = members
             .into_iter()
-            .filter(|member| *member != self.me && !new.contains(member))
+            .filter(|member| {
+                *member != self.me && !new.contains(member) && allowed.contains(member)
+            })
             .collect();
         let hash = blake3::hash(&staged.commit.body).to_hex().to_string();
         let attempts = self
@@ -277,6 +279,11 @@ impl Seal {
                 if put.retry_at.is_none_or(|at| at > now) {
                     continue;
                 }
+                if !self.target_allowed(&put.target) {
+                    put.retry_at = None;
+                    put.given_up = true;
+                    continue;
+                }
                 let item = self.out_item(&envelope, &put.target, DEFAULT_TTL_MS, Gate::None);
                 for gated in &mut self.book.gated {
                     if gated.commits.contains(&put.out) {
@@ -292,7 +299,13 @@ impl Seal {
             intent.state != IntentState::Merged
                 || intent.outs.iter().any(|put| !put.done && !put.given_up)
         });
-        self.book.intents = intents;
+        let (failed, retained): (Vec<_>, Vec<_>) = intents.into_iter().partition(|intent| {
+            intent.state == IntentState::Staged && intent.outs.iter().all(|put| put.given_up)
+        });
+        self.book.intents = retained;
+        for intent in failed {
+            self.intent_failed(intent, now, effects);
+        }
     }
 
     fn drop_gated(&mut self, intent: &Intent) {

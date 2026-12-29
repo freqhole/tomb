@@ -9,7 +9,6 @@ import type { CoreContextOptions } from "./core/context.js";
 import { createPeerCore, type PeerCore } from "./core/core.js";
 import { PeerLinkError } from "./core/devices/link.js";
 import type { CoreCommand } from "./core/outbound.js";
-import type { RelayChange } from "./core/settings/connections.js";
 import { listRequestOutbox, projectSnapshot, type PeerDirectory } from "./snapshot.js";
 import { LinkHostError, type LinkHost, type LinkHostResult } from "./link-host.js";
 import type { NotifyOptions } from "./core/notifications/service.js";
@@ -84,13 +83,12 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
       : Promise.resolve({ ok: false, reason: "not_implemented", capability: "deviceOps" });
 
   const capabilities = new Set(
-    [...IMPLEMENTED_CAPABILITIES].filter(capability => options.relay || capability !== "relayList" && capability !== "relayPolicy"),
+    [...IMPLEMENTED_CAPABILITIES].filter(capability => options.relay || capability !== "relayUse"),
   );
   if (options.wipe) capabilities.add("wipe");
   if (options.chat) capabilities.add("reactions");
   const erase = (action: Parameters<typeof core.erase>[0], progress?: Parameters<typeof core.erase>[1]) =>
     core.erase(action, progress).catch(failed);
-  const writeConnections = (change: RelayChange) => core.writeConnections(change).catch(failed);
   const facade: LocalPeer = {
     key: core.key,
     ...bindPeerAdmin(core.key, options.clock, options.adminAuthority),
@@ -123,11 +121,6 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     settings: {
       get: async () => (await core.read()).settings,
       update: (patch) => run(() => ({ kind: "updateSettings", patch })),
-      connections: () => core.readConnections().catch(failed),
-      addRelay: (key) => writeConnections({ kind: "addRelay", key }),
-      removeRelay: (key) => writeConnections({ kind: "removeRelay", key }),
-      setRelayPolicy: (key, policy) => writeConnections({ kind: "setRelayPolicy", key, policy }),
-      setRelayHolding: (holdFor) => writeConnections({ kind: "setRelayHolding", holdFor }),
       exportBackup: async () => ({ ok: false, reason: "not_available", detail: "backup export is not configured" }),
     },
     async snapshot() {

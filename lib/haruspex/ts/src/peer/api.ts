@@ -16,7 +16,7 @@ import type { Reachability } from "../social/profile/reachability.js";
 import type { LinkOfferOptions, OpenLinkOffer } from "./core/devices/link.js";
 import type { OwnProfile, ProfilePatch, ProfileUpdateError } from "./core/profile/rules.js";
 import type {
-  PeerSettings, RelayConnections, RelayUse, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch, SettingValues,
+  PeerSettings, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch, SettingValues,
 } from "./core/settings/rules.js";
 import type { PeerGroups, PeerGroupsSnapshot } from "./groups.js";
 import type { PeerChat, PeerChatSnapshot } from "./chat.js";
@@ -38,7 +38,7 @@ export type { OwnProfile, PresenceAudience, ProfilePatch, ProfileUpdateError, Re
 export type { PeerFinding };
 export type { LimitReached, SocialLimitCounts, SocialLimits };
 export type {
-  PeerSettings, RelayConnections, RelayUse, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch, SettingValues,
+  PeerSettings, RequestsAnswer, SettingLock, SettingLocks, SettingName, SettingsPatch, SettingValues,
 };
 
 /**
@@ -64,8 +64,7 @@ export type PeerCapability =
   | "lastSeen"
   | "introductions"
   | "relayMarker"
-  | "relayPolicy"
-  | "relayList"
+  | "relayUse"
   | "relayDelivery"
   | "versionPolicy"
   | "settings"
@@ -191,14 +190,6 @@ export interface PeerSettingsApi {
    * its locked value.
    */
   update(patch: Omit<SettingsPatch, "knocks">): Promise<PeerResult>;
-  /** the device's configured relays and its effective policy for holding items. */
-  connections(): Promise<PeerResult<RelayConnections>>;
-  addRelay(key: string): Promise<PeerResult>;
-  /** drops the explicit entry; a friend can still be discovered as a relay. */
-  removeRelay(key: string): Promise<PeerResult>;
-  /** opts a configured relay in or out of discovery and outbound hand-off. */
-  setRelayPolicy(key: string, policy: RelayUse): Promise<PeerResult>;
-  setRelayHolding(holdFor: RelayConnections["holding"]["holdFor"]): Promise<PeerResult>;
   /** encrypted local export; returns `not_available` when no provider is integrated. */
   exportBackup(): Promise<PeerResult<Uint8Array>>;
 }

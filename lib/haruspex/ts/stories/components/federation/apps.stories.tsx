@@ -197,7 +197,7 @@ const states = {
   "no details": { caption: "an app with no actions to load shows that there are no details.", args: { appId: "canvas", bare: true } },
   "request access relay": {
     caption: "asking to get into an app that relays: using it as a relay is on unless the person turns it off.",
-    args: { appId: "playlistz", relay: { key: "playlistz-relay", provides: true } },
+    args: { appId: "playlistz", relay: { provides: true } },
   },
   "admin relay holding": {
     caption: "the app's side: its admins decide whether it holds items for members, and see what that takes.",
@@ -205,7 +205,6 @@ const states = {
       appId: "freqhole",
       relayUse: "use",
       relay: {
-        key: "freqhole-relay",
         provides: true,
         holdsForMembers: true,
         retentionDays: 30,

@@ -21,7 +21,7 @@ describe("protocol kind registry", () => {
   it("covers every existing core message exactly once", () => {
     expect(KINDS.map((kind) => kind.ty)).toEqual(CORE_MESSAGE_TYPES);
     expect(new Set(CORE_MESSAGE_TYPES).size).toBe(CORE_MESSAGE_TYPES.length);
-    expect(CORE_MESSAGE_TYPES).toHaveLength(19);
+    expect(CORE_MESSAGE_TYPES).toHaveLength(21);
     expect(KINDS.every((kind) => typeof kind.decode === "function" && typeof kind.encode === "function")).toBe(true);
   });
 

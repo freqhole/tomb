@@ -12,6 +12,8 @@
   "knock-request": 1,
   "knock-ack": 1,
   "knock-outcome": 1,
+  "invite-request": 1,
+  "invite-reply": 1,
   "identity-update": 1,
   "acl-change": 1,
   "gossip-digest": 1,

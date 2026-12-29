@@ -30,10 +30,10 @@ use crate::{
         avatar::MemoryAvatarStore, Clock, IdSource, LinkHost, OutboxDelivery, OutboxDraft,
         OutboxFailure, OutboxFilter, OutboxItem, OutboxKind, OutboxStatus, PeerChatOptions,
         PeerCore, PeerDeviceOptions, PeerError, PeerOptions, PeerRelayOptions, PeerSigner,
-        ProfilePatch, RelaySettingsError, SettingLocks, SettingsPatch, Transport, PEER_CORE_APP,
+        ProfilePatch, RelayUse, SettingLocks, SettingsPatch, Transport, PEER_CORE_APP,
     },
     record::{Envelope, Enveloped},
-    relay::{MemoryRelayStore, RelayHoldFor, RelayPolicy},
+    relay::{MemoryRelayStore, RelayPolicy},
     social::{
         parse_presence_audience, request_apps, AppGrantBody, DeltaOperation, FriendRequestStatus,
         LimitReached, MemorySocialStore, PresenceAudience, ProfileAudience, ProfileDisclosureRule,
@@ -249,10 +249,7 @@ async fn build_world(
             Arc::new(MemoryRelayStore::default()),
             setup.and_then(|setup| setup.alters),
         );
-        let mut relay_policy = RelayPolicy::default();
-        if setup.is_some_and(|setup| matches!(setup.holds, Some(super::Holds::Nobody))) {
-            relay_policy.hold_for = RelayHoldFor::Nobody;
-        }
+        let relay_policy = RelayPolicy::default();
         let grant = Enveloped::new(
             Envelope::new("peer-core-friends-grant", 1).map_err(display)?,
             AppGrantBody::new(
@@ -288,11 +285,47 @@ async fn build_world(
         tx.commit().await.map_err(display)?;
         if let Some(setup) = setup {
             let inbox = SocialInboxStore::for_peer(store.clone());
-            for (id, name) in &setup.apps {
+            for (id, app) in &setup.apps {
+                let mut entry = AppEntry::new(id, app.name(), 1);
+                let relay = app.relay().or_else(|| {
+                    setup
+                        .hosted_relay_apps
+                        .as_ref()
+                        .filter(|apps| apps.iter().any(|hosted| hosted == id))
+                        .map(|_| name)
+                });
+                if let Some(relay) = relay {
+                    entry.relay = Some(crate::inbox::AppRelay {
+                        key: cast_key(relay).clone(),
+                        provides: true,
+                        checked_at: Some(
+                            crate::social::UnixMillis::new(clock.now().get()).unwrap(),
+                        ),
+                    });
+                }
                 inbox
-                    .register_app(&AppEntry::new(id, name, 1))
+                    .register_app(&entry)
                     .await
                     .map_err(|error| format!("could not seed app {id}: {error:?}"))?;
+            }
+            if let Some(hosted) = &setup.hosted_relay_apps {
+                for id in hosted {
+                    if setup.apps.contains_key(id) {
+                        continue;
+                    }
+                    let mut entry = AppEntry::new(id, id, 1);
+                    entry.relay = Some(crate::inbox::AppRelay {
+                        key: cast_key(name).clone(),
+                        provides: true,
+                        checked_at: Some(
+                            crate::social::UnixMillis::new(clock.now().get()).unwrap(),
+                        ),
+                    });
+                    inbox
+                        .register_app(&entry)
+                        .await
+                        .map_err(|error| format!("could not seed relay app {id}: {error:?}"))?;
+                }
             }
         }
         let chat = if sealed {
@@ -369,12 +402,6 @@ async fn build_world(
             relay: PeerRelayOptions {
                 store: relay_store,
                 policy: relay_policy,
-                relays: setup
-                    .and_then(|setup| setup.relays.as_ref())
-                    .into_iter()
-                    .flatten()
-                    .map(|relay| cast_key(*relay).clone())
-                    .collect(),
                 hub: crate::relay::RelayHub::default(),
                 hosted_apps: setup.and_then(|setup| setup.hosted_relay_apps.clone()),
             },
@@ -820,40 +847,33 @@ impl ScenarioPeer for CoreScenarioPeer {
                     Err(error) => Err(display(error)),
                 }
             }
-            "addRelay" | "removeRelay" | "setRelayPolicy" | "setRelayHolding" | "exportBackup" => {
-                let input = |field| args.get(field).cloned().unwrap_or(Value::Null);
-                let result = match command {
-                    "addRelay" => core.add_relay(&key("key")?).await,
-                    "removeRelay" => core.remove_relay(&key("key")?).await,
-                    "setRelayPolicy" => {
-                        core.set_relay_policy(
-                            &key("key")?,
-                            serde_json::from_value(input("policy")).map_err(display)?,
-                        )
-                        .await
-                    }
-                    "setRelayHolding" => {
-                        core.set_relay_holding(
-                            serde_json::from_value(input("holdFor")).map_err(display)?,
-                        )
-                        .await
+            "setRelayUse" | "exportBackup" => {
+                let result: Result<(), String> = match command {
+                    "setRelayUse" => {
+                        let app = args
+                            .get("app")
+                            .and_then(Value::as_str)
+                            .ok_or_else(|| "missing app".to_owned())?;
+                        let relay_use: RelayUse =
+                            serde_json::from_value(args.get("use").cloned().unwrap_or(Value::Null))
+                                .map_err(display)?;
+                        core.apps()
+                            .set_relay_use(app, relay_use)
+                            .await
+                            .map_err(|error| error.to_string())
                     }
                     _ => core
                         .export_backup()
                         .await
                         .map(|_| ())
-                        .map_err(|_| RelaySettingsError::NotAvailable),
+                        .map_err(|error| error.to_string()),
                 };
                 if let Some(expected) = args.get("refused") {
                     let actual = match result {
                         Ok(()) => json!({ "ok": true }),
                         Err(error) => json!({
                             "ok": false,
-                            "reason": match error {
-                                RelaySettingsError::NotAvailable => "not_available",
-                                RelaySettingsError::Refused(_) => "refused",
-                                RelaySettingsError::Peer(_) => "failed",
-                            },
+                            "reason": "failed",
                             "detail": error.to_string(),
                         }),
                     };
@@ -896,17 +916,6 @@ impl ScenarioPeer for CoreScenarioPeer {
             .to_owned(),
         );
         view.settings = Some(serde_json::to_value(&snapshot.settings).map_err(display)?);
-        if core.has_relay_settings() {
-            let connections = core.relay_connections().await.map_err(display)?;
-            let relays = connections
-                .relays
-                .iter()
-                .map(|relay| {
-                    Ok::<_, String>(json!({ "key": name_of(&relay.key)?, "policy": relay.policy }))
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            view.connections = Some(json!({ "relays": relays, "holding": connections.holding }));
-        }
         view.apps = Some(core.apps().list().await.map_err(display)?);
         view.limits = Some(serde_json::to_value(snapshot.limits).map_err(display)?);
         let now = self.options.clock.now().get();

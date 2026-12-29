@@ -313,4 +313,6 @@ fn knock_result<T>(result: ApiResponse<T>) -> Result<T, AdminError> {
 }
 
 #[cfg(test)]
+mod invite_tests;
+#[cfg(test)]
 mod tests;

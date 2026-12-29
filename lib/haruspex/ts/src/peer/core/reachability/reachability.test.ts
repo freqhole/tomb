@@ -131,7 +131,7 @@ it("refreshes only configured relays and closes a session whose relay ignores th
   const peer = createPeerCore({
     identity: nancy, transport, clock, ids: createSeqIds("nancy"), signer: castSigner("nancy"),
     store: createPeerCoreStore(nancy.key), reachability: "nobody",
-    relay: { store: createMemoryRelayStore(), relays: [rollo.key] },
+    relay: { store: createMemoryRelayStore() },
   });
   try {
     await first;

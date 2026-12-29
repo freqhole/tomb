@@ -34,7 +34,7 @@ import {
   deviceFailureSchema, deviceLinkViewSchema, eraseReportSchema, groupErrorSchema,
   limitReachedSchema, outboxFailureSchema, outboxItemSchema, outboxPageSchema,
   peerProfileSchema, peerSettingsSchema, profileErrorSchema,
-  queuedInviteSchema, relayConnectionsSchema, settingNameSchema, snapshotBaseSchema, snapshotSchema,
+  queuedInviteSchema, settingNameSchema, snapshotBaseSchema, snapshotSchema,
 } from "./schema.js";
 import type { SettingsPatch } from "./core/settings/rules.js";
 
@@ -52,7 +52,7 @@ export type RemotePeer = Pick<Peer,
     as(app: string): AppDataPeer & { setStatus(status: ProfileStatus | null): Promise<ScopedResult> };
   };
 
-const wireAppDone = z.union([bridgeDone, appFailureSchema]);
+const wireAppDone = z.union([z.null().transform(() => ({ ok: true as const })), bridgeDone, appFailureSchema]);
 const unsupportedAppVisibility = { ok: false, reason: "failed", detail: "app visibility is not supported by the bridge" } as const;
 const wireAppList = z.union([bridgeSuccess(z.array(bridgeAppSchema)), appFailureSchema]);
 
@@ -143,7 +143,6 @@ export function createRemotePeer(channel: Channel): RemotePeer {
   let supportsProfiles: boolean | undefined;
   let supportsOutbox = false;
   let supportsAppVisibility: boolean | undefined;
-  let supportsRelaySettings = false;
   let supportsReactions = false;
   let supportsDeviceOps = false;
   let supportsDeviceLink = false;
@@ -180,11 +179,6 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     }
   }
 
-  async function relayCommand(method: string, params: Record<string, unknown>): Promise<PeerResult> {
-    const result = await settingsCall(method, params, z.null());
-    return result.ok ? { ok: true } : result;
-  }
-
   // the bridge returns the report only; progress replays it.
   async function erase(method: "eraseDevice" | "destroyIdentity" | "wipeLocal", progress?: (notice: EraseNotice) => void) {
     const result = await settingsCall(method, {}, eraseReportSchema);
@@ -197,7 +191,11 @@ export function createRemotePeer(channel: Channel): RemotePeer {
   ): Promise<AppResult<T>> {
     try {
       const reply = await channel.call({ method, params });
-      return reply.ok ? schema.parse(reply.value) : { ok: false, reason: "failed", detail: reply.error.message };
+      return reply.ok ? schema.parse(reply.value) : {
+        ok: false,
+        reason: "failed",
+        detail: reply.error.code === "unknown_method" ? "app relay use is not supported by the bridge" : reply.error.message,
+      };
     } catch (error) {
       return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
     }
@@ -268,7 +266,6 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       if (!parsed.success) throw new Error(`invalid peer snapshot at ${snapshotIssue(parsed.error.issues[0])}`);
       const wire = parsed.data;
       supportsAppVisibility = wire.appVisibility === true;
-      supportsRelaySettings = wire.relaySettings === true;
       supportsReactions = wire.reactions === true;
       supportsDeviceOps = wire.deviceOps === true;
       supportsDeviceLink = wire.deviceLink === true;
@@ -310,6 +307,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
           presence: parsePresenceAudience(wire.audience),
           requests: "allowed",
           reachability: parseReachability(wire.reachability),
+          relay_use: {},
           locks: {},
         },
         limits: resolveLimits(wire.limits),
@@ -373,11 +371,6 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     settings: {
       get: async () => peerSettingsSchema.parse(await read("settings_get")),
       update: (patch) => command("settings_update", { patch }),
-      connections: () => settingsCall("settings_connections", {}, relayConnectionsSchema),
-      addRelay: (key) => relayCommand("settings_add_relay", { key }),
-      removeRelay: (key) => relayCommand("settings_remove_relay", { key }),
-      setRelayPolicy: (key, policy) => relayCommand("settings_set_relay_policy", { key, policy }),
-      setRelayHolding: (holdFor) => relayCommand("settings_set_relay_holding", { holdFor }),
       exportBackup: () => settingsCall("settings_export_backup", {}, backupBytesSchema),
     },
     apps: {
@@ -386,6 +379,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       list: () => appCommand("listApps", {}, wireAppList),
       update: (id, patch) => writeApp("updateApp", { id, patch }, patch.visibility !== undefined),
       remove: (id) => appCommand("removeApp", { id }, wireAppDone),
+      setRelayUse: (app, use) => appCommand("apps_set_relay_use", { app, use }, wireAppDone),
     },
     profile: {
       get: async () => peerProfileSchema.parse(await read("profileGet")),
@@ -421,7 +415,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       ...(supportsDeviceLink ? ["deviceLink"] as const : []),
       ...(supportsWipe ? ["wipe"] as const : []),
       ...(supportsAppAccess ? ["appConsent", "accessRequests"] as const : []),
-      ...(supportsRelaySettings ? ["relayList", "relayPolicy"] as const : []),
+      "relayUse",
       ...(supportsReactions ? ["reactions"] as const : []),
       ...(supportsOutbox ? ["retry"] as const : []),
       ...(supportsProfiles ? ["avatarBlob", "setProfile", "versionPolicy"] as const : []),

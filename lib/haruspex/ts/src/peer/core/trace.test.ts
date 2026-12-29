@@ -33,9 +33,11 @@ async function befriend(w: World, from: CastName, to: CastName) {
   await w.network.settle();
 }
 
-async function relayWorld(refuse = false) {
+async function relayWorld(_refuse = false) {
   const w = world(["nancy", "sluggo", "rollo"], undefined, {
-    nancy: { relays: ["rollo"] }, sluggo: { relays: ["rollo"] }, rollo: { holds: refuse ? "nobody" : undefined },
+    nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    sluggo: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    rollo: { apps: { garden: { name: "garden", relay: "rollo" } } },
   });
   await befriend(w, "rollo", "nancy");
   await befriend(w, "sluggo", "rollo");
@@ -56,7 +58,7 @@ it("traces transport reasons for direct and relay dials", async () => {
   const w = world(["nancy", "sluggo", "rollo"], (transport, name) => name === "nancy" ? {
     ...transport,
     dial: async (to) => ({ ok: false, error: { kind: to === rollo.key ? "timeout" : "refused" } }),
-  } : transport, { nancy: { relays: ["rollo"] } });
+  } : transport, { nancy: { apps: { garden: { name: "garden", relay: "rollo" } } } });
   await w.peers.nancy.idle();
   w.trace.nancy.length = 0;
   await w.peers.nancy.addFriend(sluggo.key);

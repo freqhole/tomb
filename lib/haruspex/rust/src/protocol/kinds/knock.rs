@@ -10,6 +10,20 @@ pub(crate) const KNOCK_ACK: KindEntry =
     KindEntry::new("knock-ack", false, 1, decode_core, encode_core);
 pub(crate) const KNOCK_OUTCOME: KindEntry =
     KindEntry::new("knock-outcome", false, 1, decode_core, encode_core);
+pub(crate) const INVITE_REQUEST: KindEntry =
+    KindEntry::new("invite-request", true, 1, decode_core, encode_core);
+pub(crate) const INVITE_REPLY: KindEntry =
+    KindEntry::new("invite-reply", false, 1, decode_core, encode_core);
+
+/// what an invitee asks of an app invite: `inspect` reads, `redeem` joins.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum InviteOp {
+    #[serde(rename = "inspect")]
+    Inspect,
+    #[serde(rename = "redeem")]
+    Redeem,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, ZodSchema)]
 #[serde(tag = "kind")]

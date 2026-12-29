@@ -128,10 +128,19 @@ impl Context {
         field: &str,
         value: Value,
     ) -> Result<(), PeerError> {
+        self.update_synced_setting(field, |_| Ok(value)).await
+    }
+
+    pub(in crate::peer::core) async fn update_synced_setting(
+        &self,
+        field: &str,
+        update: impl FnOnce(Option<&Value>) -> Result<Value, PeerError>,
+    ) -> Result<(), PeerError> {
         let now = self.options.clock.now();
         let mut tx = self.options.store.begin().await?;
         let result = async {
             let mut values = settings::load_values(tx.as_mut()).await?;
+            let value = update(values.get(field))?;
             let base = records::empty(SETTINGS, SETTINGS, now.get())?;
             let key = RecordId::new(records::key(&base)?).map_err(PeerError::Invalid)?;
             let old: SyncRecord = tx
@@ -1064,7 +1073,7 @@ async fn stage_row(
                     .fields
                     .iter()
                     .filter(|(field, value)| match field.as_str() {
-                        "reachability" | "profile" | "relays" => false,
+                        "reachability" | "profile" => false,
                         "notification_policy" => settings::notification_policy(value).is_some(),
                         "knocks" => settings::knock_audience(value).is_some(),
                         _ => true,

@@ -37,6 +37,11 @@ pub(super) const BASELINE: &[(&str, &str, &str)] = &[
         "the invite workflow builds a device store from the adapter",
     ),
     (
+        "invite/sqlite/resource.rs",
+        "acl::sqlite",
+        "an app invite redeem writes its grant with the same checked writer as knock acceptance",
+    ),
+    (
         "credential/manage.rs",
         "credential::sqlite",
         "credential management builds the concrete sqlite credential store",

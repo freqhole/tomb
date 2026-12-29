@@ -68,7 +68,7 @@ export function createMemoryRelayStore(): RelayStore {
     retract: async (handedBy, ids) => remove((held) => held.handedBy === handedBy && ids.includes(held.id)).length,
     purge: async ({ target, handedBy }) =>
       remove((held) => held.target === target && (handedBy === undefined || held.handedBy === handedBy)).length,
-    async forget(device, kinds) {
+    async forget(device, kinds, _app) {
       gone.add(device);
       return remove((held) => held.target === device && kinds.includes(held.kind)).length;
     },

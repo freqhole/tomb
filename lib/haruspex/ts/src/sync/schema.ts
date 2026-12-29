@@ -20,7 +20,6 @@ const envelope = {
   origin: peerKeyText.nullable(),
 };
 const fieldHlc = z.record(z.string(), z.string().max(290));
-const cap = z.int().nonnegative();
 export const profileFields = z.strictObject({
   name: z.string().refine((value) => validateDisplayName(value).ok),
   bio: z.string().refine((value) => validateBio(value).ok).nullable(),
@@ -36,10 +35,7 @@ export const profileFields = z.strictObject({
 // it keeps the field as sent, and it is never read.
 export const settingsFields = z.strictObject({
   audience: z.enum(["nobody", "friends", "everyone"]),
-  relay_policy: z.strictObject({
-    holdFor: z.enum(["friends", "nobody"]),
-    maxItems: cap, maxPerPeer: cap, maxPerTarget: cap, maxPayloadBytes: cap, maxTtlMs: cap,
-  }),
+  relay_use: z.record(z.string(), z.enum(["use", "off"])),
   requests: z.enum(["allowed", "not_allowed"]),
   knocks: z.enum(["friends", "anyone", "off"]),
   notification_policy: notificationPolicy,

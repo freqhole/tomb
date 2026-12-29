@@ -43,6 +43,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::acl::Role;
 use crate::devices::DeviceOp;
+use crate::invite::AppInviteStatus;
 use crate::knock::KnockStatus;
 use crate::record::Ext;
 
@@ -51,7 +52,7 @@ pub use super::kinds::gossip::{
     drop_unsupported_digest_entries, FriendRequestOutcomeKind, GossipDigestFriendRequestOutcome,
     GossipDigestPendingFriendRequest, GossipDigestProfileEntry,
 };
-pub use super::kinds::knock::{GossipDigestPendingKnock, WireKnockScope};
+pub use super::kinds::knock::{GossipDigestPendingKnock, InviteOp, WireKnockScope};
 pub use super::kinds::profile::ProfileStatusWire;
 pub use super::registry::CORE_MESSAGE_TYPES;
 pub use super::wire::{FriendzMessage, UnsupportedMessage};
@@ -253,6 +254,33 @@ define_core_messages! {
             by_node_id: Option<String> => ("byNodeId", ZOD_OPTIONAL_STRING),
             #[serde(skip_serializing_if = "Option::is_none")]
             app: Option<String> => ("app", "z.string().max(256).optional()"),
+        },
+
+        /// an invitee asks an app's authority about an invite code, or redeems it.
+        #[serde(rename_all = "camelCase")]
+        InviteRequest => InviteRequestWire ("invite-request") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            request_id: String => ("requestId", "z.string().max(64)"),
+            op: InviteOp => ("op", "z.enum(['inspect', 'redeem'])"),
+            resource_id: String => ("resourceId", "z.string().min(1).max(256)"),
+            code: String => ("code", "z.string().min(16).max(128)"),
+        },
+
+        /// the authority's answer to an invite request; never echoes the code.
+        #[serde(rename_all = "camelCase")]
+        InviteReply => InviteReplyWire ("invite-reply") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            request_id: String => ("requestId", "z.string().max(64)"),
+            status: AppInviteStatus => ("status", "z.enum(['available', 'expired', 'used_up', 'revoked', 'unavailable', 'joined'])"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            role: Option<Role> => ("role", ZOD_OPTIONAL_ROLE),
+            resource_id: String => ("resourceId", "z.string().max(256)"),
+            #[serde(skip_serializing_if = "Option::is_none")]
+            expires_at: Option<i64> => ("expiresAt", ZOD_OPTIONAL_I64),
+            #[serde(default)]
+            bound: bool => ("bound", "z.boolean().default(false)"),
         },
 
         /// proactive identity update for established peers.
@@ -516,6 +544,8 @@ impl CoreMessage {
             CoreMessage::KnockRequest { .. } => "knock-request",
             CoreMessage::KnockAck { .. } => "knock-ack",
             CoreMessage::KnockOutcome { .. } => "knock-outcome",
+            CoreMessage::InviteRequest { .. } => "invite-request",
+            CoreMessage::InviteReply { .. } => "invite-reply",
             CoreMessage::IdentityUpdate { .. } => "identity-update",
             CoreMessage::AclChange { .. } => "acl-change",
             CoreMessage::GossipDigest { .. } => "gossip-digest",

@@ -2,7 +2,7 @@
   "name": "relay-forget-drops-device-items",
   "cast": ["nancy", "nancy.phone", "sluggo", "rollo"],
   "peers": {
-    "nancy": { "relays": ["rollo"] },
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
     "nancy.phone": { "identity": "nancy", "device": "phone" }
   },
   "steps": [

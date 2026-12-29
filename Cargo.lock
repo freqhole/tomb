@@ -3897,6 +3897,7 @@ dependencies = [
  "url",
  "uuid",
  "webauthn-rs",
+ "zeroize",
  "zod_gen",
  "zod_gen_derive",
 ]

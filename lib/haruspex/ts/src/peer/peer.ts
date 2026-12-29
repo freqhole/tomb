@@ -10,7 +10,7 @@ import { IMPLEMENTED_CAPABILITIES } from "./capabilities.js";
 export type {
   LimitReached, LocalPeer, OwnProfile, Peer, PeerCapability, PeerDeviceLink, PeerDevices, PeerFinding, PeerLinkOffer, PeerProfile, PeerResult,
   PeerAccessSnapshot, PeerSettingsApi, PeerSnapshot, PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability,
-  RelayConnections, RelayUse, SocialLimitCounts, SocialLimits,
+  SocialLimitCounts, SocialLimits,
 } from "./api.js";
 export type { AppRegistration, AppResult, PeerApps } from "./apps.js";
 export type { AppConsent, ScopedPeer, ScopedResult } from "./apps.js";

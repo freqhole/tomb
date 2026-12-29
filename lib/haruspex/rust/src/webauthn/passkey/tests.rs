@@ -106,6 +106,8 @@ async fn an_invite_code_starts_a_registration_and_a_bad_one_is_refused() {
             is_active: true,
             max_uses: 1,
             use_count: 0,
+            resource: None,
+            recipient: None,
         })
         .await
         .unwrap();

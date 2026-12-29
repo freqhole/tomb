@@ -2,18 +2,20 @@ import { describe, expect, it } from "vitest";
 
 import { base64url } from "../../../identity/foundation/base64url.js";
 import { decodeFriendzMessage } from "../../../protocol/codec.js";
+import { encodeRequesterKnockOutcomeV1 } from "../../../protocol/client/requester-knock.js";
 import { putProofBytes, relayHeaderAad, retractProofBytes } from "../../../relay/id.js";
 import type { RelayMessage } from "../../../relay/messages.js";
 import { MAX_RELAY_PAYLOAD_BYTES } from "../../../relay/messages.js";
 import { DEFAULT_RELAY_POLICY, type RelayLocator } from "../../../relay/ports.js";
+import { createMemoryKnockStore } from "../../../knock/memory.js";
 import type { UnixMillis } from "../../../social/core/primitives.js";
 import { PROFILE_AVATAR_MAX_BYTES } from "../../../social/profile/profile.js";
 import { statementBytes } from "../../../social/request/origin.js";
 import { friendRequestBody } from "../../../social/request/wire.js";
 import { cast, castSigner } from "../../../testing/peer/cast.js";
-import { runScenario } from "../../../testing/peer/scenario.js";
+import { runScenario, settleScenario } from "../../../testing/peer/scenario.js";
 import type { CastName } from "../../../testing/peer/types.js";
-import { buildWorld } from "../../../testing/peer/world.js";
+import { buildAddressWorld, buildWorld } from "../../../testing/peer/world.js";
 import { signGroup } from "../groups/wire.js";
 import { bindingFor } from "../proof.js";
 import { friendPayload } from "./payload.js";
@@ -81,12 +83,125 @@ async function signedRequest(world: ReturnType<typeof buildWorld>, signer: CastN
   };
 }
 
-describe("holding items for friends", () => {
-  it("rejects hosted app lists that exceed the relay wire limits", () => {
-    for (const hostedRelayApps of [[""], ["x".repeat(65)], Array(65).fill("a")]) {
-      expect(() => buildWorld(["rollo"], undefined, { rollo: { hostedRelayApps } })).toThrow();
+describe("app relay provider state", () => {
+  it("keeps choice off through provider stop, return, re-registration and key refresh", async () => {
+    const world = buildWorld(["rollo", "sluggo", "nancy"], undefined, {
+      rollo: { apps: { garden: { name: "garden", relay: "rollo" } } },
+      nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    });
+    try {
+      await settleScenario(world.env);
+      expect(await world.peers.nancy.apps.setRelayUse("garden", "off")).toEqual({ ok: true });
+      expect(await world.peers.nancy.apps.list()).toMatchObject({
+        ok: true,
+        value: [{ id: "garden", relayUse: "off" }],
+      });
+
+      await world.peers.nancy.apps.remove("garden");
+      await world.peers.nancy.apps.register({ id: "garden", name: "garden", relay: { key: cast.rollo.key } });
+      await world.cores.nancy.refresh();
+      expect(await world.peers.nancy.apps.list()).toMatchObject({
+        ok: true,
+        value: [{ id: "garden", relayUse: "off", relay: { key: cast.rollo.key } }],
+      });
+
+      await world.peers.nancy.apps.remove("garden");
+      await world.peers.nancy.apps.register({ id: "garden", name: "garden", relay: { key: cast.sluggo.key } });
+      await world.cores.nancy.refresh();
+      await world.peers.nancy.apps.list();
+      expect((await world.peers.nancy.apps.list())).toMatchObject({
+        ok: true,
+        value: [{ id: "garden", relayUse: "off", relay: { key: cast.sluggo.key } }],
+      });
+    } finally {
+      await Promise.all(Object.values(world.peers).map(peer => peer.close()));
     }
   });
+
+  it("binds accepted consent and refreshes only from authoritative relay replies", async () => {
+    const world = buildWorld(["rollo", "nancy"], undefined, {
+      rollo: { apps: { garden: { name: "garden", relay: "rollo" } }, reachability: "friends" },
+      nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    });
+    const nancy = world.peers.nancy;
+    try {
+      expect(await nancy.apps.register({ id: "garden", name: "garden" })).toEqual({ ok: true });
+      const request = await nancy.apps.request("garden", {
+        read: [{ kind: "dataset", name: "profile" }], write: [],
+      }, "offline messages", cast.rollo.key);
+      if (!request.ok) throw new Error("consent request failed");
+      expect((await nancy.snapshot()).access?.consent).toMatchObject([{ relay: true }]);
+      expect(await nancy.apps.grant(request.value.id, { access: "full" })).toEqual({ ok: true });
+      await settleScenario(world.env);
+      expect(await nancy.apps.list()).toMatchObject({
+        ok: true, value: [{ id: "garden", relay: { key: cast.rollo.key, provides: true, checkedAt: world.clock.now() } }],
+      });
+
+      const checkedAt = world.clock.now();
+      world.clock.advance(1);
+      world.network.setOnline(cast.rollo.key, false);
+      await world.cores.nancy.refresh();
+      expect(await nancy.apps.list()).toMatchObject({
+        ok: true, value: [{ relay: { provides: true, checkedAt } }],
+      });
+
+      world.network.setOnline(cast.rollo.key, true);
+      await world.cores.nancy.refresh();
+      expect(await nancy.apps.list()).toMatchObject({ ok: true, value: [{ relay: { provides: true } }] });
+    } finally {
+      await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+    }
+  });
+
+  it("does not treat an unrestricted app reply as a per-app provider check", async () => {
+    const world = buildWorld(["rollo", "nancy"]);
+    try {
+      await world.peers.nancy.apps.register({
+        id: "garden", name: "garden", relay: { key: cast.rollo.key },
+      });
+      await world.cores.nancy.refresh();
+      const apps = await world.peers.nancy.apps.list();
+      expect(apps.ok && apps.value[0]?.relay).toEqual({ key: cast.rollo.key, provides: false });
+    } finally {
+      await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+    }
+  });
+
+  it("binds an app relay after an accepted matching knock outcome", async () => {
+    const world = buildAddressWorld(["rollo", "nancy"], undefined, {
+      rollo: { apps: { garden: { name: "garden", relay: "rollo" } }, reachability: "friends" },
+      nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    }, () => ({ knockStore: createMemoryKnockStore() }));
+    const nancy = world.peers.nancy;
+    try {
+      await friendsWithRollo(world as ReturnType<typeof buildWorld>, "nancy");
+      await nancy.apps.register({ id: "garden", name: "garden" });
+      world.network.setOnline(cast.rollo.key, false);
+      await nancy.access.knockForApp("garden", cast.rollo.key, {
+        kind: "resource", resourceId: "garden",
+      });
+      const pending = (await nancy.snapshot()).access?.knocksOut[0];
+      if (!pending) throw new Error("expected a pending app knock");
+
+      world.network.setOnline(cast.rollo.key, true);
+      const dialed = await world.network.transportFor(cast.rollo.key).dial(cast.nancy.key);
+      if (!dialed.ok) throw new Error("nancy is unreachable");
+      await dialed.stream.send(encodeWire(encodeRequesterKnockOutcomeV1({
+        knockId: pending.id, status: "accepted", app: "garden",
+      })));
+      dialed.stream.close();
+      await settleScenario(world.env);
+
+      expect(await nancy.apps.list()).toMatchObject({
+        ok: true, value: [{ relay: { key: cast.rollo.key, provides: true } }],
+      });
+    } finally {
+      await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+    }
+  });
+});
+
+describe("holding items for friends", () => {
 
   it("omits the inline avatar and the unsigned apps hint from the relayed payload", async () => {
     const prefix = "data:abc;base64,";
@@ -126,12 +241,6 @@ describe("holding items for friends", () => {
     expect(await toRollo(world, "nancy", await signedRequest(world, "nancy"))).toMatchObject([{ result: "duplicate" }]);
   });
 
-  it("refuses strangers and holds nothing when holding is off", async () => {
-    const world = buildWorld(["rollo", "nancy", "sluggo"], undefined, { rollo: { holds: "nobody" } });
-    expect(await toRollo(world, "nancy", await signedRequest(world, "nancy"))).toMatchObject([{ reason: "policy_off" }]);
-    const open = buildWorld(["rollo", "nancy", "sluggo"]);
-    expect(await toRollo(open, "nancy", await signedRequest(open, "nancy"))).toMatchObject([{ reason: "not_a_friend" }]);
-  });
 
   it("refuses an unknown kind, and serves nothing on a stream without agreement", async () => {
     const world = buildWorld(["rollo", "nancy", "sluggo"]);

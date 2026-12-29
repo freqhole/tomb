@@ -791,6 +791,8 @@ async fn admin_requests_and_invites() {
                 is_active: true,
                 max_uses: 1,
                 use_count: 0,
+                resource: None,
+                recipient: None,
             })
             .await
             .unwrap();
@@ -916,14 +918,19 @@ async fn admin_requests_and_invites() {
         count: Some(2),
         word_count: Some(4),
         expires_hours: Some(2),
+        uses: None,
+        recipient: None,
     };
     assert_reason(
-        admin.generate_invites(options, None).await.unwrap_err(),
+        admin
+            .generate_invites(options.clone(), None)
+            .await
+            .unwrap_err(),
         &expected["adminInvite"],
     );
     options.role = Role::Blocked;
     assert_eq!(
-        admin.generate_invites(options, None).await,
+        admin.generate_invites(options.clone(), None).await,
         Err(AdminError::InvalidRole)
     );
     options.role = Role::Viewer;

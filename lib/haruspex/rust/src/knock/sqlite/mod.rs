@@ -30,6 +30,27 @@ pub(crate) async fn record_resource_receipt_on(
     journal::record_inbound_decision_on(connection, knock_id, decision).await
 }
 
+/// the pending inbound knocks on `app` whose request names `identity` (its
+/// canonical key text). the caller still checks each requesting node.
+pub(crate) async fn pending_app_knocks_on(
+    connection: &mut sqlx::SqliteConnection,
+    app: &str,
+    identity: &str,
+) -> Result<Vec<KnockRecord>, StoreError> {
+    Ok(queries::pending_inbound_on(connection)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            row.app_request(app)
+                && row
+                    .metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata["identity"].as_str())
+                    == Some(identity)
+        })
+        .collect())
+}
+
 mod admin;
 mod journal;
 mod queries;

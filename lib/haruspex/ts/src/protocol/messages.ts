@@ -32,6 +32,8 @@ import {
   HelloSchema,
   HelloOkSchema,
   IdentityUpdateSchema,
+  InviteReplySchema,
+  InviteRequestSchema,
   KnockAckSchema,
   KnockOutcomeSchema,
   KnockRequestSchema,
@@ -95,6 +97,8 @@ export const CoreMessageSchema = z.discriminatedUnion("type", [
   KnockRequestSchema,
   KnockAckSchema,
   KnockOutcomeSchema,
+  InviteRequestSchema,
+  InviteReplySchema,
   IdentityUpdateSchema,
   AclChangeSchema,
   GossipDigestSchema,
@@ -118,6 +122,8 @@ export type HelloOkMessage = z.infer<typeof HelloOkSchema>;
 export type KnockRequestMessage = z.infer<typeof KnockRequestSchema>;
 export type KnockAckMessage = z.infer<typeof KnockAckSchema>;
 export type KnockOutcomeMessage = z.infer<typeof KnockOutcomeSchema>;
+export type InviteRequestMessage = z.infer<typeof InviteRequestSchema>;
+export type InviteReplyMessage = z.infer<typeof InviteReplySchema>;
 export type IdentityUpdateMessage = z.infer<typeof IdentityUpdateSchema>;
 export type AclChangeMessage = z.infer<typeof AclChangeSchema>;
 export type GossipDigestMessage = z.infer<typeof GossipDigestSchema>;

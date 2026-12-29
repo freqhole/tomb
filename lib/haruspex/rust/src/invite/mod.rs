@@ -9,6 +9,7 @@ pub mod store;
 pub use pairing::{PairRefusal, Paired, PairingDesk};
 
 pub use store::{
-    generate_invite_code, InviteCode, InviteCodeType, InviteManagementError, InviteManagementStore,
-    InviteStore, ManagedInviteStore, NewInvite, RedeemedInvite, ACCOUNT_LINK_TTL_SECS,
+    generate_invite_code, AppInviteAnswer, AppInviteStatus, InviteCode, InviteCodeType,
+    InviteManagementError, InviteManagementStore, InviteStore, ManagedInviteStore, NewInvite,
+    NewResourceInvite, RedeemedInvite, ACCOUNT_LINK_TTL_SECS,
 };

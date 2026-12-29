@@ -5,6 +5,7 @@ import {
   immutablePayload,
   InboxRegistry,
   NO_EXPIRY_AT,
+  type AppRelay,
   type InboxItem,
   type InboxStore,
   type InsertResult,
@@ -101,6 +102,15 @@ export function createMemoryInboxStore(options: InboxRecordOptions = {}): InboxS
       if (typeof app !== "string" || !app) return { ok: false, error: { kind: "invalid-entry" } };
       const existing = registry.apps.get(app);
       return existing ? registry.registerApp(patchAppEntry(existing, patch)) : { ok: false, error: { kind: "not-found" } };
+    },
+    async refreshAppRelay(app, expectedKey, relay: AppRelay) {
+      if (typeof app !== "string" || !app) return { ok: false, error: { kind: "invalid-entry" } };
+      const existing = registry.apps.get(app);
+      if (!existing) return { ok: false, error: { kind: "not-found" } };
+      if (existing.relay?.key !== expectedKey) return ok(false);
+      if (existing.version >= Number.MAX_SAFE_INTEGER) return { ok: false, error: { kind: "invalid-entry" } };
+      const updated = registry.registerApp({ ...existing, relay, version: existing.version + 1 });
+      return updated.ok ? ok(true) : updated;
     },
     async removeApp(app) {
       if (typeof app !== "string" || !app) return { ok: false, error: { kind: "invalid-entry" } };

@@ -149,7 +149,6 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
       : item.binding.event.request_deadline;
     expiresAt = deadline ?? Number.MAX_SAFE_INTEGER;
   }
-  if (ctx.relayPolicy.holdFor === "nobody") return refuse("policy_off");
   const writeKey = row.handOver === "write_key_on_hub";
   const hub = hubPolicy(config.hub);
   // a hub holds a write-key kind for anyone; every other kind is held for live friends.
@@ -297,7 +296,7 @@ export async function serve(
     case "haruspex:relay-forget":
       return { type: "haruspex:relay-removed", v: 2, removed: await forget(ctx, store, message) };
     case "haruspex:relay-info": {
-      const friend = ctx.relayPolicy.holdFor === "friends" && await liveFriend(ctx, from);
+      const friend = await liveFriend(ctx, from);
       const hub = hubPolicy(config.hub);
       const onHub = hub.mode === "hub";
       const named = storingClass(config, from);
@@ -314,7 +313,7 @@ export async function serve(
             policy = ctx.relayPolicy;
           } else if (row.handOver === "write_key_on_hub") {
             const classed = "refused" in named ? undefined : classPolicy(hub, ctx.relayPolicy, row, named.class?.rule);
-            allowed = ctx.relayPolicy.holdFor === "friends" && classed !== undefined && (onHub || friend);
+            allowed = classed !== undefined && (onHub || friend);
             policy = classed ?? rowPolicy(ctx.relayPolicy, row);
           } else {
             policy = rowPolicy(ctx.relayPolicy, row);

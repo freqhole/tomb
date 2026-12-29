@@ -2,7 +2,7 @@
   "name": "destroy-identity-wipes-only-the-initiator",
   "cast": ["nancy", "nancy.phone", "sluggo", "rollo"],
   "peers": {
-    "nancy": { "relays": ["rollo"] },
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
     "nancy.phone": { "identity": "nancy", "device": "phone" }
   },
   "steps": [

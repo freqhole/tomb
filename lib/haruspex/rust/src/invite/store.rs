@@ -1,7 +1,8 @@
 //! invite codes for the knock-free onboarding path: a code that grants a
 //! role on redemption, either for a brand-new identity
 //! (`InviteCodeType::Invite`) or to link a new device onto an existing
-//! identity (`InviteCodeType::AccountLink`).
+//! identity (`InviteCodeType::AccountLink`), or to admit an identity to one
+//! app resource (`InviteCodeType::AppMembership`).
 //!
 //! the store provides crud and applies usage limits during redemption.
 //! `InviteCode` uses the shared invite availability policy. callers must
@@ -19,7 +20,7 @@ use uuid::Uuid;
 
 use super::policy::{InviteAvailability, InviteUsage};
 use crate::account::{Account, AccountManagementError};
-use crate::acl::Role;
+use crate::acl::{Resource, Role};
 use crate::error::StoreError;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -31,6 +32,9 @@ pub enum InviteCodeType {
     /// redeeming it links a new device onto an existing identity
     /// (`link_for_user_id`) rather than creating one.
     AccountLink,
+    /// admits the redeeming identity to one app resource (`resource`). it never
+    /// registers an account; see `ResourceHost::redeem_invite`.
+    AppMembership,
 }
 
 impl InviteCodeType {
@@ -38,6 +42,7 @@ impl InviteCodeType {
         match self {
             InviteCodeType::Invite => "invite",
             InviteCodeType::AccountLink => "account-link",
+            InviteCodeType::AppMembership => "app-membership",
         }
     }
 
@@ -45,6 +50,7 @@ impl InviteCodeType {
         match s {
             "invite" => Some(InviteCodeType::Invite),
             "account-link" => Some(InviteCodeType::AccountLink),
+            "app-membership" => Some(InviteCodeType::AppMembership),
             _ => None,
         }
     }
@@ -63,9 +69,9 @@ pub struct InviteCode {
     /// set only for `AccountLink` codes: the identity this code links a new
     /// device onto.
     pub link_for_user_id: Option<Uuid>,
-    /// expiry for `AccountLink` codes (tomb's self-service link flow expires
-    /// these in one hour). `None` for regular invites, which don't expire on
-    /// their own - `deactivate` is how an admin retires one early.
+    /// expiry for every code type, in unix seconds; `None` never expires.
+    /// account-link codes expire after `ACCOUNT_LINK_TTL_SECS`. the name
+    /// predates the other types.
     pub link_expires_at: Option<i64>,
     pub created_at: i64,
     /// first redemption's timestamp, kept for back-compat reads - no
@@ -83,6 +89,12 @@ pub struct InviteCode {
     /// how many times this code has actually been redeemed so far -
     /// compared against `max_uses` by `is_valid_for_use`.
     pub use_count: i64,
+    /// the resource an `AppMembership` code admits to; `None` on every other type.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<Resource>,
+    /// the canonical identity key an `AppMembership` code is bound to, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipient: Option<String>,
 }
 
 impl InviteCode {
@@ -172,6 +184,94 @@ pub struct NewInvite {
     pub expires_hours: Option<i64>,
     /// `<= 0` means unlimited.
     pub max_uses: i64,
+}
+
+/// where an app-membership code stands. the first four are what its admin
+/// sees; an invitee also sees `unavailable` (unknown code, another resource,
+/// bound to someone else, blocked or removed caller, or too many failed
+/// attempts, never told apart) and `joined` (already admitted at least this high).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppInviteStatus {
+    Available,
+    Expired,
+    UsedUp,
+    Revoked,
+    Unavailable,
+    Joined,
+}
+
+impl AppInviteStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Available => "available",
+            Self::Expired => "expired",
+            Self::UsedUp => "used_up",
+            Self::Revoked => "revoked",
+            Self::Unavailable => "unavailable",
+            Self::Joined => "joined",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [
+            Self::Available,
+            Self::Expired,
+            Self::UsedUp,
+            Self::Revoked,
+            Self::Unavailable,
+            Self::Joined,
+        ]
+        .into_iter()
+        .find(|status| status.as_str() == value)
+    }
+}
+
+impl From<InviteAvailability> for AppInviteStatus {
+    fn from(availability: InviteAvailability) -> Self {
+        match availability {
+            InviteAvailability::Available => Self::Available,
+            InviteAvailability::Expired => Self::Expired,
+            InviteAvailability::Exhausted => Self::UsedUp,
+            InviteAvailability::Inactive => Self::Revoked,
+        }
+    }
+}
+
+/// what the authority tells an invitee about an app-membership code. every
+/// field but `status` is `None`/false when the status is `unavailable`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppInviteAnswer {
+    pub status: AppInviteStatus,
+    /// the role the code grants, or the caller's live role once `joined`.
+    pub role: Option<Role>,
+    /// unix seconds.
+    pub expires_at: Option<i64>,
+    /// the code is bound to one identity (necessarily the caller here).
+    pub bound: bool,
+}
+
+impl AppInviteAnswer {
+    pub fn unavailable() -> Self {
+        Self {
+            status: AppInviteStatus::Unavailable,
+            role: None,
+            expires_at: None,
+            bound: false,
+        }
+    }
+}
+
+/// what a resource admin asks for when creating app-membership codes.
+#[derive(Debug, Clone)]
+pub struct NewResourceInvite {
+    /// a non-admin assignable role (viewer or member).
+    pub grants_role: Role,
+    pub expires_hours: Option<i64>,
+    /// `<= 0` means unlimited; a bound code always gets one use.
+    pub max_uses: i64,
+    /// the canonical identity key the code is for.
+    pub recipient: Option<String>,
 }
 
 /// why a checked invite operation was refused. `error_type` is a stable
@@ -340,6 +440,41 @@ pub trait ManagedInviteStore: InviteStore {
         node_id: Option<&str>,
         now: i64,
     ) -> Result<Account, InviteManagementError>;
+    /// admins of `resource` only (a live direct admin grant on it): create one
+    /// app-membership code per supplied code, all or none. only viewer and
+    /// member can be granted; a bound code gets exactly one use.
+    async fn create_for_resource_as(
+        &self,
+        actor: Uuid,
+        resource: &Resource,
+        invite: &NewResourceInvite,
+        codes: &[String],
+        now: i64,
+    ) -> Result<Vec<InviteCode>, InviteManagementError>;
+    /// admins of `resource` only: its app-membership codes, newest first.
+    async fn list_for_resource_as(
+        &self,
+        actor: Uuid,
+        resource: &Resource,
+        now: i64,
+    ) -> Result<Vec<InviteCode>, InviteManagementError>;
+    /// admins of `resource` only. `InviteNotFound` unless the code is one of its codes.
+    async fn deactivate_for_resource_as(
+        &self,
+        actor: Uuid,
+        resource: &Resource,
+        code: &str,
+        now: i64,
+    ) -> Result<(), InviteManagementError>;
+    /// admins of `resource` only, and only while the code is active and unused.
+    async fn update_role_for_resource_as(
+        &self,
+        actor: Uuid,
+        resource: &Resource,
+        code: &str,
+        role: Role,
+        now: i64,
+    ) -> Result<InviteCode, InviteManagementError>;
 }
 
 /// what redeeming a public code produced.

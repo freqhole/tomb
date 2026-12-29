@@ -5,5 +5,5 @@ export const IMPLEMENTED_CAPABILITIES: ReadonlySet<PeerCapability> = new Set([
   "friendManagement", "friendTags", "presence", "lastSeen", "profileDisclosure",
   "devices", "deviceActivity", "deviceLink", "deviceOps", "setProfile", "versionPolicy", "groups",
   "requestExpiry", "retry", "introductions", "deviceSync", "avatarBlob", "extensionSupport", "appConsent",
-  "relayList", "relayPolicy",
+  "relayUse",
 ]);

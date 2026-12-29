@@ -37,7 +37,6 @@ export interface RelayItem {
 }
 
 export type RelayRefusal =
-  | "not_a_friend"
   | "policy_off"
   | "too_large"
   | "expired"
@@ -104,7 +103,7 @@ export interface RelayStore {
    * marks `device` gone for good and deletes what is held for it among `kinds` (the
    * device-addressed kinds); returns how many. whether the device signed it is the caller's check.
    */
-  forget(device: PeerKey, kinds: readonly RelayKind[]): Promise<number>;
+  forget(device: PeerKey, kinds: readonly RelayKind[], app?: string): Promise<number>;
   forgotten(device: PeerKey): Promise<boolean>;
   /** deletes items whose expiresAt has passed; returns how many. */
   expire(now: UnixMillis): Promise<number>;
@@ -121,8 +120,6 @@ export interface RelayStore {
 
 /** local policy, owned by the user or the app; none of these are protocol constants. */
 export interface RelayPolicy {
-  /** who may hand this peer items to hold: friends (default), or nobody (turns holding off). */
-  readonly holdFor: "friends" | "nobody";
   readonly maxItems: number;
   readonly maxPerPeer: number;
   readonly maxPerTarget: number;
@@ -138,7 +135,6 @@ export interface RelayPolicy {
 }
 
 export const DEFAULT_RELAY_POLICY: RelayPolicy = {
-  holdFor: "friends",
   maxItems: 1000,
   maxPerPeer: 50,
   maxPerTarget: 20,

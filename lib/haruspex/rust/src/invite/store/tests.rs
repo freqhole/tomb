@@ -43,6 +43,8 @@ fn code(overrides: impl FnOnce(InviteCode) -> InviteCode) -> InviteCode {
         is_active: true,
         max_uses: 1,
         use_count: 0,
+        resource: None,
+        recipient: None,
     })
 }
 

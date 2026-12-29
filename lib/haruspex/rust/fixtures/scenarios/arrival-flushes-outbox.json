@@ -2,7 +2,7 @@
   "name": "arrival-flushes-outbox",
   "cast": ["nancy", "sluggo"],
   "peers": {
-    "nancy": { "relays": ["sluggo"] }
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "sluggo" } } }
   },
   "steps": [
     { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },

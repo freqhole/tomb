@@ -28,7 +28,7 @@ pub use adapter::{
 pub use cast::{cast_by_key, cast_key, cast_member, cast_signer, CastMember, CastName, SeqIds};
 pub use clock::ManualClock;
 pub use format::{
-    parse_duration, parse_scenario, Advance, Alters, Fields, Holds, PeerSetup, Scenario,
+    parse_duration, parse_scenario, Advance, Alters, Fields, PeerSetup, Scenario,
     ScenarioReachability, ScenarioStep, Sends, Settle, SyncSetup,
 };
 pub use loopback::LoopbackNetwork;

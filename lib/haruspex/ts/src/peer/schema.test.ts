@@ -140,10 +140,6 @@ type _SettingLocks = Expect<Equal<keyof Settings["locks"], keyof WireSettings["l
 type _SettingLockValues = Expect<Equal<
   { -readonly [K in keyof Settings["locks"]]-?: Exclude<NonNullable<Settings["locks"][K]>["value"], "anyone"> },
   { -readonly [K in keyof WireSettings["locks"]]-?: NonNullable<WireSettings["locks"][K]>["value"] }>>;
-type Relay = import("./api.js").RelayConnections;
-type WireRelay = Infer<Rest["relayConnectionsSchema"]>;
-type _RelayUse = Expect<Equal<Relay["relays"][number], Readonly<WireRelay["relays"][number]>>>;
-type _RelayHolding = Expect<Equal<keyof Relay["holding"], keyof WireRelay["holding"]>>;
 type _DeviceFailure = Expect<Equal<Extract<import("./api.js").PeerFailure["reason"], Infer<Rest["deviceFailureSchema"]>>, Infer<Rest["deviceFailureSchema"]>>>;
 
 describe("snapshot rest schemas", () => {
@@ -161,12 +157,8 @@ describe("snapshot rest schemas", () => {
     expect(outboxPageSchema.safeParse({ items: [] }).success).toBe(false);
   });
 
-  it("keep the relay holding strict and the device and erase keys checked", async () => {
-    const { deviceSetSchema, eraseReportSchema, peerSettingsSchema, relayConnectionsSchema } = await import("./schema.js");
-    const holding = { holdFor: "friends", maxItems: 1, maxPerPeer: 1, maxPerTarget: 1, maxPayloadBytes: 1, maxTtlMs: 1 };
-    expect(relayConnectionsSchema.parse({ relays: [], holding }).holding).toEqual(holding);
-    expect(relayConnectionsSchema.safeParse({ relays: [], holding: { ...holding, future: 1 } }).success).toBe(false);
-    expect(relayConnectionsSchema.safeParse({ relays: [], holding: { ...holding, maxBytes: null } }).success).toBe(false);
+  it("keep the device and erase keys checked", async () => {
+    const { deviceSetSchema, eraseReportSchema, peerSettingsSchema } = await import("./schema.js");
     expect(() => eraseReportSchema.parse({ notified: [], backup: [{ hub: "nope", outcome: "retracted" }], wiped: true }))
       .toThrow("the bridge sent an invalid peer key: nope");
     const settings = { presence: "friends", requests: "allowed", reachability: "open", locks: {} };
@@ -207,7 +199,7 @@ describe("snapshot schema", () => {
     expect(Object.keys(snapshotBaseSchema.shape)).toEqual([
       "key", "deviceKey", "connection", "name", "edges", "pendingRequests", "outboundRequests", "online", "audience", "reachability",
       "settings", "access", "limits", "outbox", "inbox", "shares", "findings", "groups", "chat", "sealStatus", "sealed", "groupAvatars",
-      "appVisibility", "relaySettings", "reactions", "deviceOps", "deviceLink", "wipe", "devices", "registeredApps",
+      "appVisibility", "reactions", "deviceOps", "deviceLink", "wipe", "devices", "registeredApps",
     ]);
     const parsed = snapshotBaseSchema.safeParse({ ...minimal, name: 1, findings: 1 });
     expect(parsed.success ? [] : parsed.error.issues.map((issue) => issue.path.join("."))).toEqual(["name", "findings"]);

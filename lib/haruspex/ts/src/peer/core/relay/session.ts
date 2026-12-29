@@ -25,6 +25,7 @@ const KINDS = [...RELAY_ITEM_KINDS, ...DEVICE_OPS_KINDS, ...AVATAR_MESSAGE_KINDS
 type RegisteredMessage = RelayMessage | DeviceOpsMessage | AvatarMessage | GroupMessage | SealTicketsMessage;
 export type WireMessage = CoreMessage | RegisteredMessage;
 export const RELAY_PULL_FEATURE = "relay-pull";
+export const RELAY_APP_INFO_FEATURE = "relay-app-info";
 export const PULL_TIMEOUT_MS = 10_000;
 
 interface Session extends RelayExchange {
@@ -56,7 +57,7 @@ export function isRelayMessage(message: WireMessage): message is RelayMessage {
 }
 
 export async function hello(ctx: CoreContext, type: AvatarHello["type"], device: PeerKey,
-  { pull = false, profileOnly = false } = {}): Promise<AvatarHello> {
+  { pull = false, profileOnly = false, relayAppInfo = false } = {}): Promise<AvatarHello> {
   const features = {
     ...ctx.relay.features,
     ...AVATAR_FEATURES,
@@ -64,6 +65,7 @@ export async function hello(ctx: CoreContext, type: AvatarHello["type"], device:
     ...(ctx.devices && { [DEVICE_OPS_FEATURE]: DEVICE_OPS_VERSION }),
     ...(!profileOnly && ctx.options.chat && { [SEAL_TICKETS_FEATURE]: SEAL_TICKETS_VERSION }),
     ...(pull && { [RELAY_PULL_FEATURE]: 1 }),
+    ...(relayAppInfo && { [RELAY_APP_INFO_FEATURE]: 1 }),
   };
   const { agent } = ctx.versions;
   const [profile, avatar] = await Promise.all([advertiseProfileRevision(ctx, device), ctx.avatars.advertisement(device)]);
@@ -93,9 +95,9 @@ async function* messages(stream: Stream, allow?: () => Promise<boolean>): AsyncG
 export async function openSession(
   ctx: CoreContext,
   to: PeerKey,
-  options: { pulls?: Set<() => void>; device?: PeerKey } = {},
+  options: { pulls?: Set<() => void>; device?: PeerKey; relayAppInfo?: boolean; refreshApps?: boolean } = {},
 ): Promise<Session | "unreachable" | "silent"> {
-  const { pulls, device: explicitDevice } = options;
+  const { pulls, device: explicitDevice, relayAppInfo = false, refreshApps = true } = options;
   const dialed = explicitDevice === undefined ? await dialIdentity(ctx, to)
     : { device: explicitDevice, stream: await dialDevice(ctx, to, explicitDevice) };
   if (!dialed?.stream) return "unreachable";
@@ -118,7 +120,7 @@ export async function openSession(
   let version: number | undefined;
   try {
     if (ctx.deviceExchange) await ctx.deviceExchange.announce(to, device, stream);
-    await stream.send(encodeWire(await hello(ctx, "hello", device, { pull: pulls !== undefined })));
+    await stream.send(encodeWire(await hello(ctx, "hello", device, { pull: pulls !== undefined, relayAppInfo })));
     const answer = await next();
     if (answer?.type === "hello-ok") {
       ctx.versions.observe(to, answer.capabilities);
@@ -130,6 +132,7 @@ export async function openSession(
       close();
       return answer === undefined ? "unreachable" : "silent";
     }
+    if (refreshApps) ctx.track(ctx.relay.refreshAppsForRelay(to));
   } catch (error) {
     close();
     throw error;

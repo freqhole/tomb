@@ -9,7 +9,7 @@ use super::types::{b64, AllowedDevices, DeviceKey, HeldItem, IdentityKey, OutId,
 use crate::seal::error::SealError;
 use crate::seal::suite::LIBRARY;
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 /// item ids remembered for dedupe (D13).
 pub(super) const SEEN_RING: usize = 4096;
 /// hashes of others' tickets already used, so a resent bundle cannot bring one back.
@@ -194,6 +194,8 @@ pub(super) struct StoredTicket {
 pub(super) struct Orphan {
     pub item: HeldItem,
     pub seen_at: u64,
+    #[serde(default)]
+    pub wait_for: Option<DeviceKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,6 +252,9 @@ impl Book {
             return Err(SealError::MalformedEnvelope);
         }
         let book: Self = serde_json::from_slice(json).map_err(|_| SealError::MalformedEnvelope)?;
+        if book.v != VERSION {
+            return Err(SealError::MalformedEnvelope);
+        }
         Ok((book, mls))
     }
 
@@ -261,11 +266,15 @@ impl Book {
     }
 
     /// keeps an orphan, dropping (and counting) the oldest past the caps of contracts 6.4.
-    pub fn orphan(&mut self, item: HeldItem, now: u64) {
+    pub fn orphan(&mut self, item: HeldItem, now: u64, wait_for: Option<DeviceKey>) {
         if self.orphans.iter().any(|orphan| orphan.item.id == item.id) {
             return;
         }
-        self.orphans.push(Orphan { item, seen_at: now });
+        self.orphans.push(Orphan {
+            item,
+            seen_at: now,
+            wait_for,
+        });
         let bytes =
             |orphans: &[Orphan]| orphans.iter().map(|o| o.item.payload.len()).sum::<usize>();
         while self.orphans.len() > MAX_ORPHANS || bytes(&self.orphans) > MAX_ORPHAN_BYTES {

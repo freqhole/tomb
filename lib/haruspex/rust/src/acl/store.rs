@@ -281,6 +281,32 @@ pub trait ResourceHost: Send + Sync {
     ) -> Result<RoleGrant, StoreError> {
         Err(StoreError::NotFound)
     }
+
+    /// read-only: where an app-membership code stands for `caller`, a
+    /// transport-authenticated identity. never consumes a use or writes.
+    async fn inspect_invite(
+        &self,
+        _resource: &Resource,
+        _code: &str,
+        _caller: &crate::identity::PeerKey,
+        _now: i64,
+    ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
+        Ok(crate::invite::AppInviteAnswer::unavailable())
+    }
+
+    /// redeem an app-membership code for `caller` in one transaction: consume
+    /// one use, write the checked grant and resolve the caller's pending knock
+    /// on the resource together, or change nothing. an already admitted caller
+    /// gets `joined` without a new use.
+    async fn redeem_invite(
+        &self,
+        _resource: &Resource,
+        _code: &str,
+        _caller: &crate::identity::PeerKey,
+        _now: i64,
+    ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
+        Ok(crate::invite::AppInviteAnswer::unavailable())
+    }
 }
 
 /// role-grant crud. one grant per (subject, resource) pair - granting again

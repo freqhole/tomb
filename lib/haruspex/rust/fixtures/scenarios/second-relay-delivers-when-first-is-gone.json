@@ -2,7 +2,8 @@
   "name": "second-relay-delivers-when-first-is-gone",
   "cast": ["nancy", "sluggo", "rollo", "fritzi"],
   "peers": {
-    "nancy": { "relays": ["rollo", "fritzi"] }
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" }, "books": { "name": "books", "relay": "fritzi" } } },
+    "sluggo": { "apps": { "garden": { "name": "garden", "relay": "rollo" }, "books": { "name": "books", "relay": "fritzi" } } }
   },
   "steps": [
     { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },

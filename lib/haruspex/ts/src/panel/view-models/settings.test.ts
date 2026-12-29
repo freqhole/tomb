@@ -4,7 +4,7 @@ import { privacySettingsView } from "./settings.js";
 it("shows which answers sync and which the app locked, and writes a change through update", () => {
   const update = vi.fn();
   const view = privacySettingsView({
-    presence: "friends", requests: "allowed", reachability: "nobody",
+    presence: "friends", requests: "allowed", reachability: "nobody", relay_use: {},
     locks: { reachability: { value: "nobody", reason: "a kiosk" } },
   }, update);
   expect(view).toMatchObject({

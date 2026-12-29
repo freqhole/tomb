@@ -1,4 +1,5 @@
 import { APP_DESCRIPTION_MAX_CHARS, type AppDisplay } from "../../inbox/app-display.js";
+import type { AppEntry } from "../../inbox/model.js";
 
 export interface ConsentRequestView {
   id: string; // needs: peer.appConsent
@@ -23,7 +24,7 @@ export type ConnectedAppView = Pick<ConsentRequestView, "id" | "app" | "read" | 
    * the app's relay provider state: absent when the app never offered one. `provides` can flip while a screen is open;
    * it never resets `relayUse`. needs: `AppView.relay` from `peer.apps.list()` (RELAY-APP-1).
    */
-  relay?: { key: string; provides: boolean; /** unix ms. */ checkedAt?: number };
+  relay?: Pick<NonNullable<AppEntry["relay"]>, "provides" | "checkedAt">;
   /** the person's choice; absent reads as "use". needs: `AppRegistration.relayUse`, set with `peer.apps.setRelayUse` (RELAY-APP-2). */
   relayUse?: "use" | "off";
 };

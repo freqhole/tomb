@@ -21,6 +21,10 @@ impl Seal {
     ) -> Effects {
         let mut effects = Effects::default();
         let before = self.book.devices.insert(identity.clone(), active.clone());
+        self.book.allowed.0.insert(identity.clone(), active.clone());
+        let allowed = self.allowed_refs(&self.book.allowed);
+        self.retry_orphans(&allowed, now, &mut effects);
+        self.settle(now, &mut effects);
         if before.as_ref() == Some(active) {
             return effects;
         }
@@ -320,6 +324,9 @@ impl Seal {
         commits: Vec<u64>,
     ) {
         for device in new {
+            if !self.target_allowed(&device.device) {
+                continue;
+            }
             let gate = match commits.first() {
                 Some(commit) => Gate::AfterAck { commit: *commit },
                 None => Gate::None,

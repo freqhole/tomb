@@ -1,5 +1,7 @@
 DocSharePayload
 EntitySharePayload
+InviteSharePayload
+InviteWireSchema
 LinkPayload
 NodeSharePayload
 PeerTarget
@@ -14,6 +16,7 @@ encodeShareToken
 extractNodeId
 extractNodeIdStrict
 extractShareToken
+inviteForms
 isValidNodeId
 parsePeerAddress
 shareFragment

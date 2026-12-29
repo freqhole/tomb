@@ -2,7 +2,7 @@
   "name": "erase-device-retracts-backup",
   "cast": ["nancy", "nancy.phone", "rollo"],
   "peers": {
-    "nancy": { "relays": ["rollo"] },
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
     "nancy.phone": { "identity": "nancy", "device": "phone" }
   },
   "steps": [

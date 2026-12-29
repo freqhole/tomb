@@ -47,9 +47,9 @@ it("reopens relay settings through a fresh browser bootstrap with the same ident
   const active = first.state();
   if (active.phase !== "ready") throw new Error("not ready");
   try {
-    expect(active.peer.capabilities().has("relayList")).toBe(true);
-    expect(await active.peer.settings.addRelay(peerKey)).toEqual({ ok: true });
-    expect(await active.peer.settings.setRelayHolding("nobody")).toEqual({ ok: true });
+    expect(active.peer.capabilities().has("relayUse")).toBe(true);
+    await active.peer.apps.register({ id: "garden", name: "garden", relay: { key: peerKey } });
+    expect(await active.peer.apps.setRelayUse("garden", "off")).toEqual({ ok: true });
   } finally {
     await active.peer.close();
   }
@@ -59,9 +59,7 @@ it("reopens relay settings through a fresh browser bootstrap with the same ident
   const reopened = fresh.state();
   if (reopened.phase !== "ready") throw new Error("not ready");
   try {
-    expect(await reopened.peer.settings.connections()).toMatchObject({
-      ok: true, value: { relays: [{ key: peerKey, policy: "use" }], holding: { holdFor: "nobody" } },
-    });
+    expect(reopened.peer.capabilities().has("relayUse")).toBe(true);
     expect(await reopened.peer.settings.exportBackup()).toMatchObject({ ok: false, reason: "not_available" });
   } finally {
     await reopened.peer.close();

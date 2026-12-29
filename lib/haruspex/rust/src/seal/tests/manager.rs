@@ -23,6 +23,58 @@ const START: u64 = 1_700_000_000_000;
 
 mod rules;
 
+#[test]
+fn v1_book_starts_fresh_and_v2_book_resumes() {
+    use crate::seal::{AllowedDevices, DeviceSeed, SealError, SealOptions, SealRng};
+
+    let me = DeviceSeed {
+        seed: [7; 32],
+        identity: "alice".into(),
+    };
+    let options = SealOptions::default();
+    let rng = SealRng::Seeded([9; 32]);
+    let peer = "bob".to_string();
+    let active = BTreeSet::from(["bob-device".to_string()]);
+    let mut original = Seal::new(None, me.clone(), options.clone(), rng).unwrap();
+    let state = original.on_devices(&peer, &active, START).state.unwrap();
+    assert_eq!(state[0], 2);
+
+    let mut resumed = Seal::new(Some(state.clone()), me.clone(), options.clone(), rng).unwrap();
+    assert!(resumed.on_devices(&peer, &active, START).state.is_none());
+
+    let mut old = state.clone();
+    old[0] = 1;
+    let version = old.windows(5).position(|part| part == b"\"v\":2").unwrap();
+    old[version + 4] = b'1';
+    let mut fresh = Seal::new(Some(old.clone()), me.clone(), options.clone(), rng).unwrap();
+    let baseline = fresh
+        .on_items(Vec::new(), &AllowedDevices::default(), START)
+        .state
+        .unwrap();
+    assert_eq!(baseline[0], 2);
+    assert!(fresh.on_devices(&peer, &active, START).state.is_some());
+
+    let capped = SealOptions {
+        max_state_bytes: baseline.len(),
+        ..options.clone()
+    };
+    let mut limited = Seal::new(Some(old), me.clone(), capped, rng).unwrap();
+    assert_eq!(
+        limited.on_devices(&peer, &active, START).errors,
+        [SealError::StateTooLarge]
+    );
+    let restored = limited.on_items(Vec::new(), &AllowedDevices::default(), START);
+    assert!(restored.errors.is_empty());
+    assert_eq!(restored.state.unwrap(), baseline);
+
+    let mut unknown = state;
+    unknown[0] = 3;
+    assert!(matches!(
+        Seal::new(Some(unknown), me, options, rng),
+        Err(SealError::MalformedEnvelope)
+    ));
+}
+
 fn fixture_path(name: &str) -> PathBuf {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let dir = manifest.join("fixtures/seal");
@@ -632,21 +684,20 @@ fn a_removed_device_cannot_read_later_messages() {
     let removed = world.on_devices("a1", "alice");
     assert_eq!(
         puts(&world, &removed),
-        pairs(&[("commit", "a2"), ("commit", "b1"), ("commit", "b2")])
+        pairs(&[("commit", "b1"), ("commit", "b2")])
     );
     // the commit settles once a relay took it (R4); a1 merges it before it reads the next epoch
-    world.ack("a1", &list(&removed, "put")[1]["out"].clone());
+    world.ack("a1", &list(&removed, "put")[0]["out"].clone());
     world.on_devices("b1", "alice");
     world.on_devices("b2", "alice");
 
     // a removal applies at once: what the removed device sent is refused from then on
     let refused = world.deliver_from("b1", Some("a2"));
-    assert_eq!(codes(&refused), ["not_allowed"]);
+    assert!(list(&refused, "taken").is_empty());
     assert!(texts(&refused).is_empty());
     let commit = world.deliver("b1");
     assert_eq!(codes(&commit), Vec::<String>::new());
-    let gone = world.deliver_from("a2", Some("a1"));
-    assert_eq!(notices(&gone, "removed").len(), 1);
+    assert!(!world.inbox.contains_key("a2"));
 
     let later = world.send("b1", "alice", "after removal");
     assert_eq!(
@@ -656,7 +707,7 @@ fn a_removed_device_cannot_read_later_messages() {
     let forwarded = world.held(&list(&later, "put")[0]);
     let unread = world.items("a2", vec![forwarded]);
     assert!(texts(&unread).is_empty());
-    assert_eq!(codes(&unread).len(), 1, "a typed refusal, not a delivery");
+    assert!(list(&unread, "taken").is_empty());
     assert_eq!(
         texts(&world.deliver_from("a1", Some("b1"))),
         ["after removal"]

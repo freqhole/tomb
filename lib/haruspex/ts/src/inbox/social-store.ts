@@ -11,6 +11,7 @@ import {
   immutablePayload,
   NO_EXPIRY_AT,
   type AppEntry,
+  type AppRelay,
   type InboxItem,
   type InboxStore,
   type InboxStoreError,
@@ -201,10 +202,10 @@ export function createSocialInboxStore(
     }
   }
 
-  async function registryOperation(
-    operation: (tx: SocialTransaction) => Promise<Outcome<Result<void, RegistryError>>>,
-  ): Promise<Result<void, RegistryError>> {
-    let outcome: Outcome<Result<void, RegistryError>>;
+  async function registryOperation<T>(
+    operation: (tx: SocialTransaction) => Promise<Outcome<Result<T, RegistryError>>>,
+  ): Promise<Result<T, RegistryError>> {
+    let outcome: Outcome<Result<T, RegistryError>>;
     try {
       outcome = await run(operation);
     } catch (error) {
@@ -341,6 +342,25 @@ export function createSocialInboxStore(
         if (existing?.deletedAt !== null) return result({ ok: false, error: { kind: "not-found" } });
         const checked = validateAppEntry(patchAppEntry(appFromOpaque(existing), patch));
         return checked.ok ? writeApp(tx, id, existing, checked.value) : result(checked);
+      });
+    },
+    async refreshAppRelay(app, expectedKey, relay: AppRelay) {
+      if (!appSchema.shape.app.safeParse(app).success) return { ok: false, error: { kind: "invalid-entry" } };
+      return registryOperation(async tx => {
+        const id = appKey(app);
+        const existing = await tx.loadOpaque(APP, id, opaqueLimits);
+        if (existing?.deletedAt !== null || existing === null) {
+          return result({ ok: false, error: { kind: "not-found" } });
+        }
+        const previous = appFromOpaque(existing);
+        if (previous.relay?.key !== expectedKey) return result(ok(false));
+        if (previous.version >= Number.MAX_SAFE_INTEGER) {
+          return result({ ok: false, error: { kind: "invalid-entry" } });
+        }
+        const checked = validateAppEntry({ ...previous, relay, version: previous.version + 1 });
+        if (!checked.ok) return result(checked);
+        await writeApp(tx, id, existing, checked.value);
+        return result(ok(true), true);
       });
     },
     async removeApp(app) {

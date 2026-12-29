@@ -2,8 +2,8 @@
   "name": "backup-restore-with-code",
   "cast": ["nancy", "rollo", "fritzi"],
   "peers": {
-    "nancy": { "relays": ["rollo"] },
-    "fritzi": { "relays": ["rollo"] }
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "fritzi": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } }
   },
   "steps": [
     { "peer": "nancy", "expect": { "backup": { "state": "off", "hub": "rollo", "seq": 0 } } },

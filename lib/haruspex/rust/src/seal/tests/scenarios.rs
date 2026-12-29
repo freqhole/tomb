@@ -67,6 +67,32 @@ fn message(opened: Opened) -> (String, Vec<u8>, DeviceRef) {
 }
 
 #[test]
+fn the_first_add_only_emits_a_welcome() {
+    let (a, b, c) = (device(1, "alice"), device(2, "bob"), device(3, "bob"));
+    let everyone = allowed(&[&a, &b, &c]);
+    a.create_thread("mls-1", THREAD, NOW).unwrap();
+    let added = a
+        .add_devices(THREAD, &[b.ticket("mls-1", NOW).unwrap()], &everyone, NOW)
+        .unwrap();
+    assert!(added.commit.is_none());
+    assert!(matches!(
+        b.open(&added.welcome, &everyone, NOW),
+        Ok(Opened::Joined { .. })
+    ));
+    let next = a
+        .add_devices(THREAD, &[c.ticket("mls-1", NOW).unwrap()], &everyone, NOW)
+        .unwrap();
+    assert!(matches!(
+        b.open(&next.commit.unwrap(), &everyone, NOW),
+        Ok(Opened::Commit { .. })
+    ));
+    assert!(matches!(
+        c.open(&next.welcome, &everyone, NOW),
+        Ok(Opened::Joined { .. })
+    ));
+}
+
+#[test]
 fn three_devices_read_and_a_removed_device_does_not() {
     for suite in SUITES {
         let c = cast(suite);
@@ -681,7 +707,7 @@ fn the_welcome_grows_with_the_group() {
             sizes.push((
                 members,
                 added.welcome.to_bytes().len(),
-                added.commit.to_bytes().len(),
+                added.commit.as_ref().map(|commit| commit.to_bytes().len()),
                 tickets[0].to_bytes().len(),
             ));
         }

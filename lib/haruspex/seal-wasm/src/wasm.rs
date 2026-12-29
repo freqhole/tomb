@@ -3,8 +3,22 @@
 //! `"<code>: <message>"`, where the code is `SealError::code` (the typed reason a client matches on).
 
 use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
 
 use crate::seal::{Device, DeviceRef, Envelope, Opened, Seal, SealError, Ticket};
+
+#[wasm_bindgen]
+extern "C" {
+    #[derive(Clone)]
+    #[wasm_bindgen(typescript_type = "Uint8Array | null")]
+    pub type NullableCommit;
+
+    #[wasm_bindgen(js_name = Uint8Array)]
+    type Uint8Array;
+
+    #[wasm_bindgen(constructor, js_class = Uint8Array)]
+    fn new(bytes: &[u8]) -> Uint8Array;
+}
 
 fn fail(error: SealError) -> JsError {
     JsError::new(&format!("{}: {}", error.code(), error))
@@ -39,10 +53,11 @@ pub struct OpenedEnvelope {
     pub suite: String,
 }
 
-/// the commit goes to the existing members, the welcome to the added devices.
+/// the commit goes to existing members, or is null when the creator is alone; the welcome goes
+/// to the added devices.
 #[wasm_bindgen(getter_with_clone)]
 pub struct AddedDevices {
-    pub commit: Vec<u8>,
+    pub commit: NullableCommit,
     pub welcome: Vec<u8>,
 }
 
@@ -138,7 +153,11 @@ impl SealDevice {
             )
             .map_err(fail)?;
         Ok(AddedDevices {
-            commit: added.commit.to_bytes(),
+            commit: added
+                .commit
+                .map(|commit| JsValue::from(Uint8Array::new(&commit.to_bytes())))
+                .unwrap_or(JsValue::NULL)
+                .unchecked_into(),
             welcome: added.welcome.to_bytes(),
         })
     }

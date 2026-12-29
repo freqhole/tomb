@@ -1,5 +1,5 @@
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
-import type { LocalPeer, OwnProfile, PeerResult, PresenceAudience, ProfilePatch, RelayUse, SettingsPatch } from "../../peer/api.js";
+import type { LocalPeer, OwnProfile, PeerResult, PresenceAudience, ProfilePatch, SettingsPatch } from "../../peer/api.js";
 import type { AppRegistration, AppResult, PeerApps } from "../../peer/apps.js";
 import type { OutboxFailure, OutboxResult } from "../../peer/outbox.js";
 import { sharedGroups } from "../../panel/view-models/friend-detail.js";
@@ -59,6 +59,9 @@ export function createScenarioPeer<Name extends CastAddress>(
       if (isBackupCommand(command)) return backup.run(command, args);
       if (isAppDataCommand(command)) return appData.run(command, args);
       switch (command) {
+        case "sync":
+          await peer.idle();
+          return { ok: true };
         case "markNotified":
           // let a notice already on its way land first, so only later changes count.
           await new Promise((resolve) => setTimeout(resolve, 0));
@@ -129,7 +132,17 @@ export function createScenarioPeer<Name extends CastAddress>(
           if (typeof args.id !== "string") return { ok: false, error: "expected outbox id" };
           return commandResult(await peer.outbox[command === "retryOutbox" ? "retry" : "cancel"](args.id), args.refused);
         case "registerApp":
-          return commandResult(await peer.apps.register(args.app as AppRegistration), args.refused);
+          {
+            const app = args.app as AppRegistration;
+            const relay = app.relay === undefined ? undefined : { key: app.relay.key };
+            return commandResult(await peer.apps.register({
+              id: app.id, name: app.name,
+              ...(app.description === undefined ? {} : { description: app.description }),
+              ...(app.icon === undefined ? {} : { icon: app.icon }),
+              ...(app.visibility === undefined ? {} : { visibility: app.visibility }),
+              ...(relay === undefined ? {} : { relay }),
+            }), args.refused);
+          }
         case "updateApp":
           return commandResult(await peer.apps.update(args.id as string, args.patch as Parameters<PeerApps["update"]>[1]), args.refused);
         case "removeApp":
@@ -177,17 +190,12 @@ export function createScenarioPeer<Name extends CastAddress>(
           return commandResult(await peer.setPresenceAudience(args.audience as PresenceAudience));
         case "setReachability":
           return commandResult(await peer.setReachability(parseReachability(args.reachability)));
-        case "addRelay":
-        case "removeRelay":
-        case "setRelayPolicy": {
-          const key = keyOf(args.key);
-          if (!key) return { ok: false, error: "invalid relay key in fixture" };
-          const result = command === "setRelayPolicy" ? await peer.settings.setRelayPolicy(key, args.policy as RelayUse)
-            : await peer.settings[command](key);
-          return commandResult(result, args.refused);
+        case "setRelayUse": {
+          if (typeof args.app !== "string" || (args.use !== "use" && args.use !== "off")) {
+            return { ok: false, error: "invalid relay use command" };
+          }
+          return commandResult(await peer.apps.setRelayUse(args.app, args.use), args.refused);
         }
-        case "setRelayHolding":
-          return commandResult(await peer.settings.setRelayHolding(args.holdFor as "friends" | "nobody"), args.refused);
         case "exportBackup":
           return commandResult(await peer.settings.exportBackup(), args.refused);
         case "updateSettings": {
@@ -223,7 +231,6 @@ export function createScenarioPeer<Name extends CastAddress>(
       if (!notified) await new Promise((resolve) => setTimeout(resolve, 0));
       const { friends, blocked, requests, presence, reachability, settings, limits, findings, versionNotices, groups, outbox, access, inbox } = await peer.snapshot();
       const { status } = await peer.profile.get();
-      const connections = await peer.settings.connections();
       const page = outboxFixture && await peer.outbox.list();
       const apps = await peer.apps.list();
       const incoming = (model: typeof requests) => model.incoming.map((request) => ({
@@ -281,10 +288,6 @@ export function createScenarioPeer<Name extends CastAddress>(
         audience: presence.audience,
         reachability,
         settings,
-        ...(connections.ok && { connections: {
-          ...connections.value,
-          relays: connections.value.relays.map(({ key, policy }) => ({ key: nameOf(key), policy })),
-        } }),
         limits,
         probe: probe?.read(),
         profileReply: probe?.readProfile(),

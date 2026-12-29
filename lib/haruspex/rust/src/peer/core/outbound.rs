@@ -326,10 +326,14 @@ impl PeerCore {
         ctx.ensure_hydrated().await?;
         let state = ctx.state.lock().await;
         let social = ctx.read(ctx.scope(state.known.iter())).await?;
+        let relay_use = super::settings::load(ctx.options.store.as_ref())
+            .await?
+            .relay_use;
         Ok(super::settings::snapshot(
             &state,
             &social,
             &ctx.options.setting_locks,
+            relay_use,
         ))
     }
 

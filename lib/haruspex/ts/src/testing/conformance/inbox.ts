@@ -133,6 +133,29 @@ export async function runInboxStoreSuite(store: InboxStore): Promise<void> {
       updated.value.description !== "shared space" || updated.value.icon !== icon || updated.value.visibility !== "invite_only") {
     throw new Error("inbox conformance: concurrent app patches lost data");
   }
+  const relayKey = peer;
+  const nextRelayKey = `ed25519-v1:${"b".repeat(64)}` as PeerKey;
+  const initialRelay = await store.refreshAppRelay("suite", undefined, { key: relayKey, provides: false });
+  const staleRelay = await store.refreshAppRelay("suite", nextRelayKey, {
+    key: nextRelayKey, provides: true, checkedAt: 180 as UnixMillis,
+  });
+  const afterStaleRelay = await store.getApp("suite");
+  const confirmedRelay = await store.refreshAppRelay("suite", relayKey, {
+    key: relayKey, provides: true, checkedAt: 190 as UnixMillis,
+  });
+  const reboundRelay = await store.refreshAppRelay("suite", relayKey, {
+    key: nextRelayKey, provides: false, checkedAt: 200 as UnixMillis,
+  });
+  const afterRelay = await store.getApp("suite");
+  if (!initialRelay.ok || !initialRelay.value || !staleRelay.ok || staleRelay.value ||
+      !afterStaleRelay.ok || afterStaleRelay.value?.relay?.provides !== false ||
+      !confirmedRelay.ok || !confirmedRelay.value || !reboundRelay.ok || !reboundRelay.value ||
+      !afterRelay.ok || afterRelay.value?.relay?.key !== nextRelayKey ||
+      afterRelay.value.relay.provides || afterRelay.value.relay.checkedAt !== 200 ||
+      afterRelay.value.name !== "updated" || afterRelay.value.description !== "shared space" ||
+      afterRelay.value.icon !== icon || afterRelay.value.visibility !== "invite_only") {
+    throw new Error("inbox conformance: relay refresh lost metadata or ignored key fencing");
+  }
   await store.setAppMuted("suite", true);
   const removed = await store.removeApp("suite");
   const absent = await store.getApp("suite");

@@ -24,6 +24,22 @@ impl Budget {
         self.allow_with_limits(peer, now, 20, 200)
     }
 
+    /// whether `peer` still has room under the limits, without spending any.
+    pub(super) fn has_room(
+        &mut self,
+        peer: &PeerKey,
+        now: i64,
+        per_key: usize,
+        total: usize,
+    ) -> bool {
+        if now >= self.resets_at {
+            self.senders.clear();
+            self.total = 0;
+            self.resets_at = now.saturating_add(60_000);
+        }
+        self.total < total && self.senders.get(peer).copied().unwrap_or_default() < per_key
+    }
+
     pub(super) fn allow_with_limits(
         &mut self,
         peer: &PeerKey,

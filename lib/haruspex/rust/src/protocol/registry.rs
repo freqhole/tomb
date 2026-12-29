@@ -90,6 +90,8 @@ define_kinds![
     kinds::knock::KNOCK_REQUEST,
     kinds::knock::KNOCK_ACK,
     kinds::knock::KNOCK_OUTCOME,
+    kinds::knock::INVITE_REQUEST,
+    kinds::knock::INVITE_REPLY,
     kinds::profile::IDENTITY_UPDATE,
     kinds::acl::ACL_CHANGE,
     kinds::gossip::GOSSIP_DIGEST,

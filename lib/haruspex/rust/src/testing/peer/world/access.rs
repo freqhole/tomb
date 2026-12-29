@@ -370,11 +370,17 @@ impl CoreScenarioPeer {
                 result.map_err(display)?;
             }
             "requestConsent" => {
+                let relay = args
+                    .get("relay")
+                    .and_then(Value::as_str)
+                    .map(key)
+                    .transpose()?;
                 core.consent()
                     .request(
                         string("app")?.to_owned(),
                         serde_json::from_value(input("scopes")).map_err(display)?,
                         "fixture".to_owned(),
+                        relay,
                     )
                     .await
                     .map_err(display)?;

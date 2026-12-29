@@ -115,6 +115,7 @@ pub(crate) struct BridgeConsentRequest {
     write: Vec<String>,
     expires: String,
     status: String,
+    relay: bool,
 }
 
 impl From<ConsentRequest> for BridgeConsentRequest {
@@ -127,6 +128,7 @@ impl From<ConsentRequest> for BridgeConsentRequest {
             write: request.write,
             expires: request.expires.into(),
             status: request.status.into(),
+            relay: request.relay,
         }
     }
 }

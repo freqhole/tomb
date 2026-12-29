@@ -43,7 +43,7 @@ fn fields(kind: &str) -> &'static [&'static str] {
         "own_profile" => &["name", "bio", "accent", "avatar", "status"],
         "peer_settings" => &[
             "audience",
-            "relay_policy",
+            "relay_use",
             "requests",
             "notification_policy",
             "knocks",
@@ -264,10 +264,13 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
                         "requests" => {
                             matches!(value.as_str(), Some("allowed" | "not_allowed"))
                         }
-                        "relay_policy" => {
-                            serde_json::from_value::<crate::relay::RelayPolicy>(value.clone())
-                                .is_ok()
-                        }
+                        "relay_use" => value.as_object().is_some_and(|map| {
+                            map.values().all(|choice| {
+                                choice
+                                    .as_str()
+                                    .is_some_and(|choice| choice == "use" || choice == "off")
+                            })
+                        }),
                         _ => true,
                     })
         }

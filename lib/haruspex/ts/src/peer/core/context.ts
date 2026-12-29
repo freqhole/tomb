@@ -66,11 +66,8 @@ import type { CiphertextCarrier, PeerChatOptions } from "../chat.js";
 import type { parse as parseChatContent } from "./chat/content.js";
 import type { KnockOptions, KnockService } from "../access.js";
 import {
-  lockedValue, projectPolicy, type KnocksAnswer, type RelayConnections, type RequestsAnswer, type SettingLocks, type SettingValues,
+  lockedValue, projectPolicy, type KnocksAnswer, type RequestsAnswer, type SettingLocks, type SettingValues,
 } from "./settings/rules.js";
-
-// byte caps in the installed relay policy are local and not part of the existing sync record.
-const syncedRelayPolicy = settingsFields.shape.relay_policy.unwrap().strip();
 
 /** a non-capability finding the peer saw at runtime: something dropped, unsent or unsupported. */
 export type EmergentItem = PeerFinding & {
@@ -139,10 +136,11 @@ export interface CoreContextOptions extends VersionOptions, ConsentOptions, Knoc
   readonly relay?: {
     readonly store: RelayStore;
     readonly policy?: RelayPolicy;
-    readonly relays?: readonly PeerKey[];
     readonly outbox?: RelayStore;
     /** app ids this relay advertises; omitted retains the unrestricted reply. */
     readonly hostedApps?: readonly string[];
+    /** test/world app disclosure: target identity -> app ids known to be shared. */
+    readonly sharedApps?: Readonly<Record<PeerKey, readonly string[]>>;
     /** friend relay or hub, the class table and the hook naming a storing identity's class (BACKUP-1a3). */
     readonly hub?: RelayHub;
   };
@@ -188,6 +186,8 @@ export interface Relay {
   arrived(peer: PeerKey, device: PeerKey): Promise<void>;
   servePull(peer: PeerKey, device: PeerKey, session: RelayExchange): Promise<void>;
   refresh(): Promise<void>;
+  refreshAppsForRelay(relay: PeerKey): Promise<void>;
+  refreshAppProvider(app: string, relay: PeerKey): Promise<void>;
   /** hands a signed statement its target did not take to up to three relays; true when one holds it. */
   handOff(binding: SocialOriginBinding, proof: FriendProof): Promise<boolean>;
   /** hands a prepared item to up to three relays now; how many stored it. */
@@ -278,7 +278,7 @@ export class CoreContext {
   requests?: RequestsAnswer;
   knocks: KnocksAnswer = "friends";
   relayPolicy: RelayPolicy;
-  configuredRelays: RelayConnections["relays"] = [];
+  relayUse: Readonly<Record<string, "use" | "off">> = {};
   readonly limits: SocialLimits;
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
@@ -440,14 +440,14 @@ export class CoreContext {
       const settings = await this.syncStore.fieldRecord("peer_settings");
       const policy = notificationPolicy.safeParse(settings?.record.notification_policy);
       if (policy.success) this.notificationPolicy = policy.data;
-      const relay = settingsFields.shape.relay_policy.safeParse(settings?.record.relay_policy);
-      if (relay.success && relay.data) this.relayPolicy = { ...this.relayPolicy, ...relay.data };
+      const relayUse = settingsFields.shape.relay_use.safeParse(settings?.record.relay_use);
+      if (relayUse.success) this.relayUse = relayUse.data ?? {};
       return;
     }
     const { records } = await this.syncStore.initialize({
       own_profile: { ...this.profile, ...(this.status !== null && { status: this.status }) },
       peer_settings: {
-        audience: this.chosen.presence, relay_policy: syncedRelayPolicy.parse(this.relayPolicy),
+        audience: this.chosen.presence, relay_use: this.relayUse,
         ...(this.chosen.requests === undefined ? {} : { requests: this.chosen.requests }),
       },
     });
@@ -465,12 +465,12 @@ export class CoreContext {
         if (status !== undefined) this.status = status;
         this.timers.status();
       } else if (kind === "peer_settings") {
-        const { relay_policy, audience, requests } = settingsFields.parse(Object.fromEntries(
+        const { relay_use, audience, requests } = settingsFields.parse(Object.fromEntries(
           Object.entries(record).filter(([key]) => key !== "notification_policy" && key !== "knocks" && Object.hasOwn(settingsFields.shape, key)),
         ));
         const policy = notificationPolicy.safeParse(record.notification_policy);
         if (policy.success) this.notificationPolicy = policy.data;
-        if (relay_policy) this.relayPolicy = { ...this.relayPolicy, ...relay_policy };
+        if (relay_use) this.relayUse = relay_use;
         const knocks = settingsFields.shape.knocks.safeParse(record.knocks);
         this.storeSettings({ presence: audience, requests, ...(knocks.success ? { knocks: knocks.data } : {}) });
         await this.projectAnswers();
@@ -527,8 +527,13 @@ export class CoreContext {
     if (this.sync) this.track(this.sync.push([next]));
   }
 
-  writeRelayPolicy(policy: RelayPolicy): Promise<void> {
-    return this.writeSyncFields("peer_settings", { relay_policy: syncedRelayPolicy.parse(policy) });
+  async setRelayUse(app: string, use: "use" | "off"): Promise<{ readonly ok: true } | { readonly ok: false; reason: "not_found" | "failed"; detail: string }> {
+    const registered = await this.inbox.getApp(app);
+    if (!registered.ok) return { ok: false, reason: "failed", detail: "app registry unavailable" };
+    if (registered.value === null) return { ok: false, reason: "not_found", detail: "app is not registered" };
+    await this.writeSyncFields("peer_settings", { relay_use: { ...this.relayUse, [app]: use } });
+    this.options.onChange?.();
+    return { ok: true };
   }
 
   /** records that this device is in use now, and tells the siblings it has synced with. */

@@ -30,8 +30,9 @@ pub fn register_types(generator: &mut zod_gen::ZodGenerator) {
         AclChangeWire, BlobOfferWire, BlobSeekWire, ErrorWire, FriendAcceptAckWire,
         FriendAcceptWire, FriendRejectWire, FriendRequestWire, GossipDigestFriendRequestOutcome,
         GossipDigestPendingFriendRequest, GossipDigestProfileEntry, GossipDigestWire,
-        HeartbeatWire, HelloOkWire, HelloWire, IdentityUpdateWire, KnockAckWire, KnockOutcomeWire,
-        KnockRequestWire, OfflineAnnouncementWire, ProfileRequestWire, ProfileResponseWire,
+        HeartbeatWire, HelloOkWire, HelloWire, IdentityUpdateWire, InviteReplyWire,
+        InviteRequestWire, KnockAckWire, KnockOutcomeWire, KnockRequestWire,
+        OfflineAnnouncementWire, ProfileRequestWire, ProfileResponseWire,
     };
     generator.add_schema::<AclChangeWire>("AclChange");
     generator.add_schema::<BlobOfferWire>("BlobOffer");
@@ -50,6 +51,8 @@ pub fn register_types(generator: &mut zod_gen::ZodGenerator) {
     generator.add_schema::<HelloOkWire>("HelloOk");
     generator.add_schema::<HelloWire>("Hello");
     generator.add_schema::<IdentityUpdateWire>("IdentityUpdate");
+    generator.add_schema::<InviteReplyWire>("InviteReply");
+    generator.add_schema::<InviteRequestWire>("InviteRequest");
     generator.add_schema::<KnockAckWire>("KnockAck");
     generator.add_schema::<KnockOutcomeWire>("KnockOutcome");
     generator.add_schema::<KnockRequestWire>("KnockRequest");

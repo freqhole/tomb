@@ -5,7 +5,8 @@ use crate::inbox::{
     InboxStoreError, RegistryError, SocialInboxStore,
 };
 
-use super::{Context, PeerCore};
+use super::settings::RelayUse;
+use super::{settings, Context, PeerCore};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, zod_gen_derive::ZodSchema)]
 #[non_exhaustive]
@@ -24,6 +25,8 @@ pub struct AppRegistration {
     pub visibility: Option<AppVisibility>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub relay: Option<AppRelay>,
+    #[serde(default, rename = "relayUse")]
+    pub relay_use: RelayUse,
 }
 
 impl AppRegistration {
@@ -35,6 +38,7 @@ impl AppRegistration {
             icon: None,
             visibility: None,
             relay: None,
+            relay_use: RelayUse::Use,
         }
     }
 }
@@ -131,6 +135,10 @@ impl PeerApps<'_> {
     }
 
     pub async fn list(&self) -> Result<Vec<AppRegistration>, AppError> {
+        let relay_use = settings::load(self.0.options.store.as_ref())
+            .await
+            .map_err(|_| AppError::Failed { detail: "failed" })?
+            .relay_use;
         let mut apps: Vec<_> = self
             .0
             .inbox()
@@ -139,6 +147,10 @@ impl PeerApps<'_> {
             .map_err(RegistryError::Store)?
             .into_iter()
             .map(|app| AppRegistration {
+                relay_use: relay_use
+                    .get(app.app.as_str())
+                    .copied()
+                    .unwrap_or(RelayUse::Use),
                 id: app.app,
                 name: app.name,
                 description: app.description,
@@ -159,6 +171,25 @@ impl PeerApps<'_> {
     /// removes only the registration, without touching its inbox items or mute state.
     pub async fn remove(&self, id: String) -> Result<(), AppError> {
         self.write(AppWrite::Remove { id }).await
+    }
+
+    pub async fn set_relay_use(&self, app: &str, relay_use: RelayUse) -> Result<(), AppError> {
+        if !self
+            .0
+            .inbox()
+            .list_apps()
+            .await
+            .map_err(RegistryError::Store)?
+            .iter()
+            .any(|entry| entry.app == app)
+        {
+            return Err(AppError::NotFound {
+                detail: "app not registered",
+            });
+        }
+        settings::set_relay_use(self.0, app, relay_use)
+            .await
+            .map_err(|_| AppError::Failed { detail: "failed" })
     }
 
     async fn write(&self, write: AppWrite) -> Result<(), AppError> {

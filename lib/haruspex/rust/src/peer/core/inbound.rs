@@ -27,6 +27,7 @@ use crate::peer::Stream;
 #[derive(Default)]
 struct Session {
     relay_agreed: bool,
+    relay_app_info: bool,
     avatar_agreed: bool,
     groups_agreed: bool,
     /// both sides advertised the ticket exchange; sealed items may come direct.
@@ -182,6 +183,33 @@ impl Context {
             stream.close();
             return Ok(None);
         }
+        if matches!(&wire, WireMessage::Core(message)
+            if matches!(message.as_ref(), CoreMessage::InviteRequest { .. }))
+        {
+            let WireMessage::Core(message) = wire else {
+                unreachable!()
+            };
+            let caller = match sender {
+                Sender::Friend(from) => Some((from, true)),
+                Sender::Unknown => Some((device.clone(), false)),
+                _ => None,
+            };
+            if let Some((from, is_friend)) = caller {
+                if from != *self.key()
+                    && !self
+                        .refuses_version(&from, message.message_type(), stream, false)
+                        .await
+                    && self
+                        .receive_invite(&from, is_friend, *message, stream)
+                        .await?
+                {
+                    return Ok(None);
+                }
+            }
+            self.drop_frame(frame);
+            stream.close();
+            return Ok(None);
+        }
         if sibling
             && !matches!(&wire, WireMessage::Avatar(_) | WireMessage::SealTickets(_))
             && !matches!(&wire, WireMessage::Relay(RelayMessage::Items { .. }))
@@ -219,7 +247,28 @@ impl Context {
                 from = claim;
             }
         }
+        let relay_info_exchange = !sibling
+            && (opening
+                && matches!(&wire, WireMessage::Core(message)
+                    if matches!(message.as_ref(), CoreMessage::Hello { capabilities, .. }
+                        if capabilities.features.contains_key(super::relay::RELAY_APP_INFO_FEATURE)
+                            && capabilities.features.get(crate::protocol::RELAY_ITEMS_FEATURE)
+                                .is_some_and(|version| *version >= 2)))
+                || session.relay_app_info
+                    && matches!(&wire, WireMessage::Relay(RelayMessage::Info { .. })));
         let silent = if sibling {
+            true
+        } else if relay_info_exchange {
+            let snapshot = self.read(self.scope([&from])).await?;
+            if snapshot.edges.iter().any(|edge| {
+                edge.deleted_at.is_none()
+                    && edge.peer_key.as_ref() == Some(&from)
+                    && edge.status == crate::friend::FriendStatus::Blocked
+            }) {
+                self.drop_frame(frame);
+                stream.close();
+                return Ok(None);
+            }
             true
         } else {
             match self.admit(&from, frame).await? {
@@ -320,7 +369,8 @@ impl Context {
                     | RelayMessage::Purge { .. }
                     | RelayMessage::Forget { .. }
                     | RelayMessage::Info { .. }) => {
-                        if silent && !sibling {
+                        let info = matches!(&request, RelayMessage::Info { .. });
+                        if silent && !sibling && !info {
                             return Ok(false);
                         }
                         if let Some(reply) =
@@ -383,6 +433,13 @@ impl Context {
                 avatar_blob_id,
                 ..
             } => {
+                session.relay_app_info = capabilities
+                    .features
+                    .contains_key(super::relay::RELAY_APP_INFO_FEATURE)
+                    && capabilities
+                        .features
+                        .get(crate::protocol::RELAY_ITEMS_FEATURE)
+                        .is_some_and(|version| *version >= 2);
                 self.observe_version(from, &capabilities);
                 session.relay_agreed = !sibling
                     && super::relay::relay_configured(self)
@@ -424,6 +481,16 @@ impl Context {
                 stream.send(frame::encode(&reply)?).await?;
                 if !silent && self.options.knock_store.is_some() {
                     self.fire(super::timers::Timer::KnockRefresh(from.clone()));
+                }
+                if !capabilities
+                    .features
+                    .contains_key(super::relay::RELAY_APP_INFO_FEATURE)
+                    && capabilities
+                        .features
+                        .get(crate::protocol::RELAY_ITEMS_FEATURE)
+                        .is_some_and(|version| *version >= 2)
+                {
+                    self.fire(super::timers::Timer::RelayAppRefresh(from.clone()));
                 }
                 if session.avatar_agreed
                     && !silent

@@ -182,6 +182,9 @@ export function createKnocks(ctx: CoreContext): KnockService {
           if (held?.direction !== "outbound" || held.nodeId !== from || held.status !== "pending" || reply.app !== heldApp) return;
           await store.recordDecision(held.id, { outcome: message.status === "accepted" ? "accepted" : "denied",
             byNodeId: from, at: ctx.clock.now() });
+          if (reply.status === "accepted" && heldApp !== undefined) {
+            ctx.track(ctx.relay.refreshAppProvider(heldApp, from));
+          }
           changed();
           return;
         }

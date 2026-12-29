@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 
 use crate::{
     friend::{FriendDirection, FriendEdge, FriendStatus},
+    inbox::AppRelay,
     protocol::{BrowseCapability, Capabilities, CoreMessage},
     record::{Envelope, Enveloped},
     social::{
@@ -66,6 +67,35 @@ fn options(
 }
 
 #[tokio::test]
+async fn relay_use_concurrent_choices_are_preserved() {
+    let network = LoopbackNetwork::default();
+    let signer = Arc::new(Ed25519Signer::from_seed(&[6; 32]));
+    let peer = PeerCore::open(options(
+        Arc::new(crate::social::MemorySocialStore::new(signer.key().clone()).unwrap()),
+        &network,
+        signer,
+        ManualClock::default(),
+    ))
+    .unwrap();
+    for app in ["garden", "orchard"] {
+        peer.apps()
+            .register(AppRegistration::new(app, app))
+            .await
+            .unwrap();
+    }
+    let apps = peer.apps();
+    let (garden, orchard) = tokio::join!(
+        apps.set_relay_use("garden", RelayUse::Off),
+        apps.set_relay_use("orchard", RelayUse::Off),
+    );
+    garden.unwrap();
+    orchard.unwrap();
+    let choices = peer.settings_get().await.unwrap().relay_use;
+    assert_eq!(choices.get("garden"), Some(&RelayUse::Off));
+    assert_eq!(choices.get("orchard"), Some(&RelayUse::Off));
+}
+
+#[tokio::test]
 async fn hosted_relay_apps_must_fit_the_wire_limits() {
     let network = LoopbackNetwork::default();
     let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
@@ -88,6 +118,81 @@ async fn hosted_relay_apps_must_fit_the_wire_limits() {
             Err(PeerError::Invalid("invalid hosted relay apps"))
         ));
     }
+}
+
+#[tokio::test]
+async fn app_relay_refresh_tracks_authoritative_provider_changes_only() {
+    let network = LoopbackNetwork::default();
+    let host = Arc::new(Ed25519Signer::from_seed(&[3; 32]));
+    let provider = Arc::new(Ed25519Signer::from_seed(&[5; 32]));
+    let client = Arc::new(Ed25519Signer::from_seed(&[4; 32]));
+    let clock = ManualClock::new(UnixMillis::new(10).unwrap());
+    let mut host_options = options(
+        Arc::new(crate::social::MemorySocialStore::new(host.key().clone()).unwrap()),
+        &network,
+        host.clone(),
+        clock.clone(),
+    );
+    let mut relay = PeerRelayOptions::new(Arc::new(crate::relay::MemoryRelayStore::default()));
+    relay.hosted_apps = Some(Vec::new());
+    host_options.relay = Some(relay);
+    let _host_peer = PeerCore::open(host_options).unwrap();
+    let client_peer = PeerCore::open(options(
+        Arc::new(crate::social::MemorySocialStore::new(client.key().clone()).unwrap()),
+        &network,
+        client.clone(),
+        clock,
+    ))
+    .unwrap();
+    client_peer
+        .apps()
+        .register(AppRegistration {
+            id: "garden".into(),
+            name: "Garden".into(),
+            description: Some("shared notes".into()),
+            icon: None,
+            visibility: None,
+            relay: Some(AppRelay::new(host.key().clone())),
+            relay_use: crate::peer::RelayUse::Use,
+        })
+        .await
+        .unwrap();
+
+    network.set_online(host.key(), false);
+    super::relay::refresh_apps_for_relay(&client_peer.inner, host.key())
+        .await
+        .unwrap();
+    let mut app = client_peer.apps().list().await.unwrap().remove(0);
+    assert!(!app.relay.as_ref().unwrap().provides);
+    assert!(app.relay.as_ref().unwrap().checked_at.is_none());
+
+    network.set_online(host.key(), true);
+    super::relay::refresh_apps_for_relay(&client_peer.inner, host.key())
+        .await
+        .unwrap();
+    app = client_peer.apps().list().await.unwrap().remove(0);
+    assert!(!app.relay.as_ref().unwrap().provides);
+    assert_eq!(app.relay.as_ref().unwrap().checked_at.unwrap().get(), 10);
+    assert_eq!(app.description.as_deref(), Some("shared notes"));
+
+    let mut provider_options = options(
+        Arc::new(crate::social::MemorySocialStore::new(provider.key().clone()).unwrap()),
+        &network,
+        provider.clone(),
+        ManualClock::new(UnixMillis::new(10).unwrap()),
+    );
+    let mut provider_relay =
+        PeerRelayOptions::new(Arc::new(crate::relay::MemoryRelayStore::default()));
+    provider_relay.hosted_apps = Some(vec!["garden".into()]);
+    provider_options.relay = Some(provider_relay);
+    let _provider_peer = PeerCore::open(provider_options).unwrap();
+    super::relay::refresh_app_provider(&client_peer.inner, "garden", provider.key())
+        .await
+        .unwrap();
+    app = client_peer.apps().list().await.unwrap().remove(0);
+    assert!(app.relay.as_ref().unwrap().provides);
+    assert_eq!(app.relay.as_ref().unwrap().checked_at.unwrap().get(), 10);
+    assert_eq!(app.relay.as_ref().unwrap().key, *provider.key());
 }
 
 fn upsert(record: SocialRecord) -> DeltaOperation {

@@ -160,9 +160,6 @@ use QuietHours
 use RandomIds
 use Reachability
 use ReachableHandler
-use RelayConnection
-use RelayConnections
-use RelaySettingsError
 use RelayUse
 use RequestsAnswer
 use ScopedError

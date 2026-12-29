@@ -117,8 +117,6 @@ ProfilePatch
 ProfileStatus
 ProfileUpdateError
 Reachability
-RelayConnections
-RelayUse
 RemoteBootstrap
 RemotePeer
 ScopedPeer

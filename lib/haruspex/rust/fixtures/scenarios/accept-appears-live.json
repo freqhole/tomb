@@ -2,8 +2,8 @@
   "name": "accept-appears-live",
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": {
-    "nancy": { "relays": ["rollo"] },
-    "sluggo": { "relays": ["rollo"] }
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "sluggo": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } }
   },
   "steps": [
     { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },

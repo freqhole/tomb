@@ -50,7 +50,7 @@ impl SqliteResourceHost {
     }
 }
 
-async fn identity_id_on(
+pub(crate) async fn identity_id_on(
     connection: &mut SqliteConnection,
     identity: &PeerKey,
 ) -> Result<Uuid, StoreError> {
@@ -68,7 +68,7 @@ async fn identity_id_on(
         .map_err(|error| StoreError::Conflict(format!("invalid identity id: {error}")))
 }
 
-async fn direct_standing_on(
+pub(crate) async fn direct_standing_on(
     connection: &mut SqliteConnection,
     identity_id: Uuid,
     resource: &Resource,
@@ -88,19 +88,72 @@ async fn direct_standing_on(
     row.map(TryInto::try_into).transpose()
 }
 
+/// the registered admission policy; `NotFound` when the resource is not hosted here.
+pub(crate) async fn policy_on(
+    connection: &mut SqliteConnection,
+    resource: &Resource,
+) -> Result<ResourcePolicy, StoreError> {
+    let value: Option<String> = sqlx::query_scalar(
+        "SELECT policy_json FROM resource_admission_policyz WHERE resource_kind = ?1 AND resource_id = ?2",
+    )
+    .bind(&resource.kind)
+    .bind(&resource.id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    let policy: ResourcePolicy = serde_json::from_str(&value.ok_or(StoreError::NotFound)?)?;
+    policy.validate()?;
+    Ok(policy)
+}
+
+/// the checked grant writer every resource admission uses (knock acceptance
+/// and invite redemption): a blocked or removed standing is refused, a live
+/// standing at least as high is kept, otherwise `role` is written.
+pub(crate) async fn admit_on(
+    connection: &mut SqliteConnection,
+    resource: &Resource,
+    identity_id: Uuid,
+    role: Role,
+    expires_at: Option<i64>,
+    granted_by: &str,
+    at: i64,
+) -> Result<RoleGrant, StoreError> {
+    let existing = direct_standing_on(connection, identity_id, resource).await?;
+    if let Some(existing) = &existing {
+        if existing.role == Role::Blocked || existing.removed_at.is_some() {
+            return Err(StoreError::Conflict(
+                "blocked or removed identity cannot be admitted".to_string(),
+            ));
+        }
+    }
+    match existing.filter(|existing| {
+        existing.expires_at.is_none_or(|expires| expires > at)
+            && existing.role >= role
+            && !(role.is_admin() && existing.expires_at.is_some())
+    }) {
+        Some(existing) => Ok(existing),
+        None => {
+            grant_on(
+                connection,
+                RoleGrant {
+                    subject: Subject::Identity { identity_id },
+                    resource: resource.clone(),
+                    role,
+                    granted_by: granted_by.to_string(),
+                    granted_at: at,
+                    expires_at,
+                    removed_at: None,
+                },
+            )
+            .await
+        }
+    }
+}
+
 #[async_trait]
 impl ResourceHost for SqliteResourceHost {
     async fn policy(&self, resource: &Resource) -> Result<ResourcePolicy, StoreError> {
-        let value: Option<String> = sqlx::query_scalar(
-            "SELECT policy_json FROM resource_admission_policyz WHERE resource_kind = ?1 AND resource_id = ?2",
-        )
-        .bind(&resource.kind)
-        .bind(&resource.id)
-        .fetch_optional(&self.pool)
-        .await?;
-        let policy: ResourcePolicy = serde_json::from_str(&value.ok_or(StoreError::NotFound)?)?;
-        policy.validate()?;
-        Ok(policy)
+        let mut connection = self.pool.acquire().await?;
+        policy_on(&mut connection, resource).await
     }
 
     async fn standing(
@@ -137,6 +190,26 @@ impl ResourceHost for SqliteResourceHost {
         self.admit_checked(resource, identity, role, expires_at, receipt, Some(actor))
             .await
     }
+
+    async fn inspect_invite(
+        &self,
+        resource: &Resource,
+        code: &str,
+        caller: &PeerKey,
+        now: i64,
+    ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
+        crate::invite::sqlite::resource::inspect(&self.pool, resource, code, caller, now).await
+    }
+
+    async fn redeem_invite(
+        &self,
+        resource: &Resource,
+        code: &str,
+        caller: &PeerKey,
+        now: i64,
+    ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
+        crate::invite::sqlite::resource::redeem(&self.pool, resource, code, caller, now).await
+    }
 }
 
 impl SqliteResourceHost {
@@ -158,16 +231,7 @@ impl SqliteResourceHost {
             ));
         }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let policy_json: Option<String> = sqlx::query_scalar(
-            "SELECT policy_json FROM resource_admission_policyz WHERE resource_kind = ?1 AND resource_id = ?2",
-        )
-        .bind(&resource.kind)
-        .bind(&resource.id)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let policy: ResourcePolicy =
-            serde_json::from_str(&policy_json.ok_or(StoreError::NotFound)?)?;
-        policy.validate()?;
+        policy_on(&mut tx, resource).await?;
         let identity_id = identity_id_on(&mut tx, identity).await?;
         if let Some(actor) = actor {
             let device = PeerKey::parse(&receipt.by_node_id).map_err(|_| StoreError::NotFound)?;
@@ -201,38 +265,16 @@ impl SqliteResourceHost {
                 return Err(StoreError::NotFound);
             }
         }
-        let existing = direct_standing_on(&mut tx, identity_id, resource).await?;
-        if let Some(existing) = &existing {
-            if existing.role == Role::Blocked || existing.removed_at.is_some() {
-                return Err(StoreError::Conflict(
-                    "blocked or removed identity cannot be admitted".to_string(),
-                ));
-            }
-        }
-        let grant = match existing.filter(|existing| {
-            existing
-                .expires_at
-                .is_none_or(|expires| expires > receipt.at)
-                && existing.role >= role
-                && !(role.is_admin() && existing.expires_at.is_some())
-        }) {
-            Some(existing) => existing,
-            None => {
-                grant_on(
-                    &mut tx,
-                    RoleGrant {
-                        subject: Subject::Identity { identity_id },
-                        resource: resource.clone(),
-                        role,
-                        granted_by: receipt.by_node_id.clone(),
-                        granted_at: receipt.at,
-                        expires_at,
-                        removed_at: None,
-                    },
-                )
-                .await?
-            }
-        };
+        let grant = admit_on(
+            &mut tx,
+            resource,
+            identity_id,
+            role,
+            expires_at,
+            &receipt.by_node_id,
+            receipt.at,
+        )
+        .await?;
         crate::knock::sqlite::record_resource_receipt_on(
             &mut tx,
             receipt.knock_id,

@@ -2,8 +2,9 @@
   "name": "relay-item-reaches-new-device-after-link",
   "cast": ["nancy", "nancy.phone", "sluggo.phone", "rollo"],
   "peers": {
-    "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false },
-    "sluggo.phone": { "identity": "sluggo", "device": "phone", "relays": ["rollo"] }
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false, "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "sluggo.phone": { "identity": "sluggo", "device": "phone", "apps": { "garden": { "name": "garden", "relay": "rollo" } } }
   },
   "steps": [
     { "offline": "nancy.phone" },

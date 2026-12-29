@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
+    identity::PeerKey,
     peer::{ConsentAccess, ConsentScopes, KnockAnswer, KnockAnswerOptions, KnockError, PeerCore},
     protocol::kinds::knock::WireKnockScope,
     social::ProfileStatus,
@@ -80,15 +81,19 @@ pub(super) async fn request(core: &PeerCore, input: Value) -> Result<Value, Brid
         app: String,
         scopes: ConsentScopes,
         reason: String,
+        #[serde(default)]
+        relay: Option<PeerKey>,
     }
     let Input {
         app,
         scopes,
         reason,
+        relay,
     } = params(input)?;
-    app_result(core.consent().request(app, scopes, reason).await, |id| {
-        Success::new(BridgeConsentPending::new(id))
-    })
+    app_result(
+        core.consent().request(app, scopes, reason, relay).await,
+        |id| Success::new(BridgeConsentPending::new(id)),
+    )
 }
 
 pub(super) async fn grant(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {

@@ -2,14 +2,14 @@
 /* eslint-disable */
 
 /**
- * the commit goes to the existing members, the welcome to the added devices.
+ * the commit goes to existing members, or is null when the creator is alone; the welcome goes
+ * to the added devices.
  */
 export class AddedDevices {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
-    get commit(): Uint8Array;
-    set commit(value: Uint8Array | number[]);
+    commit: Uint8Array | null;
     get welcome(): Uint8Array;
     set welcome(value: Uint8Array | number[]);
 }
@@ -82,7 +82,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_addeddevices_free: (a: number, b: number) => void;
-    readonly __wbg_get_addeddevices_commit: (a: number, b: number) => void;
+    readonly __wbg_get_addeddevices_commit: (a: number) => any;
     readonly __wbg_get_addeddevices_welcome: (a: number, b: number) => void;
     readonly __wbg_get_openedenvelope_bytes: (a: number, b: number) => void;
     readonly __wbg_get_openedenvelope_content_type: (a: number, b: number) => void;
@@ -94,7 +94,7 @@ export interface InitOutput {
     readonly __wbg_openedenvelope_free: (a: number, b: number) => void;
     readonly __wbg_sealdevice_free: (a: number, b: number) => void;
     readonly __wbg_sealmanager_free: (a: number, b: number) => void;
-    readonly __wbg_set_addeddevices_commit: (a: number, b: number, c: number) => void;
+    readonly __wbg_set_addeddevices_commit: (a: number, b: any) => void;
     readonly __wbg_set_addeddevices_welcome: (a: number, b: number, c: number) => void;
     readonly __wbg_set_openedenvelope_bytes: (a: number, b: number, c: number) => void;
     readonly __wbg_set_openedenvelope_content_type: (a: number, b: number, c: number) => void;

@@ -13,6 +13,7 @@ use super::items::Fate;
 use super::types::{Ask, Effects, HeldItem, Notice, Via};
 use super::Seal;
 use crate::seal::device::Device;
+use crate::seal::error::SealError;
 use crate::seal::model::{hex, unhex, Envelope, EnvelopeKind, Opened};
 
 /// one commit that may win an epoch.
@@ -164,23 +165,30 @@ impl Seal {
             candidates.push((hash.clone(), Candidate::Own));
         }
         candidates.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut changed = false;
         for (_, candidate) in candidates {
             match candidate {
                 Candidate::Own => {
                     if self.merge_settled(thread, &id, now, effects) {
                         moved = true;
+                        changed = true;
                         break;
                     }
                 }
                 Candidate::Held(held) => {
                     moved = true;
-                    if self.open_held(thread, *held, now, effects) {
-                        break;
+                    match self.open_held(thread, *held, now, effects) {
+                        Some(true) => {
+                            changed = true;
+                            break;
+                        }
+                        None => break,
+                        Some(false) => {}
                     }
                 }
             }
         }
-        if moved {
+        if changed {
             let allowed = self.allowed_refs(&self.book.allowed.clone());
             self.retry_orphans(&allowed, now, effects);
             if self
@@ -230,14 +238,20 @@ impl Seal {
         held: HeldCommit,
         now: u64,
         effects: &mut Effects,
-    ) -> bool {
+    ) -> Option<bool> {
         self.book.held.retain(|kept| kept.item.id != held.item.id);
-        effects.taken.push(held.item.id.clone());
         let Ok(envelope) = Envelope::from_bytes(&held.item.payload) else {
-            return false;
+            effects.taken.push(held.item.id);
+            return Some(false);
         };
         let allowed = self.allowed_refs(&self.book.allowed.clone());
-        match self.device.open(&envelope, &allowed, now) {
+        let opened = self.open_checked(&envelope, &allowed, now);
+        if let Err(SealError::NotAllowed { device }) = &opened {
+            self.book.orphan(held.item, now, Some(device.clone()));
+            return None;
+        }
+        effects.taken.push(held.item.id);
+        Some(match opened {
             Ok(Opened::Commit { .. }) => {
                 if let Some(book) = self.book.threads.get_mut(thread) {
                     book.merged = Some(Merged {
@@ -263,7 +277,7 @@ impl Seal {
                 effects.errors.push(error);
                 false
             }
-        }
+        })
     }
 
     /// R5: forget the thread and ask to be added to it again, through a fresh ticket bundle that

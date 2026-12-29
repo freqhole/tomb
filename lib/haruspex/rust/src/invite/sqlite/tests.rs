@@ -29,6 +29,8 @@ fn invite(code: &str) -> InviteCode {
         is_active: true,
         max_uses: 1,
         use_count: 0,
+        resource: None,
+        recipient: None,
     }
 }
 

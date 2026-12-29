@@ -2,6 +2,8 @@
   "name": "relay-cannot-forge",
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": {
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "sluggo": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
     "rollo": { "alters": "payload" }
   },
   "steps": [

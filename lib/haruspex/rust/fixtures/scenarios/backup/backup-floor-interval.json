@@ -2,7 +2,7 @@
   "name": "backup-floor-interval",
   "cast": ["nancy", "rollo"],
   "peers": {
-    "nancy": { "relays": ["rollo"] }
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } }
   },
   "steps": [
     { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },

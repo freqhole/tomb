@@ -24,7 +24,7 @@ use crate::{
     social::{OpaqueSocialRecord, RecordId, UnixMillis},
 };
 
-use super::{relay::relays_in_use as hubs, Context, PeerCore, PeerError};
+use super::{relay::used_app_relay_keys as hubs, Context, PeerCore, PeerError};
 
 const STATE_KIND: &str = "backup_state";
 const STATE_ID: &str = "local";

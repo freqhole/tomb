@@ -10,7 +10,7 @@ import { peerCoreSnapshot } from "../../peer/core/ids.js";
 import { writeChatHistory } from "../../peer/core/chat/records.js";
 import type { TraceEvent } from "../../peer/trace.js";
 import { createMemoryRelayStore } from "../../relay/memory.js";
-import { DEFAULT_RELAY_POLICY, type RelayStore } from "../../relay/ports.js";
+import type { RelayStore } from "../../relay/ports.js";
 import { createMemorySocialStore } from "../../social/store/memory.js";
 import type { SocialSnapshot, SocialStore } from "../../social/core/contracts.js";
 import type { Transport } from "../../transport/ports.js";
@@ -134,6 +134,31 @@ export function buildAddressWorld<Name extends CastAddress>(
   const failures = Object.fromEntries(names.map((name) => [name, [] as OutboxFailure[]])) as Record<Name, OutboxFailure[]>;
   const signers = new Map(names.map((name) => [name, castAddressSigner(name)]));
   const addresses = new Map<string, string>([...signers].map(([name, signer]) => [signer.key, name]));
+  const inferredHosted = new Map<string, string[]>();
+  for (const name of names) {
+    for (const [app, declaration] of Object.entries(setups?.[name]?.apps ?? {})) {
+      if (typeof declaration === "string" || declaration.relay === undefined) continue;
+      const host = declaration.relay;
+      inferredHosted.set(host, [...new Set([...(inferredHosted.get(host) ?? []), app])]);
+    }
+  }
+  const sharedAppsByPeer = new Map<string, Record<string, readonly string[]>>();
+  for (const name of names) {
+    const apps = new Set([
+      ...Object.keys(setups?.[name]?.apps ?? {}).filter(app => typeof setups?.[name]?.apps?.[app] !== "string"),
+    ]);
+    for (const peer of names) {
+      if (peer === name) continue;
+      const peerApps = new Set(Object.keys(setups?.[peer]?.apps ?? {}));
+      const shared = [...apps].filter(app => peerApps.has(app));
+      if (shared.length) {
+        const key = castAddressSigner(peer).key;
+        const map = sharedAppsByPeer.get(name) ?? {};
+        map[key] = [...new Set([...(map[key] ?? []), ...shared])];
+        sharedAppsByPeer.set(name, map);
+      }
+    }
+  }
   const assembled = Object.fromEntries(names.map((name) => {
     const member = cast[addressIdentity(name)];
     const setup = setups?.[name];
@@ -155,14 +180,28 @@ export function buildAddressWorld<Name extends CastAddress>(
       ...peerOptions?.(name),
       relay: {
         store: setup?.alters === "expiry" ? extendingExpiry(held[name]) : held[name],
-        policy: setup?.holds === "nobody" ? { ...DEFAULT_RELAY_POLICY, holdFor: "nobody" } : DEFAULT_RELAY_POLICY,
-        relays: setup?.relays?.map((relay) => cast[relay].key),
-        hostedApps: setup?.hostedRelayApps,
+        sharedApps: sharedAppsByPeer.get(name),
+        hostedApps: inferredHosted.get(addressIdentity(name)) ??
+          (setup?.apps === undefined ? undefined : Object.entries(setup.apps)
+            .filter(([, declaration]) => typeof declaration !== "string" && declaration.relay === name)
+            .map(([app]) => app)),
         outbox: createMemoryRelayStore(),
       },
     })];
   })) as Record<Name, { peer: LocalPeer; core: PeerCore }>;
   const peers = Object.fromEntries(names.map((name) => [name, assembled[name].peer])) as Record<Name, LocalPeer>;
+  for (const name of names) {
+    for (const [app, declaration] of Object.entries(setups?.[name]?.apps ?? {})) {
+      const relay = typeof declaration === "string" || declaration.relay === undefined
+        ? undefined
+        : { key: cast[declaration.relay].key, provides: true, checkedAt: clock.now() };
+      void peers[name].apps.register({
+        id: app,
+        name: typeof declaration === "string" ? declaration : declaration.name,
+        ...(relay === undefined ? {} : { relay }),
+      });
+    }
+  }
   /** the cores behind the facades, for commands the facade does not offer yet. */
   const cores = Object.fromEntries(names.map((name) => [name, assembled[name].core])) as Record<Name, PeerCore>;
   const adapters = Object.fromEntries(names.map((name) => {

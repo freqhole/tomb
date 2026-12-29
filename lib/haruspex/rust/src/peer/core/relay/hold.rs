@@ -201,7 +201,7 @@ pub(in crate::peer::core) async fn hold(
     let now = ctx.options.clock.now();
     let friend = friend_kind(&kind);
     let mut author = from.clone();
-    let holding = super::settings::holding_policy(ctx, options).await?;
+    let holding = options.policy.clone();
     let mut expires_at = after(
         now,
         ttl_ms
@@ -508,7 +508,7 @@ pub(in crate::peer::core) async fn serve(
             removed: forget(ctx, store, &device, &sig).await?,
         },
         RelayMessage::Info { .. } => {
-            let holding = super::settings::holding_policy(ctx, options).await?;
+            let holding = options.policy.clone();
             let friend = holding.hold_for == RelayHoldFor::Friends
                 && live_friend(&ctx.read(peer_scope(ctx, [from])).await?, from);
             let on_hub = options.hub.policy.mode == RelayMode::Hub;

@@ -53,7 +53,7 @@ pub use kinds::seal_tickets::{
 pub use messages::{
     drop_unsupported_digest_entries, is_request_type, BrowseCapability, Capabilities, CoreMessage,
     FriendRequestOutcomeKind, FriendzMessage, GossipDigestFriendRequestOutcome,
-    GossipDigestPendingFriendRequest, GossipDigestPendingKnock, GossipDigestProfileEntry,
+    GossipDigestPendingFriendRequest, GossipDigestPendingKnock, GossipDigestProfileEntry, InviteOp,
     UnsupportedMessage, UnsupportedReason, WireKnockScope, CORE_MESSAGE_TYPES, DISCOVERY_SWEEP_MS,
     FRIENDZ_ALPN, HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS, MAX_V,
 };

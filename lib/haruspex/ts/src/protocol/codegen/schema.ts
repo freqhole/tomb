@@ -229,6 +229,28 @@ export const IdentityUpdateSchema = z.object({
 });
 export type IdentityUpdate = z.infer<typeof IdentityUpdateSchema>;
 
+export const InviteReplySchema = z.object({
+  type: z.literal('invite-reply'),
+  v: z.number().int().nonnegative().max(1).default(1),
+  requestId: z.string().max(64),
+  status: z.enum(['available', 'expired', 'used_up', 'revoked', 'unavailable', 'joined']),
+  role: z.preprocess((value) => value === null ? undefined : value, z.enum(['viewer', 'member', 'admin', 'root']).optional()),
+  resourceId: z.string().max(256),
+  expiresAt: z.preprocess((value) => value === null ? undefined : value, z.number().int().optional()),
+  bound: z.boolean().default(false)
+});
+export type InviteReply = z.infer<typeof InviteReplySchema>;
+
+export const InviteRequestSchema = z.object({
+  type: z.literal('invite-request'),
+  v: z.number().int().nonnegative().max(1).default(1),
+  requestId: z.string().max(64),
+  op: z.enum(['inspect', 'redeem']),
+  resourceId: z.string().min(1).max(256),
+  code: z.string().min(16).max(128)
+});
+export type InviteRequest = z.infer<typeof InviteRequestSchema>;
+
 export const KnockAckSchema = z.object({
   type: z.literal('knock-ack'),
   v: z.number().int().nonnegative().max(1).default(1),

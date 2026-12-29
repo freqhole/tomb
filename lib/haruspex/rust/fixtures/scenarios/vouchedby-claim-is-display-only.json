@@ -2,7 +2,7 @@
   "name": "vouchedby-claim-is-display-only",
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": {
-    "nancy": { "relays": ["rollo"], "sends": "vouched-claim" },
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } }, "sends": "vouched-claim" },
     "sluggo": { "acceptsVouchedBy": "rollo" }
   },
   "steps": [

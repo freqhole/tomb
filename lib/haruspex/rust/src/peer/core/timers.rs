@@ -39,6 +39,8 @@ pub(super) enum Timer {
     PresenceTick,
     PresenceStale(PeerKey, PeerKey, u64),
     RelayWatch,
+    RelayAppRefresh(PeerKey),
+    RelayAppBind(String, PeerKey),
     DeviceActivity,
     StatusClear(i64),
     RequestRetention,
@@ -91,9 +93,6 @@ impl Context {
         state.timers.status = Some((at, cancel));
     }
     pub(super) fn start_relay_watch(self: &Arc<Self>) {
-        if !super::relay::relay_configured(self) {
-            return;
-        }
         self.schedule_relay_watch();
         let weak = Arc::downgrade(self);
         self.tasks.lock().unwrap().spawn_on(
@@ -188,6 +187,12 @@ impl Context {
             Timer::ChatBacklog(at) => return super::chat::expire(self, at).await,
             Timer::OutboxDue(at) => return self.outbox_sweep(Some(at), None, None).await,
             Timer::KnockRefresh(peer) => return self.refresh_knocks(&peer).await,
+            Timer::RelayAppRefresh(peer) => {
+                return super::relay::refresh_apps_for_relay(self, &peer).await
+            }
+            Timer::RelayAppBind(app, relay) => {
+                return super::relay::refresh_app_provider(self, &app, &relay).await
+            }
             Timer::OutboxReachable(target, kind) => {
                 return self.outbox_sweep(None, target, kind).await
             }
@@ -254,6 +259,8 @@ impl Context {
             | Timer::OutboxRestore(_)
             | Timer::OutboxDue(_)
             | Timer::KnockRefresh(_)
+            | Timer::RelayAppRefresh(_)
+            | Timer::RelayAppBind(_, _)
             | Timer::OutboxReachable(_, _) => {
                 unreachable!("background watches are handled before taking peer state")
             }

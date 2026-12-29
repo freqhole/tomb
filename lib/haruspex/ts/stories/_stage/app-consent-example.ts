@@ -10,8 +10,8 @@ export const appConsentRequest: Omit<ConsentRequestView, "relay"> = {
 
 // icon and description are story-only until app registrations carry them (a follow-up).
 export const connectedApps: readonly ConnectedAppView[] = [
-  { id: "freqhole", app: "freqhole", icon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=", description: "your music library: songs, albums and shared playlists.", read: ["profile", "friends"], write: ["music shares"], expires: "never", relay: { key: "freqhole-relay", provides: true } },
-  { id: "skein", app: "skein", icon: skeinIcon, description: "group chat threads for your friends and groups.", read: ["profile", "groups"], write: ["messages"], expires: "never", relay: { key: "skein-relay", provides: true }, relayUse: "off" },
+  { id: "freqhole", app: "freqhole", icon: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aXcAAAAASUVORK5CYII=", description: "your music library: songs, albums and shared playlists.", read: ["profile", "friends"], write: ["music shares"], expires: "never", relay: { provides: true } },
+  { id: "skein", app: "skein", icon: skeinIcon, description: "group chat threads for your friends and groups.", read: ["profile", "groups"], write: ["messages"], expires: "never", relay: { provides: true }, relayUse: "off" },
   { id: "record-shelf", app: "record shelf", read: ["saved records"], write: [], expires: "2027-01-15" },
 ];
 

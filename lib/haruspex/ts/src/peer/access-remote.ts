@@ -61,8 +61,13 @@ export function createRemoteAccess(channel: Channel): {
     consent: {
       setActivity: (app, enabled) => call("app_set_activity", { app, enabled }, consentDone),
       getActivity: (app) => call("app_get_activity", { app }, z.union([bridgeSuccess(z.boolean()), consentFailure])),
-      request: (app, scopes, reason) => call("consent_request", { app, scopes, reason },
-        z.union([bridgeSuccess(consentPendingSchema), consentFailure])),
+      request: (app, scopes, reason, relay) => {
+        const key = relay === undefined ? undefined : parsePeerKey(relay);
+        if (key !== undefined && !key.ok) return Promise.resolve({ ok: false, reason: "failed", detail: "invalid relay key" });
+        return call("consent_request", {
+          app, scopes, reason, ...(key?.ok ? { relay: key.peer_key } : {}),
+        }, z.union([bridgeSuccess(consentPendingSchema), consentFailure]));
+      },
       grant: (id, options) => call("consent_grant", { id, ...options }, consentDone),
       decline: (id) => call("consent_decline", { id }, consentDone),
       revoke: (app) => call("consent_revoke", { app }, consentDone),

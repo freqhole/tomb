@@ -26,8 +26,8 @@ use crate::{
     peer::{
         core::BridgeDeviceSnapshot, AvatarView, EraseReport, EraseRetract, KnockAudience,
         OutboxCounts, OutboxItem, OutboxPage, OutboxStatus, PeerFinding, PeerGroupsSnapshot,
-        PeerProfile, PeerSettings, RelayConnections, SealStatus, SealedThread, SettingLock,
-        SettingName, ShareCounts, TransportStatus, VersionNotice,
+        PeerProfile, PeerSettings, RelayUse, SealStatus, SealedThread, SettingLock, SettingName,
+        ShareCounts, TransportStatus, VersionNotice,
     },
     social::{
         LimitReached, OutboundRequest, PendingRequest, PresenceAudience, ProfileStatus,
@@ -70,8 +70,6 @@ pub(crate) struct BridgeSnapshot {
     pub(crate) group_avatars: HashMap<String, AvatarView>,
     #[serde(rename = "appVisibility")]
     pub(crate) app_visibility: bool,
-    #[serde(rename = "relaySettings")]
-    pub(crate) relay_settings: bool,
     pub(crate) reactions: bool,
     #[serde(rename = "deviceOps")]
     pub(crate) device_ops: bool,
@@ -323,7 +321,7 @@ pub(crate) fn register_types(generator: &mut ZodGenerator) {
     generator.add_schema::<SettingName>("SettingName");
     generator.add_schema::<KnockAudience>("KnockAudience");
     generator.add_schema::<PeerSettings>("PeerSettings");
-    generator.add_schema::<RelayConnections>("RelayConnections");
+    generator.add_schema::<RelayUse>("RelayUse");
     generator.add_schema::<EraseReport>("EraseReport");
     generator.add_schema::<DeviceSet>("DeviceSet");
     generator.add_schema::<BridgeDeviceSnapshot>("BridgeDeviceSnapshot");

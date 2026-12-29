@@ -27,7 +27,9 @@ function PeerPane(props: { name: keyof typeof people; peer: ReplayWorld["peers"]
 
 export function ReplayStage(props: { scenario: DeclaredScenario; controls: Controls; personaModes?: PersonaMode }) {
   const t = useT();
-  const relays = createMemo(() => new Set(Object.values(props.scenario.peers ?? {}).flatMap(setup => setup?.relays ?? [])));
+  const relays = createMemo(() => new Set(Object.values(props.scenario.peers ?? {}).flatMap(setup =>
+    Object.values(setup?.apps ?? {}).flatMap(app =>
+      typeof app === "string" || app.relay === undefined ? [] : [app.relay]))));
   const newWorld = (scenario: DeclaredScenario): ReplayWorld => {
     const world = buildScenarioWorld(scenario);
     try {

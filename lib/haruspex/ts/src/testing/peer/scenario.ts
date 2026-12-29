@@ -67,6 +67,10 @@ function matches(expected: unknown, actual: unknown): boolean {
     if (Array.isArray(actual)) {
       return entries.length === 1 && entries[0][0] === "$length" && entries[0][1] === actual.length;
     }
+    if (typeof actual === "number") {
+      return entries.length === 1 && entries[0][0] === "$atLeast" &&
+        typeof entries[0][1] === "number" && actual >= entries[0][1];
+    }
     return isRecord(actual) && entries.every(([key, value]) =>
       Object.hasOwn(actual, key) && matches(value, actual[key]),
     );

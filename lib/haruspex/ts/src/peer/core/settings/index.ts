@@ -28,6 +28,7 @@ export function readSettings(ctx: CoreContext, policy: SocialPolicy): PeerSettin
     requests: ctx.requests ?? policyAnswer(policy),
     knocks: ctx.knocks,
     reachability: ctx.reachability,
+    relay_use: ctx.relayUse,
     locks: ctx.options.settings?.locks ?? {},
   };
 }

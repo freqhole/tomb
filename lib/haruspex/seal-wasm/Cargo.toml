@@ -19,6 +19,7 @@ openmls = { version = "=0.10.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_rust_crypto = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_basic_credential = "=0.7.0"
 openmls_traits = { version = "=0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
+zeroize = "=1.9.2"
 # the device key is an ed25519 seed (the iroh key); the public half is derived from it.
 ed25519-dalek = "3"
 # the manager's json boundary (contracts 7) and its seeded randomness; the haruspex crate already

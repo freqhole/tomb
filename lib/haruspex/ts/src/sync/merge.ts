@@ -9,7 +9,7 @@ export type SyncKind = typeof SYNC_KINDS[number];
 
 const FIELDS: Partial<Record<SyncKind, readonly string[]>> = {
   own_profile: ["name", "bio", "accent", "avatar", "status"],
-  peer_settings: ["audience", "relay_policy", "requests", "notification_policy", "knocks"],
+  peer_settings: ["audience", "relay_use", "requests", "notification_policy", "knocks"],
   chat_mute: ["muted"],
 };
 

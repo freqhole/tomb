@@ -831,6 +831,7 @@ impl Context {
             CoreMessage::KnockOutcome { app, .. } => app.as_deref(),
             _ => None,
         };
+        let accepted = outcome == KnockStatus::Accepted;
         if row.direction == KnockDirection::Outbound
             && row.status == KnockStatus::Pending
             && row.node_id == actor
@@ -851,6 +852,16 @@ impl Context {
                     },
                 )
                 .await?;
+            if accepted {
+                if let Some(app) = app {
+                    if let Some(ctx) = self.weak.upgrade() {
+                        ctx.fire(super::super::timers::Timer::RelayAppBind(
+                            app.to_owned(),
+                            from.clone(),
+                        ));
+                    }
+                }
+            }
         }
         Ok(())
     }

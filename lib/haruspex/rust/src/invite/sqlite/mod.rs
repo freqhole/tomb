@@ -5,11 +5,12 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::store::{InviteCode, InviteCodeType, InviteManagementStore, InviteStore};
-use crate::acl::Role;
+use crate::acl::{Resource, Role};
 use crate::error::StoreError;
 use crate::identity::DeviceNode;
 
 mod admin;
+pub(crate) mod resource;
 
 pub struct SqliteInviteStore {
     pub(super) pool: SqlitePool,
@@ -93,6 +94,8 @@ struct InviteRow {
     is_active: i64,
     max_uses: i64,
     use_count: i64,
+    resource: Option<String>,
+    recipient: Option<String>,
 }
 
 impl TryFrom<InviteRow> for InviteCode {
@@ -125,6 +128,18 @@ impl TryFrom<InviteRow> for InviteCode {
             is_active: row.is_active != 0,
             max_uses: row.max_uses,
             use_count: row.use_count,
+            resource: row
+                .resource
+                .map(|text| {
+                    text.split_once(':')
+                        .map(|(kind, id)| Resource {
+                            kind: kind.to_string(),
+                            id: id.to_string(),
+                        })
+                        .ok_or_else(|| StoreError::Conflict("invalid invite resource".to_string()))
+                })
+                .transpose()?,
+            recipient: row.recipient,
         })
     }
 }
@@ -140,8 +155,8 @@ impl InviteStore for SqliteInviteStore {
         let row: Option<InviteRow> = sqlx::query_as(
             r#"
             SELECT id, code, code_type, grants_role, link_for_user_id, link_expires_at,
-                   created_at, used_at, used_by, is_active, max_uses, use_count
-            FROM invite_codez WHERE code = ?1
+                   created_at, used_at, used_by, is_active, max_uses, use_count, resource, recipient
+            FROM invite_codez WHERE code = ?1 AND resource IS NULL
             "#,
         )
         .bind(code)
@@ -159,7 +174,7 @@ impl InviteStore for SqliteInviteStore {
     }
 
     async fn deactivate(&self, code: &str) -> Result<(), StoreError> {
-        sqlx::query("UPDATE invite_codez SET is_active = 0 WHERE code = ?1")
+        sqlx::query("UPDATE invite_codez SET is_active = 0 WHERE code = ?1 AND resource IS NULL")
             .bind(code)
             .execute(&self.pool)
             .await?;
@@ -170,8 +185,8 @@ impl InviteStore for SqliteInviteStore {
         let rows: Vec<InviteRow> = sqlx::query_as(
             r#"
             SELECT id, code, code_type, grants_role, link_for_user_id, link_expires_at,
-                   created_at, used_at, used_by, is_active, max_uses, use_count
-            FROM invite_codez WHERE is_active = 1
+                   created_at, used_at, used_by, is_active, max_uses, use_count, resource, recipient
+            FROM invite_codez WHERE is_active = 1 AND resource IS NULL
             ORDER BY created_at ASC
             "#,
         )
@@ -185,8 +200,8 @@ impl InviteStore for SqliteInviteStore {
         let rows: Vec<InviteRow> = sqlx::query_as(
             r#"
             SELECT id, code, code_type, grants_role, link_for_user_id, link_expires_at,
-                   created_at, used_at, used_by, is_active, max_uses, use_count
-            FROM invite_codez ORDER BY created_at DESC
+                   created_at, used_at, used_by, is_active, max_uses, use_count, resource, recipient
+            FROM invite_codez WHERE resource IS NULL ORDER BY created_at DESC
             "#,
         )
         .fetch_all(&self.pool)
@@ -197,7 +212,7 @@ impl InviteStore for SqliteInviteStore {
 
     async fn deactivate_all_unused(&self) -> Result<u64, StoreError> {
         let result = sqlx::query(
-            "UPDATE invite_codez SET is_active = 0 WHERE is_active = 1 AND use_count = 0",
+            "UPDATE invite_codez SET is_active = 0 WHERE is_active = 1 AND use_count = 0 AND resource IS NULL",
         )
         .execute(&self.pool)
         .await?;
@@ -206,7 +221,7 @@ impl InviteStore for SqliteInviteStore {
 
     async fn update_grants_role(&self, code: &str, role: Role) -> Result<InviteCode, StoreError> {
         sqlx::query(
-            "UPDATE invite_codez SET grants_role = ?1 WHERE code = ?2 AND is_active = 1 AND use_count = 0",
+            "UPDATE invite_codez SET grants_role = ?1 WHERE code = ?2 AND is_active = 1 AND use_count = 0 AND resource IS NULL",
         )
         .bind(role.as_str())
         .bind(code)
@@ -223,7 +238,7 @@ impl InviteManagementStore for SqliteInviteStore {
         let rows: Vec<InviteRow> = sqlx::query_as(
             r#"
             SELECT id, code, code_type, grants_role, link_for_user_id, link_expires_at,
-                   created_at, used_at, used_by, is_active, max_uses, use_count
+                   created_at, used_at, used_by, is_active, max_uses, use_count, resource, recipient
             FROM invite_codez
             WHERE link_for_user_id = ?1 AND code_type = 'account-link'
               AND is_active = 1 AND used_at IS NULL
@@ -259,10 +274,10 @@ pub(crate) async fn create_on(
 ) -> Result<InviteCode, StoreError> {
     let row: InviteRow = sqlx::query_as(
         r#"
-        INSERT INTO invite_codez (id, code, code_type, grants_role, link_for_user_id, link_expires_at, created_at, is_active, max_uses, use_count)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0)
+        INSERT INTO invite_codez (id, code, code_type, grants_role, link_for_user_id, link_expires_at, created_at, is_active, max_uses, use_count, resource, recipient)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, ?11)
         RETURNING id, code, code_type, grants_role, link_for_user_id, link_expires_at,
-                  created_at, used_at, used_by, is_active, max_uses, use_count
+                  created_at, used_at, used_by, is_active, max_uses, use_count, resource, recipient
         "#,
     )
     .bind(invite.id.to_string())
@@ -274,6 +289,8 @@ pub(crate) async fn create_on(
     .bind(invite.created_at)
     .bind(invite.is_active as i64)
     .bind(invite.max_uses)
+    .bind(invite.resource.as_ref().map(resource::resource_text))
+    .bind(invite.recipient.as_deref())
     .fetch_one(connection)
     .await
     .map_err(|e| match e {
@@ -294,8 +311,8 @@ pub(crate) async fn find_on(
     let row: Option<InviteRow> = sqlx::query_as(
         r#"
         SELECT id, code, code_type, grants_role, link_for_user_id, link_expires_at,
-               created_at, used_at, used_by, is_active, max_uses, use_count
-        FROM invite_codez WHERE code = ?1
+               created_at, used_at, used_by, is_active, max_uses, use_count, resource, recipient
+        FROM invite_codez WHERE code = ?1 AND resource IS NULL
         "#,
     )
     .bind(code)
@@ -318,11 +335,12 @@ pub(crate) async fn redeem_on(
             used_by = COALESCE(used_by, ?2),
             use_count = use_count + 1
         WHERE code = ?3
+          AND resource IS NULL
           AND is_active = 1
           AND (max_uses <= 0 OR use_count < max_uses)
           AND (link_expires_at IS NULL OR link_expires_at >= ?1)
         RETURNING id, code, code_type, grants_role, link_for_user_id, link_expires_at,
-                  created_at, used_at, used_by, is_active, max_uses, use_count
+                  created_at, used_at, used_by, is_active, max_uses, use_count, resource, recipient
         "#,
     )
     .bind(now)

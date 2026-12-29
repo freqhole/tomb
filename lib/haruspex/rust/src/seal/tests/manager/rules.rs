@@ -26,6 +26,108 @@ fn epoch(world: &mut World, device: &str) -> Value {
 }
 
 #[test]
+fn a_new_devices_message_waits_for_the_device_log() {
+    let mut world = World::new(
+        "device-log-wait",
+        &[
+            ("a1", "alice", small_options()),
+            ("a2", "alice", small_options()),
+            ("b1", "bob", small_options()),
+        ],
+    );
+    world.introduce();
+    let a2 = world.keys["a2"].1.clone();
+    world.allowed.get_mut("alice").unwrap().remove(&a2);
+    world.on_devices("b1", "alice");
+    world.allowed.get_mut("alice").unwrap().insert(a2);
+
+    world.send("a2", "bob", "before the log");
+    let waiting = world.deliver("b1");
+    assert!(list(&waiting, "taken").is_empty());
+    assert!(texts(&waiting).is_empty());
+
+    let caught_up = world.on_devices("b1", "alice");
+    assert_eq!(texts(&caught_up), ["before the log"]);
+    assert_eq!(list(&caught_up, "taken").len(), 2);
+    assert!(texts(&world.on_devices("b1", "alice")).is_empty());
+    world.finish();
+}
+
+#[test]
+fn an_existing_threads_message_waits_for_the_device_log() {
+    let mut world = World::new(
+        "message-log-wait",
+        &[
+            ("a1", "alice", small_options()),
+            ("a2", "alice", small_options()),
+            ("b1", "bob", small_options()),
+        ],
+    );
+    world.introduce();
+    world.send("a1", "bob", "start");
+    world.deliver("a2");
+    world.deliver("b1");
+    let a2 = world.keys["a2"].1.clone();
+    world.allowed.get_mut("alice").unwrap().remove(&a2);
+    world.on_devices("b1", "alice");
+    world.allowed.get_mut("alice").unwrap().insert(a2);
+
+    world.send("a2", "bob", "waiting");
+    let waiting = world.deliver_from("b1", Some("a2"));
+    assert!(list(&waiting, "taken").is_empty());
+    assert!(texts(&waiting).is_empty());
+    let caught_up = world.on_devices("b1", "alice");
+    assert_eq!(texts(&caught_up), ["waiting"]);
+    assert_eq!(list(&caught_up, "taken").len(), 1);
+    world.finish();
+}
+
+#[test]
+fn a_commit_adding_an_unseen_device_waits_for_the_log() {
+    let mut world = World::new(
+        "commit-log-wait",
+        &[
+            ("a1", "alice", small_options()),
+            ("a2", "alice", small_options()),
+            ("b1", "bob", small_options()),
+        ],
+    );
+    let a2 = world.keys["a2"].1.clone();
+    world.allowed.get_mut("alice").unwrap().remove(&a2);
+    for device in ["a1", "a2", "b1"] {
+        world.tick(device);
+    }
+    for device in ["a1", "b1"] {
+        world.on_devices(device, "alice");
+        world.on_devices(device, "bob");
+    }
+    world.on_tickets("a1", "b1");
+    world.on_tickets("b1", "a1");
+    world.send("a1", "bob", "start");
+    world.deliver("b1");
+    let before = epoch(&mut world, "b1");
+
+    world.allowed.get_mut("alice").unwrap().insert(a2);
+    world.on_devices("a1", "alice");
+    let added = world.on_tickets("a1", "a2");
+    assert_eq!(
+        puts(&world, &added),
+        pairs(&[("commit", "b1"), ("welcome", "a2")])
+    );
+    let waiting = world.deliver("b1");
+    assert!(list(&waiting, "taken").is_empty());
+    assert_eq!(epoch(&mut world, "b1"), before);
+
+    let caught_up = world.on_devices("b1", "alice");
+    assert_eq!(list(&caught_up, "taken").len(), 1);
+    assert_eq!(
+        epoch(&mut world, "b1").as_u64().unwrap(),
+        before.as_u64().unwrap() + 1
+    );
+    world.finish();
+}
+
+#[test]
 fn a_thread_rotates_its_keys_lazily() {
     let mut world = World::new(
         "rotation",

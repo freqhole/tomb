@@ -83,6 +83,10 @@ fn partial_matching_uses_javascript_array_object_and_scalar_rules() {
         (json!({"$length":2.0}), json!([1, 2]), true),
         (json!({"$length":"2"}), json!([1, 2]), false),
         (json!({"$length":2,"extra":true}), json!([1, 2]), false),
+        (json!({"$atLeast":1}), json!(2), true),
+        (json!({"$atLeast":2}), json!(1), false),
+        (json!({"$atLeast":"1"}), json!(2), false),
+        (json!({"$atLeast":1,"extra":true}), json!(2), false),
         (
             json!({"$length":2}),
             json!({"$length":2,"extra":true}),

@@ -1,0 +1,791 @@
+//! app-resource invites: the admin session and the inbound inspect and redeem
+//! path, against the sqlite authority a host binds to its peers.
+
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+use serde_json::json;
+use sqlx::SqlitePool;
+
+use crate::{
+    acl::{
+        sqlite::SqliteGrantStore, GrantStore, Resource, ResourceHost, ResourcePolicy, RoleGrant,
+        Subject,
+    },
+    identity::{sqlite::SqliteIdentityStore, DeviceNode, Ed25519Signer, Identity, IdentityStore},
+    invite::{
+        sqlite::SqliteInviteStore, AppInviteStatus, InviteCode, InviteCodeType,
+        InviteManagementError, InviteStore, ManagedInviteStore, NewResourceInvite,
+    },
+    knock::{sqlite::SqliteKnockStore, KnockDirection, KnockScope, KnockStatus, KnockStore},
+    peer::{Clock, PeerCore, PeerOptions, Transport},
+    protocol::{CoreMessage, FriendzMessage, InviteOp},
+    social::{MemorySocialStore, SenderProfile, UnixMillis},
+    sqlite::admin::SqliteAdminAuthority,
+    testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+};
+
+use super::*;
+
+struct Events;
+impl crate::api::knocks::KnockEvents for Events {
+    fn created(&self, _: &crate::api::knocks::KnockRequest) {}
+    fn accepted(&self, _: &crate::api::knocks::KnockRequest) {}
+}
+
+/// agnes admins `wall` and hosts the peer invitees dial; nancy admins
+/// `other` only; sluggo is a member of `wall`; fritzi and zelda are strangers
+/// with registered identities; blocky is blocked and remy removed on `wall`.
+const PEOPLE: [(&str, Option<(&str, Role)>); 7] = [
+    ("agnes", Some(("wall", Role::Admin))),
+    ("nancy", Some(("other", Role::Admin))),
+    ("sluggo", Some(("wall", Role::Member))),
+    ("fritzi", None),
+    ("zelda", None),
+    ("blocky", Some(("wall", Role::Blocked))),
+    ("remy", Some(("wall", Role::Viewer))),
+];
+
+struct Setup {
+    pool: SqlitePool,
+    net: LoopbackNetwork,
+    clock: Arc<ManualClock>,
+    authority: Arc<SqliteAdminAuthority>,
+    people: HashMap<&'static str, (Arc<Ed25519Signer>, Uuid)>,
+    host: Option<PeerCore>,
+}
+
+fn wall() -> AdminResource {
+    AdminResource {
+        kind: AdminResourceKind::App,
+        id: "wall".into(),
+    }
+}
+
+fn other() -> AdminResource {
+    AdminResource {
+        kind: AdminResourceKind::App,
+        id: "other".into(),
+    }
+}
+
+fn options(role: Role) -> AdminInviteOptions {
+    AdminInviteOptions {
+        role,
+        count: None,
+        word_count: None,
+        expires_hours: None,
+        uses: None,
+        recipient: None,
+    }
+}
+
+impl Setup {
+    async fn new() -> Self {
+        let pool = crate::sqlite::test_pool().await;
+        let identities = SqliteIdentityStore::new(pool.clone());
+        let grants = SqliteGrantStore::new(pool.clone());
+        let net = LoopbackNetwork::default();
+        let clock = Arc::new(ManualClock::new(UnixMillis::new(2_000_000).unwrap()));
+        let mut people = HashMap::new();
+        for (index, (name, grant)) in PEOPLE.into_iter().enumerate() {
+            let signer = Arc::new(Ed25519Signer::from_seed(&[index as u8 + 1; 32]));
+            let id = Uuid::new_v4();
+            identities
+                .upsert_identity(Identity {
+                    id,
+                    username: Some(name.into()),
+                    created_at: 1,
+                    metadata: None,
+                    deleted_at: None,
+                })
+                .await
+                .unwrap();
+            identities
+                .add_device(DeviceNode {
+                    identity_id: id,
+                    node_id: signer.key().canonical_text().unwrap(),
+                    instance_name: None,
+                    created_at: 1,
+                    last_seen_at: 1,
+                    deleted_at: None,
+                })
+                .await
+                .unwrap();
+            if let Some((app, role)) = grant {
+                grants
+                    .grant(RoleGrant {
+                        subject: Subject::Identity { identity_id: id },
+                        resource: Resource::app(app),
+                        role,
+                        granted_by: "seed".into(),
+                        granted_at: 1,
+                        expires_at: None,
+                        removed_at: (name == "remy").then_some(1),
+                    })
+                    .await
+                    .unwrap();
+            }
+            people.insert(name, (signer, id));
+        }
+        let authority = Arc::new(SqliteAdminAuthority::new(
+            pool.clone(),
+            vec![wall(), other()],
+            clock.clone(),
+            Arc::new(Events),
+            None,
+            Vec::new(),
+        ));
+        for app in ["wall", "other"] {
+            authority
+                .admission()
+                .set_policy(&Resource::app(app), &ResourcePolicy::default())
+                .await
+                .unwrap();
+        }
+        let mut setup = Self {
+            pool,
+            net,
+            clock,
+            authority,
+            people,
+            host: None,
+        };
+        setup.host = Some(setup.peer("agnes"));
+        setup
+    }
+
+    fn host(&self) -> &PeerCore {
+        self.host.as_ref().unwrap()
+    }
+
+    fn peer(&self, name: &str) -> PeerCore {
+        let signer = self.people[name].0.clone();
+        let key = signer.key().clone();
+        let mut options = PeerOptions::new(
+            SenderProfile {
+                name: name.into(),
+                bio: None,
+                avatar: None,
+                accent: None,
+            },
+            Arc::new(MemorySocialStore::new(key.clone()).unwrap()),
+            Arc::new(self.net.transport_for(key)),
+            signer,
+            self.clock.clone(),
+            Arc::new(SeqIds::new(name)),
+        );
+        self.authority.bind(&mut options);
+        PeerCore::open(options).unwrap()
+    }
+
+    fn key(&self, name: &str) -> PeerKey {
+        self.people[name].0.key().clone()
+    }
+
+    fn now(&self) -> i64 {
+        self.clock.now().get() / 1000
+    }
+
+    async fn generate(&self, options: AdminInviteOptions) -> String {
+        let admin = self.host().admin(wall()).await.unwrap();
+        let mut codes = admin.generate_invites(options, None).await.unwrap();
+        assert_eq!(codes.len(), 1);
+        codes.remove(0)
+    }
+
+    async fn row(&self, code: &str) -> InviteCode {
+        SqliteInviteStore::new(self.pool.clone())
+            .list_for_resource_as(self.people["agnes"].1, &Resource::app("wall"), self.now())
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.code == code)
+            .unwrap()
+    }
+
+    async fn standing(&self, name: &str) -> Option<RoleGrant> {
+        self.authority
+            .admission()
+            .standing(&Resource::app("wall"), &self.key(name))
+            .await
+            .unwrap()
+    }
+
+    /// an invitee's request over the wire, answered on the same stream.
+    async fn ask(
+        &self,
+        name: &str,
+        op: InviteOp,
+        resource_id: &str,
+        code: &str,
+    ) -> (AppInviteStatus, Option<Role>, bool) {
+        let stream = self
+            .net
+            .transport_for(self.key(name))
+            .dial(&self.key("agnes"))
+            .await
+            .unwrap();
+        let request = FriendzMessage::Core(CoreMessage::InviteRequest {
+            v: 1,
+            request_id: "r1".into(),
+            op,
+            resource_id: resource_id.into(),
+            code: code.into(),
+        });
+        stream
+            .send(serde_json::to_vec(&request).unwrap())
+            .await
+            .unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(2), stream.next_frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        stream.close();
+        let raw = String::from_utf8(reply.clone()).unwrap();
+        assert!(!raw.contains(code), "a reply must never echo the code");
+        let FriendzMessage::Core(CoreMessage::InviteReply {
+            request_id,
+            status,
+            role,
+            resource_id: answered,
+            bound,
+            ..
+        }) = serde_json::from_slice(&reply).unwrap()
+        else {
+            panic!("expected an invite reply");
+        };
+        assert_eq!(
+            (request_id.as_str(), answered.as_str()),
+            ("r1", resource_id)
+        );
+        (status, role, bound)
+    }
+}
+
+const UNAVAILABLE: (AppInviteStatus, Option<Role>, bool) =
+    (AppInviteStatus::Unavailable, None, false);
+
+#[tokio::test]
+async fn admin_generates_lists_revokes_and_changes_app_invites() {
+    let setup = Setup::new().await;
+    let admin = setup.host().admin(wall()).await.unwrap();
+    let code = setup
+        .generate(AdminInviteOptions {
+            uses: Some(3),
+            expires_hours: Some(2),
+            ..options(Role::Viewer)
+        })
+        .await;
+    assert!((16..=128).contains(&code.len()));
+    assert!(code
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+    let listed = admin.list_invites(false).await.unwrap();
+    let invite = listed.iter().find(|invite| invite.code == code).unwrap();
+    assert_eq!(
+        serde_json::to_value(invite).unwrap(),
+        json!({
+            "code": code, "role": "viewer", "active": true,
+            "expiresAt": (setup.now() + 7200) * 1000, "uses": 0, "maxUses": 3,
+            "resource": "wall", "status": "available",
+        })
+    );
+    assert_eq!(admin.share_invite_text(&code).await.unwrap(), code);
+
+    admin
+        .change_invite_role(&code, Role::Member, None)
+        .await
+        .unwrap();
+    assert_eq!(setup.row(&code).await.grants_role, Role::Member);
+
+    let bound = setup
+        .generate(AdminInviteOptions {
+            recipient: Some(setup.key("fritzi").canonical_text().unwrap()),
+            ..options(Role::Member)
+        })
+        .await;
+    let row = setup.row(&bound).await;
+    assert_eq!((row.max_uses, row.recipient.is_some()), (1, true));
+
+    admin.revoke_invite(&code, None).await.unwrap();
+    let listed = admin.list_invites(false).await.unwrap();
+    let revoked = listed.iter().find(|invite| invite.code == code).unwrap();
+    assert_eq!(
+        (revoked.status, revoked.active),
+        (Some(AppInviteStatus::Revoked), false)
+    );
+    assert!(admin
+        .list_invites(true)
+        .await
+        .unwrap()
+        .iter()
+        .all(|invite| invite.code != code));
+
+    // a used invite keeps its role.
+    let used = setup.generate(options(Role::Viewer)).await;
+    setup.ask("fritzi", InviteOp::Redeem, "wall", &used).await;
+    assert!(admin
+        .change_invite_role(&used, Role::Member, None)
+        .await
+        .is_err());
+    assert_eq!(setup.row(&used).await.grants_role, Role::Viewer);
+}
+
+#[tokio::test]
+async fn no_path_issues_admin_or_blocked() {
+    let setup = Setup::new().await;
+    let admin = setup.host().admin(wall()).await.unwrap();
+    for role in [Role::Admin, Role::Root, Role::Blocked] {
+        assert!(matches!(
+            admin.generate_invites(options(role), None).await,
+            Err(AdminError::InvalidRole)
+        ));
+    }
+    let code = setup.generate(options(Role::Viewer)).await;
+    for role in [Role::Admin, Role::Root, Role::Blocked] {
+        assert!(matches!(
+            admin.change_invite_role(&code, role, None).await,
+            Err(AdminError::InvalidRole)
+        ));
+    }
+    let store = SqliteInviteStore::new(setup.pool.clone());
+    for role in [Role::Admin, Role::Blocked] {
+        let invite = NewResourceInvite {
+            grants_role: role,
+            expires_hours: None,
+            max_uses: 1,
+            recipient: None,
+        };
+        assert!(store
+            .create_for_resource_as(
+                setup.people["agnes"].1,
+                &Resource::app("wall"),
+                &invite,
+                &["a-direct-store-code-1234".into()],
+                setup.now(),
+            )
+            .await
+            .is_err());
+        assert!(store
+            .update_role_for_resource_as(
+                setup.people["agnes"].1,
+                &Resource::app("wall"),
+                &code,
+                role,
+                setup.now(),
+            )
+            .await
+            .is_err());
+    }
+    // a row written around the store still never grants admin.
+    sqlx::query("UPDATE invite_codez SET grants_role = 'admin' WHERE code = ?1")
+        .bind(&code)
+        .execute(&setup.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        setup.ask("fritzi", InviteOp::Redeem, "wall", &code).await,
+        UNAVAILABLE
+    );
+    assert_eq!(setup.standing("fritzi").await, None);
+    assert_eq!(setup.row(&code).await.use_count, 0);
+    // word codes are hub only.
+    assert!(matches!(
+        admin
+            .generate_invites(
+                AdminInviteOptions {
+                    word_count: Some(3),
+                    ..options(Role::Viewer)
+                },
+                None
+            )
+            .await,
+        Err(AdminError::InvalidOptions)
+    ));
+}
+
+#[tokio::test]
+async fn admins_manage_only_their_own_resource() {
+    let setup = Setup::new().await;
+    let code = setup.generate(options(Role::Viewer)).await;
+    let nancy = setup.peer("nancy");
+    let theirs = nancy.admin(wall()).await;
+    if let Ok(theirs) = theirs {
+        assert!(matches!(
+            theirs.generate_invites(options(Role::Viewer), None).await,
+            Err(AdminError::NotAdmin)
+        ));
+        assert!(theirs.revoke_invite(&code, None).await.is_err());
+    }
+    let own = nancy.admin(other()).await.unwrap();
+    assert!(matches!(
+        own.revoke_invite(&code, None).await,
+        Err(AdminError::NotFound)
+    ));
+    assert!(own
+        .change_invite_role(&code, Role::Member, None)
+        .await
+        .is_err());
+    assert!(own
+        .list_invites(false)
+        .await
+        .unwrap()
+        .iter()
+        .all(|invite| invite.code != code));
+    let store = SqliteInviteStore::new(setup.pool.clone());
+    assert!(matches!(
+        store
+            .deactivate_for_resource_as(
+                setup.people["nancy"].1,
+                &Resource::app("wall"),
+                &code,
+                setup.now(),
+            )
+            .await,
+        Err(InviteManagementError::NotAuthorized)
+    ));
+    assert!(setup.row(&code).await.is_active);
+
+    let sluggo = setup.peer("sluggo");
+    if let Ok(member) = sluggo.admin(wall()).await {
+        assert!(matches!(
+            member.generate_invites(options(Role::Viewer), None).await,
+            Err(AdminError::NotAdmin)
+        ));
+        assert!(member.list_invites(false).await.is_err());
+    }
+    assert!(store
+        .create_for_resource_as(
+            setup.people["sluggo"].1,
+            &Resource::app("wall"),
+            &NewResourceInvite {
+                grants_role: Role::Viewer,
+                expires_hours: None,
+                max_uses: 1,
+                recipient: None,
+            },
+            &["a-member-made-code-1234".into()],
+            setup.now(),
+        )
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn inspect_reads_without_changing_anything_and_reports_status() {
+    let setup = Setup::new().await;
+    let code = setup
+        .generate(AdminInviteOptions {
+            expires_hours: Some(1),
+            ..options(Role::Member)
+        })
+        .await;
+    let before = setup.row(&code).await;
+    for _ in 0..2 {
+        assert_eq!(
+            setup.ask("fritzi", InviteOp::Inspect, "wall", &code).await,
+            (AppInviteStatus::Available, Some(Role::Member), false)
+        );
+    }
+    assert_eq!(setup.row(&code).await, before);
+    assert_eq!(setup.standing("fritzi").await, None);
+
+    // wrong resource, unknown code: one plain answer.
+    assert_eq!(
+        setup.ask("fritzi", InviteOp::Inspect, "other", &code).await,
+        UNAVAILABLE
+    );
+    assert_eq!(
+        setup
+            .ask("zelda", InviteOp::Inspect, "wall", "no-such-code-0000000")
+            .await,
+        UNAVAILABLE
+    );
+    assert_eq!(
+        setup.ask("zelda", InviteOp::Redeem, "other", &code).await,
+        UNAVAILABLE
+    );
+    assert_eq!(setup.row(&code).await, before);
+
+    let used = setup.generate(options(Role::Viewer)).await;
+    setup.ask("fritzi", InviteOp::Redeem, "wall", &used).await;
+    assert_eq!(
+        setup.ask("zelda", InviteOp::Inspect, "wall", &used).await.0,
+        AppInviteStatus::UsedUp
+    );
+    let revoked = setup.generate(options(Role::Viewer)).await;
+    setup
+        .host()
+        .admin(wall())
+        .await
+        .unwrap()
+        .revoke_invite(&revoked, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        setup
+            .ask("zelda", InviteOp::Inspect, "wall", &revoked)
+            .await
+            .0,
+        AppInviteStatus::Revoked
+    );
+    setup.clock.advance(2 * 3_600_000).unwrap();
+    assert_eq!(
+        setup.ask("zelda", InviteOp::Inspect, "wall", &code).await.0,
+        AppInviteStatus::Expired
+    );
+    assert_eq!(
+        setup.ask("zelda", InviteOp::Redeem, "wall", &code).await.0,
+        AppInviteStatus::Expired
+    );
+    assert_eq!(setup.row(&code).await.use_count, 0);
+    assert_eq!(setup.standing("zelda").await, None);
+}
+
+#[tokio::test]
+async fn hub_and_app_invites_stay_apart() {
+    let setup = Setup::new().await;
+    let app_code = setup.generate(options(Role::Viewer)).await;
+    let store = SqliteInviteStore::new(setup.pool.clone());
+    let hub_code = "hubcode-hubcode-hubcode";
+    store
+        .create_invite(InviteCode {
+            id: Uuid::new_v4(),
+            code: hub_code.into(),
+            code_type: InviteCodeType::Invite,
+            grants_role: Role::Viewer,
+            link_for_user_id: None,
+            link_expires_at: None,
+            created_at: 1,
+            used_at: None,
+            used_by: None,
+            is_active: true,
+            max_uses: 1,
+            use_count: 0,
+            resource: None,
+            recipient: None,
+        })
+        .await
+        .unwrap();
+    assert!(store
+        .list_all()
+        .await
+        .unwrap()
+        .iter()
+        .all(|row| row.code != app_code));
+    assert!(store
+        .list_active()
+        .await
+        .unwrap()
+        .iter()
+        .all(|row| row.code != app_code));
+    assert_eq!(store.find_by_code(&app_code).await.unwrap(), None);
+    assert!(matches!(
+        store
+            .register_with_invite(&app_code, "newcomer", setup.now())
+            .await,
+        Err(InviteManagementError::InviteNotFound)
+    ));
+    assert_eq!(setup.row(&app_code).await.use_count, 0);
+
+    assert_eq!(
+        setup
+            .ask("fritzi", InviteOp::Redeem, "wall", hub_code)
+            .await,
+        UNAVAILABLE
+    );
+    let hub_row = store.find_by_code(hub_code).await.unwrap().unwrap();
+    assert_eq!((hub_row.use_count, hub_row.is_active), (0, true));
+    assert_eq!(setup.standing("fritzi").await, None);
+}
+
+#[tokio::test]
+async fn redeem_admits_once_and_honors_binding_and_standing() {
+    let setup = Setup::new().await;
+    let bound = setup
+        .generate(AdminInviteOptions {
+            recipient: Some(setup.key("fritzi").canonical_text().unwrap()),
+            ..options(Role::Member)
+        })
+        .await;
+    assert_eq!(
+        setup.ask("zelda", InviteOp::Inspect, "wall", &bound).await,
+        UNAVAILABLE
+    );
+    assert_eq!(
+        setup.ask("zelda", InviteOp::Redeem, "wall", &bound).await,
+        UNAVAILABLE
+    );
+    assert_eq!(setup.row(&bound).await.use_count, 0);
+    assert_eq!(
+        setup.ask("fritzi", InviteOp::Inspect, "wall", &bound).await,
+        (AppInviteStatus::Available, Some(Role::Member), true)
+    );
+    assert_eq!(
+        setup.ask("fritzi", InviteOp::Redeem, "wall", &bound).await,
+        (AppInviteStatus::Joined, Some(Role::Member), true)
+    );
+    let grant = setup.standing("fritzi").await.unwrap();
+    assert_eq!(grant.role, Role::Member);
+    assert!(grant.granted_by.starts_with("invite:"));
+    // a lost response retried: same answer, nothing more consumed.
+    assert_eq!(
+        setup.ask("fritzi", InviteOp::Redeem, "wall", &bound).await,
+        (AppInviteStatus::Joined, Some(Role::Member), true)
+    );
+    assert_eq!(setup.row(&bound).await.use_count, 1);
+
+    let open = setup
+        .generate(AdminInviteOptions {
+            uses: Some(3),
+            ..options(Role::Viewer)
+        })
+        .await;
+    for name in ["blocky", "remy"] {
+        assert_eq!(
+            setup.ask(name, InviteOp::Redeem, "wall", &open).await,
+            UNAVAILABLE
+        );
+    }
+    assert_eq!(setup.standing("blocky").await.unwrap().role, Role::Blocked);
+    assert!(setup.standing("remy").await.unwrap().removed_at.is_some());
+    // already admitted higher: no use, no lowered role.
+    for name in ["sluggo", "fritzi"] {
+        assert_eq!(
+            setup.ask(name, InviteOp::Redeem, "wall", &open).await,
+            (AppInviteStatus::Joined, Some(Role::Member), false)
+        );
+        assert_eq!(setup.standing(name).await.unwrap().role, Role::Member);
+    }
+    assert_eq!(setup.row(&open).await.use_count, 0);
+    assert_eq!(
+        setup.ask("zelda", InviteOp::Redeem, "wall", &open).await,
+        (AppInviteStatus::Joined, Some(Role::Viewer), false)
+    );
+    assert_eq!(
+        setup.ask("zelda", InviteOp::Redeem, "wall", &open).await,
+        (AppInviteStatus::Joined, Some(Role::Viewer), false)
+    );
+    let row = setup.row(&open).await;
+    assert_eq!((row.use_count, row.used_by), (1, None));
+}
+
+#[tokio::test]
+async fn one_use_invite_admits_exactly_one_of_two_parallel_redeems() {
+    let setup = Setup::new().await;
+    let code = setup.generate(options(Role::Viewer)).await;
+    let host = setup.authority.admission();
+    let wall = Resource::app("wall");
+    let (fritzi, zelda) = (setup.key("fritzi"), setup.key("zelda"));
+    let now = setup.now();
+    let (a, b) = tokio::join!(
+        host.redeem_invite(&wall, &code, &fritzi, now),
+        host.redeem_invite(&wall, &code, &zelda, now),
+    );
+    let joined = [&a, &b]
+        .iter()
+        .filter(|answer| {
+            answer
+                .as_ref()
+                .is_ok_and(|answer| answer.status == AppInviteStatus::Joined)
+        })
+        .count();
+    assert_eq!(joined, 1, "{a:?} {b:?}");
+    let grants = [
+        setup.standing("fritzi").await,
+        setup.standing("zelda").await,
+    ];
+    assert_eq!(grants.iter().flatten().count(), 1);
+    assert_eq!(setup.row(&code).await.use_count, 1);
+}
+
+#[tokio::test]
+async fn a_failed_grant_write_consumes_nothing() {
+    let setup = Setup::new().await;
+    let code = setup.generate(options(Role::Viewer)).await;
+    sqlx::query(
+        "CREATE TRIGGER refuse_grants BEFORE INSERT ON role_grantz
+         BEGIN SELECT RAISE(ABORT, 'refused'); END",
+    )
+    .execute(&setup.pool)
+    .await
+    .unwrap();
+    let before = setup.row(&code).await;
+    assert!(setup
+        .authority
+        .admission()
+        .redeem_invite(
+            &Resource::app("wall"),
+            &code,
+            &setup.key("fritzi"),
+            setup.now()
+        )
+        .await
+        .is_err());
+    assert_eq!(setup.row(&code).await, before);
+    assert_eq!(setup.standing("fritzi").await, None);
+}
+
+#[tokio::test]
+async fn redeem_resolves_the_callers_pending_knock() {
+    let setup = Setup::new().await;
+    let knocks = SqliteKnockStore::new(setup.pool.clone());
+    let fritzi = setup.key("fritzi").canonical_text().unwrap();
+    let id = Uuid::new_v4();
+    knocks
+        .create_knock_with_id(
+            id,
+            &fritzi,
+            KnockDirection::Inbound,
+            KnockScope::Resource {
+                resource_id: "wall".into(),
+                requested_role: Some(Role::Viewer),
+            },
+            "let me in".into(),
+            setup.now(),
+            0,
+            Some(json!({"app": "wall", "identity": fritzi, "username": "fritzi"})),
+        )
+        .await
+        .unwrap();
+    let code = setup.generate(options(Role::Viewer)).await;
+    assert_eq!(
+        setup.ask("fritzi", InviteOp::Redeem, "wall", &code).await.0,
+        AppInviteStatus::Joined
+    );
+    assert_eq!(
+        knocks.get_knock(id).await.unwrap().unwrap().status,
+        KnockStatus::Accepted
+    );
+}
+
+#[tokio::test]
+async fn repeated_bad_codes_exhaust_the_callers_budget() {
+    let setup = Setup::new().await;
+    let code = setup.generate(options(Role::Viewer)).await;
+    // five failed answers per caller per minute (access/invites.rs).
+    for index in 0..5 {
+        let guess = format!("wrong-guess-{index:08}");
+        assert_eq!(
+            setup.ask("fritzi", InviteOp::Inspect, "wall", &guess).await,
+            UNAVAILABLE
+        );
+    }
+    assert_eq!(
+        setup.ask("fritzi", InviteOp::Redeem, "wall", &code).await,
+        UNAVAILABLE
+    );
+    assert_eq!(setup.row(&code).await.use_count, 0);
+    assert_eq!(setup.standing("fritzi").await, None);
+    // another caller is unaffected, and the window passes.
+    assert_eq!(
+        setup.ask("zelda", InviteOp::Inspect, "wall", &code).await.0,
+        AppInviteStatus::Available
+    );
+    setup.clock.advance(61_000).unwrap();
+    assert_eq!(
+        setup.ask("fritzi", InviteOp::Redeem, "wall", &code).await.0,
+        AppInviteStatus::Joined
+    );
+}

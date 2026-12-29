@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    identity::PeerKey,
     record::{Envelope, Enveloped, ExtRegistry, RecordBody, RecordLimits},
     social::{
         authorize, grants_from_records_with_policy, AppGrantBody, AuthorizationDecision,
@@ -44,6 +45,9 @@ pub struct ConsentRequest {
     pub write: Vec<String>,
     pub expires: &'static str,
     pub status: &'static str,
+    pub relay: bool,
+    #[serde(skip)]
+    relay_key: Option<PeerKey>,
 }
 
 #[derive(Debug, Serialize, thiserror::Error)]
@@ -124,6 +128,7 @@ impl PeerConsent<'_> {
         app: String,
         scopes: ConsentScopes,
         reason: String,
+        relay_key: Option<PeerKey>,
     ) -> Result<String, AppError> {
         let ctx = self.0;
         let _changed = ctx.changed_on_return();
@@ -165,6 +170,8 @@ impl PeerConsent<'_> {
                 write: scopes.write.iter().map(label).collect(),
                 expires: "",
                 status: "pending",
+                relay: relay_key.is_some(),
+                relay_key,
             },
             verbs,
         ));
@@ -189,6 +196,7 @@ impl PeerConsent<'_> {
             .find(|(view, _)| view.id == id)
             .cloned()
             .ok_or(NOT_FOUND)?;
+        let relay_key = request.relay_key.clone();
         if matches!(access, ConsentAccess::ReadOnly) {
             verbs.retain(|entry| entry.verb == Verb::Read);
         }
@@ -215,6 +223,14 @@ impl PeerConsent<'_> {
             .lock()
             .unwrap()
             .retain(|(view, _)| view.id != id);
+        if let Some(relay_key) = relay_key {
+            if let Some(ctx) = ctx.weak.upgrade() {
+                ctx.fire(super::super::timers::Timer::RelayAppBind(
+                    request.app,
+                    relay_key,
+                ));
+            }
+        }
         Ok(())
     }
 

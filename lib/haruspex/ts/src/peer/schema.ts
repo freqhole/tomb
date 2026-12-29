@@ -84,6 +84,7 @@ export const bridgeAppSchema = AppRegistrationSchema.extend({
   icon: omitted(AppRegistrationSchema.shape.icon),
   visibility: omitted(AppRegistrationSchema.shape.visibility),
   relay: bridgeAppRelaySchema.optional(),
+  relayUse: z.enum(["use", "off"]).optional().transform((value) => value ?? "use"),
 });
 
 export const registeredAppSchema = BridgeRegisteredAppSchema.extend({
@@ -357,12 +358,11 @@ export const groupErrorSchema = z.enum(GroupErrorCodeSchema.options
 import { DeviceOpWireSchema } from "../devices/schema.js";
 import type { ExistingDeviceState } from "../devices/link/machine.js";
 import { UnixMillisSchema } from "../social/core/primitives.js";
-import { settingsFields } from "../sync/records.js";
 import type { PeerFinding } from "./api.js";
 import {
   BridgeDeviceLinkSchema, BridgeDeviceSnapshotSchema, BridgeQueuedInviteSchema, DeviceSetSchema, EraseReportSchema,
   KnockAudienceSchema, LimitReachedSchema, OutboxCountsSchema, OutboxItemSchema, OutboxPageSchema, PeerFindingSchema,
-  PeerSettingsSchema, RelayConnectionsSchema, SealedThreadSchema, SealStatusSchema, SettingNameSchema, ShareCountsSchema,
+  PeerSettingsSchema, SealedThreadSchema, SealStatusSchema, SettingNameSchema, ShareCountsSchema,
 } from "./codegen/schema.js";
 
 const bridgeKey = z.string().transform(bridgePeerKey);
@@ -398,6 +398,7 @@ const settingLocks = PeerSettingsSchema.shape.locks.shape;
 // a bridge from before knocks sends no `knocks`; every lock is omitted when unset.
 export const peerSettingsSchema = PeerSettingsSchema.extend({
   knocks: KnockAudienceSchema.optional(),
+  relay_use: PeerSettingsSchema.shape.relay_use.optional().transform((value) => value ?? {}),
   locks: PeerSettingsSchema.shape.locks.extend({
     presence: omitted(settingLocks.presence),
     requests: omitted(settingLocks.requests),
@@ -406,18 +407,6 @@ export const peerSettingsSchema = PeerSettingsSchema.extend({
   }),
 });
 
-// the holding policy is the synced settings record's strict policy plus the optional byte caps.
-const relayHolding = RelayConnectionsSchema.shape.holding;
-export const relayConnectionsSchema = RelayConnectionsSchema.extend({
-  relays: z.array(RelayConnectionsSchema.shape.relays.element.extend({ key: bridgeKey })),
-  holding: relayHolding.extend({
-    ...settingsFields.shape.relay_policy.unwrap().shape,
-    maxBytes: bridgeCount.optional(),
-    maxBytesPerPeer: bridgeCount.optional(),
-    maxBytesPerTarget: bridgeCount.optional(),
-    slotFloorMs: bridgeCount.optional(),
-  }).strict(),
-});
 
 // rust answers the backup as `Vec<u8>`, which has no generated schema.
 export const backupBytesSchema = z.array(z.int().min(0).max(255)).transform(bytes => Uint8Array.from(bytes));
@@ -500,7 +489,7 @@ export const snapshotBaseSchema = BridgeSnapshotSchema.omit({
   // a bridge from before each feature omits its fields.
   deviceKey: true, connection: true, settings: true, access: true, limits: true, outbox: true, inbox: true,
   shares: true, groups: true, chat: true, sealStatus: true, sealed: true, groupAvatars: true,
-  appVisibility: true, relaySettings: true, reactions: true, deviceOps: true, deviceLink: true, wipe: true,
+  appVisibility: true, reactions: true, deviceOps: true, deviceLink: true, wipe: true,
   devices: true, registeredApps: true,
 });
 

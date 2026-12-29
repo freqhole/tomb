@@ -18,7 +18,6 @@ import { createPresence } from "./presence/presence.js";
 import { loadSettings, storedRequests } from "./presence/settings.js";
 import { closeProfileRequests, readProfiles } from "./profile/index.js";
 import { readSettings } from "./settings/index.js";
-import { changeRelay, loadRelayList, type RelayChange } from "./settings/connections.js";
 import type { PeerSettings } from "./settings/rules.js";
 import { createLinks, type LinkOfferOptions, type OpenLinkOffer } from "./devices/link.js";
 import { createRelay } from "./relay/relay.js";
@@ -28,13 +27,12 @@ import { createTimers } from "./timers.js";
 import { createTrace } from "./trace.js";
 import type { SyncNotice } from "../../sync/notices.js";
 import { REQUEST_APPS_KEY, type SenderProfile } from "../../social/request/wire.js";
-import type { RelayPolicy } from "../../relay/ports.js";
 import type { ExistingDeviceLink, LinkApprovalGate } from "../../devices/link/existing.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import type { Cancel } from "../ports.js";
 import { createPeerApps, type AppConsent, type PeerApps, type ScopedPeer } from "../apps.js";
 import { createConsent } from "./consent.js";
-import type { EraseNotice, EraseReport, PeerAccessSnapshot, PeerResult, RelayConnections } from "../api.js";
+import type { EraseNotice, EraseReport, PeerAccessSnapshot, PeerResult } from "../api.js";
 import { PEER_CORE_CALLER } from "./ids.js";
 import { settingsFields } from "../../sync/records.js";
 import { createKnocks } from "./knocks.js";
@@ -114,8 +112,6 @@ export interface PeerCore {
   registerOutboxKind(kind: string, handler: OutboxKind): void;
   run(command: CoreCommand): Promise<CommandResult>;
   read(): Promise<CoreSnapshot>;
-  readConnections(): Promise<PeerResult<RelayConnections>>;
-  writeConnections(change: RelayChange): Promise<PeerResult>;
   refresh(): Promise<void>;
   /** testing: seals chat content the harness wrote and carries it like any item (rust's `send_content`). */
   sendSealedContent(to: PeerKey, body: Uint8Array): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
@@ -130,7 +126,6 @@ export interface PeerCore {
   trace: TraceFeed;
   setSyncProfile(change: Partial<Omit<SenderProfile, "avatar">>): Promise<void>;
   writeOwnAvatar(data: string): Promise<void>;
-  setSyncRelayPolicy(policy: RelayPolicy): Promise<void>;
   listSyncNotices(): Promise<readonly SyncNotice[]>;
   undoSyncNotice(id: string): Promise<void>;
   /** the new device: an offer to show as qr and text; one open offer or active link at a time. */
@@ -228,7 +223,6 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     links = current.links = createLinks(current);
     const peersLoaded = current.loadPeers();
     const loaded = loadSettings(current).then(async (saved) => {
-      loadRelayList(current, saved.relays);
       const knocks = settingsFields.shape.knocks.safeParse(saved.knocks);
       current.storeSettings({
         reachability: parseReachability(Object.hasOwn(saved, "reachability")
@@ -412,7 +406,17 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     },
     notifications: inbox.notifications,
     subscribeEvents: inbox.subscribeEvents,
-    apps: { ...createPeerApps(() => ready.then(() => ctx.inbox)), ...consent.api },
+    apps: {
+      ...createPeerApps(() => ready.then(() => ctx.inbox), (app) => ctx.relayUse[app] ?? "use"),
+      setRelayUse: (app, use) => enqueue(async () => {
+        await ready;
+        const result = await ctx.setRelayUse(app, use);
+        return result.ok ? { ok: true } : result.reason === "not_found"
+          ? { ok: false, reason: "not_found", detail: result.detail }
+          : { ok: false, reason: "failed", detail: result.detail };
+      }),
+      ...consent.api,
+    },
     as: consent.scoped,
     access: {
       knock: (...args) => accessCommand<string>((access) => access.knock(...args)),
@@ -460,17 +464,6 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
             (command.kind === "respondToRequest" && command.action === "block"))) await current.avatars.cleanup();
         await current.settled();
         return result;
-      });
-    },
-    async readConnections() {
-      if (!options.relay) return { ok: false, reason: "not_available", detail: "relay support is not configured" };
-      await ready;
-      return { ok: true, value: { relays: ctx.configuredRelays.map(relay => ({ ...relay })), holding: { ...ctx.relayPolicy } } };
-    },
-    writeConnections(change) {
-      return enqueue(async () => {
-        await ready;
-        return changeRelay(ctx, change);
       });
     },
     async read() {
@@ -611,11 +604,6 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     async writeOwnAvatar(data) {
       await ready;
       await ctx.avatars.writeOwn(data);
-    },
-    async setSyncRelayPolicy(policy) {
-      await ready;
-      if (!ctx.sync) throw new Error("device sync is not configured");
-      await ctx.writeRelayPolicy(policy);
     },
     async listSyncNotices() {
       await ready;

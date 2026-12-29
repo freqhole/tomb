@@ -1,6 +1,8 @@
 use serde::{Deserialize, Deserializer};
 
-use super::{normalize_app_entry, AppEntry, AppVisibility, RegistryError};
+use crate::identity::PeerKey;
+
+use super::{normalize_app_entry, AppEntry, AppRelay, AppVisibility, RegistryError};
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[non_exhaustive]
@@ -21,9 +23,22 @@ fn present_icon<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Option<Str
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum AppWrite {
-    Register { entry: AppEntry, if_absent: bool },
-    Update { id: String, patch: AppPatch },
-    Remove { id: String },
+    Register {
+        entry: AppEntry,
+        if_absent: bool,
+    },
+    Update {
+        id: String,
+        patch: AppPatch,
+    },
+    RefreshRelay {
+        id: String,
+        expected_key: Option<PeerKey>,
+        relay: AppRelay,
+    },
+    Remove {
+        id: String,
+    },
 }
 
 pub(crate) enum AppChange {
@@ -36,7 +51,7 @@ impl AppWrite {
     pub(crate) fn id(&self) -> &str {
         match self {
             Self::Register { entry, .. } => &entry.app,
-            Self::Update { id, .. } | Self::Remove { id } => id,
+            Self::Update { id, .. } | Self::RefreshRelay { id, .. } | Self::Remove { id } => id,
         }
     }
 
@@ -84,6 +99,24 @@ impl AppWrite {
                     .checked_add(1)
                     .ok_or(RegistryError::InvalidEntry)?;
                 normalize_app_entry(&mut entry)?;
+                Ok(AppChange::Save(Box::new(entry)))
+            }
+            Self::RefreshRelay {
+                expected_key,
+                relay,
+                ..
+            } => {
+                let Some(mut entry) = previous else {
+                    return Ok(AppChange::Unchanged);
+                };
+                if entry.relay.as_ref().map(|current| &current.key) != expected_key.as_ref() {
+                    return Ok(AppChange::Unchanged);
+                }
+                entry.relay = Some(relay);
+                entry.version = entry
+                    .version
+                    .checked_add(1)
+                    .ok_or(RegistryError::InvalidEntry)?;
                 Ok(AppChange::Save(Box::new(entry)))
             }
             Self::Remove { .. } => Ok(if previous.is_some() {

@@ -170,7 +170,7 @@ impl PeerCore {
         for key in ctx.active_devices(ctx.key()).await? {
             add(key, EraseRecipient::Device);
         }
-        for relay in super::super::relay::relays_in_use(ctx).await? {
+        for relay in super::super::relay::used_app_relay_keys(ctx).await? {
             add(relay, EraseRecipient::Relay);
         }
         let known = ctx.state.lock().await.known.clone();

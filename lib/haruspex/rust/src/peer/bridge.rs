@@ -43,9 +43,7 @@
 //!   `{ type: "inbox.entry", entry }` and `{ type: "notification", notification }`.
 //!   an intake host sharing an active peer's inbox sets `LinkHostOptions::on_link_request`
 //!   to `PeerCore::link_request_hook()`; a first-run bootstrap has no active inbox yet.
-//! - `settings_connections`, `settings_add_relay {key}`, `settings_remove_relay {key}`,
-//!   `settings_set_relay_policy {key, policy}`, `settings_set_relay_holding {holdFor}`.
-//!   `snapshot.relaySettings` indicates support; `snapshot.deviceOps` and `snapshot.deviceLink`
+//! - `snapshot.deviceOps` and `snapshot.deviceLink`
 //!   indicate device support, with `snapshot.devices` carrying the device history when configured.
 //!   history includes `set`, `ops`, `frozen` and `rulesTooNew`; newer rules freeze the view.
 //!   absent relay support and `settings_export_backup` return `not_available` until their
@@ -156,7 +154,7 @@ use super::{
     core::link_words,
     AppError, AppRegistration, BackupExportError, Cancel, DeviceChangeRefusal, DeviceLinkError,
     GroupCreateOptions, GroupError, OutboxDraft, OutboxFilter, PeerCore, PeerDeviceLink, PeerError,
-    ProfilePatch, RelaySettingsError, RelayUse, SettingName, SettingsPatch,
+    ProfilePatch, RelayUse, SettingName, SettingsPatch,
 };
 
 type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, BridgeError>> + Send + 'a>>;
@@ -265,21 +263,6 @@ const METHODS: &[(&str, Method)] = &[
     ("settings_update", |core, params| {
         Box::pin(settings_update(core, params))
     }),
-    ("settings_connections", |core, _| {
-        Box::pin(async move { json_value(core.relay_connections().await?) })
-    }),
-    ("settings_add_relay", |core, input| {
-        Box::pin(relay_list(core, input, false))
-    }),
-    ("settings_remove_relay", |core, input| {
-        Box::pin(relay_list(core, input, true))
-    }),
-    ("settings_set_relay_policy", |core, input| {
-        Box::pin(relay_policy(core, input))
-    }),
-    ("settings_set_relay_holding", |core, input| {
-        Box::pin(relay_holding(core, input))
-    }),
     ("settings_export_backup", |core, _| {
         Box::pin(async move {
             json_value(core.export_backup().await.map_err(|error| match error {
@@ -326,6 +309,9 @@ const METHODS: &[(&str, Method)] = &[
     }),
     ("removeApp", |core, params| {
         Box::pin(remove_app(core, params))
+    }),
+    ("apps_set_relay_use", |core, params| {
+        Box::pin(apps_set_relay_use(core, params))
     }),
     ("profileGet", |core, _| Box::pin(profile_get(core))),
     ("administeredResources", |core, params| {
@@ -510,16 +496,6 @@ impl From<PeerError> for BridgeError {
             _ => "failed",
         };
         Self::new(code, error)
-    }
-}
-
-impl From<RelaySettingsError> for BridgeError {
-    fn from(error: RelaySettingsError) -> Self {
-        match error {
-            RelaySettingsError::NotAvailable => Self::new("not_available", error),
-            RelaySettingsError::Refused(detail) => Self::new("refused", detail),
-            RelaySettingsError::Peer(error) => error.into(),
-        }
     }
 }
 
@@ -868,7 +844,6 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
         sealed: snapshot.chat.sealed,
         group_avatars: snapshot.group_avatars,
         app_visibility: true,
-        relay_settings: core.has_relay_settings(),
         reactions: snapshot.chat.seal_status != super::SealStatus::Unavailable,
         device_ops: core.devices_configured(),
         device_link: core.devices_configured(),
@@ -1114,47 +1089,6 @@ async fn settings_update(core: &PeerCore, value: Value) -> Result<Value, BridgeE
     done(core.settings_update(patch).await)
 }
 
-async fn relay_list(core: &PeerCore, value: Value, remove: bool) -> Result<Value, BridgeError> {
-    #[derive(Deserialize)]
-    struct Params {
-        key: String,
-    }
-    let Params { key } = params(value)?;
-    let key = person(&key)?;
-    if remove {
-        core.remove_relay(&key).await?;
-    } else {
-        core.add_relay(&key).await?;
-    }
-    Ok(Value::Null)
-}
-
-async fn relay_policy(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
-    #[derive(Deserialize)]
-    struct Params {
-        key: String,
-        policy: Value,
-    }
-    let Params { key, policy } = params(value)?;
-    let policy: RelayUse = serde_json::from_value(policy)
-        .map_err(|_| BridgeError::new("refused", "invalid relay policy"))?;
-    core.set_relay_policy(&person(&key)?, policy).await?;
-    Ok(Value::Null)
-}
-
-async fn relay_holding(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Params {
-        hold_for: Value,
-    }
-    let Params { hold_for } = params(value)?;
-    let hold_for = serde_json::from_value(hold_for)
-        .map_err(|_| BridgeError::new("refused", "invalid relay holding policy"))?;
-    core.set_relay_holding(hold_for).await?;
-    Ok(Value::Null)
-}
-
 fn app_result<T, S: Serialize>(
     result: Result<T, AppError>,
     success: impl FnOnce(T) -> S,
@@ -1195,6 +1129,18 @@ async fn remove_app(core: &PeerCore, value: Value) -> Result<Value, BridgeError>
     }
     let Params { id } = params(value)?;
     app_done(core.apps().remove(id).await)
+}
+
+async fn apps_set_relay_use(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Params {
+        app: String,
+        #[serde(rename = "use")]
+        relay_use: RelayUse,
+    }
+    let Params { app, relay_use } = params(value)?;
+    app_done(core.apps().set_relay_use(&app, relay_use).await)
 }
 
 async fn group_create(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {

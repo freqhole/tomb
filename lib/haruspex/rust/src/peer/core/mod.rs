@@ -119,10 +119,10 @@ pub use groups::{GroupCreateOptions, GroupError, GroupErrorCode, PeerGroupsSnaps
 pub use notifications::{InboxUndo, PeerInbox, PeerNotifications};
 pub use profile::{AvatarView, PeerProfile, ProfilePatch, ProfileUpdateError};
 pub use reachability::version::VersionNotice;
-pub use relay::{PreparedItem, RelayConnection, RelayConnections, RelaySettingsError, RelayUse};
+pub use relay::PreparedItem;
 pub use settings::{
-    BackupExportError, KnockAudience, PeerSettings, RequestsAnswer, SettingLock, SettingLocks,
-    SettingName, SettingsPatch,
+    BackupExportError, KnockAudience, PeerSettings, RelayUse, RequestsAnswer, SettingLock,
+    SettingLocks, SettingName, SettingsPatch,
 };
 pub use shares::{PeerShares, ShareCounts, ShareDraft, ShareFailure, ShareFilter};
 
@@ -197,7 +197,6 @@ pub type ChangeHook = Arc<dyn Fn() + Send + Sync>;
 pub struct PeerRelayOptions {
     pub store: Arc<dyn RelayStore>,
     pub policy: RelayPolicy,
-    pub relays: Vec<PeerKey>,
     pub hub: crate::relay::RelayHub,
     /// app ids this relay advertises, or `None` for the existing unrestricted reply.
     pub hosted_apps: Option<Vec<String>>,
@@ -208,7 +207,6 @@ impl PeerRelayOptions {
         Self {
             store,
             policy: RelayPolicy::default(),
-            relays: Vec::new(),
             hub: crate::relay::RelayHub::default(),
             hosted_apps: None,
         }
@@ -397,6 +395,8 @@ struct Context {
     app_data: access::AppDataState,
     knock_lock: AsyncMutex<()>,
     knock_checking: Mutex<HashSet<uuid::Uuid>>,
+    /// failed app invite answers per caller identity, so a stranger cannot grind codes.
+    invite_failures: Mutex<reachability::Budget>,
     dial_meter: Mutex<DialMeter>,
 }
 
@@ -532,6 +532,7 @@ impl PeerCore {
             app_data: access::AppDataState::default(),
             knock_lock: AsyncMutex::default(),
             knock_checking: Mutex::default(),
+            invite_failures: Mutex::default(),
             dial_meter: Mutex::default(),
         });
         let weak = Arc::downgrade(&inner);
@@ -643,7 +644,15 @@ impl PeerCore {
             self.inner.options.clock.now(),
         )
         .await?;
-        let settings = settings::snapshot(&state, &social, &self.inner.options.setting_locks);
+        let relay_use = settings::load(self.inner.options.store.as_ref())
+            .await?
+            .relay_use;
+        let settings = settings::snapshot(
+            &state,
+            &social,
+            &self.inner.options.setting_locks,
+            relay_use,
+        );
         let limits = PeerLimits {
             effective: self.inner.options.limits,
             current: limits::count(&social, &groups),

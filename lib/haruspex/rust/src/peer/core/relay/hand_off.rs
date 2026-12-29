@@ -95,7 +95,7 @@ pub(in crate::peer::core) async fn hand_off_item(
     ctx: &Context,
     item: &PreparedItem,
 ) -> Result<usize, PeerError> {
-    let Some(options) = relay_options(ctx) else {
+    let Some(_options) = relay_options(ctx) else {
         return Ok(0);
     };
     let target = match &item.target {
@@ -107,12 +107,10 @@ pub(in crate::peer::core) async fn hand_off_item(
         .read(peer_scope(ctx, stored.peers.iter().chain(target)))
         .await?;
     let refused = ctx.relay_refused.lock().unwrap().clone();
-    let configured = super::settings::configured(options, stored.relays);
-    let relays = candidates(&configured, ctx, &snapshot)
-        .into_iter()
-        .filter(|peer| {
-            Some(peer) != target && !refused.contains(&(peer.clone(), item.kind.clone()))
-        });
+    let used = super::used_app_relay_keys(ctx).await?;
+    let relays = candidates(&used, ctx).into_iter().filter(|peer| {
+        Some(peer) != target && !refused.contains(&(peer.clone(), item.kind.clone()))
+    });
     let expected_id = item.id();
     let mut accepted = 0;
     for relay in relays.take(MAX_RELAYS) {

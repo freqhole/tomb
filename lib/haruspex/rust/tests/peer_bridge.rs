@@ -115,6 +115,7 @@ async fn access_commands_expose_consent_but_no_app_principal_on_the_bridge() {
         "consent_request",
         json!({
             "app":"reader", "reason":"read the profile",
+            "relay":cast_key(CastName::Sluggo),
             "scopes":{"read":[{"kind":"dataset","name":"profile"}],"write":[]}
         }),
     )
@@ -126,6 +127,10 @@ async fn access_commands_expose_consent_but_no_app_principal_on_the_bridge() {
         call("snapshot", json!({})).await.unwrap()["value"]["access"]["consent"][0]["id"],
         *id,
     );
+    let consent =
+        call("snapshot", json!({})).await.unwrap()["value"]["access"]["consent"][0].clone();
+    assert_eq!(consent["relay"], true);
+    assert!(consent.get("relay_key").is_none());
     assert_eq!(
         call("consent_grant", json!({"id":id,"access":"read-only"}))
             .await
@@ -261,7 +266,6 @@ async fn empty_access_and_app_snapshots_still_signal_bridge_support() {
         "wipe",
         "settings",
         "appVisibility",
-        "relaySettings",
         "audience",
         "reachability",
         "findings",
@@ -374,7 +378,11 @@ async fn app_visibility_stays_local_and_filters_direct_hints() {
     }
     nancy.restart().await.unwrap();
     let list = nancy.bridge(json!({ "method": "listApps" })).await.unwrap();
-    assert_eq!(list["value"]["value"], json!([public, legacy, private]));
+    let mut expected = vec![public.clone(), legacy.clone(), private.clone()];
+    for app in &mut expected {
+        app["relayUse"] = json!("use");
+    }
+    assert_eq!(list["value"]["value"], json!(expected));
     let snapshot = nancy.bridge(json!({ "method": "snapshot" })).await.unwrap();
     assert_eq!(snapshot["value"]["appVisibility"], true);
     assert!(snapshot["value"]["registeredApps"].as_array().unwrap().contains(
@@ -987,7 +995,7 @@ async fn bridge_ignores_a_request_and_reports_suppressed_retries() {
 async fn ignored_identity_is_suppressed_through_a_relay() {
     let scenario = parse_scenario(
         r#"{"name":"relayed-ignore","cast":["nancy","sluggo","rollo"],
-            "peers":{"nancy":{"relays":["rollo"]},"sluggo":{"relays":["rollo"]}},
+            "peers":{"nancy":{"apps":{"garden":{"name":"garden","relay":"rollo"}}},"sluggo":{"apps":{"garden":{"name":"garden","relay":"rollo"}}}},
             "steps":[
                 {"peer":"rollo","do":"addFriend","args":{"to":"nancy"}},
                 {"peer":"sluggo","do":"addFriend","args":{"to":"rollo"}},
@@ -1069,86 +1077,57 @@ async fn bridge_settings_methods_share_the_snapshot_and_enforce_locks() {
 }
 
 #[tokio::test]
-async fn bridge_settings_edit_persisted_relay_connections_and_refuse_backup() {
+async fn bridge_app_relay_use_persists() {
     let scenario = parse_scenario(
         r#"{
-            "name": "bridge-relay-settings",
-            "cast": ["nancy", "sluggo"],
-            "peers": { "nancy": { "reachability": "nobody" } },
-            "steps": [
-                { "advance": "1m" },
-                { "peer": "nancy", "expect": { "dials": { "sluggo": 1 } } },
-                { "advance": "1m" },
-                { "peer": "nancy", "expect": { "dials": { "sluggo": 1 } } }
-            ]
+            "name": "bridge-app-relay-use",
+            "cast": ["nancy", "rollo"],
+            "peers": {
+                "nancy": { "apps": {
+                    "garden": { "name": "garden", "relay": "rollo" },
+                    "orchard": "orchard"
+                } }
+            },
+            "steps": []
         }"#,
     )
     .unwrap();
     let world = build_peer_world(&scenario).await.unwrap();
-    world.settle().await.unwrap();
     let nancy = world.peer(CastName::Nancy).unwrap();
-    let sluggo = cast_key(CastName::Sluggo);
-    let text = sluggo.canonical_text().unwrap();
-    let bare = text.strip_prefix("ed25519-v1:").unwrap().to_uppercase();
-    let added = nancy
-        .bridge(json!({ "method": "settings_add_relay", "params": { "key": bare } }))
+    let before = nancy.bridge(json!({ "method": "listApps" })).await.unwrap();
+    let provider = before["value"]["value"][0]["relay"].clone();
+    let set = nancy
+        .bridge(json!({
+            "method": "apps_set_relay_use",
+            "params": { "app": "garden", "use": "off" }
+        }))
         .await
         .unwrap();
-    assert_eq!(added, json!({ "ok": true, "value": null }));
-    let mut steps = ScenarioStepper::new(&scenario, &world);
-    for _ in 0..2 {
-        let step = steps.next().await.unwrap().unwrap();
-        assert!(step.ok, "{:?}", step.message);
-    }
-    for (method, params) in [
-        (
-            "settings_set_relay_policy",
-            json!({ "key": sluggo, "policy": "off" }),
-        ),
-        ("settings_set_relay_holding", json!({ "holdFor": "nobody" })),
-    ] {
-        assert_eq!(
-            nancy
-                .bridge(json!({ "method": method, "params": params }))
-                .await
-                .unwrap(),
-            json!({ "ok": true, "value": null }),
-        );
-    }
-    for _ in 0..2 {
-        let step = steps.next().await.unwrap().unwrap();
-        assert!(step.ok, "{:?}", step.message);
-    }
+    assert_eq!(set, json!({ "ok": true, "value": { "ok": true } }));
+    let set = nancy
+        .bridge(json!({
+            "method": "apps_set_relay_use",
+            "params": { "app": "orchard", "use": "off" }
+        }))
+        .await
+        .unwrap();
+    assert_eq!(set, json!({ "ok": true, "value": { "ok": true } }));
     nancy.restart().await.unwrap();
-    let connections = nancy
-        .bridge(json!({ "method": "settings_connections" }))
-        .await
-        .unwrap();
-    assert_eq!(
-        connections["value"]["relays"],
-        json!([{ "key": sluggo, "policy": "off" }])
-    );
-    assert_eq!(connections["value"]["holding"]["holdFor"], "nobody");
-
-    let removed = nancy
+    let app = nancy.bridge(json!({ "method": "listApps" })).await.unwrap();
+    assert_eq!(app["value"]["value"][0]["relayUse"], "off", "{app:#}");
+    assert_eq!(app["value"]["value"][0]["relay"], provider);
+    assert_eq!(app["value"]["value"][1]["relayUse"], "off", "{app:#}");
+    assert!(app["value"]["value"][1].get("relay").is_none());
+    let unknown = nancy
         .bridge(json!({
-            "method": "settings_remove_relay", "params": { "key": sluggo },
+            "method": "apps_set_relay_use",
+            "params": { "app": "missing", "use": "off" }
         }))
         .await
         .unwrap();
-    assert_eq!(removed, json!({ "ok": true, "value": null }));
-    let refused = nancy
-        .bridge(json!({
-            "method": "settings_set_relay_policy", "params": { "key": sluggo, "policy": "use" },
-        }))
-        .await
-        .unwrap();
-    assert_eq!(refused["error"]["code"], "refused");
-    let backup = nancy
-        .bridge(json!({ "method": "settings_export_backup" }))
-        .await
-        .unwrap();
-    assert_eq!(backup["error"]["code"], "not_available");
+    assert_eq!(unknown["value"]["reason"], "not_found");
+    let after = nancy.bridge(json!({ "method": "listApps" })).await.unwrap();
+    assert_eq!(app, after);
 }
 
 #[tokio::test]
@@ -1195,7 +1174,7 @@ async fn bridge_exports_configured_encrypted_bytes_and_retracts_the_slot_on_dest
 
     let scenario = parse_scenario(
             r#"{"name":"destroy-backup","cast":["nancy","nancy.phone","rollo"],
-                "peers":{"nancy":{"relays":["rollo"]},"nancy.phone":{"identity":"nancy","device":"phone"}},
+                "peers":{"nancy":{"apps":{"garden":{"name":"garden","relay":"rollo"}}},"nancy.phone":{"identity":"nancy","device":"phone"}},
                 "steps":[
                     {"peer":"nancy","do":"addFriend","args":{"to":"rollo"}},
                     {"settle":true},

@@ -97,7 +97,8 @@ describe("relay item id", () => {
   });
 
   it("matches the fixture's default policy", () => {
-    expect(DEFAULT_RELAY_POLICY).toEqual(fixture.defaultPolicy);
+    const { holdFor: _holdFor, ...caps } = fixture.defaultPolicy as Record<string, unknown>;
+    expect(DEFAULT_RELAY_POLICY).toEqual(caps);
   });
 });
 

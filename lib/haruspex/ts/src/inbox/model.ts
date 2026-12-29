@@ -29,6 +29,7 @@ export type InboxOffer =
 export type OpenLink = { target: "app" | "web"; url: string };
 
 export type AppEntry = z.infer<typeof appSchema>;
+export type AppRelay = NonNullable<AppEntry["relay"]>;
 
 export type AppPatch = Partial<Pick<AppEntry, "name" | "description" | "visibility">> & { icon?: string | null };
 
@@ -159,6 +160,7 @@ export interface InboxStore {
   isAppMuted(app: string): Promise<Result<boolean, InboxStoreError>>;
   registerApp(entry: AppEntry, options?: { ifAbsent?: boolean }): Promise<Result<void, RegistryError>>;
   updateApp(app: string, patch: AppPatch): Promise<Result<void, RegistryError>>;
+  refreshAppRelay(app: string, expectedKey: PeerKey | undefined, relay: AppRelay): Promise<Result<boolean, RegistryError>>;
   removeApp(app: string): Promise<Result<void, RegistryError>>;
   getApp(app: string): Promise<Result<AppEntry | null, InboxStoreError>>;
   listApps(): Promise<Result<AppEntry[], InboxStoreError>>;

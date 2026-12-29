@@ -1,7 +1,8 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use zod_gen::{zod_object, zod_record, ZodSchema};
 use zod_gen_derive::ZodSchema;
 
 use crate::{
@@ -124,15 +125,39 @@ pub enum KnockAudience {
     Off,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[non_exhaustive]
+pub enum RelayUse {
+    #[default]
+    #[serde(rename = "use")]
+    Use,
+    #[serde(rename = "off")]
+    Off,
+}
+
 // every field is one lowercase word, so the names need no rename.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct PeerSettings {
     pub presence: PresenceAudience,
     pub requests: RequestsAnswer,
     pub reachability: Reachability,
     pub knocks: KnockAudience,
+    pub relay_use: BTreeMap<String, RelayUse>,
     pub locks: SettingLocks,
+}
+
+impl ZodSchema for PeerSettings {
+    fn zod_schema() -> String {
+        zod_object(&[
+            ("presence", &PresenceAudience::zod_schema()),
+            ("requests", &RequestsAnswer::zod_schema()),
+            ("reachability", &Reachability::zod_schema()),
+            ("knocks", &KnockAudience::zod_schema()),
+            ("relay_use", &zod_record(&RelayUse::zod_schema())),
+            ("locks", &SettingLocks::zod_schema()),
+        ])
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,8 +176,7 @@ pub(super) struct Stored {
     pub audience: Option<PresenceAudience>,
     pub requests: Option<RequestsAnswer>,
     pub knocks: Option<KnockAudience>,
-    pub relays: Option<Vec<super::relay::RelayConnection>>,
-    pub relay_holding: Option<super::relay::SyncedRelayHolding>,
+    pub relay_use: BTreeMap<String, RelayUse>,
 }
 
 pub(super) fn knock_audience(value: &Value) -> Option<KnockAudience> {
@@ -164,7 +188,6 @@ pub(super) enum Change {
     Audience(PresenceAudience),
     Requests(RequestsAnswer),
     Knocks(KnockAudience),
-    Relays(Vec<super::relay::RelayConnection>),
 }
 
 pub(super) async fn load(store: &dyn SocialStore) -> Result<Stored, PeerError> {
@@ -210,6 +233,11 @@ pub(super) async fn load(store: &dyn SocialStore) -> Result<Stored, PeerError> {
         .cloned()
         .map(serde_json::from_value)
         .transpose()?;
+    let relay_use = values
+        .get("relay_use")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default();
 
     Ok(Stored {
         peers,
@@ -217,12 +245,7 @@ pub(super) async fn load(store: &dyn SocialStore) -> Result<Stored, PeerError> {
         audience,
         requests,
         knocks: values.get("knocks").and_then(knock_audience),
-        relays: values
-            .get("relays")
-            .and_then(|value| serde_json::from_value(value.clone()).ok()),
-        relay_holding: values
-            .get("relay_policy")
-            .and_then(|value| serde_json::from_value(value.clone()).ok()),
+        relay_use,
     })
 }
 
@@ -306,7 +329,6 @@ pub(super) async fn save_changes(
             Change::Requests(RequestsAnswer::Allowed) => ("requests", json!("allowed")),
             Change::Requests(RequestsAnswer::NotAllowed) => ("requests", json!("not_allowed")),
             Change::Knocks(audience) => ("knocks", json!(audience)),
-            Change::Relays(relays) => ("relays", serde_json::to_value(relays)?),
         };
         values.insert(field.to_owned(), value);
     }
@@ -390,6 +412,7 @@ pub(super) fn snapshot(
     state: &State,
     policy: &SocialSnapshot,
     locks: &SettingLocks,
+    relay_use: BTreeMap<String, RelayUse>,
 ) -> PeerSettings {
     PeerSettings {
         presence: locks
@@ -409,6 +432,7 @@ pub(super) fn snapshot(
             .as_ref()
             .map_or(state.reachability, |lock| lock.value),
         knocks: state.knocks,
+        relay_use,
         locks: locks.clone(),
     }
 }
@@ -593,6 +617,24 @@ pub(super) async fn put(
         RecordLimits::DEFAULT,
     )
     .await?;
+    Ok(())
+}
+
+pub(super) async fn set_relay_use(
+    ctx: &Context,
+    app: &str,
+    relay_use: RelayUse,
+) -> Result<(), PeerError> {
+    ctx.update_synced_setting("relay_use", |value| {
+        let mut choices: BTreeMap<String, RelayUse> = value
+            .cloned()
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default();
+        choices.insert(app.to_owned(), relay_use);
+        Ok(serde_json::to_value(choices)?)
+    })
+    .await?;
+    ctx.changed();
     Ok(())
 }
 

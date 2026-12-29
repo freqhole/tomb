@@ -12,7 +12,7 @@ import { friendEdgeSchema } from "../record/friend-edge.js";
 import { UnixMillisSchema } from "../social/core/primitives.js";
 import { createIndexedDbSocialStore } from "../social/store/idb.js";
 import { createMemorySocialStore } from "../social/store/memory.js";
-import { cast, castByKey, castSigner, createSeqIds } from "../testing/peer/cast.js";
+import { cast, castByKey, castAddressSigner, castSigner, createSeqIds } from "../testing/peer/cast.js";
 import { createManualClock } from "../testing/peer/clock.js";
 import type { DeclaredScenario } from "../testing/peer/declared.js";
 import { createLoopbackNetwork } from "../testing/peer/loopback.js";
@@ -70,7 +70,7 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
     const signer = castSigner(setup?.identity ?? name);
     const genesis = await createGenesis(signer);
     await ops.put(identity, [genesis, ...await Promise.all((setup?.members ?? []).filter((peer) =>
-      cast[peer].key !== identity).map((peer) => createAddKey(identity, signer, castSigner(peer), [genesis.id], clock.now())))]);
+      castAddressSigner(peer as any).key !== identity).map((peer) => createAddKey(identity, signer, castAddressSigner(peer as any), [genesis.id], clock.now())))]);
     const { heads: built } = await deriveDeviceSet(identity, await ops.list(identity));
     const initial = peerCoreSnapshot(identity);
     const edges = Array.from({ length: setup?.edges ?? 0 }, (_, index) => friendEdgeSchema().parse({
@@ -90,7 +90,7 @@ async function buildSyncWorld(scenario: DeclaredScenario) {
       reachability: "open",
       agent: scenario.peers?.[name]?.agent,
       ...(setup ? { devices: { identity, ops }, sync: {
-        siblings: setup.siblings?.map((sibling) => cast[sibling].key), platform: setup.platform,
+        siblings: setup.siblings?.map((sibling) => castAddressSigner(sibling as any).key), platform: setup.platform,
       } } : {}),
     });
     cores.set(name, core);

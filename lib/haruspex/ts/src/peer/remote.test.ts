@@ -46,14 +46,13 @@ it("projects seal state from bridge snapshots and rejects unknown states", async
   await expect(peer.snapshot()).rejects.toThrow("invalid peer snapshot at sealed.0.state");
 });
 
-it("reports relay settings and backup export unavailable on an older bridge", async () => {
+it("reports app relay use and backup export unavailable on an older bridge", async () => {
   const call = vi.fn((): BridgeReply => ({
     ok: false, error: { code: "unknown_method", message: "unknown method" },
   }));
-  const { settings } = createRemotePeer(createLoopbackChannel(call));
-  for (const result of await Promise.all([settings.connections(), settings.addRelay(KEYS.sluggo as PeerKey), settings.exportBackup()])) {
-    expect(result).toMatchObject({ ok: false, reason: "not_available" });
-  }
+  const peer = createRemotePeer(createLoopbackChannel(call));
+  expect(await peer.apps.setRelayUse("garden", "off")).toMatchObject({ ok: false, reason: "failed" });
+  expect(await peer.settings.exportBackup()).toMatchObject({ ok: false, reason: "not_available" });
 });
 
 it("binds remote admin calls to the opened resource without an actor argument", async () => {
@@ -99,24 +98,11 @@ it("decodes backup bytes and calls the advertised lifecycle bridge methods", asy
 });
 
 it("advertises bridge relay support and projects settings results", async () => {
-  const key = KEYS.sluggo as PeerKey;
-  const holding = {
-    holdFor: "nobody", maxItems: 10, maxPerPeer: 8, maxPerTarget: 6,
-    maxPayloadBytes: 100, maxTtlMs: 900, maxBytes: 1000,
-  };
   const call = vi.fn(({ method, params }: BridgeRequest): BridgeReply => {
     switch (method) {
       case "snapshot": return { ok: true, value: fixture("snapshot.json") };
-      case "settings_connections": return { ok: true, value: { relays: [{ key, policy: "off" }], holding } };
-      case "settings_add_relay":
-      case "settings_remove_relay":
-        expect(params).toEqual({ key });
-        return { ok: true, value: null };
-      case "settings_set_relay_policy":
-        expect(params).toEqual({ key, policy: "off" });
-        return { ok: false, error: { code: "refused", message: "unknown relay" } };
-      case "settings_set_relay_holding":
-        expect(params).toEqual({ holdFor: "nobody" });
+      case "apps_set_relay_use":
+        expect(params).toEqual({ app: "garden", use: "off" });
         return { ok: true, value: null };
       case "settings_export_backup":
         return { ok: false, error: { code: "not_available", message: "backup export is not configured" } };
@@ -124,18 +110,10 @@ it("advertises bridge relay support and projects settings results", async () => 
     }
   });
   const peer = createRemotePeer(snapshotChannel(call));
-  expect(peer.capabilities().has("relayList")).toBe(false);
   await peer.snapshot();
-  expect(peer.capabilities().has("relayList")).toBe(true);
-  expect(peer.capabilities().has("relayPolicy")).toBe(true);
+  expect(peer.capabilities().has("relayUse")).toBe(true);
   expect(peer.capabilities().has("backupExport")).toBe(false);
-  const { settings } = peer;
-  expect(await settings.addRelay(key)).toEqual({ ok: true });
-  expect(await settings.removeRelay(key)).toEqual({ ok: true });
-  expect(await settings.connections()).toEqual({ ok: true, value: { relays: [{ key, policy: "off" }], holding } });
-  expect(await settings.setRelayPolicy(key, "off")).toEqual({ ok: false, reason: "refused", detail: "unknown relay" });
-  expect(await settings.setRelayHolding("nobody")).toEqual({ ok: true });
-  expect(await settings.exportBackup()).toMatchObject({ ok: false, reason: "not_available" });
+  expect(await peer.apps.setRelayUse("garden", "off")).toEqual({ ok: true });
 });
 
 it("projects bridge device state and exposes empty apps/access support", async () => {
@@ -410,7 +388,7 @@ it("carries app visibility through supported bridge writes, lists and request sn
     { method: "registerApp", params: { app } },
     { method: "updateApp", params: { id: app.id, patch } },
   ]);
-  await expect(peer.apps.list()).resolves.toEqual({ ok: true, value: [app] });
+  await expect(peer.apps.list()).resolves.toEqual({ ok: true, value: [{ ...app, relayUse: "use" }] });
   const { requests } = await peer.snapshot();
   expect(requests.incoming.find(({ person }) => person.name === "rollo")?.sharedApps).toBeUndefined();
 });
@@ -426,10 +404,27 @@ it("carries and validates relay state through the app bridge", async () => {
   await expect(apps.register(app)).resolves.toEqual({ ok: true });
   expect(call.mock.lastCall?.[0]).toEqual({ method: "registerApp", params: { app } });
   await expect(apps.list()).resolves.toEqual({
-    ok: true, value: [{ ...app, relay: { key, provides: true, checkedAt: 100 } }],
+    ok: true, value: [{ ...app, relayUse: "use", relay: { key, provides: true, checkedAt: 100 } }],
   });
   relay = { key, provides: true, checkedAt: -1 };
   await expect(apps.list()).resolves.toMatchObject({ ok: false, reason: "failed" });
+});
+
+it("sends a consent relay key only as request input", async () => {
+  const key = KEYS.sluggo as PeerKey;
+  const call = vi.fn(({ method }: BridgeRequest): BridgeReply => method === "consent_request"
+    ? { ok: true, value: { ok: true, value: { id: "consent", status: "pending" } } }
+    : { ok: true, value: { ok: true } });
+  const { apps } = createRemotePeer(createLoopbackChannel(call));
+  const scopes = { read: [{ kind: "dataset", name: "profile" }] as const, write: [] as const };
+  await expect(apps.request("garden", scopes, "offline messages", key))
+    .resolves.toEqual({ ok: true, value: { id: "consent", status: "pending" } });
+  expect(call.mock.lastCall?.[0]).toEqual({
+    method: "consent_request", params: { app: "garden", scopes, reason: "offline messages", relay: key },
+  });
+  await expect(apps.request("garden", scopes, "offline messages", "invalid" as PeerKey))
+    .resolves.toMatchObject({ ok: false, reason: "failed" });
+  expect(call).toHaveBeenCalledTimes(1);
 });
 
 it("mirrors outbox pages, typed errors, events and queued group invites", async () => {
@@ -735,7 +730,19 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
       expected = call;
       const result = await run(peer, call.request.params as Params);
       if (appMethods.has(call.request.method) && call.reply.ok) {
-        expect(result).toEqual(call.reply.value);
+        let expectedValue = call.reply.value;
+        if (call.request.method === "listApps") {
+          const addChoice = (apps: unknown) => Array.isArray(apps)
+            ? apps.map((app: unknown) => typeof app === "object" && app !== null
+              ? { relayUse: "use", ...(app as object) } : app)
+            : apps;
+          expectedValue = Array.isArray(expectedValue)
+            ? addChoice(expectedValue)
+            : typeof expectedValue === "object" && expectedValue !== null && "value" in expectedValue
+              ? { ...expectedValue, value: addChoice((expectedValue as { value: unknown }).value) }
+              : expectedValue;
+        }
+        expect(result).toEqual(expectedValue);
       } else if (call.request.method.startsWith("group")) {
         expect(result).toEqual(call.reply.ok
           ? { ok: true, ...(call.reply.value === undefined ? {} : { value: call.reply.value }) }
@@ -939,6 +946,7 @@ describe("createRemotePeer", () => {
       presence: "everyone",
       requests: "not_allowed",
       reachability: "friends",
+      relay_use: {},
       locks: { requests: { value: "not_allowed", reason: "a school account" } },
     };
     const snapshot = { ...(fixture("snapshot.json") as Record<string, unknown>), settings };

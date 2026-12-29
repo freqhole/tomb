@@ -48,7 +48,7 @@ it.each(cases)("projects host-confirmed app access: $name", ({ shared, canReques
 
 it("projects only the accepted friend's access and caps the preview after filtering", () => {
   const read = vi.fn((): FriendAppAccess[] => ["e", "a", "d", "c", "b"].map(id => ({
-    id, name: id, ownerRole: "admin", viewerRole: null, ...(id === "a" ? { visibility: "invite_only" } : {}),
+    id, name: id, relayUse: "use", ownerRole: "admin", viewerRole: null, ...(id === "a" ? { visibility: "invite_only" } : {}),
   })));
   expect(friendDetailView(snapshot([]), "rollo", read)).toBeUndefined();
   expect(read).not.toHaveBeenCalled();

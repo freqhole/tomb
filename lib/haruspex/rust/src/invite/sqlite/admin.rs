@@ -7,13 +7,13 @@ use uuid::Uuid;
 use super::super::policy::InviteAvailability;
 use super::super::store::{
     InviteCode, InviteCodeType, InviteManagementError, InviteStore, ManagedInviteStore, NewInvite,
-    RedeemedInvite, ACCOUNT_LINK_TTL_SECS,
+    NewResourceInvite, RedeemedInvite, ACCOUNT_LINK_TTL_SECS,
 };
-use super::{create_on, find_on, redeem_on, SqliteInviteStore};
+use super::{create_on, find_on, redeem_on, resource, SqliteInviteStore};
 use crate::account::sqlite::admin::register_on;
 use crate::account::sqlite::get_on;
 use crate::account::Account;
-use crate::acl::Role;
+use crate::acl::{Resource, Role};
 use crate::device::sqlite::SqliteDeviceStore;
 use crate::device::ManagedDeviceStore;
 use crate::error::StoreError;
@@ -57,6 +57,8 @@ fn new_link(target: Uuid, code: &str, now: i64) -> InviteCode {
         is_active: true,
         max_uses: 1,
         use_count: 0,
+        resource: None,
+        recipient: None,
     }
 }
 
@@ -113,6 +115,8 @@ impl ManagedInviteStore for SqliteInviteStore {
                 is_active: true,
                 max_uses: invite.max_uses,
                 use_count: 0,
+                resource: None,
+                recipient: None,
             };
             created.push(create_on(&mut tx, &row).await?);
         }
@@ -186,6 +190,8 @@ impl ManagedInviteStore for SqliteInviteStore {
                 is_active: true,
                 max_uses,
                 use_count: 0,
+                resource: None,
+                recipient: None,
             },
         )
         .await
@@ -213,7 +219,7 @@ impl ManagedInviteStore for SqliteInviteStore {
             .await
             .map_err(store)?;
         admin_actor(&mut tx, actor).await?;
-        sqlx::query("UPDATE invite_codez SET is_active = 0 WHERE code = ?1")
+        sqlx::query("UPDATE invite_codez SET is_active = 0 WHERE code = ?1 AND resource IS NULL")
             .bind(code)
             .execute(&mut *tx)
             .await
@@ -229,7 +235,8 @@ impl ManagedInviteStore for SqliteInviteStore {
             .map_err(store)?;
         admin_actor(&mut tx, actor).await?;
         let affected = sqlx::query(
-            "UPDATE invite_codez SET is_active = 0 WHERE is_active = 1 AND use_count = 0",
+            "UPDATE invite_codez SET is_active = 0 \
+             WHERE is_active = 1 AND use_count = 0 AND resource IS NULL",
         )
         .execute(&mut *tx)
         .await
@@ -256,7 +263,7 @@ impl ManagedInviteStore for SqliteInviteStore {
         }
         sqlx::query(
             "UPDATE invite_codez SET grants_role = ?1 \
-             WHERE code = ?2 AND is_active = 1 AND use_count = 0",
+             WHERE code = ?2 AND is_active = 1 AND use_count = 0 AND resource IS NULL",
         )
         .bind(role.as_str())
         .bind(code)
@@ -287,7 +294,7 @@ impl ManagedInviteStore for SqliteInviteStore {
             InviteAvailability::Available => {}
             unavailable => return Err(InviteManagementError::Unavailable(unavailable)),
         }
-        if invite.is_account_link() {
+        if invite.code_type != InviteCodeType::Invite {
             return Err(InviteManagementError::NotRegistrationCode);
         }
         let account = register_on(&mut tx, username, invite.grants_role, now).await?;
@@ -368,6 +375,47 @@ impl ManagedInviteStore for SqliteInviteStore {
                 other => other.into(),
             })?;
         Ok(found)
+    }
+
+    async fn create_for_resource_as(
+        &self,
+        actor: Uuid,
+        target: &Resource,
+        invite: &NewResourceInvite,
+        codes: &[String],
+        now: i64,
+    ) -> Result<Vec<InviteCode>, InviteManagementError> {
+        resource::create(&self.pool, actor, target, invite, codes, now).await
+    }
+
+    async fn list_for_resource_as(
+        &self,
+        actor: Uuid,
+        target: &Resource,
+        now: i64,
+    ) -> Result<Vec<InviteCode>, InviteManagementError> {
+        resource::list(&self.pool, actor, target, now).await
+    }
+
+    async fn deactivate_for_resource_as(
+        &self,
+        actor: Uuid,
+        target: &Resource,
+        code: &str,
+        now: i64,
+    ) -> Result<(), InviteManagementError> {
+        resource::deactivate(&self.pool, actor, target, code, now).await
+    }
+
+    async fn update_role_for_resource_as(
+        &self,
+        actor: Uuid,
+        target: &Resource,
+        code: &str,
+        role: Role,
+        now: i64,
+    ) -> Result<InviteCode, InviteManagementError> {
+        resource::update_role(&self.pool, actor, target, code, role, now).await
     }
 }
 

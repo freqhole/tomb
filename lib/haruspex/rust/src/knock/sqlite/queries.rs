@@ -64,6 +64,21 @@ pub(crate) async fn get_knock_on(
     row.map(TryInto::try_into).transpose()
 }
 
+/// pending inbound knocks on an existing connection or transaction, oldest first.
+pub(super) async fn pending_inbound_on(
+    connection: &mut sqlx::SqliteConnection,
+) -> Result<Vec<KnockRecord>, StoreError> {
+    let rows: Vec<KnockRow> = sqlx::query_as(
+        r#"SELECT id, node_id, direction, scope_json, message, status, created_at,
+                  processed_at, processed_by, decisions_json, metadata_json
+           FROM knockz WHERE status = 'pending' AND direction = 'inbound' AND deleted_at IS NULL
+           ORDER BY created_at ASC"#,
+    )
+    .fetch_all(connection)
+    .await?;
+    rows.into_iter().map(TryInto::try_into).collect()
+}
+
 pub(super) async fn get_knock(
     pool: &sqlx::SqlitePool,
     knock_id: Uuid,

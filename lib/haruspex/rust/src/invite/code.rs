@@ -1,7 +1,8 @@
-//! invite-code generation with caller-supplied words.
+//! invite-code generation with caller-supplied words, plus the unguessable
+//! token codes app-resource invites use.
 
 use rand::seq::IndexedRandom;
-use rand::RngExt;
+use rand::{RngExt, TryRng};
 use thiserror::Error;
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -66,6 +67,18 @@ pub fn generate_numeric_code(digits: usize) -> String {
         .collect()
 }
 
+/// bytes of operating-system randomness in a token code (160 bits).
+pub const TOKEN_CODE_BYTES: usize = 20;
+
+/// an unguessable code for a link nobody types: `TOKEN_CODE_BYTES` from the
+/// operating system's generator, lowercase hex (40 url-safe characters).
+/// `None` only when the operating system cannot supply entropy.
+pub fn generate_token_code() -> Option<String> {
+    let mut bytes = [0u8; TOKEN_CODE_BYTES];
+    rand::rngs::SysRng.try_fill_bytes(&mut bytes).ok()?;
+    Some(hex::encode(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,5 +116,14 @@ mod tests {
         let code = generate_numeric_code(6);
         assert_eq!(code.len(), 6);
         assert!(code.bytes().all(|byte| byte.is_ascii_digit()));
+    }
+
+    #[test]
+    fn token_code_is_long_url_safe_and_fresh() {
+        let first = generate_token_code().unwrap();
+        assert_eq!(first.len(), TOKEN_CODE_BYTES * 2);
+        assert!((16..=128).contains(&first.len()));
+        assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_ne!(first, generate_token_code().unwrap());
     }
 }

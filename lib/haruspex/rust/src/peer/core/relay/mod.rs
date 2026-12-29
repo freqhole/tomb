@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -6,19 +6,20 @@ use serde_json::{json, Map, Value};
 use crate::{
     devices::DeviceOp,
     identity::{signing::base64url_decode, PeerKey},
+    inbox::{AppRelay, AppWrite, InboxStore},
     protocol::codec::FriendSignature,
     protocol::{
         encode_with_registry, kinds::avatar, BrowseCapability, Capabilities, CoreMessage,
-        RegisteredMessage, RelayAckReason, RelayMessage, RelayWireItem, GROUPS_FEATURE,
+        RegisteredMessage, RelayAckReason, RelayApps, RelayMessage, RelayWireItem, GROUPS_FEATURE,
         GROUPS_VERSION, MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE,
         RELAY_ITEMS_VERSION, RELAY_ITEM_KINDS,
     },
     relay::{RelayHoldFor, RelayItem, RelayPolicy, RelayRefusal, RelayTarget},
     social::{
         decision_ids_for, Caller, FriendOutcome, FriendOutcomeProfile, FriendRequestOutcomeEvent,
-        IncomingFriendRequest, Introduction, OriginProofError, Reachability, RelayDelivery,
-        RelayEvent, RelayOriginBinding, RequestId, RequestSource, SocialError, SocialScope,
-        SocialSnapshot, UnixMillis, MAX_UNIX_MILLIS,
+        IncomingFriendRequest, Introduction, OriginProofError, RelayDelivery, RelayEvent,
+        RelayOriginBinding, RequestId, RequestSource, SocialError, SocialScope, SocialSnapshot,
+        UnixMillis, MAX_UNIX_MILLIS,
     },
 };
 
@@ -29,19 +30,17 @@ use super::{
 
 mod hand_off;
 mod hold;
-mod settings;
 #[cfg(test)]
 mod tickets_tests;
 
 pub use hand_off::PreparedItem;
 pub(super) use hand_off::{hand_off_item, RelayOutbox, RELAY_OUTBOX};
 pub(super) use hold::{hold, serve};
-pub(super) use settings::SyncedRelayHolding;
-pub use settings::{RelayConnection, RelayConnections, RelaySettingsError, RelayUse};
 
 pub(super) const MAX_RELAYS: usize = 3;
 const WATCH_MS: i64 = 60_000;
 pub(super) const RELAY_PULL_FEATURE: &str = "relay-pull";
+pub(super) const RELAY_APP_INFO_FEATURE: &str = "relay-app-info";
 const OUTBOX_POLICY: RelayPolicy = RelayPolicy {
     hold_for: RelayHoldFor::Friends,
     max_items: u64::MAX,
@@ -478,11 +477,8 @@ pub(super) async fn serve_target(
             stored.peers.iter().chain(std::iter::once(peer)),
         ))
         .await?;
-    if !live_friend(&snapshot, peer)
-        && !settings::configured(options, stored.relays)
-            .iter()
-            .any(|relay| &relay.key == peer && relay.policy == RelayUse::Use)
-    {
+    let used = used_app_relay_keys(ctx).await?;
+    if !live_friend(&snapshot, peer) && !used.iter().any(|relay| relay == peer) {
         stream.close();
         return Ok(());
     }
@@ -547,6 +543,137 @@ pub(super) async fn serve_target(
         held = held_for(options, &targets).await?;
     }
     stream.close();
+    Ok(())
+}
+
+async fn relay_info(ctx: &Context, relay: &PeerKey) -> Option<RelayApps> {
+    let stream = ctx.dial_identity(relay).await.ok()?;
+    let result = async {
+        let hello = CoreMessage::Hello {
+            v: 1,
+            node_id: ctx.key().canonical_text().ok()?,
+            username: None,
+            avatar_blob_id: None,
+            capabilities: local_capabilities(ctx)
+                .with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION)
+                .with_feature(RELAY_APP_INFO_FEATURE, 1),
+        };
+        stream.send(encode_frame(&hello).ok()?).await.ok()?;
+        let frame = stream.next_frame().await.ok()??;
+        let WireMessage::Core(reply) = decode(&frame).ok()? else {
+            return None;
+        };
+        let CoreMessage::HelloOk { capabilities, .. } = *reply else {
+            return None;
+        };
+        ctx.observe_version(relay, &capabilities);
+        if capabilities
+            .features
+            .get(RELAY_ITEMS_FEATURE)
+            .is_none_or(|version| *version < RELAY_ITEMS_VERSION)
+        {
+            return None;
+        }
+        stream
+            .send(encode(&RelayMessage::Info { v: 2 }).ok()?)
+            .await
+            .ok()?;
+        let frame = stream.next_frame().await.ok()??;
+        match decode(&frame).ok()? {
+            WireMessage::Relay(RelayMessage::Limits { v: 2, apps, .. }) => Some(apps),
+            _ => None,
+        }
+    }
+    .await;
+    stream.close();
+    result
+}
+
+async fn refresh_app_providers(
+    ctx: &Context,
+    relay: &PeerKey,
+    app_ids: &[String],
+    allow_bind: bool,
+) -> Result<(), PeerError> {
+    let Some(RelayApps::Only(hosted)) = relay_info(ctx, relay).await else {
+        return Ok(());
+    };
+    let inbox = ctx.inbox();
+    for app in app_ids {
+        let entry = inbox
+            .get_app(app)
+            .await
+            .map_err(|_| PeerError::Invalid("app registry unavailable"))?;
+        let Some(entry) = entry else {
+            continue;
+        };
+        let expected_key = entry.relay.as_ref().map(|current| current.key.clone());
+        let current_key_matches = expected_key.as_ref() == Some(relay);
+        let provides = hosted.iter().any(|hosted_app| hosted_app == app);
+        if !current_key_matches && !(allow_bind && provides) {
+            continue;
+        }
+        let changed = inbox
+            .write_app(AppWrite::RefreshRelay {
+                id: app.clone(),
+                expected_key,
+                relay: AppRelay {
+                    key: relay.clone(),
+                    provides,
+                    checked_at: Some(ctx.options.clock.now()),
+                },
+            })
+            .await
+            .map_err(|_| PeerError::Invalid("app registry unavailable"))?;
+        if changed {
+            ctx.changed();
+        }
+    }
+    Ok(())
+}
+
+pub(super) async fn refresh_app_provider(
+    ctx: &Context,
+    app: &str,
+    relay: &PeerKey,
+) -> Result<(), PeerError> {
+    refresh_app_providers(ctx, relay, &[app.to_owned()], true).await
+}
+
+pub(super) async fn refresh_registered_app_providers(ctx: &Context) -> Result<(), PeerError> {
+    let mut by_relay: HashMap<PeerKey, Vec<String>> = HashMap::new();
+    for app in ctx
+        .inbox()
+        .list_apps()
+        .await
+        .map_err(|_| PeerError::Invalid("app registry unavailable"))?
+    {
+        if let Some(relay) = app.relay {
+            by_relay.entry(relay.key).or_default().push(app.app);
+        }
+    }
+    for (relay, app_ids) in by_relay {
+        refresh_app_providers(ctx, &relay, &app_ids, false).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn refresh_apps_for_relay(
+    ctx: &Context,
+    relay: &PeerKey,
+) -> Result<(), PeerError> {
+    let app_ids: Vec<_> = ctx
+        .inbox()
+        .list_apps()
+        .await
+        .map_err(|_| PeerError::Invalid("app registry unavailable"))?
+        .into_iter()
+        .filter(|app| app.relay.as_ref().is_some_and(|entry| &entry.key == relay))
+        .map(|app| app.app)
+        .collect();
+    if !app_ids.is_empty() {
+        refresh_app_providers(ctx, relay, &app_ids, false).await?;
+    }
     Ok(())
 }
 
@@ -687,73 +814,53 @@ pub(super) async fn hand_off(
     Ok(hand_off_item(ctx, &item).await? > 0)
 }
 
-/// the relays this peer uses, in order and without repeats; the first is the default hub.
-pub(super) async fn relays_in_use(ctx: &Context) -> Result<Vec<PeerKey>, PeerError> {
-    let Some(options) = relay_options(ctx) else {
+/// the app relays this identity uses, deduplicated and in app registration order.
+pub(super) async fn used_app_relay_keys(ctx: &Context) -> Result<Vec<PeerKey>, PeerError> {
+    let Some(_options) = relay_options(ctx) else {
         return Ok(Vec::new());
     };
     let stored = super::settings::load(ctx.options.store.as_ref()).await?;
+    let apps = ctx
+        .inbox()
+        .list_apps()
+        .await
+        .map_err(|_| PeerError::Invalid("could not load app relay choices"))?;
     let mut seen = HashSet::new();
-    Ok(settings::configured(options, stored.relays)
-        .into_iter()
-        .filter(|relay| relay.policy == RelayUse::Use && seen.insert(relay.key.clone()))
-        .map(|relay| relay.key)
-        .collect())
-}
-
-fn candidates(
-    configured: &[RelayConnection],
-    ctx: &Context,
-    snapshot: &SocialSnapshot,
-) -> Vec<PeerKey> {
-    let mut peers = Vec::new();
-    for relay in configured {
-        if relay.policy == RelayUse::Use && &relay.key != ctx.key() && !peers.contains(&relay.key) {
-            peers.push(relay.key.clone());
-        }
-    }
-    for edge in snapshot.edges.iter().filter(|edge| {
-        edge.deleted_at.is_none()
-            && matches!(
-                edge.status,
-                crate::friend::FriendStatus::Accepted | crate::friend::FriendStatus::Allowed
-            )
-    }) {
-        if let Some(peer) = &edge.peer_key {
-            if peer != ctx.key()
-                && !peers.contains(peer)
-                && !configured
-                    .iter()
-                    .any(|relay| &relay.key == peer && relay.policy == RelayUse::Off)
-            {
-                peers.push(peer.clone());
+    let mut keys = Vec::new();
+    for app in apps {
+        let use_relay = stored
+            .relay_use
+            .get(&app.app)
+            .copied()
+            .unwrap_or(super::settings::RelayUse::Use);
+        if use_relay == super::settings::RelayUse::Use {
+            if let Some(relay) = app.relay {
+                if relay.provides && seen.insert(relay.key.clone()) {
+                    keys.push(relay.key);
+                }
             }
         }
     }
-    peers
+    Ok(keys)
+}
+
+fn candidates(used: &[PeerKey], ctx: &Context) -> Vec<PeerKey> {
+    used.iter()
+        .filter(|relay| *relay != ctx.key())
+        .cloned()
+        .collect()
 }
 
 pub(super) async fn refresh(
     ctx: &std::sync::Arc<Context>,
     known: &HashSet<PeerKey>,
 ) -> Result<(), PeerError> {
-    let Some(options) = relay_options(ctx) else {
-        return Ok(());
+    let Some(_options) = relay_options(ctx) else {
+        return refresh_registered_app_providers(ctx).await;
     };
     hand_off::retry(ctx);
-    let snapshot = ctx.read(peer_scope(ctx, known.iter())).await?;
-    let stored = super::settings::load(ctx.options.store.as_ref()).await?;
-    let configured = settings::configured(options, stored.relays);
-    let restricted = matches!(ctx.state.lock().await.reachability, Reachability::Nobody);
-    let peers = if restricted {
-        configured
-            .into_iter()
-            .filter(|relay| relay.policy == RelayUse::Use)
-            .map(|relay| relay.key)
-            .collect()
-    } else {
-        candidates(&configured, ctx, &snapshot)
-    };
+    let _ = known;
+    let peers = used_app_relay_keys(ctx).await?;
     for peer in peers.into_iter().take(MAX_RELAYS) {
         let avatar = ctx.advertised_avatar(&peer).await?;
         let (device, stream) = match ctx.dial_identity_device(&peer).await {
@@ -815,7 +922,7 @@ pub(super) async fn refresh(
         stream.close();
         exchange?;
     }
-    Ok(())
+    refresh_registered_app_providers(ctx).await
 }
 
 pub(super) fn watch_delay() -> i64 {

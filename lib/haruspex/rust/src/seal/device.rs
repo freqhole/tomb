@@ -101,11 +101,12 @@ pub(super) struct CheckedTicket {
 /// a key package lifetime may start this much before `now`, for the clocks of other devices.
 const LIFETIME_MARGIN_S: u64 = 3600;
 
-/// what adding devices produces: the commit goes to the existing members, the welcome to the new ones.
+/// the commit goes to existing members, or is absent when the creator is alone; the welcome goes
+/// to the new members.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Added {
-    pub commit: Envelope,
+    pub commit: Option<Envelope>,
     pub welcome: Envelope,
 }
 
@@ -344,10 +345,11 @@ impl Device {
         if tickets.is_empty() {
             return Err(SealError::NoTicket);
         }
+        let has_other_members = self.active(thread)?.0.members().count() > 1;
         let staged = self.stage_commit(thread, tickets, &[], allowed, now)?;
         self.merge_pending(thread)?;
         Ok(Added {
-            commit: staged.commit,
+            commit: has_other_members.then_some(staged.commit),
             welcome: staged
                 .welcome
                 .ok_or_else(|| SealError::Crypto("an add made no welcome".into()))?,

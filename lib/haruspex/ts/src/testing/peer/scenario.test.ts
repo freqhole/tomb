@@ -198,6 +198,32 @@ it("matches recursive unordered array subsets without implying a count", async (
   expect(report.steps.map(({ ok }) => ok)).toEqual([true, true, true, false]);
 });
 
+it("matches numeric minimums without coercion or extra keys", async () => {
+  const { env, view } = fakeEnv();
+  Object.assign(view, { dials: { rollo: 2 } });
+  const report = await runScenario(parseScenario({
+    name: "minimum", cast: ["nancy"], steps: [
+      { peer: "nancy", expect: { dials: { rollo: { $atLeast: 1 } } } },
+      { peer: "nancy", expect: { dials: { rollo: { $atLeast: 3 } } } },
+      { peer: "nancy", expect: { dials: { rollo: { $atLeast: "1" } } } },
+      { peer: "nancy", expect: { dials: { rollo: { $atLeast: 1, extra: true } } } },
+    ],
+  }), env);
+  expect(report.steps.map(({ ok }) => ok)).toEqual([true, false, false, false]);
+});
+
+it("registers relay apps only on peers that declare them", async () => {
+  const world = buildAddressWorld(["nancy", "rollo", "sluggo"], undefined, {
+    nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
+  });
+  try {
+    expect(await world.peers.nancy.apps.list()).toMatchObject({ ok: true, value: [{ id: "garden" }] });
+    expect(await world.peers.sluggo.apps.list()).toEqual({ ok: true, value: [] });
+  } finally {
+    await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+  }
+});
+
 it("does not swallow unexpected adapter errors", async () => {
   const { env } = fakeEnv();
   const scenario = parseScenario({

@@ -31,7 +31,10 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
     knows: z.array(names).optional(),
     agent: z.strictObject({ name: z.string(), version: z.string() }).optional(),
     features: z.record(z.string(), z.number().int().positive()).optional(),
-    apps: z.record(z.string().min(1), z.string().min(1)).optional(),
+    apps: z.record(z.string().min(1), z.union([z.string().min(1), z.strictObject({
+      name: z.string().min(1),
+      relay: names.optional(),
+    })])).optional(),
     /** the peer's outgoing messages carry none of the optional fields added after its release. */
     previous: z.boolean().optional(),
     /**
@@ -40,9 +43,6 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
      * (sent directly) with an apps hint that is not a list.
      */
     sends: z.enum(["unsigned", "unsigned-first-retry", "tampered-deadline", "vouched-claim", "malformed-apps"]).optional(),
-    /** the peers it hands undelivered items to first, before its reachable friends. */
-    relays: z.array(names).optional(),
-    hostedRelayApps: z.array(z.string()).optional(),
     reachability: z.enum([...REACHABILITY, "default"]).optional(),
     /** settings the app fixes, each with the reason the person sees. */
     locks: z.strictObject({
@@ -63,8 +63,8 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
     notice: z.record(z.string(), z.unknown()).optional(),
     sync: z.strictObject({
       identity: names,
-      members: z.array(names).optional(),
-      siblings: z.array(names).optional(),
+      members: z.array(z.union([names, z.string().regex(/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/)])).optional(),
+      siblings: z.array(z.union([names, z.string().regex(/^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/)])).optional(),
       clockAheadMs: z.int().nonnegative().optional(),
       edges: z.int().min(0).max(2_000).optional(),
       idb: z.boolean().optional(),

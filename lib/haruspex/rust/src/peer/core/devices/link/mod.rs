@@ -339,10 +339,9 @@ impl Driver<'_> {
             .begin()
             .await
             .map_err(|_| LinkFailure::Refused)?;
-        let mut settings = super::super::settings::load_values(tx.as_mut())
+        let settings = super::super::settings::load_values(tx.as_mut())
             .await
             .map_err(refused)?;
-        settings.remove("relays");
         let bundle = LinkBundle {
             profile: Some(json_object(profile.card)?),
             profile_status: profile.status,

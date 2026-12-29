@@ -1,6 +1,6 @@
 import type { PeerKey } from "../identity/index.js";
 import type { AppDisplayError } from "../inbox/app-display.js";
-import type { AppEntry, AppPatch, InboxStore, RegistryError } from "../inbox/model.js";
+import type { AppEntry, AppPatch, InboxStore, InboxStoreError, RegistryError } from "../inbox/model.js";
 import { compareInboxIds } from "../inbox/state.js";
 import type { ExtRegistry } from "../record/ext_registry.js";
 import type { Scope, UnlistedAppPolicy } from "../social/access/scope.js";
@@ -21,7 +21,7 @@ export interface AppConsent {
   setActivity(app: string, enabled: boolean): Promise<AppResult>;
   /** reads this app's activity answer; an unset answer is false. */
   getActivity(app: string): Promise<AppResult<boolean>>;
-  request(app: string, scopes: { read: readonly Scope[]; write: readonly Scope[] }, reason: string):
+  request(app: string, scopes: { read: readonly Scope[]; write: readonly Scope[] }, reason: string, relay?: PeerKey):
     Promise<AppResult<{ id: string; status: "pending" }>>;
   grant(id: string, options: { access: "full" | "read-only"; expiresAt?: number }): Promise<AppResult>;
   decline(id: string): Promise<AppResult>;
@@ -78,9 +78,11 @@ export interface AppDataPeer {
   subscribe(listener: AppDataListener): Promise<AppSubscription>;
 }
 
-export type AppRegistration = { id: string } & Pick<AppEntry, "name" | "description" | "icon" | "visibility" | "relay">;
-type AppRegistrationInput = Omit<AppRegistration, "relay"> & {
-  relay?: { key: PeerKey };
+export type AppRegistration = { id: string } & Pick<AppEntry, "name" | "description" | "icon" | "visibility" | "relay"> & {
+  relayUse: "use" | "off";
+};
+type AppRegistrationInput = Omit<AppRegistration, "relay" | "relayUse"> & {
+  relay?: { key: PeerKey; provides?: boolean; checkedAt?: number };
 };
 
 export type AppResult<T = void> =
@@ -100,9 +102,14 @@ export interface PeerApps {
   update(id: string, patch: AppPatch): Promise<AppResult>;
   /** removes the registration, without touching its inbox items or mute state. */
   remove(id: string): Promise<AppResult>;
+  /** changes this identity's per-app relay choice; absent means use. */
+  setRelayUse(app: string, use: "use" | "off"): Promise<AppResult>;
 }
 
-export function createPeerApps(inbox: () => Promise<InboxStore>): PeerApps {
+export function createPeerApps(
+  inbox: () => Promise<InboxStore>,
+  relayChoice: (app: string) => "use" | "off" = () => "use",
+): PeerApps {
   async function run<T>(command: (store: InboxStore) => Promise<AppResult<T>>): Promise<AppResult<T>> {
     try {
       return await command(await inbox());
@@ -110,7 +117,7 @@ export function createPeerApps(inbox: () => Promise<InboxStore>): PeerApps {
       return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
     }
   }
-  function failure(error: RegistryError): AppFailure {
+  function failure(error: RegistryError | InboxStoreError): AppFailure {
     switch (error.kind) {
       case "invalid-display": return { ok: false, reason: "invalid_app", error: error.error.kind, detail: error.error.kind.replaceAll("-", " ") };
       case "invalid-entry": return { ok: false, reason: "invalid_app", error: "invalid-entry", detail: "invalid app registration" };
@@ -127,7 +134,10 @@ export function createPeerApps(inbox: () => Promise<InboxStore>): PeerApps {
   return {
     register: ({ id, relay, ...display }) => write(store => store.registerApp({
       ...display, app: id, kinds: [], version: 1,
-      ...(relay === undefined ? {} : { relay: { key: relay.key, provides: false } }),
+      ...(relay === undefined ? {} : { relay: {
+        key: relay.key, provides: relay.provides ?? false,
+        ...(relay.checkedAt === undefined ? {} : { checkedAt: relay.checkedAt }),
+      } }),
     }, { ifAbsent: true })),
     list: () => run<readonly AppRegistration[]>(async store => {
       const result = await store.listApps();
@@ -135,10 +145,16 @@ export function createPeerApps(inbox: () => Promise<InboxStore>): PeerApps {
       return { ok: true, value: result.value.map(({ app, name, description, icon, visibility, relay }) => ({
         id: app, name, ...(description === undefined ? {} : { description }), ...(icon === undefined ? {} : { icon }),
         ...(visibility === undefined ? {} : { visibility }),
-        ...(relay === undefined ? {} : { relay }),
+        ...(relay === undefined ? {} : { relay }), relayUse: relayChoice(app),
       })).sort((left, right) => compareInboxIds(left.id, right.id)) };
     }),
     update: (id, patch) => write(store => store.updateApp(id, patch)),
     remove: id => write(store => store.removeApp(id)),
+    setRelayUse: async id => run(async store => {
+      const app = await store.getApp(id);
+      return app.ok && app.value !== null
+        ? { ok: true }
+        : app.ok ? { ok: false, reason: "not_found", detail: "app is not registered" } : failure(app.error);
+    }),
   };
 }
