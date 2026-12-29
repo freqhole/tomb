@@ -116,6 +116,59 @@ fn open(
 }
 
 #[tokio::test]
+async fn outbox_retries_unreachable_custom_items_when_targeted_or_due() {
+    struct Unreachable;
+
+    #[async_trait]
+    impl OutboxKind for Unreachable {
+        async fn send(&self, _: &OutboxItem) -> OutboxDelivery {
+            OutboxDelivery::Retry("unreachable".into())
+        }
+    }
+
+    let network = LoopbackNetwork::default();
+    let clock = ManualClock::default();
+    let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let target = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+    let store = Arc::new(crate::social::MemorySocialStore::new(signer.key().clone()).unwrap());
+    let core = open(store, &network, signer, &clock, None);
+    core.idle().await.unwrap();
+    core.register_outbox_kind("custom", Arc::new(Unreachable))
+        .unwrap();
+    core.idle().await.unwrap();
+    let item = core
+        .outbox()
+        .enqueue(OutboxDraft {
+            id: "custom".into(),
+            kind: "custom".into(),
+            target: target.clone(),
+            payload_ref: "payload".into(),
+            expires_at: None,
+        })
+        .await
+        .unwrap();
+    let due = item.next_attempt_at.unwrap();
+    assert_eq!(item.attempts, 1);
+
+    core.outbox_reachable(None);
+    core.idle().await.unwrap();
+    let item = &core.outbox().list(Default::default()).await.unwrap().items[0];
+    assert_eq!(item.attempts, 1);
+
+    core.outbox_reachable(Some(target));
+    core.idle().await.unwrap();
+    let item = &core.outbox().list(Default::default()).await.unwrap().items[0];
+    assert_eq!(item.attempts, 2);
+    assert_eq!(item.next_attempt_at, Some(due));
+
+    clock.advance_to(due);
+    core.idle().await.unwrap();
+    let item = &core.outbox().list(Default::default()).await.unwrap().items[0];
+    assert_eq!(item.attempts, 3);
+    core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn sqlite_outbox_restores_interrupted_and_offline_sends_and_failures() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("social.db");
@@ -321,6 +374,168 @@ impl super::super::chat::SealPort for TestSeal {
 }
 
 struct OfflineSeal;
+
+#[tokio::test]
+async fn profile_save_does_not_wait_for_a_presence_dial() {
+    use crate::{
+        peer::{Cancel, DialError, ProfilePatch, Stream, StreamHandler, Transport},
+        social::MemorySocialStore,
+    };
+
+    struct StalledTransport {
+        key: PeerKey,
+        started: Arc<Notify>,
+    }
+
+    #[async_trait]
+    impl Transport for StalledTransport {
+        fn self_key(&self) -> &PeerKey {
+            &self.key
+        }
+
+        async fn dial(&self, _: &PeerKey) -> Result<Box<dyn Stream>, DialError> {
+            self.started.notify_one();
+            pending().await
+        }
+
+        fn on_stream(&self, _: StreamHandler) -> Cancel {
+            Cancel::new(|| {})
+        }
+    }
+
+    let clock = ManualClock::default();
+    let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let friend = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+    let store = Arc::new(MemorySocialStore::new(signer.key().clone()).unwrap());
+    seed(store.as_ref(), Some((&friend, FriendDirection::Outbound))).await;
+    super::super::settings::save_peer(store.as_ref(), &Default::default(), &friend, clock.now())
+        .await
+        .unwrap();
+    let started = Arc::new(Notify::new());
+    let options = PeerOptions::new(
+        SenderProfile {
+            name: "peer".into(),
+            bio: None,
+            avatar: None,
+            accent: None,
+        },
+        store,
+        Arc::new(StalledTransport {
+            key: signer.key().clone(),
+            started: started.clone(),
+        }),
+        signer,
+        Arc::new(clock),
+        Arc::new(SeqIds::new("presence")),
+    );
+    let core = PeerCore::open(options).unwrap();
+    timeout(Duration::from_secs(2), started.notified())
+        .await
+        .unwrap();
+    timeout(
+        Duration::from_millis(250),
+        core.profile_update(ProfilePatch {
+            name: Some("updated".into()),
+            ..ProfilePatch::default()
+        }),
+    )
+    .await
+    .expect("profile update waited for a stalled dial")
+    .unwrap();
+    core.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn chat_hides_a_legacy_thread_and_receives_in_the_derived_thread() {
+    use super::super::chat::{
+        pair_thread, write_chat_history, Ciphertext, PeerChatOptions, StoredChatMessage,
+        ThreadRecord,
+    };
+    use crate::social::MemorySocialStore;
+    let network = LoopbackNetwork::default();
+    let clock = Arc::new(ManualClock::default());
+    let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let friend = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+    let store = Arc::new(MemorySocialStore::new(signer.key().clone()).unwrap());
+    seed(store.as_ref(), Some((&friend, FriendDirection::Outbound))).await;
+    let legacy = "chat-thread:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    write_chat_history(
+        store.as_ref(),
+        &ThreadRecord {
+            thread_id: legacy.into(),
+            members: vec![signer.key().clone(), friend.clone()],
+            created_at: 1,
+        },
+        &[StoredChatMessage::new(
+            "old",
+            legacy,
+            friend.clone(),
+            2,
+            "old preview",
+        )],
+    )
+    .await
+    .unwrap();
+    let thread = pair_thread(signer.key(), &friend).unwrap();
+    let seal = Arc::new(ReceivingSeal(std::sync::Mutex::new(friend.clone()), friend));
+    let core = open(
+        store,
+        &network,
+        signer,
+        &clock,
+        Some(PeerChatOptions::new(seal, None)),
+    );
+    let error = core.chat().send(legacy, "hello").await.unwrap_err();
+    assert_eq!(error.code.as_str(), "stale_thread");
+    assert!(core
+        .inner
+        .outbox_active("chat-message")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(core.chat().threads().await.unwrap().is_empty());
+    let snapshot = core.snapshot().await.unwrap().chat;
+    assert!(snapshot.threads.is_empty());
+    assert_eq!(snapshot.unread_total, 0);
+    assert!(!core
+        .inbox()
+        .list(InboxListOptions::default())
+        .await
+        .unwrap()
+        .items
+        .iter()
+        .any(|entry| entry.kind == "chat-message"));
+
+    core.chat()
+        .receive(&Ciphertext::from_sealed(
+            serde_json::to_vec(&serde_json::json!({
+                "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001",
+                "at": 3, "text": "new preview",
+            }))
+            .unwrap(),
+        ))
+        .await
+        .unwrap();
+    let snapshot = core.snapshot().await.unwrap().chat;
+    assert_eq!(snapshot.unread_total, 1);
+    assert_eq!(snapshot.threads.len(), 1);
+    let summary = &snapshot.threads[0];
+    assert_eq!(summary.id, thread);
+    assert_eq!(summary.unread, 1);
+    assert_eq!(summary.last_message.as_ref().unwrap().text, "new preview");
+    let inbox = core
+        .inbox()
+        .list(InboxListOptions::default())
+        .await
+        .unwrap();
+    let chat_targets: Vec<_> = inbox
+        .items
+        .iter()
+        .filter(|entry| entry.kind == "chat-message")
+        .map(|entry| &entry.target.id)
+        .collect();
+    assert_eq!(chat_targets, [&thread]);
+}
 
 #[async_trait]
 impl super::super::chat::SealPort for OfflineSeal {

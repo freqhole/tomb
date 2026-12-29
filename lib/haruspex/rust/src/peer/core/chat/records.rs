@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::{
     identity::PeerKey,
@@ -19,7 +20,7 @@ use crate::{
 
 use super::{
     apply::ReactionRegister,
-    content::{ChatContent, Reply, CHAT_EXT_MAX},
+    content::{pair_thread, ChatContent, Reply, CHAT_EXT_MAX},
     ChatCarrierEnvelope, ChatMessageStatus, ChatReplyState, Ciphertext, StoredChatMessage,
     CHAT_CONTENT_TYPE,
 };
@@ -85,6 +86,7 @@ pub(super) fn corrupt(id: &str, reason: &str) -> PeerError {
 
 pub(super) async fn list_threads(
     tx: &mut dyn SocialTransaction,
+    me: &PeerKey,
 ) -> Result<Vec<ThreadRecord>, PeerError> {
     let mut threads = Vec::new();
     for row in tx.list_opaque(THREAD_KIND, RecordLimits::DEFAULT).await? {
@@ -92,9 +94,15 @@ pub(super) async fn list_threads(
             .ok()
             .filter(|body| valid_thread(body) && body.thread_id == row.id.as_str())
             .ok_or_else(|| corrupt(row.id.as_str(), "invalid chat thread record"))?;
-        if row.deleted_at.is_none() {
-            threads.push(body);
+        if row.deleted_at.is_some() {
+            continue;
         }
+        if let Some(peer) = body.pair_peer(me) {
+            if pair_thread(me, peer)? != body.thread_id {
+                continue;
+            }
+        }
+        threads.push(body);
     }
     Ok(threads)
 }
@@ -103,6 +111,13 @@ pub(super) async fn load_thread(
     tx: &mut dyn SocialTransaction,
     thread: &str,
 ) -> Result<Option<ThreadRecord>, PeerError> {
+    Ok(load_thread_row(tx, thread).await?.map(|(body, _)| body))
+}
+
+pub(super) async fn load_thread_row(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+) -> Result<Option<(ThreadRecord, Value)>, PeerError> {
     let Some(id) = chat_id(thread)
         .then(|| RecordId::new(thread))
         .and_then(Result::ok)
@@ -118,10 +133,10 @@ pub(super) async fn load_thread(
     if row.deleted_at.is_some() {
         return Ok(None);
     }
-    serde_json::from_value(row.value)
+    ThreadRecord::deserialize(&row.value)
         .ok()
         .filter(|body| valid_thread(body) && body.thread_id == thread)
-        .map(Some)
+        .map(|body| Some((body, row.value)))
         .ok_or_else(|| corrupt(thread, "invalid chat thread record"))
 }
 

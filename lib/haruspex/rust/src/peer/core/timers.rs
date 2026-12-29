@@ -182,7 +182,9 @@ impl Context {
                 }
                 return self.outbox_start().await;
             }
-            Timer::OutboxRestore(items) => return self.outbox_sweep_items(items, true).await,
+            Timer::OutboxRestore(items) => {
+                return self.outbox_sweep_items(items, true, false).await
+            }
             Timer::ChatBacklog(at) => return super::chat::expire(self, at).await,
             Timer::OutboxDue(at) => return self.outbox_sweep(Some(at), None, None).await,
             Timer::KnockRefresh(peer) => return self.refresh_knocks(&peer).await,

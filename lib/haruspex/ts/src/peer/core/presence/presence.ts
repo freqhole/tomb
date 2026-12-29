@@ -19,6 +19,7 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
   const intervalMs = options.intervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
   const staleAfterMs = options.staleAfterMs ?? DEFAULT_STALE_AFTER_MS;
   const heardFrom = new Map<PeerKey, Map<PeerKey, Cancel>>();
+  const sending = new Set<PeerKey>();
   let timer: Cancel | undefined;
   let beating = false;
   let closed = false;
@@ -26,6 +27,16 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
   const at = (offset: number) => (ctx.clock.now() + offset) as UnixMillis;
   function body() {
     return heartbeatBody({ from: ctx.key, username: ctx.profile.name });
+  }
+
+  async function sendHeartbeat(peer: PeerKey): Promise<void> {
+    if (sending.has(peer)) return;
+    sending.add(peer);
+    try {
+      await ctx.send(peer, body());
+    } finally {
+      sending.delete(peer);
+    }
   }
 
   /** sends a heartbeat to everyone allowed to see us; true when there is anyone to keep beating for. */
@@ -40,7 +51,7 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
         if (edge.peer_key === null || edge.peer_key === ctx.key || !sharing()) continue;
         if (mayReceivePresence(ctx.audience, liveEdge(snapshot, edge.peer_key))) {
           recipients++;
-          await ctx.send(edge.peer_key, body());
+          await sendHeartbeat(edge.peer_key);
         }
       }
     } finally {
@@ -105,7 +116,7 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
     const snapshot = await ctx.read([peer]);
     if (!sharing() || !mayReceivePresence(ctx.audience, liveEdge(snapshot, peer))) return;
     ensureTicking();
-    await ctx.send(peer, body());
+    await sendHeartbeat(peer);
   }
 
   return {

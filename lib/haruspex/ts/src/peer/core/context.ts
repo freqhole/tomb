@@ -46,6 +46,7 @@ import { serializeStore } from "./lock.js";
 import type { FriendProof } from "./proof.js";
 import { createDeviceDirectory } from "./devices/directory.js";
 import { createDeviceExchange } from "./devices/exchange.js";
+import { DialMeter } from "./dial-meter.js";
 import type { createTrace } from "./trace.js";
 import { createInboundBudget, type InboundBudgetOptions } from "./reachability/budget.js";
 import { createAppData } from "./app-data.js";
@@ -282,6 +283,7 @@ export class CoreContext {
   private readonly known = new Set<PeerKey>();
   private readonly background = new Set<Promise<unknown>>();
   private readonly originProofs = new WeakMap<object, VerifiedSocialOrigin>();
+  private readonly dialMeter: DialMeter;
 
   withNotificationContext<T>(work: () => Promise<T>): Promise<T> {
     const result = this.viewingTail.then(work);
@@ -300,8 +302,9 @@ export class CoreContext {
     return this.retired;
   }
 
-  async dial(to: PeerKey): Promise<DialResult> {
+  async dial(to: PeerKey, identity = to): Promise<DialResult> {
     if (!this.retired || this.announcingRetirement) {
+      this.dialMeter.record(identity);
       const result = await this.options.transport.dial(to);
       if (!this.retired || this.announcingRetirement) return result;
       if (result.ok) result.stream.close();
@@ -316,6 +319,7 @@ export class CoreContext {
     }
     this.key = options.identity.key;
     const { devices, sync, signer, transport, clock } = this.options;
+    this.dialMeter = new DialMeter(clock);
     if (devices && (devices.identity !== this.key || signer.key !== transport.self)) {
       throw new Error("device identity or transport signer does not match peer options");
     }
@@ -348,7 +352,7 @@ export class CoreContext {
     };
     this.syncStore = createSyncStore(this.store, clock, this.key, transport.self);
     if (sync && devices) {
-      this.sync = createSyncHandler(devices, sync, { self: transport.self, dial: (to) => this.dial(to) }, clock, this.syncStore, {
+      this.sync = createSyncHandler(devices, sync, { self: transport.self, dial: (to) => this.dial(to, devices.identity) }, clock, this.syncStore, {
         finding: (sync) => {
           const detail = sync.code === "sync_clock_skew"
             ? `device clock is ${sync.ahead} ms ahead for ${sync.kind} ${sync.id}`

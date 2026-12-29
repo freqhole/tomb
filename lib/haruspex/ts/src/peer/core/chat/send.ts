@@ -3,8 +3,8 @@
 // content once, keeps only the ciphertext items until the carrier took each one, and records how
 // far the message got.
 
-import type { PeerKey } from "../../../identity/index.js";
-import { logger } from "../../../log.js";
+import { parsePeerKey, type PeerKey } from "../../../identity/index.js";
+import { logger, shortId } from "../../../log.js";
 import type { SocialStore, SocialTransaction } from "../../../social/core/contracts.js";
 import { checkLimit } from "../../../social/core/limits.js";
 import { liveEdge } from "../../../social/friend/edge.js";
@@ -68,7 +68,7 @@ export async function ensurePair(current: CoreContext, tx: SocialTransaction, th
     if (pairPeer(record, current.key) !== peer) throw new Error("stored chat members do not match their conversation");
     return { ok: true };
   }
-  const limited = checkLimit(current.limits, "chatThreads", (await listThreads(tx)).length);
+  const limited = checkLimit(current.limits, "chatThreads", (await listThreads(tx, current.key)).length);
   if (limited) return limited;
   await putThread(tx, { threadId: thread, members: [current.key, peer], createdAt: at });
   return { ok: true };
@@ -109,9 +109,15 @@ export async function sendText(current: CoreContext, emit: Emit, thread: string,
     log.warn("pair-unavailable", "chat queue refused", { reason: "unavailable" });
     return chatFailure("unavailable", "sealing needs a derived pair thread");
   }
-  if (pairThread(me, friend) !== thread) {
-    log.warn("thread-mismatch", "chat queue refused", { reason: "not_found" });
-    return chatFailure("not_found", "no such chat thread");
+  const derived = pairThread(me, friend);
+  if (derived !== thread) {
+    const members = record.members.map(parsePeerKey);
+    log.warn("thread-mismatch", "chat queue refused", {
+      reason: "stale_thread", stored: shortId(thread), derived: shortId(derived),
+      members: record.members.map(shortId).filter(member => member !== undefined),
+      canonical: members.every((member, index) => member.ok && member.peer_key === record.members[index]),
+    });
+    return chatFailure("stale_thread", "this conversation is stale");
   }
   const refused = await friendCheck(current, friend);
   if (refused) {

@@ -17,6 +17,7 @@ import type { CoreContext } from "./context.js";
 import { isFriend, type DeviceChangeResult } from "./devices/directory.js";
 import { decisionIds, scopeFor } from "./ids.js";
 import { countLimits } from "./limits/count.js";
+import { OUTBOX_UNREACHABLE } from "./outbox.js";
 import { updateProfile } from "./profile/index.js";
 import type { ProfilePatch } from "./profile/rules.js";
 import { updateSettings, writeSettings, type SettingsResult } from "./settings/index.js";
@@ -100,6 +101,7 @@ export function registerFriendOutbox(ctx: CoreContext): void {
     snapshot.outboundRequests.find((request) =>
       request.id === item.payloadRef && request.to.key === item.target && request.deleted_at == null);
   ctx.outbox.register("friend-request", {
+    retryEarlyAfterUnreachable: false,
     async send(item) {
       const snapshot = await ctx.readSender(item.target, true);
       const request = requestFor(snapshot, item);
@@ -114,7 +116,7 @@ export function registerFriendOutbox(ctx: CoreContext): void {
       }), item.attempts === 1);
       // a direct v1 stream acknowledges bytes, not admission; the signed outcome ends retries.
       return delivery === "relayed" ? { status: "accepted" } : {
-        status: "retry", reason: delivery === "direct" ? "awaiting_outcome" : "unreachable",
+        status: "retry", reason: delivery === "direct" ? "awaiting_outcome" : OUTBOX_UNREACHABLE,
       };
     },
     async cancel(tx, item) {

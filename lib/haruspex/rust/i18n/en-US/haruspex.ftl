@@ -635,6 +635,7 @@ chat-failure-reason = reason: { $reason }
 chat-failure-failed = failed
 chat-failure-unavailable = unavailable
 chat-failure-not-found = not found
+chat-failure-stale-thread = this conversation is stale
 chat-failure-not-a-friend = not a friend
 chat-failure-blocked = blocked
 chat-failure-invalid-text = invalid text

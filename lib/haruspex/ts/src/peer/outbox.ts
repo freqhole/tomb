@@ -29,6 +29,8 @@ export interface OutboxKind {
   readonly schedule?: readonly number[];
   /** automatic attempts, including the first send; manual and opportunistic attempts do not spend it. */
   readonly maxAttempts?: number;
+  /** allow an untargeted sweep to retry an "unreachable" result before it is due; defaults to false. */
+  readonly retryEarlyAfterUnreachable?: boolean;
 }
 
 export type OutboxDraft = Pick<OutboxItem, "id" | "kind" | "payloadRef"> & { readonly target: string } &

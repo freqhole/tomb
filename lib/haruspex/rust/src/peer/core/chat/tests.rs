@@ -347,18 +347,26 @@ async fn chat_status_updates_preserve_other_marks() {
     tx.rollback().await;
 }
 
-async fn seeded() -> (PeerCore, PeerKey) {
+async fn seeded() -> (PeerCore, PeerKey, String) {
     let network = LoopbackNetwork::default();
     let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
     let friend = Ed25519Signer::from_seed(&[2; 32]).key().clone();
     let store = Arc::new(MemorySocialStore::new(local.key().clone()).unwrap());
     let thread = ThreadRecord {
-        thread_id: "t1".into(),
+        thread_id: pair_thread(local.key(), &friend).unwrap(),
         members: vec![local.key().clone(), friend.clone()],
         created_at: 1_000,
     };
     let messages: Vec<_> = (1..=3)
-        .map(|n| StoredChatMessage::new(&format!("t1-{n}"), "t1", friend.clone(), n * 1_000, "hi"))
+        .map(|n| {
+            StoredChatMessage::new(
+                &format!("t1-{n}"),
+                &thread.thread_id,
+                friend.clone(),
+                n * 1_000,
+                "hi",
+            )
+        })
         .collect();
     write_chat_history(store.as_ref(), &thread, &messages)
         .await
@@ -376,7 +384,7 @@ async fn seeded() -> (PeerCore, PeerKey) {
         Arc::new(ManualClock::default()),
         Arc::new(SeqIds::new("test")),
     );
-    (PeerCore::open(options).unwrap(), friend)
+    (PeerCore::open(options).unwrap(), friend, thread.thread_id)
 }
 
 fn cursor(n: i64) -> ChatCursor {
@@ -408,7 +416,7 @@ async fn send_checks_the_thread_and_text_before_answering_unavailable() {
         .with_writer(move || writer.clone())
         .finish();
     let _subscriber = tracing::subscriber::set_default(subscriber);
-    let (core, _) = seeded().await;
+    let (core, _, thread) = seeded().await;
     let chat = core.chat();
     let code = |result: Result<String, ChatError>| result.unwrap_err().code;
     assert_eq!(
@@ -416,18 +424,18 @@ async fn send_checks_the_thread_and_text_before_answering_unavailable() {
         ChatErrorCode::NotFound
     );
     assert_eq!(
-        code(chat.send("t1", "  ").await),
+        code(chat.send(&thread, "  ").await),
         ChatErrorCode::InvalidText
     );
     let long = "x".repeat(4_001);
-    let refused = chat.send("t1", &long).await.unwrap_err();
+    let refused = chat.send(&thread, &long).await.unwrap_err();
     let limit = refused.limit.unwrap();
     assert_eq!(
         (limit.limit, limit.max, limit.current),
         (SocialLimitName::ChatText, 4_000, 4_001)
     );
     assert_eq!(
-        code(chat.send("t1", "hi").await),
+        code(chat.send(&thread, "hi").await),
         ChatErrorCode::Unavailable
     );
     let logs = String::from_utf8(output.lock().unwrap().clone()).unwrap();
@@ -440,19 +448,19 @@ async fn send_checks_the_thread_and_text_before_answering_unavailable() {
 
 #[tokio::test]
 async fn open_answers_unavailable_only_for_a_friend() {
-    let (core, stranger) = seeded().await;
+    let (core, stranger, _) = seeded().await;
     let refused = core.chat().open(&stranger).await.unwrap_err();
     assert_eq!(refused.code, ChatErrorCode::NotAFriend);
 }
 
 #[tokio::test]
 async fn the_read_marker_only_moves_forward() {
-    let (core, _) = seeded().await;
+    let (core, _, thread) = seeded().await;
     let chat = core.chat();
     let missing = chat.mark_read("missing", &cursor(1)).await.unwrap_err();
     assert_eq!(missing.code, ChatErrorCode::NotFound);
-    chat.mark_read("t1", &cursor(2)).await.unwrap();
-    chat.mark_read("t1", &cursor(1)).await.unwrap();
+    chat.mark_read(&thread, &cursor(2)).await.unwrap();
+    chat.mark_read(&thread, &cursor(1)).await.unwrap();
     let snapshot = core.snapshot().await.unwrap().chat;
     assert_eq!(snapshot.threads[0].read_up_to, Some(cursor(2)));
     assert_eq!(snapshot.unread_total, 1);
@@ -460,13 +468,13 @@ async fn the_read_marker_only_moves_forward() {
 
 #[tokio::test]
 async fn a_page_is_clamped_and_an_unknown_thread_is_empty() {
-    let (core, _) = seeded().await;
+    let (core, _, thread) = seeded().await;
     let chat = core.chat();
     let zero = OrderedPage::Before {
         cursor: None,
         limit: 0,
     };
-    let page = chat.messages("t1", zero.clone()).await.unwrap();
+    let page = chat.messages(&thread, zero.clone()).await.unwrap();
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.next, Some(cursor(3)));
     assert_eq!(

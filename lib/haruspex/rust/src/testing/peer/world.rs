@@ -116,6 +116,10 @@ struct ScenarioOutbox {
 
 #[async_trait]
 impl OutboxKind for ScenarioOutbox {
+    fn retry_early_after_unreachable(&self) -> bool {
+        true
+    }
+
     async fn send(&self, item: &OutboxItem) -> OutboxDelivery {
         if self.network.is_online(&self.local) && self.network.is_online(&item.target) {
             OutboxDelivery::Accepted

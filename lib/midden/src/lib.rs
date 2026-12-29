@@ -39,6 +39,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use tracing::level_filters::LevelFilter;
 use tracing::{debug, info, warn};
+use tracing_subscriber::EnvFilter;
 use tracing_subscriber_wasm::MakeConsoleWriter;
 use wasm_bindgen::{prelude::wasm_bindgen, JsError, JsValue};
 
@@ -450,8 +451,39 @@ impl BiStream {
 fn start() {
     console_error_panic_hook::set_once();
 
+    let settings = web_sys::window().and_then(|window| {
+        let query = window.location().search().ok().and_then(|search| {
+            web_sys::UrlSearchParams::new_with_str(&search)
+                .ok()?
+                .get("log")
+        });
+        query.or_else(|| {
+            let storage = window.local_storage().ok()??;
+            storage
+                .get_item("log")
+                .ok()
+                .flatten()
+                .or_else(|| storage.get_item("haruspex.log").ok().flatten())
+        })
+    });
+    let settings = settings.unwrap_or_default();
+    let directives: Vec<_> = settings
+        .split(',')
+        .map(str::trim)
+        .map(|entry| match entry.rsplit_once('=') {
+            Some((target, level)) if level.trim().eq_ignore_ascii_case("silent") => {
+                format!("{}=off", target.trim())
+            }
+            None if entry.eq_ignore_ascii_case("silent") => "off".into(),
+            _ => entry.to_owned(),
+        })
+        .collect();
     tracing_subscriber::fmt()
-        .with_max_level(LevelFilter::INFO)
+        .with_env_filter(
+            EnvFilter::builder()
+                .with_default_directive(LevelFilter::WARN.into())
+                .parse_lossy(directives.join(",")),
+        )
         .with_writer(MakeConsoleWriter::default().map_trace_level_to(tracing::Level::DEBUG))
         .without_time()
         .with_ansi(false)
@@ -1570,12 +1602,14 @@ impl MiddenNode {
             // problem - log it and keep accepting.
             let conn = match incoming.await {
                 Ok(conn) => conn,
-                Err(e) => {
-                    warn!("accept: incoming connection failed during handshake: {}", e);
+                Err(_) => {
+                    warn!("accept: incoming connection failed during handshake");
                     continue;
                 }
             };
-            debug!("accept: handshake completed with {}", conn.remote_id());
+            let peer_node_id = conn.remote_id().to_string();
+            let short_peer = &peer_node_id[..8];
+            debug!(peer = short_peer, "accept: handshake completed");
 
             // extract ALPN before deciding how to handle
             let alpn_bytes = conn.alpn().to_vec();
@@ -1584,14 +1618,11 @@ impl MiddenNode {
             // spawn the BlobsProtocol handler and loop back to accept more
             if alpn_bytes == iroh_blobs::ALPN {
                 let blobs = self.blobs_protocol.clone();
-                let peer_id = conn.remote_id().to_string();
-                info!(
-                    "accepting iroh-blobs connection from {}",
-                    &peer_id[..std::cmp::min(16, peer_id.len())]
-                );
+                let peer = short_peer.to_owned();
+                info!(%peer, "accepting iroh-blobs connection");
                 wasm_bindgen_futures::spawn_local(async move {
-                    if let Err(e) = blobs.accept(conn).await {
-                        warn!("iroh-blobs accept error: {}", e);
+                    if blobs.accept(conn).await.is_err() {
+                        warn!(%peer, "iroh-blobs accept failed");
                     }
                 });
                 continue; // loop back to accept the next connection
@@ -1599,7 +1630,6 @@ impl MiddenNode {
 
             // for other ALPNs, return a BiStream to JS as before
             let alpn = String::from_utf8_lossy(&alpn_bytes).to_string();
-            let peer_node_id = conn.remote_id().to_string();
 
             // the peer completed the handshake but then closed before
             // opening its first stream (or the connection died right
@@ -1612,11 +1642,10 @@ impl MiddenNode {
             );
             let (send, recv) = match conn.accept_bi().await {
                 Ok(streams) => streams,
-                Err(e) => {
+                Err(_) => {
                     warn!(
-                        "accept: connection from {} closed before opening a stream: {}",
-                        &peer_node_id[..std::cmp::min(16, peer_node_id.len())],
-                        e
+                        peer = short_peer,
+                        "accept: connection closed before opening a stream"
                     );
                     continue;
                 }

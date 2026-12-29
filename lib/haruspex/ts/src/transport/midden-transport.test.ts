@@ -87,6 +87,31 @@ function unknownKey(): PeerKey {
 }
 
 describe("midden transport", () => {
+  it("spreads a startup batch and keeps at most four connections opening", async () => {
+    const { a, keyA, keyB } = pair();
+    const transport = createMiddenTransport({ node: a, self: keyA });
+    let fail!: () => void;
+    const blocked = new Promise<never>((_, reject) => { fail = () => reject(new Error("unreachable")); });
+    const open = vi.spyOn(a, "open_bi").mockReturnValue(blocked);
+    vi.useFakeTimers({ toFake: ["setTimeout", "performance"] });
+    try {
+      const dials = Array.from({ length: 6 }, () => transport.dial(keyB));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(open).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(300);
+      expect(open).toHaveBeenCalledTimes(4);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(open).toHaveBeenCalledTimes(4);
+      fail();
+      await vi.runAllTimersAsync();
+      expect(await Promise.all(dials)).toHaveLength(6);
+      expect(open).toHaveBeenCalledTimes(6);
+    } finally {
+      vi.useRealTimers();
+      await transport.shutdown?.();
+    }
+  });
+
   it("reports startup, online and stopped connection status", async () => {
     const { b, keyB } = pair();
     const receiver = createMiddenTransport({ node: b, self: keyB });

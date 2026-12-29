@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { logger, refreshLogFilters, setLogSink } from "./log.js";
+import { logger, refreshLogFilters, setLogSink, shortId } from "./log.js";
 
 afterEach(() => {
   setLogSink(undefined);
@@ -102,6 +102,16 @@ describe("logging", () => {
   it("does not let a failing sink interrupt the caller", () => {
     setLogSink(() => { throw new Error("sink failed"); });
     expect(() => logger("peer.chat").warn("sink", "chat failed")).not.toThrow();
+  });
+
+  it("shortens diagnostic ids without coercing or logging malformed values", () => {
+    const id = "ABCDEF1234567890";
+    expect(shortId(id)).toBe("abcdef12");
+    expect(shortId(`chat-thread:${id}`)).toBe("abcdef12");
+    expect(shortId(`ed25519-v1:${id.repeat(4)}`)).toBe("abcdef12");
+    expect(shortId("chat-thread:abcdef12 secret")).toBeUndefined();
+    expect(shortId("unknown:abcdef1234567890")).toBeUndefined();
+    expect(shortId({ toString() { throw new Error("must not coerce"); } })).toBeUndefined();
   });
 
   it("rejects missing and dynamic codes and messages", () => {

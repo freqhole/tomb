@@ -65,6 +65,10 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
   let nodeFreed = false;
   let status: TransportStatus = "connecting";
   const statusListeners = new Set<(status: TransportStatus) => void>();
+  const dialWaiters: (() => void)[] = [];
+  let activeDials = 0;
+  let nextDial = 0;
+  let dialTurn = Promise.resolve();
 
   function setStatus(next: TransportStatus): void {
     if (status === next) return;
@@ -101,7 +105,7 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
           return registered.handler(from, asStream(stream));
         }).catch(_error => {
           stream.close();
-          log.error("stream-handler", "stream handler failed");
+          log.error("stream-handler", "stream handler failed", { peer: stream.peerNodeId.slice(0, 8) });
         });
       }
     } catch (_error) {
@@ -135,17 +139,32 @@ export function createMiddenTransport(options: MiddenTransportOptions): MiddenTr
         log.warn("dial-invalid", "peer dial refused", { reason: "invalid" });
         return { ok: false, error: { kind: "refused", detail: "unsupported peer key" } };
       }
+      const peer = nodeId.slice(0, 8);
+      if (activeDials === 4) await new Promise<void>(resolve => dialWaiters.push(resolve));
+      else activeDials++;
       try {
+        const turn = dialTurn.then(async () => {
+          const wait = nextDial - performance.now();
+          if (!ended && wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+          nextDial = performance.now() + 100;
+        });
+        dialTurn = turn;
+        await turn;
+        if (ended) return { ok: false, error: { kind: "refused", detail: "midden transport has closed" } };
         const stream = await openMiddenStream(node, book?.lookup(to) ?? nodeId, alpn, options);
         if (stream.alpn !== alpn || peerKeyFromNodeId(stream.peerNodeId) !== to) {
-          log.warn("dial-mismatch", "peer dial refused", { reason: "invalid" });
+          log.warn("dial-mismatch", "peer dial refused", { reason: "invalid", peer });
           stream.close();
           return { ok: false, error: { kind: "refused", detail: "remote node key or ALPN does not match" } };
         }
         return { ok: true, stream: asStream(stream) };
       } catch (error) {
-        log.warn("dial-failed", "peer dial failed", { reason: "failed" });
+        log.warn("dial-failed", "peer dial failed", { reason: "failed", peer });
         return { ok: false, error: dialError(error) };
+      } finally {
+        const next = dialWaiters.shift();
+        if (next) next();
+        else activeDials--;
       }
     },
     onStream(next) {

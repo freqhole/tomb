@@ -5,6 +5,7 @@ import { createAddKey, createGenesis } from "../../../devices/statement.js";
 import { DEFAULT_DEVICE_LIMITS } from "../../../devices/store.js";
 import { ed25519Signer } from "../../../identity/ed25519.js";
 import type { Signer } from "../../../identity/signing.js";
+import { refreshLogFilters, setLogSink, shortId } from "../../../log.js";
 import type { FriendRequestMessage } from "../../../protocol/messages.js";
 import type { FriendEdgeRecord } from "../../../record/friend-edge.js";
 import { UnixMillisSchema } from "../../../social/core/primitives.js";
@@ -16,6 +17,7 @@ import { CoreContext } from "../context.js";
 import { createPeerCoreStore } from "../ids.js";
 import { bindingFor } from "../proof.js";
 import { createTrace } from "../trace.js";
+import { dialDevice } from "./dial.js";
 import { createStrangerAuthority, STRANGER_AUTHORITY_LIMITS } from "./stranger.js";
 
 const signer = (n: number) => ed25519Signer(new Uint8Array(32).map((_, i) => i === 0 ? n & 255 : i === 1 ? (n >> 8) + 1 : 7));
@@ -132,5 +134,45 @@ describe("stranger authority in the peer core", () => {
     expect(await ops.list(identity.key)).toEqual([authority[0]]);
     expect(finding).toHaveBeenCalledWith("device_ops_over_quota", "1 device operations were over quota", identity.key);
     expect(await statement(ctx, identity, device, "not-admitted", authority)).toBeNull();
+  });
+});
+
+describe("per-friend dial count", () => {
+  it("counts each dial under its explicit identity and starts over at the minute boundary", async () => {
+    const clock = createManualClock();
+    const own = signer(9_100);
+    const ctx = new CoreContext({
+      identity: { key: own.key, card: { displayName: "own", bio: "" } },
+      store: createPeerCoreStore(own.key),
+      transport: createLoopbackNetwork({ clock }).transportFor(own.key),
+      signer: own, clock, ids: createSeqIds("dial"),
+    }, createTrace(clock));
+    const [friend, laptop, phone, stranger] = [1, 2, 3, 4].map((n) => signer(n).key);
+    const sink = vi.fn();
+    vi.stubGlobal("window", { location: { search: "?log=peer.core.dial=info" } });
+    refreshLogFilters();
+    setLogSink(sink);
+    try {
+      const boundary = 60_000 - clock.now() % 60_000;
+      clock.advance(boundary - 1);
+      await ctx.dial(friend);
+      await dialDevice(ctx, friend, laptop);
+      await ctx.dial(stranger);
+      await dialDevice(ctx, friend, phone);
+      await ctx.dial(laptop); // an unattributed dial must not inherit the earlier association.
+      clock.advance(1);
+      await dialDevice(ctx, friend, phone);
+
+      const line = (peer: string | undefined, attempt: number) =>
+        ["info", `[hx peer.core.dial.count] connection attempts to this friend this minute ${JSON.stringify({ attempt, peer })}`];
+      expect(sink.mock.calls).toEqual([
+        line(shortId(friend), 1), line(shortId(friend), 2), line(shortId(stranger), 1),
+        line(shortId(friend), 3), line(shortId(laptop), 1), line(shortId(friend), 1),
+      ]);
+    } finally {
+      setLogSink(undefined);
+      vi.unstubAllGlobals();
+      refreshLogFilters();
+    }
   });
 });

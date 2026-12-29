@@ -19,14 +19,21 @@ use super::{
     friend_check,
     history::known_thread,
     records::{
-        find_message, list_threads, load_out, load_thread, put_message, put_out, put_status,
-        put_thread, resolve_replies, OutBody, ThreadRecord,
+        find_message, list_threads, load_out, load_thread, load_thread_row, put_message, put_out,
+        put_status, put_thread, resolve_replies, OutBody, ThreadRecord,
     },
     CarrierReceipt, ChatCarrierEnvelope, ChatError, ChatErrorCode, ChatEvent, ChatMessageStatus,
     ChatSendInput, CiphertextCarrier, PeerChat, PeerChatOptions, CHAT_CONTENT_TYPE,
 };
 
 pub(crate) const CHAT_OUTBOX: &str = "chat-message";
+
+fn short_thread(thread: &str) -> &str {
+    let id = thread.strip_prefix("chat-thread:").unwrap_or(thread);
+    id.get(..8)
+        .filter(|id| id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .unwrap_or("unknown")
+}
 
 impl PeerChat<'_> {
     /// stores a message and queues it for sealed delivery.
@@ -59,10 +66,15 @@ impl PeerChat<'_> {
             send(self.0, thread, input).await
         }
         .await;
-        if let Err(error) = &result {
+        if let Some(error) = result
+            .as_ref()
+            .err()
+            .filter(|error| error.code != ChatErrorCode::StaleThread)
+        {
             tracing::warn!(
                 code = "chat.send_refused",
                 reason = error.code.as_str(),
+                stored = short_thread(thread),
                 limit = error
                     .limit
                     .as_ref()
@@ -125,8 +137,11 @@ pub(super) async fn ensure_pair(
             );
         }
     } else {
-        ctx.check_limit(SocialLimitName::ChatThreads, list_threads(tx).await?.len())
-            .map_err(ChatError::limited)?;
+        ctx.check_limit(
+            SocialLimitName::ChatThreads,
+            list_threads(tx, ctx.key()).await?.len(),
+        )
+        .map_err(ChatError::limited)?;
         put_thread(
             tx,
             &ThreadRecord {
@@ -160,16 +175,34 @@ pub(super) async fn send(
     input: ChatSendInput<'_>,
 ) -> Result<String, ChatError> {
     let me = ctx.key();
-    let record =
-        in_tx!(ctx, |tx| load_thread(tx, thread).await)?.ok_or_else(ChatError::not_found)?;
+    let (record, raw) =
+        in_tx!(ctx, |tx| load_thread_row(tx, thread).await)?.ok_or_else(ChatError::not_found)?;
     let Some(friend) = record.pair_peer(me) else {
         return Err(ChatError::new(
             ChatErrorCode::Unavailable,
             "sealing needs a derived pair thread",
         ));
     };
-    if pair_thread(me, friend)? != thread {
-        return Err(ChatError::not_found());
+    let derived = pair_thread(me, friend)?;
+    if derived != thread {
+        let canonical = record.members.iter().enumerate().all(|(index, key)| {
+            key.canonical_text().ok().as_deref() == raw["members"][index].as_str()
+        });
+        let short_peer =
+            |key: &PeerKey| hex::encode(&key.public_key[..key.public_key.len().min(4)]);
+        tracing::warn!(
+            code = "chat.thread_mismatch",
+            reason = "stale_thread",
+            stored = short_thread(thread),
+            derived = short_thread(&derived),
+            members = ?[short_peer(me), short_peer(friend)],
+            canonical,
+            "chat send refused"
+        );
+        return Err(ChatError::new(
+            ChatErrorCode::StaleThread,
+            "this conversation is stale",
+        ));
     }
     friend_check(ctx, friend).await?;
     let pending = ctx

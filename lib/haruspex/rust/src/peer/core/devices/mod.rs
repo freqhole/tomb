@@ -268,6 +268,7 @@ impl Context {
         if let Some(position) = keys.iter().position(|key| key == identity) {
             keys[..=position].rotate_right(1);
         }
+        self.dial_meter.lock().unwrap().own(identity, &keys);
         Ok(keys)
     }
 

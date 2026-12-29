@@ -889,9 +889,7 @@ impl Context {
                 }
                 if new_peer {
                     if let Some(ctx) = self.weak.upgrade() {
-                        if ctx.beat_all(&mut state).await? {
-                            ctx.ensure_presence_tick(&mut state)?;
-                        }
+                        ctx.beat_all(&mut state).await?;
                     }
                 }
                 Ok(skew)

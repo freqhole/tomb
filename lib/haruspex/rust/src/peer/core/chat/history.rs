@@ -85,7 +85,7 @@ async fn summaries(
     mutes: &HashMap<String, bool>,
 ) -> Result<Vec<ThreadSummary>, PeerError> {
     let mut threads = Vec::new();
-    for body in list_threads(tx).await? {
+    for body in list_threads(tx, ctx.key()).await? {
         let id = body.thread_id;
         let newest = OrderedPage::Before {
             cursor: None,

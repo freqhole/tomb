@@ -14,7 +14,7 @@ import { isFriend, type createDeviceDirectory } from "./directory.js";
 export function createDeviceExchange(ctx: {
   readonly key: PeerKey;
   readonly options: { readonly transport: Transport };
-  dial(device: PeerKey): Promise<DialResult>;
+  dial(device: PeerKey, identity: PeerKey): Promise<DialResult>;
   freezeIfRetired(): Promise<boolean>;
   readonly devices?: ReturnType<typeof createDeviceDirectory>;
   readonly audience: PresenceAudience;
@@ -54,7 +54,7 @@ export function createDeviceExchange(ctx: {
     let opened: Stream | undefined;
     try {
       if (stream === undefined) {
-        const dialed = await ctx.dial(device);
+        const dialed = await ctx.dial(device, peer);
         if (!dialed.ok) {
           if (entry.history === history) delete entry.history;
           return;

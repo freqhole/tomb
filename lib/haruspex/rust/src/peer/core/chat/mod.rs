@@ -213,6 +213,7 @@ pub enum SealStatus {
 pub enum ChatErrorCode {
     Unavailable,
     NotFound,
+    StaleThread,
     NotAFriend,
     Blocked,
     InvalidText,
@@ -226,6 +227,7 @@ impl ChatErrorCode {
         match self {
             Self::Unavailable => "unavailable",
             Self::NotFound => "not_found",
+            Self::StaleThread => "stale_thread",
             Self::NotAFriend => "not_a_friend",
             Self::Blocked => "blocked",
             Self::InvalidText => "invalid_text",

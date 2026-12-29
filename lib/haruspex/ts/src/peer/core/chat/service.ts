@@ -28,7 +28,7 @@ const reasonFor = (error: unknown) =>
 export async function readThreads(ctx: CoreContext): Promise<ThreadSummary[]> {
   const reads = await ctx.syncStore.chatReads();
   const mutes = await ctx.syncStore.chatMutes();
-  const threads = await reading(ctx.store, async (tx) => Promise.all((await listThreads(tx)).map(async ({ body }) => {
+  const threads = await reading(ctx.store, async (tx) => Promise.all((await listThreads(tx, ctx.key)).map(async ({ body }) => {
     const { threadId: id, createdAt } = body;
     const [lastMessage] = await pageMessages(tx, id, { limit: 1 });
     const readUpTo = reads.get(id);

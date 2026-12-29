@@ -14,7 +14,7 @@ export interface ChatChannel<E extends { readonly code: string; readonly message
   onEvent(listener: (event: { readonly type: string; readonly item?: unknown }) => void): Cancel;
 }
 
-const reasons = z.enum(["unavailable", "not_found", "not_a_friend", "blocked", "invalid_text", "invalid_reaction", "failed"] satisfies ChatFailureReason[]);
+const reasons = z.enum(["unavailable", "not_found", "stale_thread", "not_a_friend", "blocked", "invalid_text", "invalid_reaction", "failed"] satisfies ChatFailureReason[]);
 
 export function createRemoteChat<E extends { readonly code: string; readonly message: string }>(
   channel: ChatChannel<E>, limited: (error: E) => LimitReached | undefined,

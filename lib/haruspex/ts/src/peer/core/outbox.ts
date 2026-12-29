@@ -12,6 +12,7 @@ import type {
 } from "../outbox.js";
 import type { Cancel, Clock } from "../ports.js";
 
+export const OUTBOX_UNREACHABLE = "unreachable";
 const kind = "peer_outbox";
 const log = logger("peer.chat.outbox");
 const recordLimits = DEFAULT_RECORD_LIMITS;
@@ -245,7 +246,9 @@ export function createOutbox(options: {
       if (!active(body) || (target !== undefined && body.target !== target) ||
           (kind !== undefined && body.kind !== kind)) continue;
       const due = dueAt(body) <= now;
-      if (due || (trigger === "opportunistic" && handlers.has(body.kind))) {
+      const handler = handlers.get(body.kind);
+      if (due || (trigger === "opportunistic" && handler && (target !== undefined ||
+          body.lastError !== OUTBOX_UNREACHABLE || handler.retryEarlyAfterUnreachable))) {
         attempts.push(run(body.id, due ? "scheduled" : trigger));
       }
     }

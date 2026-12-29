@@ -16,7 +16,7 @@ import type { Ciphertext } from "../../chat.js";
 import { wireItem } from "../chat/seal.js";
 import { carryAll } from "../chat/service.js";
 import type { CoreContext, Sealed } from "../context.js";
-import { dialDevice } from "../devices/dial.js";
+import { dialDevice, targets } from "../devices/dial.js";
 import { isFriend } from "../devices/directory.js";
 import { decodeWire, encodeWire, hello, PULL_TIMEOUT_MS, type WireMessage } from "../relay/session.js";
 import { createWireCarrier, type Greeted } from "./carrier.js";
@@ -49,7 +49,7 @@ export function createSealed(ctx: CoreContext, take: (sealed: Ciphertext) => Pro
     }
   }
 
-  const active = async (identity: PeerKey) => [...await ctx.devices?.active(identity) ?? [identity]];
+  const active = async (identity: PeerKey) => [...await targets(ctx, identity)];
 
   async function offer(): Promise<Uint8Array> {
     const bundles = await seal.offer?.(now()) ?? [];

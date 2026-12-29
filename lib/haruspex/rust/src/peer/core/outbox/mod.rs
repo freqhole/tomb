@@ -31,6 +31,7 @@ const STORAGE: &str = "peer_outbox";
 const DAY: i64 = 86_400_000;
 const SCHEDULE: &[i64] = &[60_000, 300_000, 1_800_000, 7_200_000, 43_200_000];
 const MAX_WRITE_ATTEMPTS: usize = 16;
+pub(super) const OUTBOX_UNREACHABLE: &str = "unreachable";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum OutboxStatus {
@@ -139,6 +140,10 @@ pub trait OutboxKind: Send + Sync {
     fn max_attempts(&self) -> Option<u64> {
         None
     }
+    /// allow an untargeted sweep to retry an "unreachable" result before it is due.
+    fn retry_early_after_unreachable(&self) -> bool {
+        false
+    }
 }
 
 #[async_trait]
@@ -154,6 +159,10 @@ pub(super) trait OutboxHandler: Send + Sync {
     }
     fn policy(&self) -> Option<&dyn OutboxKind> {
         None
+    }
+    fn retry_early_after_unreachable(&self) -> bool {
+        self.policy()
+            .is_some_and(OutboxKind::retry_early_after_unreachable)
     }
 }
 
@@ -651,20 +660,28 @@ impl Context {
                     && target.as_ref().is_none_or(|to| to == &item.target)
                     && kind.as_ref().is_none_or(|kind| kind == &item.kind)
             });
-        self.outbox_sweep_items(items, due.is_none()).await
+        self.outbox_sweep_items(items, due.is_none(), target.is_some())
+            .await
     }
 
     pub(super) async fn outbox_sweep_items(
         self: &Arc<Self>,
         items: impl IntoIterator<Item = OutboxItem>,
         opportunistic: bool,
+        targeted: bool,
     ) -> Result<(), PeerError> {
         let now = self.options.clock.now();
         let mut attempts = tokio::task::JoinSet::new();
         for item in items {
             let trigger = if self.outbox.due(&item) <= now {
                 Trigger::Scheduled
-            } else if opportunistic && self.outbox.handler(&item.kind).is_some() {
+            } else if opportunistic
+                && self.outbox.handler(&item.kind).is_some_and(|handler| {
+                    targeted
+                        || item.last_error.as_deref() != Some(OUTBOX_UNREACHABLE)
+                        || handler.retry_early_after_unreachable()
+                })
+            {
                 Trigger::Reachable
             } else {
                 continue;

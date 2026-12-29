@@ -103,7 +103,7 @@ describe("chat previews", () => {
     }
   });
 
-  it("shows a translated safe refusal reason without exposing its detail", async () => {
+  it.each([true, false])("uses the snapshot thread if present (%s) and shows a safe refusal", async (hasThread) => {
     const world = buildWorld(["nancy"]);
     const original = world.peers.nancy;
     const base = await original.snapshot();
@@ -115,10 +115,11 @@ describe("chat previews", () => {
         sealed: [{ peer: cast.sluggo.key, state: "ready", devices: [], suite: "test", classicalOnly: false }] },
     };
     const send = vi.fn(async (): Promise<ChatResult<string>> => ({
-      ok: false, reason: "limit_reached", limit: "chatText", max: 1, current: 2, detail: "private secret",
+      ok: false, reason: "stale_thread", detail: "private secret",
     }));
+    const open = vi.fn(async (): Promise<ChatResult<string>> => ({ ok: true, value: "derived" }));
     const peer: PeerChatBinding["peer"] = {
-      key: original.key, subscribe: original.subscribe, chat: { ...original.chat, send },
+      key: original.key, subscribe: original.subscribe, chat: { ...original.chat, send, open },
     };
     const thread: ChatThreadView = {
       id: "thread", members: [person], createdAt: 0, lastActivityAt: 0, unread: 0, muted: false,
@@ -127,7 +128,7 @@ describe("chat previews", () => {
     setLogSink((_level, line) => lines.push(line));
     const host = document.createElement("div");
     document.body.appendChild(host);
-    const dispose = render(() => <PeerChatThread peer={peer} snapshot={snapshot} thread={thread}>
+    const dispose = render(() => <PeerChatThread peer={peer} snapshot={snapshot} friend={person} thread={hasThread ? thread : undefined}>
       {(body, composer) => <>{body}{composer}</>}
     </PeerChatThread>, host);
     try {
@@ -135,11 +136,14 @@ describe("chat previews", () => {
       input.value = "private draft";
       input.dispatchEvent(new Event("input", { bubbles: true }));
       host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("limit reached"));
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("this conversation is stale"));
+      if (hasThread) expect(open).not.toHaveBeenCalled();
+      else expect(open).toHaveBeenCalledExactlyOnceWith(person.id);
+      expect(send).toHaveBeenCalledExactlyOnceWith(hasThread ? thread.id : "derived", { text: "private draft" });
       expect(input.value).toBe("private draft");
       expect(host.textContent).not.toContain("private secret");
       expect(lines.join(" ")).not.toContain("private");
-      expect(lines).toContain('[hx solid.chat.peer.action-refused] chat action refused {"reason":"limit_reached"}');
+      expect(lines).toContain('[hx solid.chat.peer.action-refused] chat action refused {"reason":"stale_thread"}');
     } finally {
       dispose();
       host.remove();

@@ -208,11 +208,12 @@ it("isolates failing observers and keeps subscriptions across restart until canc
   w.network.setOnline(sluggo.key, false);
   await w.peers.nancy.addFriend(sluggo.key);
   await w.peers.nancy.restart();
-  w.clock.advance(31_000);
+  await w.peers.nancy.idle();
+  w.clock.advance(60_000);
   await w.peers.nancy.idle();
   expect(received.map(({ kind }) => kind)).toEqual(["dial_failed", "retried", "dial_failed"]);
   cancel();
-  w.clock.advance(60_000);
+  w.clock.advance(300_000);
   await w.peers.nancy.idle();
   expect(received).toHaveLength(3);
   expect(events(w, "nancy", "retried").map(({ attempt }) => attempt)).toEqual([1, 2]);

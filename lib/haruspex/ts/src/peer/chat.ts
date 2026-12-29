@@ -70,7 +70,7 @@ export interface ChatHistory {
   after(cursor: ChatCursor, limit: number): Promise<ChatPage>;
 }
 
-export type ChatFailureReason = "unavailable" | "not_found" | "not_a_friend" | "blocked" | "invalid_text" | "invalid_reaction" | "failed";
+export type ChatFailureReason = "unavailable" | "not_found" | "stale_thread" | "not_a_friend" | "blocked" | "invalid_text" | "invalid_reaction" | "failed";
 
 export type ChatResult<T = void> =
   | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })

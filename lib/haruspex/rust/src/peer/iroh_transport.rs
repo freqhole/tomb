@@ -214,6 +214,8 @@ pub struct IrohTransport {
     closing: Closing,
     router: Router,
     shutdown_lock: AsyncMutex<()>,
+    dial_slots: tokio::sync::Semaphore,
+    next_dial: AsyncMutex<tokio::time::Instant>,
 }
 
 /// streams still flushing their last frames; shutdown waits for them.
@@ -263,6 +265,8 @@ impl IrohTransport {
             closing,
             router,
             shutdown_lock: AsyncMutex::new(()),
+            dial_slots: tokio::sync::Semaphore::new(4),
+            next_dial: AsyncMutex::new(tokio::time::Instant::now()),
         })
     }
 
@@ -275,6 +279,7 @@ impl IrohTransport {
     /// closes the listener and all active connections.
     pub async fn shutdown(&self) -> io::Result<()> {
         let _guard = self.shutdown_lock.lock().await;
+        self.dial_slots.close();
         let closing = std::mem::take(&mut *self.closing.lock().unwrap());
         let _ = tokio::time::timeout(DIAL_TIMEOUT, closing.join_all()).await;
         let result = self.router.shutdown().await.map_err(io::Error::other);
@@ -330,6 +335,23 @@ impl Transport for IrohTransport {
                 return Err(DialError::new(
                     DialErrorKind::Refused,
                     Some("address book returned an address for a different node id".to_owned()),
+                ));
+            }
+            let _slot = self.dial_slots.acquire().await.map_err(|_| {
+                DialError::new(
+                    DialErrorKind::Refused,
+                    Some("iroh transport has closed".into()),
+                )
+            })?;
+            {
+                let mut next = self.next_dial.lock().await;
+                tokio::time::sleep_until(*next).await;
+                *next = tokio::time::Instant::now() + Duration::from_millis(100);
+            }
+            if self.dial_slots.is_closed() {
+                return Err(DialError::new(
+                    DialErrorKind::Refused,
+                    Some("iroh transport has closed".into()),
                 ));
             }
 
@@ -425,16 +447,17 @@ impl std::fmt::Debug for IrohProtocolHandler {
 impl ProtocolHandler for IrohProtocolHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let node_id = connection.remote_id().to_string();
+        let peer = &node_id[..8];
         let Some(from) = peer_key_from_node_id(&node_id) else {
             self.unmapped_node_id_count.fetch_add(1, Ordering::Relaxed);
             tracing::warn!(
                 code = "transport.unmapped_peer",
+                %peer,
                 "iroh transport closed a connection with an unmapped node id"
             );
             connection.close(0u32.into(), b"unmapped node id");
             return Ok(());
         };
-        let peer = hex::encode(&from.public_key[..from.public_key.len().min(4)]);
         tracing::debug!(%peer, "iroh transport accepted a mapped connection");
         let (send, recv) = connection.accept_bi().await.inspect_err(|_| {
             tracing::warn!(

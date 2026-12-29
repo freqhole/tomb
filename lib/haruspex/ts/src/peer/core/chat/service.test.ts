@@ -18,37 +18,39 @@ afterEach(async () => {
 });
 
 async function seeded() {
-  const world = buildWorld(["nancy", "sluggo"]);
+  const world = buildWorld(["nancy", "sluggo", "phil"]);
   worlds.push(world);
-  const { nancy, sluggo } = world.peers;
-  const seed = (thread: string, at: number, author: PeerKey) => writeChatHistory(world.stores.nancy, {
-    thread: { threadId: thread, members: [nancy.key, sluggo.key], createdAt: at },
-    messages: [1, 2, 3].map((n) => ({ id: `${thread}-${n}`, author, sentAt: at + n, text: `${thread} ${n}` })),
+  const { nancy, sluggo, phil } = world.peers;
+  const older = pairThread(nancy.key, phil.key);
+  const newer = pairThread(nancy.key, sluggo.key);
+  const seed = (thread: string, label: string, at: number, author: PeerKey) => writeChatHistory(world.stores.nancy, {
+    thread: { threadId: thread, members: [nancy.key, author], createdAt: at },
+    messages: [1, 2, 3].map((n) => ({ id: `${label}-${n}`, author, sentAt: at + n, text: `${label} ${n}` })),
   });
-  await seed("older", 1000, sluggo.key);
-  await seed("newer", 2000, sluggo.key);
-  return { world, nancy, sluggo };
+  await seed(older, "older", 1000, phil.key);
+  await seed(newer, "newer", 2000, sluggo.key);
+  return { world, nancy, sluggo, older, newer };
 }
 
 it("lists threads by latest activity and moves the read marker forward only", async () => {
-  const { nancy, sluggo } = await seeded();
+  const { nancy, sluggo, older, newer } = await seeded();
   const threads = await nancy.chat.threads();
   expect(threads.map(({ id, unread, lastActivityAt }) => ({ id, unread, lastActivityAt }))).toEqual([
-    { id: "newer", unread: 3, lastActivityAt: 2003 }, { id: "older", unread: 3, lastActivityAt: 1003 },
+    { id: newer, unread: 3, lastActivityAt: 2003 }, { id: older, unread: 3, lastActivityAt: 1003 },
   ]);
   expect(threads[0].members).toEqual([sluggo.key]);
-  expect(await nancy.chat.markRead("newer", { at: 2002, id: "newer-2" })).toEqual({ ok: true });
-  expect(await nancy.chat.markRead("newer", { at: 2001, id: "newer-1" })).toEqual({ ok: true });
+  expect(await nancy.chat.markRead(newer, { at: 2002, id: "newer-2" })).toEqual({ ok: true });
+  expect(await nancy.chat.markRead(newer, { at: 2001, id: "newer-1" })).toEqual({ ok: true });
   const after = await nancy.snapshot();
-  expect(after.chat.threads.find(({ id }) => id === "newer")).toMatchObject({ unread: 1, readUpTo: { at: 2002, id: "newer-2" } });
+  expect(after.chat.threads.find(({ id }) => id === newer)).toMatchObject({ unread: 1, readUpTo: { at: 2002, id: "newer-2" } });
   expect(after.chat.unreadTotal).toBe(4);
   expect(after.chat.threads[0].members[0]).toMatchObject({ id: sluggo.key });
   expect(await nancy.chat.markRead("missing", { at: 1, id: "x" })).toMatchObject({ ok: false, reason: "not_found" });
 });
 
 it("pages history in both directions with a cursor that continues the walk", async () => {
-  const { nancy } = await seeded();
-  const history = nancy.chat.messages("older");
+  const { nancy, older } = await seeded();
+  const history = nancy.chat.messages(older);
   const first = await history.before(undefined, 2);
   expect(first.items.map(({ id }) => id)).toEqual(["older-3", "older-2"]);
   const second = await history.before(first.next, 2);
@@ -62,11 +64,11 @@ it("pages history in both directions with a cursor that continues the walk", asy
 it("answers send and open with typed failures and never sends", async () => {
   const logs: string[] = [];
   setLogSink((_level, line) => logs.push(line));
-  const { world, nancy, sluggo } = await seeded();
-  expect(await nancy.chat.send("older", { text: "x".repeat(4001) }))
+  const { world, nancy, sluggo, older } = await seeded();
+  expect(await nancy.chat.send(older, { text: "x".repeat(4001) }))
     .toMatchObject({ ok: false, reason: "limit_reached", limit: "chatText", max: 4000, current: 4001 });
-  expect(await nancy.chat.send("older", { text: "😀".repeat(4000) })).toMatchObject({ ok: false, reason: "unavailable" });
-  expect(await nancy.chat.send("older", { text: "  " })).toMatchObject({ ok: false, reason: "invalid_text" });
+  expect(await nancy.chat.send(older, { text: "😀".repeat(4000) })).toMatchObject({ ok: false, reason: "unavailable" });
+  expect(await nancy.chat.send(older, { text: "  " })).toMatchObject({ ok: false, reason: "invalid_text" });
   expect(await nancy.chat.send("missing", { text: "hi" })).toMatchObject({ ok: false, reason: "not_found" });
   expect(await nancy.chat.open(sluggo.key)).toMatchObject({ ok: false, reason: "not_a_friend" });
   expect(await nancy.addFriend(sluggo.key)).toMatchObject({ ok: true });
@@ -75,7 +77,7 @@ it("answers send and open with typed failures and never sends", async () => {
   expect(await sluggo.respondToRequest(request.id, "accept")).toMatchObject({ ok: true });
   await settleScenario(world.env);
   expect(await nancy.chat.open(sluggo.key)).toMatchObject({ ok: false, reason: "unavailable" });
-  expect((await nancy.chat.messages("older").before(undefined, 10)).items).toHaveLength(3);
+  expect((await nancy.chat.messages(older).before(undefined, 10)).items).toHaveLength(3);
   expect(logs).toContain('[hx peer.core.chat.text-limit] chat queue refused {"reason":"limit_reached"}');
   expect(logs).toContain('[hx peer.core.chat.text-invalid] chat queue refused {"reason":"invalid_text"}');
   expect(logs.join(" ")).not.toContain("😀");
@@ -107,6 +109,47 @@ it("logs typed store and validation failures without details, preserving the res
     expect(logs.at(-1)).toBe(`[hx peer.core.chat.receive-failed] chat receive failed {"reason":"${reason}"}`);
   }
   expect(logs.join(" ")).not.toContain("private");
+});
+
+it("hides a legacy thread, refuses sends to it, and receives in the derived thread", async () => {
+  const sender = cast.sluggo.key;
+  const seal = {
+    seal: vi.fn(), acked: vi.fn(),
+    open: vi.fn(async (body: Uint8Array) => ({
+      chats: [{ sender, peer: sender, contentType: "haruspex:chat", body }], carry: [], taken: true,
+    })),
+  };
+  const world = buildAddressWorld(["nancy", "sluggo"], undefined, undefined, () => ({ chat: { seal } }));
+  worlds.push(world);
+  const { nancy, sluggo } = world.peers;
+  await nancy.addFriend(sluggo.key);
+  await settleScenario(world.env);
+  await sluggo.respondToRequest((await sluggo.snapshot()).requests.incoming[0].id, "accept");
+  await settleScenario(world.env);
+  const legacy = "chat-thread:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  await writeChatHistory(world.stores.nancy, {
+    thread: { threadId: legacy, members: [nancy.key, sluggo.key], createdAt: 1 },
+    messages: [{ id: "old", author: sluggo.key, sentAt: 2, text: "old preview" }],
+  });
+  expect(await nancy.chat.send(legacy, { text: "hello" })).toMatchObject({ ok: false, reason: "stale_thread" });
+  expect((await nancy.outbox.list({ kind: "chat-message" })).items).toEqual([]);
+  expect(seal.seal).not.toHaveBeenCalled();
+  expect(await nancy.chat.threads()).toEqual([]);
+  expect((await nancy.snapshot()).chat).toMatchObject({ threads: [], unreadTotal: 0 });
+  const inbox = nancy.inbox.list({ kind: "chat-message" });
+  await vi.waitFor(() => expect(inbox.status()).toBe("idle"));
+  expect(inbox.items()).toEqual([]);
+
+  const body = encode(textContent("00000000000000000000000000000001", 3, "new preview"));
+  expect(await nancy.chat.receive(ciphertextFromSealed(body))).toEqual({ ok: true });
+  const thread = pairThread(nancy.key, sluggo.key);
+  expect((await nancy.chat.messages(thread).before(undefined, 10)).items.map(message => message.text)).toEqual(["new preview"]);
+  const snapshot = (await nancy.snapshot()).chat;
+  expect(snapshot.threads).toHaveLength(1);
+  expect(snapshot).toMatchObject({ unreadTotal: 1, threads: [{ id: thread, unread: 1, lastMessage: { text: "new preview" } }] });
+  const updatedInbox = nancy.inbox.list({ kind: "chat-message" });
+  await vi.waitFor(() => expect(updatedInbox.status()).toBe("idle"));
+  expect(updatedInbox.items().map(entry => entry.target.id)).toEqual([thread]);
 });
 
 it("caps active reactions and replaces an unsealed register without adding an outbox item", async () => {

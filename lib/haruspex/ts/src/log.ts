@@ -1,10 +1,13 @@
 export type LogLevel = "debug" | "info" | "warn" | "error";
-export type LogFields = { reason?: string; attempt?: number; trigger?: string; status?: string };
+export type LogFields = {
+  reason?: string; attempt?: number; trigger?: string; status?: string;
+  stored?: string; derived?: string; peer?: string; members?: string[]; canonical?: boolean;
+};
 export type LogSink = (level: LogLevel, line: string) => void;
 
 const levels: Record<LogLevel | "silent", number> = { debug: 10, info: 20, warn: 30, error: 40, silent: 50 };
 const values = new Set([
-  "failed", "unavailable", "not_found", "not_a_friend", "blocked", "invalid_text", "invalid_reaction",
+  "failed", "unavailable", "not_found", "stale_thread", "not_a_friend", "blocked", "invalid_text", "invalid_reaction",
   "limit_reached", "invalid", "expired", "scheduled", "manual", "opportunistic", "retry", "accepted",
   "cancelled", "fail", "waiting", "delivered", "pending", "closed", "malformed", "unknown",
   "conflict", "claim_conflict", "claim_mismatch", "unsupported_version", "corrupt_record", "zod_error",
@@ -35,6 +38,12 @@ function readFilters(): Map<string, number> {
 export function refreshLogFilters(): void { filters = readFilters(); }
 export function setLogSink(next: LogSink | undefined): void { sink = next; }
 
+/** log only the first four bytes of a hexadecimal diagnostic id. */
+export function shortId(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  return /^(?:(?:chat-thread|ed25519-v1|p256-v1):)?([a-fA-F0-9]{8})[a-fA-F0-9]*$/.exec(value)?.[1]?.toLowerCase();
+}
+
 function levelFor(namespace: string): number {
   let level = filters.get("*") ?? levels.warn;
   let longest = 0;
@@ -59,6 +68,13 @@ function safeFields(fields?: LogFields): LogFields {
     if (typeof value === "string" && values.has(value)) safe[key] = value;
   }
   if (Number.isSafeInteger(fields.attempt) && fields.attempt! >= 0 && fields.attempt! <= 10000) safe.attempt = fields.attempt;
+  for (const key of ["stored", "derived", "peer"] as const) {
+    const value = fields[key];
+    if (typeof value === "string" && /^[a-f0-9]{8}$/.test(value)) safe[key] = value;
+  }
+  if (Array.isArray(fields.members) && fields.members.length === 2 &&
+      fields.members.every(value => typeof value === "string" && /^[a-f0-9]{8}$/.test(value))) safe.members = fields.members;
+  if (typeof fields.canonical === "boolean") safe.canonical = fields.canonical;
   return safe;
 }
 

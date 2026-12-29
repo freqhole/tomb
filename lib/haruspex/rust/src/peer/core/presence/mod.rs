@@ -24,6 +24,7 @@ const STALE_AFTER_MS: i64 = 90_000;
 #[derive(Default)]
 pub(super) struct Presence {
     tick: Option<Cancel>,
+    sending: HashSet<PeerKey>,
     devices: HashMap<PeerKey, HashMap<PeerKey, (u64, Cancel)>>,
     generation: u64,
     #[cfg(feature = "test-utils")]
@@ -90,10 +91,7 @@ impl Context {
                 let result = async {
                     ctx.ensure_hydrated().await?;
                     let mut state = ctx.state.lock().await;
-                    if ctx.beat_all(&mut state).await? {
-                        ctx.ensure_presence_tick(&mut state)?;
-                    }
-                    Ok::<(), PeerError>(())
+                    ctx.beat_all(&mut state).await
                 }
                 .await;
                 if let Err(error) = result {
@@ -132,10 +130,7 @@ impl Context {
         state: &mut State,
     ) -> Result<(), PeerError> {
         state.presence.tick = None;
-        if self.beat_all(state).await? {
-            self.ensure_presence_tick(state)?;
-        }
-        Ok(())
+        self.beat_all(state).await
     }
 
     async fn send_heartbeat(&self, peer: &PeerKey) -> Result<(), PeerError> {
@@ -148,18 +143,46 @@ impl Context {
             username: self.options.identity.name.clone(),
             app_payload: None,
         });
-        match self.send(peer, serde_json::to_value(message)?).await {
-            Err(PeerError::Dial(error)) => {
-                tracing::debug!("presence dial failed: {error}");
-                Ok(())
-            }
-            result => result,
-        }
+        self.send(peer, serde_json::to_value(message)?).await
     }
 
-    pub(super) async fn beat_all(self: &Arc<Self>, state: &mut State) -> Result<bool, PeerError> {
+    fn queue_heartbeat(self: &Arc<Self>, state: &mut State, peer: PeerKey) {
+        if !state.presence.sending.insert(peer.clone()) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        self.tasks.lock().unwrap().spawn_on(
+            async move {
+                let Some(ctx) = weak.upgrade() else { return };
+                let result = async {
+                    {
+                        let state = ctx.state.lock().await;
+                        if !Self::sharing(&state) {
+                            return Ok(());
+                        }
+                        let snapshot = ctx.read(ctx.scope([&peer])).await?;
+                        let edge = snapshot.edges.iter().find(|edge| {
+                            edge.peer_key.as_ref() == Some(&peer) && edge.deleted_at.is_none()
+                        });
+                        if !may_receive_presence(state.audience, edge) {
+                            return Ok(());
+                        }
+                    }
+                    ctx.send_heartbeat(&peer).await
+                }
+                .await;
+                if let Err(error) = result {
+                    ctx.finding("presence_send_failed", error);
+                }
+                ctx.state.lock().await.presence.sending.remove(&peer);
+            },
+            &self.runtime,
+        );
+    }
+
+    pub(super) async fn beat_all(self: &Arc<Self>, state: &mut State) -> Result<(), PeerError> {
         if !Self::sharing(state) {
-            return Ok(false);
+            return Ok(());
         }
         let snapshot = self.read(self.scope(state.known.iter())).await?;
         let mut recipients = 0;
@@ -167,10 +190,13 @@ impl Context {
             let Some(peer) = &edge.peer_key else { continue };
             if peer != self.key() && may_receive_presence(state.audience, Some(edge)) {
                 recipients += 1;
-                self.send_heartbeat(peer).await?;
+                self.queue_heartbeat(state, peer.clone());
             }
         }
-        Ok(recipients > 0)
+        if recipients > 0 {
+            self.ensure_presence_tick(state)?;
+        }
+        Ok(())
     }
 
     pub(super) async fn beat_to(
@@ -188,7 +214,7 @@ impl Context {
             .find(|edge| edge.peer_key.as_ref() == Some(peer) && edge.deleted_at.is_none());
         if may_receive_presence(state.audience, edge) {
             self.ensure_presence_tick(state)?;
-            self.send_heartbeat(peer).await?;
+            self.queue_heartbeat(state, peer.clone());
         }
         Ok(())
     }

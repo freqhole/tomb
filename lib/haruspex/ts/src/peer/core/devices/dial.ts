@@ -7,7 +7,7 @@ export function targets(ctx: CoreContext, identity: PeerKey): Promise<readonly P
 }
 
 export async function dialDevice(ctx: CoreContext, identity: PeerKey, device: PeerKey): Promise<Stream | undefined> {
-  const dialed = await ctx.dial(device);
+  const dialed = await ctx.dial(device, identity);
   if (dialed.ok) return dialed.stream;
   if (ctx.trace.active) ctx.trace.emit({ kind: "dial_failed", to: identity, reason: dialed.error.kind });
 }

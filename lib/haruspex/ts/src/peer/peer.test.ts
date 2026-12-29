@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { cast, castSigner, createSeqIds } from "../testing/peer/cast.js";
-import { buildWorld } from "../testing/peer/world.js";
+import { buildWorld, countingTransport } from "../testing/peer/world.js";
 import { createPeer, createPeerSocialSnapshot } from "./peer.js";
 import { createPeerCoreStore } from "./core/ids.js";
 import { createMemorySocialStore } from "../social/store/memory.js";
@@ -245,6 +245,59 @@ it("expires an in-flight send even if its handler never settles", async () => {
     expect(await nancy.outbox.list({ status: "failed" })).toMatchObject({
       items: [{ id: "slow", attempts: 2, lastError: "expired", nextAttemptAt: null }],
     });
+  } finally {
+    await nancy.close();
+  }
+});
+
+it("keeps unreachable request dials within their retry budget after local reconnects", async () => {
+  const dials: string[] = [];
+  const { peers: { nancy }, clock, network } = buildWorld(["nancy"], transport => countingTransport(transport, dials));
+  const targets = [cast.sluggo.key, cast.fritzi.key];
+  try {
+    for (const target of targets) expect(await nancy.addFriend(target)).toEqual({ ok: true });
+    for (let i = 0; i < 5; i++) {
+      clock.advance(10_000);
+      network.setOnline(nancy.key, false);
+      network.setOnline(nancy.key, true);
+      await network.settle();
+      await nancy.idle();
+    }
+    const { items } = await nancy.outbox.list({ kind: "friend-request" });
+    expect(items).toHaveLength(targets.length);
+    expect(items.map(item => item.attempts)).toEqual([1, 1]);
+    expect(dials.filter(to => targets.some(target => target === to))).toHaveLength(targets.length);
+    clock.advance(10_000);
+    await nancy.idle();
+    expect(dials.filter(to => targets.some(target => target === to))).toHaveLength(2 * targets.length);
+  } finally {
+    await nancy.close();
+  }
+});
+
+it.each([undefined, true])("retries an unreachable item early on local reconnect only with opt-in (%s)", async (optIn) => {
+  const { peers: { nancy }, clock, network } = buildWorld(["nancy"]);
+  const target = cast.sluggo.key;
+  const send = vi.fn(() => ({ status: "retry", reason: "unreachable" }) as const);
+  nancy.registerOutboxKind("custom", { send, schedule: [2_000], retryEarlyAfterUnreachable: optIn });
+  try {
+    expect(await nancy.outbox.enqueue({ id: "custom", kind: "custom", target, payloadRef: "payload" }))
+      .toMatchObject({ ok: true, value: { attempts: 1, nextAttemptAt: clock.now() + 2_000 } });
+    network.setOnline(nancy.key, false);
+    network.setOnline(nancy.key, true);
+    await nancy.idle();
+    const afterReconnect = optIn ? 2 : 1;
+    expect(send).toHaveBeenCalledTimes(afterReconnect);
+
+    network.setOnline(target, false);
+    network.setOnline(target, true);
+    await network.settle();
+    await nancy.idle();
+    expect(send).toHaveBeenCalledTimes(afterReconnect + 1);
+
+    clock.advance(2_000);
+    await nancy.idle();
+    expect(send).toHaveBeenCalledTimes(afterReconnect + 2);
   } finally {
     await nancy.close();
   }

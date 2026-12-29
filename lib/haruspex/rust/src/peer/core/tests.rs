@@ -913,3 +913,38 @@ async fn an_accepted_request_notifies_before_the_stream_ends() {
     stream.close();
     network.settle().await.unwrap();
 }
+
+#[test]
+fn dial_meter_counts_every_device_of_a_friend_together() {
+    use crate::testing::peer::{cast_key, CastName};
+
+    let friend = cast_key(CastName::Nancy).clone();
+    let laptop = cast_key(CastName::Sluggo).clone();
+    let phone = cast_key(CastName::Fritzi).clone();
+    let stranger = cast_key(CastName::Butch).clone();
+    let mut meter = DialMeter::default();
+    meter.own(&friend, &[friend.clone(), laptop.clone(), phone.clone()]);
+
+    assert_eq!(meter.count(&friend, 0), (friend.clone(), 1));
+    assert_eq!(meter.count(&laptop, 1_000), (friend.clone(), 2));
+    assert_eq!(meter.count(&phone, 59_999), (friend.clone(), 3));
+    assert_eq!(meter.count(&stranger, 59_999), (stranger.clone(), 1));
+    assert_eq!(meter.count(&phone, 60_000), (friend, 1));
+}
+
+#[test]
+fn dial_meter_retains_owners_after_many_devices() {
+    use crate::testing::peer::{cast_key, CastName};
+
+    let friend = cast_key(CastName::Nancy).clone();
+    let first = cast_key(CastName::Sluggo).clone();
+    let mut meter = DialMeter::default();
+    meter.own(&friend, std::slice::from_ref(&first));
+    for index in 0u32..4097 {
+        let mut device = first.clone();
+        device.public_key[..4].copy_from_slice(&index.to_be_bytes());
+        meter.own(&friend, &[device]);
+    }
+
+    assert_eq!(meter.count(&first, 0), (friend, 1));
+}

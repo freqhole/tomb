@@ -168,6 +168,7 @@ export function buildAddressWorld<Name extends CastAddress>(
   const adapters = Object.fromEntries(names.map((name) => {
     const peer = peers[name];
     peer.registerOutboxKind("test-request", {
+      retryEarlyAfterUnreachable: true,
       send: ({ target }) => network.isOnline(signers.get(name)!.key) && network.isOnline(target)
         ? { status: "accepted" } : { status: "retry", reason: "unreachable" },
     });

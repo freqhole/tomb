@@ -19,7 +19,7 @@ use crate::{
 
 use super::{
     limits,
-    outbox::{OutboxDelivery, OutboxDraft, OutboxHandler, OutboxItem},
+    outbox::{OutboxDelivery, OutboxDraft, OutboxHandler, OutboxItem, OUTBOX_UNREACHABLE},
     proof, Context, PeerCore, PeerError, State,
 };
 
@@ -100,7 +100,7 @@ impl PeerCore {
             let sent = ctx.outbox_committed(item).await?;
             if let Some(error) = sent
                 .last_error
-                .filter(|error| !matches!(error.as_str(), "unreachable" | "awaiting_outcome"))
+                .filter(|error| !matches!(error.as_str(), OUTBOX_UNREACHABLE | "awaiting_outcome"))
             {
                 ctx.finding("send_failed", error);
             }
@@ -470,6 +470,10 @@ impl PeerCore {
 
 #[async_trait]
 impl OutboxHandler for FriendOutbox {
+    fn retry_early_after_unreachable(&self) -> bool {
+        false
+    }
+
     async fn cancel(
         &self,
         ctx: &Context,
@@ -501,7 +505,7 @@ impl OutboxHandler for FriendOutbox {
         use OutboxDelivery::*;
         let result = async {
             if item.attempts != 1 && ctx.state.lock().await.reachability == Reachability::Nobody {
-                return Ok(Retry("unreachable".into()));
+                return Ok(Retry(OUTBOX_UNREACHABLE.into()));
             }
             let snapshot = ctx.read(ctx.scope([&item.target])).await?;
             let Some(request) = snapshot.outbound_requests.iter().find(|request| {
@@ -542,7 +546,7 @@ impl OutboxHandler for FriendOutbox {
                     if item.attempts == 1 {
                         ctx.finding("send_failed", error);
                     }
-                    Retry("unreachable".into())
+                    Retry(OUTBOX_UNREACHABLE.into())
                 }
                 Err(error) => Retry(error.to_string()),
             })

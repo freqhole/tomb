@@ -22,7 +22,7 @@ import {
 import {
   ChatMessageStatusSchema, ChatReactionSchema, ChatReplySchema, ChatReplyStateSchema, StoredChatMessageSchema,
 } from "../../codegen/schema.js";
-import { CHAT_EXT_MAX, parse, type ChatContent, type Reply } from "./content.js";
+import { CHAT_EXT_MAX, pairThread, parse, type ChatContent, type Reply } from "./content.js";
 import { projectReactions, reaction, type ReactionRegister } from "./apply.js";
 
 export const CHAT_OUTBOX = "chat-message";
@@ -69,13 +69,15 @@ export const chatMessageSchema = StoredChatMessageSchema.extend({
   status: ChatMessageStatusSchema.optional(),
 }).strict();
 
-export async function listThreads(tx: SocialTransaction): Promise<{ row: OpaqueSocialRecord; body: ThreadRecord }[]> {
+export async function listThreads(tx: SocialTransaction, me: PeerKey): Promise<{ row: OpaqueSocialRecord; body: ThreadRecord }[]> {
   return (await tx.listOpaque(THREAD_KIND, DEFAULT_RECORD_LIMITS)).flatMap((row) => {
     const body = threadBody.safeParse(row.value);
     if (!body.success || row.id !== body.data.threadId) {
       throw new SocialStoreError("corrupt_record", "invalid chat thread record", row.id);
     }
-    return row.deletedAt === null ? [{ row, body: body.data }] : [];
+    if (row.deletedAt !== null) return [];
+    const peer = pairPeer(body.data, me);
+    return peer && pairThread(me, peer) !== body.data.threadId ? [] : [{ row, body: body.data }];
   });
 }
 
