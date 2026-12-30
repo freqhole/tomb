@@ -174,18 +174,30 @@ export async function receiveRelayItems(
     ctx.trace.emit({ kind: "delivered", items: message.items.map(({ id }) => id), peer: from, direction: "in" });
   }
   const taken: string[] = [];
-  for (const { id, kind, payload, suite, slot } of message.items) {
-    const bytes = fromBase64url(payload);
+  const waiting: (typeof message.items)[number][] = [];
+  let recheck = 0;
+  for (const entry of message.items) {
+    const { id, kind, payload } = entry;
     if (kind === MLS_KIND) {
-      if (await ctx.sealed?.receive({ kind, payload, suite, slot })) taken.push(id);
+      if (await ctx.sealed?.receive(entry)) {
+        taken.push(id);
+        recheck = waiting.length;
+      } else {
+        waiting.push(entry);
+      }
     } else if (kind !== FRIEND_REQUEST_KIND && kind !== FRIEND_OUTCOME_KIND) {
       ctx.emergent("relay_item_unknown", `a held item of kind ${kind} was dropped`, from, id);
       taken.push(id);
     } else {
+      const bytes = fromBase64url(payload);
       const item = bytes && readFriendPayload(kind, bytes, from, ctx.key);
       if (item === undefined) ctx.emergent("friend_proof_invalid", "a held friend statement that does not parse was dropped", from, id);
       else if (await handleFriend(ctx, from, item.event, item.signature, silent, item.authority, undefined, id)) taken.push(id);
     }
+  }
+  // a later welcome or commit in this batch may have opened an earlier orphan.
+  for (const entry of waiting.slice(0, recheck)) {
+    if (await ctx.sealed?.receive(entry)) taken.push(entry.id);
   }
   return taken;
 }

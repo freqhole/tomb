@@ -119,15 +119,15 @@ impl Context {
         app: &str,
         authority: &crate::identity::PeerKey,
     ) -> Result<(), super::PeerError> {
-        if self
+        let registered = self
             .inbox()
             .write_app(AppWrite::Register {
                 entry: AppEntry::new(app.to_owned(), app.to_owned(), 1),
                 if_absent: true,
             })
             .await
-            .map_err(|_| super::PeerError::Invalid("app registration failed"))?
-        {
+            .map_err(|_| super::PeerError::Invalid("app registration failed"))?;
+        if super::joined_apps::accept(self, authority, app).await? || registered {
             self.changed();
         }
         if let Some(ctx) = self.weak.upgrade() {

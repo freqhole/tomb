@@ -526,6 +526,8 @@ pub type ChatListener = Arc<dyn Fn(ChatEvent) + Send + Sync>;
 pub(super) struct ChatState {
     expiry: backlog::Expiry,
     mutation: tokio::sync::Mutex<()>,
+    #[cfg(feature = "seal")]
+    pub(super) ticket_exchanges: super::sealed::TicketExchanges,
     listeners: Arc<Mutex<BTreeMap<u64, ChatListener>>>,
     next: AtomicU64,
 }

@@ -4,6 +4,9 @@ import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
+import { buildWorld } from "../../../testing/peer/world.js";
+import { cast } from "../../../testing/peer/cast.js";
+import { shareFragment } from "../../../share/codec.js";
 import { stubListLayout } from "../list/test-layout.js";
 import type { Peer, PeerSnapshot } from "../../../peer/api.js";
 import { createRemotePeer } from "../../../peer/remote.js";
@@ -11,6 +14,7 @@ import { defaultUiTranslator } from "../../../i18n/index.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
 import { navigate, type SocialPanelRoute } from "./route.js";
 import { SocialPanel } from "./social-panel.jsx";
+import { Workspace } from "./workspace.jsx";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -33,6 +37,151 @@ const snapshot = {
   reachability: "friends",
   findings: [],
 };
+
+it("lists two walls by authority and keeps member controls separate from app administration", async () => {
+  const alice = cast.sluggo.key;
+  const carol = cast.fritzi.key;
+  const pending = cast.rollo.key;
+  let joinedApps = [alice, carol].map(authority => ({ authority, app: "wall", joined_at: 1 }));
+  let relayUse = "use";
+  const call = vi.fn(({ method }: { method: string }) => {
+    if (method === "access_remove_joined_app") {
+      joinedApps = joinedApps.filter(row => row.authority !== alice);
+      channel.emit({ type: "changed" });
+      return { ok: true as const, value: { ok: true } };
+    }
+    if (method === "apps_set_relay_use") {
+      relayUse = "off";
+      channel.emit({ type: "changed" });
+      return { ok: true as const, value: { ok: true } };
+    }
+    if (method === "listApps") return { ok: true as const, value: { ok: true, value: [
+      { id: "wall", name: "wall", relayUse, relay: { key: alice, provides: true } },
+      { id: "porch", name: "porch", relayUse: "use", relay: { key: pending, provides: true } },
+      { id: "other", name: "registered only", relayUse: "use" },
+    ] } };
+    return { ok: true as const, value: { ...snapshot, access: {
+      joinedApps, consent: [], appGrants: [], knocksIn: [],
+      knocksOut: [{ id: "pending", status: "pending", nodeId: pending, direction: "outbound", message: "",
+        scope: { kind: "resource", resourceId: "porch" }, app: "porch", createdAt: 1, decisions: [] }],
+    } } };
+  });
+  const channel = createLoopbackChannel(call);
+  const peer = createRemotePeer(channel);
+  const [route, setRoute] = createSignal<SocialPanelRoute>({ tab: "apps" });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <Workspace peer={peer} route={route()} onRouteChange={setRoute}
+    appDirectory={{ apps: [{ id: "wall", name: "host wall", access: "admin" }], onUpdate: vi.fn() }} />, host);
+  const row = (authority: string) => Array.from(host.querySelectorAll(".hx-app-row"))
+    .find(element => element.textContent?.includes(authority));
+  try {
+    const trigger = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    trigger.click();
+    await vi.waitFor(() => expect(host.querySelectorAll(".hx-app-row")).toHaveLength(4));
+    expect(host.textContent).not.toContain("registered only");
+    expect(row(alice)?.textContent).toContain("joined");
+    expect(row(carol)?.textContent).toContain("joined");
+    expect(row(pending)?.textContent).toContain("pending");
+
+    row(pending)!.querySelector<HTMLButtonElement>("[data-row-trigger]")!.click();
+    expect(host.querySelector(".hx-app-detail")?.textContent).toContain("waiting for an admin");
+    await vi.waitFor(() => expect(host.querySelector('.hx-app-detail [role="switch"]')).not.toBeNull());
+    host.querySelector<HTMLButtonElement>(".hx-app-detail__back")!.click();
+
+    row(alice)!.querySelector<HTMLButtonElement>("[data-row-trigger]")!.click();
+    const detail = host.querySelector(".hx-app-detail")!;
+    expect(detail.querySelector(".hx-app-detail__edit")).toBeNull();
+    expect(detail.textContent).not.toContain("holding for members");
+    const toggle = await vi.waitFor(() => {
+      const button = detail.querySelector<HTMLButtonElement>('[role="switch"]');
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    toggle.click();
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith({ method: "apps_set_relay_use", params: { app: "wall", use: "off" } }));
+    // the panel runs one command at a time; wait for the relay change to land before removing.
+    await vi.waitFor(() => expect(host.querySelector('.hx-app-detail [role="switch"]')?.getAttribute("aria-checked")).toBe("false"));
+    Array.from(host.querySelectorAll<HTMLButtonElement>(".hx-app-detail button")).find(button => button.textContent === "remove from this device")!.click();
+    await vi.waitFor(() => expect(row(alice)).toBeUndefined());
+    expect(row(carol)).toBeDefined();
+    expect(call).toHaveBeenCalledWith({ method: "access_remove_joined_app", params: { authority: alice, app: "wall" } });
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
+it.each(["local", "remote"] as const)("reviews and explicitly joins a pasted invite in the default Workspace with a %s peer", async kind => {
+  const fontSize = document.documentElement.style.fontSize;
+  document.documentElement.style.fontSize = "16px";
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(element: Element) {
+      queueMicrotask(() => {
+        if (element.classList.contains("hx-workspace__frame")) {
+          this.callback([{ target: element, contentRect: { width: 1000 } } as ResizeObserverEntry], this);
+        }
+      });
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  const input = { authority: cast.sluggo.key, resource: "wall", code: "invite_secret_12345" };
+  const inspect = vi.fn(async (_request: unknown) => ({ status: "available", role: "viewer", bound: false } as const));
+  const redeem = vi.fn(async (_request: unknown) => ({ status: "joined", role: "viewer" } as const));
+  const addFriend = vi.fn(async () => ({ ok: true as const }));
+  const local = kind === "local" ? buildWorld(["nancy"]).peers.nancy : undefined;
+  if (local) {
+    vi.spyOn(local.invites, "inspect").mockImplementation(inspect);
+    vi.spyOn(local.invites, "redeem").mockImplementation(redeem);
+    vi.spyOn(local, "addFriend").mockImplementation(addFriend);
+  }
+  const peer = local ?? createRemotePeer(createLoopbackChannel(async ({ method, params }) => ({
+    ok: true,
+    value: method === "invites_inspect" ? await inspect(params) : method === "invites_redeem" ? await redeem(params)
+      : method === "addFriend" ? await addFriend() : snapshot,
+  })));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <Workspace peer={peer} />, host);
+  const label = (element: Element) => element.textContent?.replace(/[\u2066-\u2069]/gu, "").trim();
+  const button = (text: string) => Array.from(host.querySelectorAll("button")).find(item => label(item) === text);
+  try {
+    const add = await vi.waitFor(() => {
+      const found = host.querySelector('[data-tour="friend-actions"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    add.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    const item = await vi.waitFor(() => {
+      const found = Array.from(document.querySelectorAll('[role="menuitem"]')).find(item => label(item) === "join with an invite");
+      expect(found).toBeDefined();
+      return found!;
+    });
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const text = host.querySelector("textarea")!;
+    text.value = shareFragment({ kind: "invite", nodeId: input.authority, resourceId: input.resource, code: input.code,
+      title: "wall", inviter: { key: input.authority, name: "sluggo" } });
+    text.dispatchEvent(new Event("input", { bubbles: true }));
+    button("review invite")!.click();
+    await vi.waitFor(() => expect(button("join wall")).toBeDefined());
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(input);
+    expect(redeem).not.toHaveBeenCalled();
+    expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
+    button("join wall")!.click();
+    await vi.waitFor(() => expect(label(host)).toContain("you joined wall as viewer"));
+    expect(redeem).toHaveBeenCalledExactlyOnceWith(input);
+    expect(addFriend).not.toHaveBeenCalled();
+  } finally {
+    dispose();
+    host.remove();
+    document.documentElement.style.fontSize = fontSize;
+    await local?.close();
+  }
+});
 
 it.each([undefined, false])("honors expandable=%s on a wide window", async expandable => {
   vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: true }));

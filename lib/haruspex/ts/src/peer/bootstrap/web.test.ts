@@ -33,6 +33,78 @@ function fakeNode(seed: Uint8Array) {
   };
 }
 
+it.each([true, false])("requests persistent browser storage and reports refusal (granted: %s)", async granted => {
+  const persist = vi.fn(async () => granted);
+  vi.stubGlobal("navigator", { storage: { persist } });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const bootstrap = openWebBootstrap({ appName: "persistent-storage", chat: false, middenFactory: seed => fakeNode(seed!) });
+    expect(await bootstrap.open()).toEqual({ ok: true });
+    expect(bootstrap.state()).toEqual({ phase: "empty" });
+    expect(await bootstrap.createIdentity({ name: "stored" })).toEqual({ ok: true });
+    const state = bootstrap.state();
+    if (state.phase !== "ready") throw new Error("not ready");
+    await state.peer.close();
+    expect(persist).toHaveBeenCalledOnce();
+    if (granted) expect(warn).not.toHaveBeenCalled();
+    else expect(warn).toHaveBeenCalledWith("[hx peer.bootstrap.web.storage-persistence-refused] browser refused persistent storage");
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it("keeps a second tab from opening the node and reuses the identity on reload", async () => {
+  const held = new Set<string>();
+  const request = async (name: string, options: LockOptions | ((lock: Lock) => unknown), callback?: (lock: Lock | null) => unknown) => {
+    const use = typeof options === "function" ? options : callback!;
+    if (held.has(name)) {
+      if (typeof options === "function" || !options.ifAvailable) throw new Error("unexpected queued lock");
+      return callback!(null);
+    }
+    held.add(name);
+    try {
+      return await use({ name, mode: "exclusive" });
+    } finally {
+      held.delete(name);
+    }
+  };
+  vi.stubGlobal("navigator", { locks: { request }, storage: { persist: async () => true } });
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const middenFactory = vi.fn((seed?: Uint8Array) => ({
+    ...fakeNode(seed!), async accept() { return new Promise<null>(() => {}); },
+  }));
+  const open = async (appName: string) => {
+    const bootstrap = openWebBootstrap({ appName, stores: { identity: "shared-browser-identity" }, chat: false, middenFactory });
+    expect(await bootstrap.open()).toEqual({ ok: true });
+    if (bootstrap.state().phase === "empty") expect(await bootstrap.createIdentity({ name: "one identity" })).toEqual({ ok: true });
+    const state = bootstrap.state();
+    if (state.phase !== "ready") throw new Error("not ready");
+    return state.peer;
+  };
+  const peers = [];
+  try {
+    const first = await open("first-tab");
+    peers.push(first);
+    await vi.waitFor(async () => expect((await first.snapshot()).connection).toBe("online"));
+
+    const second = await open("second-tab");
+    peers.push(second);
+    expect(second.key).toBe(first.key);
+    await vi.waitFor(async () => expect((await second.snapshot()).connection).toBe("offline"));
+    expect(middenFactory).toHaveBeenCalledOnce();
+
+    await first.close();
+    const reloaded = await open("first-tab");
+    peers.push(reloaded);
+    expect(reloaded.key).toBe(first.key);
+    await vi.waitFor(async () => expect((await reloaded.snapshot()).connection).toBe("online"));
+    expect(middenFactory).toHaveBeenCalledTimes(2);
+  } finally {
+    await Promise.all(peers.map(peer => peer.close()));
+    error.mockRestore();
+  }
+});
+
 
 it("reopens relay settings through a fresh browser bootstrap with the same identity", async () => {
   const peerKey = ed25519Signer(new Uint8Array(32).fill(45)).key;

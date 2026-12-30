@@ -143,6 +143,26 @@ impl PeerInvites<'_> {
 }
 
 impl Context {
+    /// use verified device history for app admission, never the identity claimed by a request.
+    pub(super) async fn app_request_identity(
+        &self,
+        from: &PeerKey,
+        is_friend: bool,
+    ) -> Result<Option<PeerKey>, PeerError> {
+        let identity = if is_friend {
+            Some(from.clone())
+        } else {
+            self.registered_identity_for_device(from).await?
+        };
+        let Some(identity) = identity else {
+            return Ok(None);
+        };
+        Ok(
+            (identity != *self.key() && self.app_peer_allowed(&identity).await?)
+                .then_some(identity),
+        )
+    }
+
     async fn exchange_invite(
         &self,
         input: &InviteInput,
@@ -284,16 +304,8 @@ impl Context {
         let Some(host) = self.options.resource_host.as_deref() else {
             return Ok(AppInviteAnswer::unavailable());
         };
-        if from == self.key() {
+        let Some(identity) = self.app_request_identity(from, is_friend).await? else {
             return Ok(AppInviteAnswer::unavailable());
-        }
-        let identity = if is_friend {
-            from.clone()
-        } else {
-            match self.registered_identity_for_device(from).await? {
-                Some(identity) => identity,
-                None => return Ok(AppInviteAnswer::unavailable()),
-            }
         };
         let now_ms = self.options.clock.now().get();
         if !self.invite_failures.lock().unwrap().has_room(

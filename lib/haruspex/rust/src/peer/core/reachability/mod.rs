@@ -168,6 +168,18 @@ pub(super) fn class(frame: &[u8]) -> (MessageClass, &'static str) {
 }
 
 impl Context {
+    pub(super) async fn app_peer_allowed(&self, peer: &PeerKey) -> Result<bool, PeerError> {
+        if self.state.lock().await.reachability == Reachability::Nobody {
+            return Ok(false);
+        }
+        let snapshot = self.read(self.scope([peer])).await?;
+        Ok(!snapshot.edges.iter().any(|edge| {
+            edge.deleted_at.is_none()
+                && edge.peer_key.as_ref() == Some(peer)
+                && edge.status == crate::friend::FriendStatus::Blocked
+        }))
+    }
+
     pub(super) async fn budget_frame(&self, device: &PeerKey, _frame: &[u8]) -> bool {
         let mut budget = self.inbound_budget.lock().unwrap();
         if !budget.allow(device, self.options.clock.now().get()) {
@@ -209,7 +221,7 @@ impl Context {
                 pending,
             )
         };
-        if decision == Admission::Drop && !matches!(kind, MessageClass::Hello) {
+        if decision == Admission::Drop {
             self.inbound_budget.lock().unwrap().drop_frame(label);
         }
         Ok(decision)

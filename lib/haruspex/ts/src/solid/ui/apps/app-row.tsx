@@ -14,6 +14,8 @@ export interface AppRowView {
   icon?: string;
   description?: string;
   shared?: boolean;
+  authority?: string;
+  access?: "member" | "pending";
 }
 
 export const appDescription = (description: string | undefined) => {
@@ -30,13 +32,18 @@ export const appCard = (app: { name: string; icon?: string; description?: string
 export function AppRow(props: { app: AppRowView; onOpen?: () => void; selected?: boolean }) {
   const t = useT();
   return (
-    <Row class="hx-app-row" label={t("apps-open", { app: props.app.app })} triggerTitle={props.app.app}
+    <Row class="hx-app-row" label={props.app.authority
+      ? t("apps-open-owned", { app: props.app.app, name: props.app.authority })
+      : t("apps-open", { app: props.app.app })} triggerTitle={props.app.app}
       leading={<HxPresentationCard card={appCard({ name: props.app.app, icon: props.app.icon })} avatarOnly class="hx-app-row__avatar" />}
       title={<span class="hx-app-row__name">{props.app.app}</span>}
-      subtitle={props.app.description
+      subtitle={props.app.authority
+        ? <span class="hx-app-row__detail">{t("apps-authority", { name: props.app.authority })}</span>
+        : props.app.description
         ? <span class="hx-app-row__detail" title={props.app.description}>{appDescription(props.app.description)}</span>
         : undefined}
-      detail={props.app.shared ? <span class="hx-app-row__shared">{t("friends-detail-app-shared")}</span> : undefined}
+      detail={props.app.access ? <span>{t(props.app.access === "member" ? "apps-row-joined" : "requests-status-pending")}</span>
+        : props.app.shared ? <span class="hx-app-row__shared">{t("friends-detail-app-shared")}</span> : undefined}
       trailing={props.onOpen ? <Icon name="chevron-right" /> : undefined}
       selected={props.selected} disabled={!props.onOpen}
       actions={{ primary: () => props.onOpen?.() }} />

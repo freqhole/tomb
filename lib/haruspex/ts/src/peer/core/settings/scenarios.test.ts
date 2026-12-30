@@ -25,8 +25,8 @@ it("does not hand off to an opted-out relay even if it is a friend", async () =>
   const { peers, held, network } = buildWorld(["nancy", "rollo", "sluggo", "fritzi"], undefined, {
     nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
     rollo: { apps: { garden: { name: "garden", relay: "rollo" } } },
-    sluggo: { apps: { garden: { name: "garden", relay: "rollo" } } },
-    fritzi: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    sluggo: { disclosedApps: ["garden"], apps: { garden: { name: "garden", relay: "rollo" } } },
+    fritzi: { disclosedApps: ["garden"], apps: { garden: { name: "garden", relay: "rollo" } } },
   });
   const { nancy, rollo, sluggo, fritzi } = peers;
   try {
@@ -36,7 +36,6 @@ it("does not hand off to an opted-out relay even if it is a friend", async () =>
     await nancy.respondToRequest(request.id, "accept");
     await network.settle();
 
-    await nancy.apps.register({ id: "garden", name: "garden", relay: { key: rollo.key } });
     expect(await nancy.apps.setRelayUse("garden", "off")).toEqual({ ok: true });
     expect(await nancy.apps.setRelayUse("unknown", "off")).toMatchObject({ ok: false, reason: "not_found" });
     network.setOnline(sluggo.key, false);

@@ -394,7 +394,8 @@ async fn signed_direct_frames_match_shared_request_decisions() {
                     .await
                     .unwrap()
                     .findings
-                    .last()
+                    .iter()
+                    .rfind(|finding| finding.code != "reachability_dropped")
                     .unwrap()
                     .code,
                 "friend_request_without_proof"
@@ -440,7 +441,8 @@ async fn pending_request_cap_tombstones_the_oldest_request() {
     .unwrap();
 
     for index in 0..=100 {
-        if index > 0 && index % 18 == 0 {
+        // each request first spends a frame on a hello the receiver drops.
+        if index > 0 && index % 10 == 0 {
             clock.advance(60_001).unwrap();
         }
         sender
@@ -739,13 +741,9 @@ async fn catchup_retries_once_and_preserves_the_introduction() {
     sender.idle().await.unwrap();
     assert_eq!(network.dial_count(local.key(), remote.key()), 2);
 
-    let receiver = PeerCore::open(options(
-        remote_store,
-        &network,
-        remote.clone(),
-        clock.clone(),
-    ))
-    .unwrap();
+    let mut receiver_options = options(remote_store, &network, remote.clone(), clock.clone());
+    receiver_options.reachability = Reachability::Open;
+    let receiver = PeerCore::open(receiver_options).unwrap();
     clock.advance(300_000).unwrap();
     sender.idle().await.unwrap();
     network.settle().await.unwrap();
@@ -952,34 +950,8 @@ async fn an_accepted_request_notifies_before_the_stream_ends() {
     let remote = Arc::new(Ed25519Signer::from_seed(&[2; 32]));
     let clock = ManualClock::new(case.now);
 
-    // capture the signed accept frames without a receiving core.
-    let capture = LoopbackNetwork::default();
-    let frames = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let kept = frames.clone();
-    let _listening = capture
-        .transport_for(local.key().clone())
-        .on_stream(Arc::new(move |_, stream| {
-            let kept = kept.clone();
-            Box::pin(async move {
-                while let Some(frame) = stream.next_frame().await? {
-                    kept.lock().unwrap().push(frame);
-                }
-                Ok(())
-            })
-        }));
-    let sender = PeerCore::open(options(
-        Arc::new(crate::social::MemorySocialStore::new(remote.key().clone()).unwrap()),
-        &capture,
-        remote.clone(),
-        clock.clone(),
-    ))
-    .unwrap();
-    sender
-        .inner
-        .send(local.key(), fixture_body(&case, remote.key()).1)
-        .await
-        .unwrap();
-    capture.settle().await.unwrap();
+    let mut outcome = serde_json::from_value(fixture_body(&case, remote.key()).1).unwrap();
+    proof::sign_outbound(remote.as_ref(), local.key(), &mut outcome, case.now).unwrap();
 
     let network = LoopbackNetwork::default();
     let store = Arc::new(crate::social::MemorySocialStore::new(local.key().clone()).unwrap());
@@ -996,10 +968,7 @@ async fn an_accepted_request_notifies_before_the_stream_ends() {
         .dial(local.key())
         .await
         .unwrap();
-    let pending: Vec<_> = frames.lock().unwrap().drain(..).collect();
-    for frame in pending {
-        stream.send(frame).await.unwrap();
-    }
+    stream.send(frame::encode(&outcome).unwrap()).await.unwrap();
     // the stream stays open, as a sender's would while it waits for replies.
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         while count.load(Ordering::SeqCst) == 0 {

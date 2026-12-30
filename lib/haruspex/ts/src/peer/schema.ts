@@ -4,6 +4,7 @@ import type { PeerKey } from "../identity/foundation/types.js";
 import { appRelaySchema } from "../inbox/schema.js";
 import { WireKnockScopeSchema } from "../protocol/schema.js";
 import { appGrantRecordFromWire } from "../social/access/grant.js";
+import { joinedAppSchema } from "./joined-apps/schema.js";
 import {
   AppRegistrationSchema, BridgeAccessSchema, BridgeConsentPendingSchema, BridgeConsentRequestSchema,
   BridgeKnockDecisionSchema, BridgeKnockRecordSchema, BridgeRegisteredAppSchema, KnockErrorCodeSchema,
@@ -64,12 +65,14 @@ export const knockRecordSchema = BridgeKnockRecordSchema.extend({
   processedBy: BridgeKnockRecordSchema.shape.processedBy.transform(nullToUndefined),
   decisions: z.array(knockDecisionSchema),
   trust: omitted(BridgeKnockRecordSchema.shape.trust),
-});
+  app: omitted(BridgeKnockRecordSchema.shape.app),
+}).transform(({ app, ...row }) => ({ ...row, ...(app === undefined ? {} : { metadata: { app } }) }));
 
 export const bridgeAccessSchema = BridgeAccessSchema.extend({
   knocksIn: z.array(knockRecordSchema),
   knocksOut: z.array(knockRecordSchema),
   consent: z.array(BridgeConsentRequestSchema.extend({ status: z.literal("pending") })),
+  joinedApps: z.array(joinedAppSchema).optional(),
   appGrants: z.array(z.unknown().transform((row, ctx) => {
     try {
       return appGrantRecordFromWire(row);

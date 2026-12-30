@@ -108,6 +108,8 @@ export interface AppView {
   /** an image url or data uri. */
   icon?: string;
   description?: string;
+  /** the authority's display name or canonical key for requester-side rows. */
+  authority?: string;
   access: AppAccess;
   /** admins only. */
   members?: readonly AppMemberView[];
@@ -150,6 +152,8 @@ export interface AppDirectory {
   onKnock?: (appId: string, request: { username: string; message: string; useRelay?: boolean }) => void;
   /** bound to `peer.apps.setRelayUse`. */
   onRelayUse?: (appId: string, use: "use" | "off") => void;
+  /** forgets one requester-side membership on this device. */
+  onRemoveJoinedApp?: (appId: string) => Promise<boolean>;
   onRelayHolding?: (appId: string, holdsForMembers: boolean) => void;
   /** `role` is what an approval grants; the host picks its default when absent. `lifetime` is sent only with `canSetLifetime`. */
   onKnockDecision?: (appId: string, knockId: string, decision: AppKnockDecision, role?: AppRole, lifetime?: GrantLifetime) => void;
@@ -172,7 +176,8 @@ export interface AppDirectory {
 /** the directory entry for an app id or name, matched without regard to case. */
 export function findApp(directory: AppDirectory | undefined, idOrName: string): AppView | undefined {
   const needle = idOrName.toLocaleLowerCase();
-  return directory?.apps.find(app => app.id.toLocaleLowerCase() === needle || app.name.toLocaleLowerCase() === needle);
+  return directory?.apps.find(app => app.id === idOrName) ??
+    directory?.apps.find(app => !app.authority && (app.id.toLocaleLowerCase() === needle || app.name.toLocaleLowerCase() === needle));
 }
 
 const viewTime = (value: number | string | undefined) => {

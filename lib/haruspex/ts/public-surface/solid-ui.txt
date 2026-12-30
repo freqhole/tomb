@@ -240,6 +240,7 @@ InstanceTrustReference
 InstanceTrustView
 JoinInvite
 JoinInviteSource
+JoinInviteSourceOptions
 KeyRotationPicker
 KeyRotationPickerProps
 LifetimeChoice
@@ -421,6 +422,7 @@ WorkspaceProps
 canvasResize
 checkAvatarFile
 createChatCompose
+createJoinInviteSource
 createMessageReaction
 createNotificationControls
 createWebAudioSoundPort

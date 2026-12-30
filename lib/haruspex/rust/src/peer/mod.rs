@@ -58,7 +58,7 @@ pub use core::{
     BackupDatasetUsage, BackupEnabled, BackupHubUsage, BackupReason, BackupRestored, BackupState,
     BackupStatus, BackupUsage, PeerBackup, PeerBackupError, PrfUnavailable,
 };
-pub use core::{BackupExportError, PreparedItem, RelayUse};
+pub use core::{BackupExportError, JoinedApp, PreparedItem, RelayUse};
 pub use core::{
     CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatDeleteScope, ChatDeletion, ChatEdited,
     ChatError, ChatErrorCode, ChatEvent, ChatListener, ChatMessageStatus, ChatPage, ChatReaction,

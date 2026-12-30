@@ -1,12 +1,16 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { base64url } from "../../../identity/foundation/base64url.js";
+import type { PeerKey } from "../../../identity/index.js";
 import { setLogSink } from "../../../log.js";
+import { SEAL_TICKETS_FEATURE, SEAL_TICKETS_VERSION } from "../../../seal/tickets.js";
 import { SocialStoreError, type SocialStoreErrorCode } from "../../../social/core/store-error.js";
 import { settleScenario } from "../../../testing/peer/scenario.js";
 import { cast } from "../../../testing/peer/cast.js";
 import { buildAddressWorld, buildWorld } from "../../../testing/peer/world.js";
-import type { PeerKey } from "../../../identity/index.js";
 import { ciphertextFromSealed, type PeerChatOptions } from "../../chat.js";
+import { decodeWire, encodeWire } from "../relay/session.js";
+import { MLS_KIND } from "../sealed/service.js";
 import { writeChatHistory } from "./records.js";
 import { encode, id, pairThread, textContent } from "./content.js";
 import { createChat } from "./service.js";
@@ -278,6 +282,44 @@ it("returns a pending message before an unreachable carrier finishes, then deliv
     expect((await nancy.chat.messages(opened.value).before(undefined, 1)).items[0].status).toBe("delivered");
   } finally {
     release();
+  }
+});
+
+it("acknowledges only sealed relay items opened by the end of the batch", async () => {
+  let welcomed = false;
+  const chat: PeerChatOptions = {
+    seal: {
+      async seal() { return []; },
+      async acked() { return []; },
+      async open(sealed) {
+        const kind = sealed.at(-1);
+        if (kind === 2) welcomed = true;
+        return { chats: [], carry: [], taken: welcomed && kind !== 3 };
+      },
+    },
+  };
+  const world = buildAddressWorld(["nancy", "sluggo"], undefined, undefined, (name) => name === "nancy" ? { chat } : {});
+  worlds.push(world);
+  const { nancy, sluggo } = world.peers;
+  await settleScenario(world.env);
+  const dial = await world.network.transportFor(sluggo.key).dial(nancy.key);
+  if (!dial.ok) throw new Error("nancy is unreachable");
+  try {
+    await dial.stream.send(encodeWire({
+      type: "hello", v: 1, nodeId: sluggo.key,
+      capabilities: { browse: "knock", features: { [SEAL_TICKETS_FEATURE]: SEAL_TICKETS_VERSION } },
+    }));
+    await dial.stream.send(encodeWire({
+      type: "haruspex:relay-items", v: 1,
+      items: [1, 2, 3].map((kind) => ({ id: String(kind), kind: MLS_KIND, payload: base64url(Uint8Array.of(kind)), suite: "mls-1" })),
+    }));
+    const frames = dial.stream.frames()[Symbol.asyncIterator]();
+    const hello = await frames.next();
+    expect(hello.done ? undefined : decodeWire(hello.value)).toMatchObject({ type: "hello-ok" });
+    const reply = await frames.next();
+    expect(reply.done ? undefined : decodeWire(reply.value)).toEqual({ type: "haruspex:relay-taken", v: 1, ids: ["2", "1"] });
+  } finally {
+    dial.stream.close();
   }
 });
 

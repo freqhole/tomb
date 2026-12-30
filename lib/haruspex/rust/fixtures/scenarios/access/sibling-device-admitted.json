@@ -1,0 +1,27 @@
+{
+  "name": "sibling-device-admitted",
+  "cast": ["nancy", "sluggo", "sluggo.phone"],
+  "peers": {
+    "nancy": {
+      "reachability": "friends",
+      "knows": ["sluggo"],
+      "resourcePolicies": {"wall": {"v": 1, "knock": "anyone", "memberInvites": false}}
+    },
+    "sluggo.phone": {"identity": "sluggo", "device": "phone"}
+  },
+  "steps": [
+    {"peer":"sluggo.phone","do":"knock","args":{"to":"nancy","app":"wall","scope":{"kind":"resource","resourceId":"wall"}}},
+    {"peer":"nancy","do":"answerKnock","args":{"app":"wall","decision":"accept","role":"member"}},
+    {"peer":"sluggo.phone","expect":{"access":{"knocksOut":["accepted"]}}},
+    {"peer":"nancy","do":"subscribeAppData","args":{"app":"wall"}},
+    {"peer":"sluggo.phone","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"linked","result":"delivered"}},
+    {"peer":"nancy","expect":{"appData":{"received":[{"app":"wall","from":"sluggo","body":"linked"}]}}},
+    {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+    {"peer":"sluggo","do":"acceptRequest","args":{"from":"nancy"}},
+    {"peer":"sluggo","do":"removeDevice","args":{"device":"sluggo.phone"}},
+    {"peer":"sluggo","do":"deviceOps","args":{"to":"nancy"}},
+    {"peer":"nancy","expect":{"deviceSets":{"sluggo":{"active":["sluggo"],"removed":["sluggo.phone"]}}}},
+    {"peer":"sluggo.phone","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"removed","result":"delivered"}},
+    {"peer":"nancy","expect":{"appData":{"received":{"$length":1}}}}
+  ]
+}

@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::{account::AccountQuery, acl::Role, api::wire_id, knock::StrongAssertion};
 
-use super::{AdminError, PeerAdmin};
+use super::{AdminError, AdminResourceKind, PeerAdmin};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -137,7 +137,10 @@ impl PeerAdmin<'_> {
                 return Err(AdminError::LastAdmin);
             }
         }
-        if account.role == Role::Admin || next == Some(Role::Admin) {
+        let local_app_edit = self.resource.kind == AdminResourceKind::App
+            && account.role != Role::Blocked
+            && matches!(edit, Edit::ChangeRole(_) | Edit::Remove);
+        if !local_app_edit && (account.role == Role::Admin || next == Some(Role::Admin)) {
             let operation = [
                 json!("member"),
                 json!(action),

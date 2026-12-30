@@ -285,6 +285,18 @@ const METHODS: &[(&str, Method)] = &[
     ("access_answer", |core, input| {
         Box::pin(access::answer(core, input))
     }),
+    ("access_remove_joined_app", |core, input| {
+        Box::pin(async move {
+            #[derive(Deserialize)]
+            struct Params {
+                authority: PeerKey,
+                app: String,
+            }
+            let Params { authority, app } = params(input)?;
+            core.remove_joined_app(&authority, &app).await?;
+            Ok(json!({ "ok": true }))
+        })
+    }),
     ("consent_request", |core, input| {
         Box::pin(access::request(core, input))
     }),
@@ -845,6 +857,7 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
             knocks_out: snapshot.knocks_out.iter().map(Into::into).collect(),
             consent: snapshot.consent.into_iter().map(Into::into).collect(),
             app_grants: grants,
+            joined_apps: snapshot.joined_apps,
         },
         limits: snapshot.limits.effective,
         outbox: snapshot.outbox,

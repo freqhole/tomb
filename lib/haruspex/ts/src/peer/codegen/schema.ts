@@ -275,6 +275,7 @@ export const BridgeAccessSchema = z.object({
   grantedRole: z.string().nullish(),
   at: z.number()
 })),
+  app: z.string().nullish(),
   trust: z.object({
   requesterIdentity: z.string().min(1),
   friend: z.boolean(),
@@ -310,6 +311,7 @@ export const BridgeAccessSchema = z.object({
   grantedRole: z.string().nullish(),
   at: z.number()
 })),
+  app: z.string().nullish(),
   trust: z.object({
   requesterIdentity: z.string().min(1),
   friend: z.boolean(),
@@ -355,7 +357,13 @@ export const BridgeAccessSchema = z.object({
 }).strict()),
   granted_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   expires_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish()
-}).passthrough()))
+}).passthrough())),
+  joinedApps: z.array(z.object({
+  authority: z.string().min(1),
+  app: z.string(),
+  joined_at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  title: z.string().nullish()
+}))
 });
 export type BridgeAccess = z.infer<typeof BridgeAccessSchema>;
 
@@ -616,6 +624,7 @@ export const BridgeKnockRecordSchema = z.object({
   grantedRole: z.string().nullish(),
   at: z.number()
 })),
+  app: z.string().nullish(),
   trust: z.object({
   requesterIdentity: z.string().min(1),
   friend: z.boolean(),
@@ -704,6 +713,7 @@ export const BridgeSnapshotSchema = z.object({
   grantedRole: z.string().nullish(),
   at: z.number()
 })),
+  app: z.string().nullish(),
   trust: z.object({
   requesterIdentity: z.string().min(1),
   friend: z.boolean(),
@@ -739,6 +749,7 @@ export const BridgeSnapshotSchema = z.object({
   grantedRole: z.string().nullish(),
   at: z.number()
 })),
+  app: z.string().nullish(),
   trust: z.object({
   requesterIdentity: z.string().min(1),
   friend: z.boolean(),
@@ -784,7 +795,13 @@ export const BridgeSnapshotSchema = z.object({
 }).strict()),
   granted_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   expires_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullish()
-}).passthrough()))
+}).passthrough())),
+  joinedApps: z.array(z.object({
+  authority: z.string().min(1),
+  app: z.string(),
+  joined_at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  title: z.string().nullish()
+}))
 }),
   limits: z.object({
   friends: z.number().int().nonnegative(),
@@ -1303,6 +1320,14 @@ export const InviteResultSchema = z.discriminatedUnion('status', [z.object({
   status: z.literal('unreachable')
 })]);
 export type InviteResult = z.infer<typeof InviteResultSchema>;
+
+export const JoinedAppSchema = z.object({
+  authority: z.string().min(1),
+  app: z.string(),
+  joined_at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  title: z.string().nullish()
+});
+export type JoinedApp = z.infer<typeof JoinedAppSchema>;
 
 export const KnockAudienceSchema = z.union([z.literal('friends'), z.literal('off')]);
 export type KnockAudience = z.infer<typeof KnockAudienceSchema>;

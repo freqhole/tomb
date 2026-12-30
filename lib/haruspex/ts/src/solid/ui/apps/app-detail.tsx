@@ -21,7 +21,7 @@ import { appCard } from "./app-row.jsx";
 
 const INVITE_STATUSES: readonly AppInviteStatus[] = ["open", "used", "expired", "revoked"];
 
-export type AppDetailActions = Pick<AppDirectory, "onKnock" | "onKnockDecision" | "onUpdate" | "onMemberRole" | "onRemoveMember" | "onCreateInvite" | "onRevokeInvite" | "onChangeInviteRole" | "onSendInvite" | "onRelayUse" | "onRelayHolding" | "canClearIcon" | "canSetLifetime">;
+export type AppDetailActions = Pick<AppDirectory, "onKnock" | "onKnockDecision" | "onUpdate" | "onMemberRole" | "onRemoveMember" | "onCreateInvite" | "onRevokeInvite" | "onChangeInviteRole" | "onSendInvite" | "onRelayUse" | "onRelayHolding" | "onRemoveJoinedApp" | "canClearIcon" | "canSetLifetime">;
 
 export interface AppDetailProps {
   app: AppView;
@@ -158,19 +158,16 @@ export function AppDetail(props: AppDetailProps) {
           </Show>
         </HxPresentationCard>
       </div>
+      <Show when={props.app.authority}>{authority => <p>{t("apps-authority", { name: authority() })}</p>}</Show>
       <Show when={props.app.error}>{error => <p role="alert" class="hx-app-detail__error">{error()}</p>}</Show>
       <Show when={props.app.inviteError}><p role="alert" class="hx-app-detail__error">{t("apps-invites-load-failed")}</p></Show>
 
       <Switch>
         <Match when={props.app.access === "admin" || props.app.access === "member"}>
           <Show when={!admin()}><p class="hx-app-detail__status" role="status">{t("apps-access-member")}</p></Show>
-          {/* shown once the app relays or the person has chosen; a choice outlives a pause in relaying. */}
-          <Show when={props.app.relay && (relaying() || props.app.relayUse) ? props.app.relay : undefined}>{relay => <>
-            <ToggleRow label={t("apps-relay-use")} help={t("apps-relay-use-help", { app: props.app.name })} checked={props.app.relayUse !== "off"} disabled={!props.actions?.onRelayUse}
-              description={relaying() ? undefined : t("apps-relay-not-providing", { app: props.app.name })}
-              onChange={use => props.actions?.onRelayUse?.(props.app.id, use ? "use" : "off")} />
-            <Show when={relaying() && relay().retentionDays}>{days => <p class="hx-app-detail__status">{t("apps-relay-retention", { days: days() })}</p>}</Show>
-          </>}</Show>
+        </Match>
+        <Match when={props.app.access === "pending" && props.app.authority}>
+          <p class="hx-app-detail__status" role="status">{t("access-knock-pending")}</p>
         </Match>
         <Match when={props.actions?.onKnock}>{knock => (
           <AccessRequest resource={props.app.name} name={props.username ?? ""} status={knockStatus()}
@@ -182,6 +179,17 @@ export function AppDetail(props: AppDetailProps) {
         )}</Match>
         <Match when={!props.app.description}><p class="hx-app-detail__status">{t("apps-no-details")}</p></Match>
       </Switch>
+      {/* a relay choice outlives a pause in relaying. */}
+      <Show when={(admin() || props.app.access === "member" || props.app.access === "pending" && props.app.authority) &&
+        props.app.relay && (relaying() || props.app.relayUse) ? props.app.relay : undefined}>{relay => <>
+        <ToggleRow label={t("apps-relay-use")} help={t("apps-relay-use-help", { app: props.app.name })} checked={props.app.relayUse !== "off"} disabled={!props.actions?.onRelayUse}
+          description={relaying() ? undefined : t("apps-relay-not-providing", { app: props.app.name })}
+          onChange={use => props.actions?.onRelayUse?.(props.app.id, use ? "use" : "off")} />
+        <Show when={relaying() && relay().retentionDays}>{days => <p class="hx-app-detail__status">{t("apps-relay-retention", { days: days() })}</p>}</Show>
+      </>}</Show>
+      <Show when={props.app.access === "member" && Boolean(props.app.authority) && props.actions?.onRemoveJoinedApp}>{remove =>
+        <Button variant="secondary" onClick={async () => { if (await remove()(props.app.id)) props.onBack(); }}>{t("apps-remove-joined")}</Button>
+      }</Show>
 
       <Show when={admin()}>
       {/* everything below is the app's own settings, only for its admins. */}

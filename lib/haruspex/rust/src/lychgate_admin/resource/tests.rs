@@ -275,28 +275,12 @@ async fn admin_bridge_app_authority() {
         }
         people.insert(name, (signer, id));
     }
-    let signed = |name: &str| {
-        json!([
-            "peer.admin",
-            "app",
-            resource.id,
-            "member",
-            "change-role",
-            crate::api::wire_id(people[name].1),
-            "member"
-        ])
-        .to_string()
-    };
-    let authorizer = MemoryStrongAuthorizer::new(
-        ["agnes", "nancy"]
-            .map(|name| (people[name].0.key().canonical_text().unwrap(), signed(name))),
-    );
     let authority = Arc::new(SqliteAdminAuthority::new(
         pool.clone(),
         vec![hub.clone(), resource.clone()],
         clock.clone(),
         Arc::new(Events),
-        Some(Arc::new(authorizer)),
+        None,
         Vec::new(),
     ));
     authority
@@ -420,6 +404,12 @@ async fn admin_bridge_app_authority() {
             );
             assert_eq!(
                 bridge.call("admin", call(&resource, json!({
+                    "kind": "decide", "id": id, "decision": {"kind": "accept", "role": "admin"}
+                }))).await.unwrap_err().code,
+                "strong_required"
+            );
+            assert_eq!(
+                bridge.call("admin", call(&resource, json!({
                     "kind": "decide", "id": id, "decision": {"kind": "accept", "role": "viewer", "expiresAt": requests["app"]["now"]}
                 }))).await.unwrap_err().code,
                 "invalid_options"
@@ -507,16 +497,44 @@ async fn admin_bridge_app_authority() {
 
     let a = crate::api::wire_id(people["agnes"].1);
     let n = crate::api::wire_id(people["nancy"].1);
-    let proof = StrongAssertion {
-        proof: "test".into(),
-    };
+    let sluggo = crate::api::wire_id(people["sluggo"].1);
     assert_eq!(
-        agnes_admin.remove_member(&a, Some(&proof)).await,
-        Err(AdminError::StrongRequired)
+        agnes_admin
+            .change_member_role(&sluggo, Role::Root, None)
+            .await,
+        Err(AdminError::InvalidRole)
     );
+    assert_eq!(
+        agnes_admin
+            .generate_invites(
+                serde_json::from_value(json!({"role": "admin"})).unwrap(),
+                None
+            )
+            .await,
+        Err(AdminError::InvalidRole)
+    );
+    agnes_admin
+        .change_member_role(&sluggo, Role::Admin, None)
+        .await
+        .unwrap();
+    let sluggo_peer = make_peer("sluggo");
+    let sluggo_admin = sluggo_peer.admin(resource.clone()).await.unwrap();
+    agnes_admin
+        .change_member_role(&sluggo, Role::Member, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        sluggo_admin.remove_member(&a, None).await,
+        Err(AdminError::NotAdmin)
+    );
+    agnes_admin
+        .change_member_role(&sluggo, Role::Admin, None)
+        .await
+        .unwrap();
+    agnes_admin.remove_member(&sluggo, None).await.unwrap();
     let (left, right) = tokio::join!(
-        agnes_admin.change_member_role(&a, Role::Member, Some(&proof)),
-        nancy_admin.change_member_role(&n, Role::Member, Some(&proof)),
+        agnes_admin.change_member_role(&a, Role::Member, None),
+        nancy_admin.change_member_role(&n, Role::Member, None),
     );
     assert!(matches!(
         (left, right),
@@ -527,7 +545,7 @@ async fn admin_bridge_app_authority() {
         .await
         .unwrap()
         .into_iter()
-        .filter(|row| row.role == Role::Admin)
+        .filter(|row| row.role == Role::Admin && row.removed_at.is_none())
         .collect();
     assert_eq!(admin_rows.len(), 1);
     let survivor = if admin_rows[0].subject
@@ -538,6 +556,13 @@ async fn admin_bridge_app_authority() {
     } else {
         ("nancy", nancy_admin, agnes_admin)
     };
+    assert_eq!(
+        survivor
+            .1
+            .remove_member(if survivor.0 == "agnes" { &a } else { &n }, None)
+            .await,
+        Err(AdminError::LastAdmin)
+    );
     assert_eq!(
         survivor.2.list_members(Default::default()).await,
         Err(AdminError::NotAdmin)

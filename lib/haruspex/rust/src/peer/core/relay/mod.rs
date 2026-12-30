@@ -317,11 +317,16 @@ pub(super) async fn receive_items(
     items: &[RelayWireItem],
 ) -> Result<Vec<String>, PeerError> {
     let mut taken = Vec::new();
+    #[cfg(feature = "seal")]
+    let (mut waiting, mut recheck) = (Vec::new(), 0);
     for item in items {
         #[cfg(feature = "seal")]
         if item.kind == crate::seal::MLS_KIND {
             if super::sealed::receive(ctx, item).await {
                 taken.push(item.id.clone());
+                recheck = waiting.len();
+            } else {
+                waiting.push(item);
             }
             continue;
         }
@@ -452,6 +457,13 @@ pub(super) async fn receive_items(
                 ctx.changed();
                 taken.push(item.id.clone());
             }
+        }
+    }
+    // a later welcome or commit in this batch may have opened an earlier orphan.
+    #[cfg(feature = "seal")]
+    for item in waiting.into_iter().take(recheck) {
+        if super::sealed::receive(ctx, item).await {
+            taken.push(item.id.clone());
         }
     }
     Ok(taken)

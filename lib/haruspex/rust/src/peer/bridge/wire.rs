@@ -18,7 +18,7 @@ use crate::{
         admin::{
             AdminInvite, AdminInviteOptions, AdminInvitePayload, AdminRequest, AdminRequestTrust,
         },
-        AppRegistration, ConsentRequest, KnockErrorCode,
+        AppRegistration, ConsentRequest, JoinedApp, KnockErrorCode,
     },
     protocol::kinds::knock::WireKnockScope,
     record::Enveloped,
@@ -74,7 +74,7 @@ impl From<&KnockDecision> for BridgeKnockDecision {
     }
 }
 
-/// a knock as the bridge sends it; times are unix millis and `metadata` stays local.
+/// a knock as the bridge sends it; times are unix millis and only the outbound app id is projected.
 #[derive(Serialize, ZodSchema)]
 pub(crate) struct BridgeKnockRecord {
     id: String,
@@ -92,6 +92,8 @@ pub(crate) struct BridgeKnockRecord {
     processed_by: Option<String>,
     decisions: Vec<BridgeKnockDecision>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    app: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) trust: Option<AdminRequestTrust>,
 }
 
@@ -108,6 +110,14 @@ impl From<&KnockRecord> for BridgeKnockRecord {
             processed_at: row.processed_at.map(|at| at.saturating_mul(1000)),
             processed_by: row.processed_by.clone(),
             decisions: row.decisions.iter().map(Into::into).collect(),
+            app: if row.direction == KnockDirection::Outbound {
+                row.metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata["app"].as_str())
+                    .map(str::to_owned)
+            } else {
+                None
+            },
             trust: None,
         }
     }
@@ -167,6 +177,8 @@ pub(crate) struct BridgeAccess {
     pub(crate) consent: Vec<BridgeConsentRequest>,
     #[serde(rename = "appGrants")]
     pub(crate) app_grants: Vec<Enveloped<AppGrantBody>>,
+    #[serde(rename = "joinedApps")]
+    pub(crate) joined_apps: Vec<JoinedApp>,
 }
 
 /// one `snapshot.registeredApps` entry: local registry display metadata only.
@@ -198,6 +210,7 @@ pub(crate) fn register_types(generator: &mut ZodGenerator) {
     generator.add_schema::<BridgeConsentRequest>("BridgeConsentRequest");
     generator.add_schema::<BridgeConsentPending>("BridgeConsentPending");
     generator.add_schema::<BridgeAccess>("BridgeAccess");
+    generator.add_schema::<JoinedApp>("JoinedApp");
     generator.add_schema::<BridgeRegisteredApp>("BridgeRegisteredApp");
     generator.add_schema::<AppRegistration>("AppRegistration");
     generator.add_schema::<AdminInvite>("AdminInvite");
@@ -250,6 +263,16 @@ mod tests {
             },
             metadata: Some(json!({ "app": "app" })),
         }
+    }
+
+    #[test]
+    fn joined_apps_project_the_app_of_an_outbound_knock() {
+        let mut pending = record(false);
+        pending.direction = KnockDirection::Outbound;
+        pending.metadata = Some(json!({ "app": "wall", "private": "not projected" }));
+        let wire = serde_json::to_value(BridgeKnockRecord::from(&pending)).unwrap();
+        assert_eq!(wire["app"], "wall");
+        assert!(wire.get("metadata").is_none());
     }
 
     #[test]

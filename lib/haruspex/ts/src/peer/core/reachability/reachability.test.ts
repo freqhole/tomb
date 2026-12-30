@@ -11,7 +11,7 @@ import { createLoopbackNetwork } from "../../../testing/peer/loopback.js";
 import { buildWorld } from "../../../testing/peer/world.js";
 import { createPeerCore } from "../core.js";
 import { createPeerCoreStore } from "../ids.js";
-import { decodeWire, encodeWire, RELAY_PULL_FEATURE } from "../relay/session.js";
+import { decodeWire, encodeWire, RELAY_APP_INFO_FEATURE, RELAY_PULL_FEATURE } from "../relay/session.js";
 import { createInboundBudget } from "./budget.js";
 import { frameClass } from "./frame.js";
 
@@ -53,7 +53,7 @@ it("blocks before any signature verification, write, per-frame finding or trace 
     expect(writes).not.toHaveBeenCalled();
     expect(w.trace.sluggo).toEqual([]);
     expect((await to.snapshot()).findings).toEqual([
-      { code: "reachability_dropped", detail: '{"counts":{"friend_request":1}}' },
+      { code: "reachability_dropped", detail: '{"counts":{"hello":1,"friend_request":1}}' },
     ]);
   } finally {
     vi.restoreAllMocks();
@@ -113,15 +113,23 @@ it("refreshes only configured relays and closes a session whose relay ignores th
   const network = createLoopbackNetwork({ clock });
   let answered!: () => void;
   const first = new Promise<void>((resolve) => { answered = resolve; });
-  const hints: (number | undefined)[] = [];
+  const hints: number[] = [];
+  let infoHellos = 0;
   network.transportFor(rollo.key).onStream(async (_from, stream) => {
     for await (const frame of stream.frames()) {
       const hello = decodeWire(frame);
       if (hello?.type !== "hello") throw new Error("expected a pull hello");
-      hints.push(hello.capabilities.features?.[RELAY_PULL_FEATURE]);
+      const features = hello.capabilities.features;
+      const hint = features?.[RELAY_PULL_FEATURE];
       await stream.send(encodeWire({
         type: "hello-ok", v: 1, nodeId: rollo.key, capabilities: { browse: "knock", features: { "relay-items": 1 } },
       }));
+      if (features?.[RELAY_APP_INFO_FEATURE] === 1) {
+        infoHellos++;
+        continue;
+      }
+      if (hint === undefined) throw new Error("expected a pull hint");
+      hints.push(hint);
       answered();
       if (hints.length > 1) stream.close();
     }
@@ -134,14 +142,20 @@ it("refreshes only configured relays and closes a session whose relay ignores th
     relay: { store: createMemoryRelayStore() },
   });
   try {
+    await peer.idle();
+    expect(await peer.apps.register({ id: "garden", name: "garden", relay: { key: rollo.key, provides: true } }))
+      .toEqual({ ok: true });
+    const refresh = peer.refresh();
     await first;
     clock.advance(10_000);
+    await refresh;
     await peer.idle();
     await network.settle();
     expect(hints).toEqual([1]);
     await peer.refresh();
+    await peer.idle();
     expect(hints).toEqual([1, 1]);
-    expect(dial.mock.calls).toEqual([[rollo.key], [rollo.key]]);
+    expect(dial.mock.calls).toEqual(Array.from({ length: 2 + infoHellos }, () => [rollo.key]));
   } finally {
     await peer.close();
   }

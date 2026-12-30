@@ -2,6 +2,7 @@ import { z } from "zod";
 import { parsePeerKey } from "../identity/index.js";
 import { WireKnockScopeSchema } from "../protocol/schema.js";
 import type { PeerAccess } from "./access.js";
+import type { LocalPeer } from "./api.js";
 import type { AppConsent } from "./apps.js";
 import type { ProfileStatus } from "../social/profile/profile.js";
 import type { ScopedResult } from "./apps.js";
@@ -12,7 +13,7 @@ import {
 } from "./schema.js";
 
 export function createRemoteAccess(channel: Channel): {
-  access: PeerAccess;
+  access: LocalPeer["access"];
   consent: AppConsent;
   setStatus(app: string, status: ProfileStatus | null): Promise<ScopedResult>;
 } {
@@ -57,6 +58,7 @@ export function createRemoteAccess(channel: Channel): {
       knockForApp,
       respondToKnock: (id, decision, options) => call("access_answer", { id, decision, ...(options === undefined ? {} : { options }) },
         knockDone, true),
+      removeJoinedApp: (authority, app) => call("access_remove_joined_app", { authority, app }, bridgeDone),
     },
     consent: {
       setActivity: (app, enabled) => call("app_set_activity", { app, enabled }, consentDone),

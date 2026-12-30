@@ -150,6 +150,31 @@ impl Context {
             }
             return Ok(None);
         }
+        if let WireMessage::App { app, body } = wire {
+            let verified = match sender {
+                Sender::Friend(identity) => Some(identity),
+                Sender::Sibling => Some(self.key().clone()),
+                _ => self.registered_identity_for_device(device).await?,
+            };
+            let from = verified.as_ref().unwrap_or(device);
+            match self
+                .app_data_admission(&app, from, verified.is_some(), sibling)
+                .await?
+            {
+                Some(false) => {
+                    self.drop_frame(frame);
+                    stream.close();
+                    return Ok(None);
+                }
+                None if self.admit(from, frame).await? != Admission::Answer => {
+                    stream.close();
+                    return Ok(None);
+                }
+                _ => {}
+            }
+            self.deliver_app_data(from, app, body);
+            return Ok(None);
+        }
         if matches!(&wire, WireMessage::Core(message)
             if matches!(message.as_ref(), CoreMessage::KnockRequest { .. } | CoreMessage::KnockOutcome { .. }))
         {
@@ -165,6 +190,20 @@ impl Context {
                     ) =>
                 {
                     Some((device.clone(), false))
+                }
+                Sender::Unknown
+                    if matches!(
+                        message.as_ref(),
+                        CoreMessage::KnockOutcome { app: Some(_), .. }
+                    ) =>
+                {
+                    match self.registered_identity_for_device(device).await? {
+                        Some(identity) => Some((identity, false)),
+                        None if self.active_devices(device).await?.contains(device) => {
+                            Some((device.clone(), false))
+                        }
+                        None => None,
+                    }
                 }
                 _ => None,
             }
@@ -386,12 +425,7 @@ impl Context {
                     }
                 };
             }
-            WireMessage::App { app, body } => {
-                if !silent {
-                    self.deliver_app_data(from, app, body);
-                }
-                return Ok(false);
-            }
+            WireMessage::App { .. } => unreachable!("app data is admitted before peer dispatch"),
             WireMessage::Other | WireMessage::Devices(_) => {
                 self.finding("unsupported_message", "ignored an unsupported core frame");
                 return Ok(false);

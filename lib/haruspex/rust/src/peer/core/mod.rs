@@ -10,6 +10,7 @@ mod devices;
 mod frame;
 pub(crate) mod groups;
 mod inbound;
+mod joined_apps;
 mod limits;
 mod notifications;
 mod outbound;
@@ -117,6 +118,7 @@ pub use devices::sync::{DevicePlatform, PeerSyncOptions};
 pub(super) use devices::BridgeDeviceSnapshot;
 pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};
 pub use groups::{GroupCreateOptions, GroupError, GroupErrorCode, PeerGroupsSnapshot};
+pub use joined_apps::JoinedApp;
 pub use notifications::{InboxUndo, PeerInbox, PeerNotifications};
 pub use profile::{AvatarView, PeerProfile, ProfilePatch, ProfileUpdateError};
 pub use reachability::version::VersionNotice;
@@ -326,6 +328,7 @@ pub struct PeerSnapshot {
     pub consent: Vec<ConsentRequest>,
     pub knocks_in: Vec<crate::knock::KnockRecord>,
     pub knocks_out: Vec<crate::knock::KnockRecord>,
+    pub joined_apps: Vec<JoinedApp>,
     pub online: HashSet<PeerKey>,
     pub avatars: HashMap<PeerKey, AvatarView>,
     /// the pictures of owned and joined groups by hash.
@@ -693,6 +696,7 @@ impl PeerCore {
             consent: self.inner.consent.requests(),
             knocks_in,
             knocks_out,
+            joined_apps: self.joined_apps().await?,
             online: state.presence.online(),
             #[cfg(feature = "test-utils")]
             presence_transitions: state.presence.transitions.clone(),

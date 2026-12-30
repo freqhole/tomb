@@ -163,8 +163,9 @@ function PeerConversations(props: TabContext) {
 
 /** the host's apps as rows; the directory says nothing about anyone else, so no row is marked as shared. */
 export const directoryRows = (directory: AppDirectory | undefined, needle = "") => directory?.apps
-  .filter(app => app.name.toLowerCase().includes(needle))
-  .map(app => ({ app: app.name, id: app.id, icon: app.icon, description: app.description })) ?? [];
+  .filter(app => app.name.toLowerCase().includes(needle) || app.authority?.toLowerCase().includes(needle))
+  .map(app => ({ app: app.name, id: app.id, icon: app.icon, description: app.description, authority: app.authority,
+    access: app.access === "member" || app.access === "pending" ? app.access : undefined })) ?? [];
 
 function AppsTab(props: TabContext) {
   const t = useT();

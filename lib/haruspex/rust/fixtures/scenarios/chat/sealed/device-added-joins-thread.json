@@ -15,6 +15,7 @@
     { "peer": "sluggo", "expect": { "chat": { "sealed": [{ "with": "nancy", "state": "ready", "devices": ["nancy"] }] } } },
     { "peer": "nancy", "do": "linkDevice", "args": { "device": "nancy.phone" } },
     { "online": "nancy.phone" },
+    { "settle": true },
     { "restart": "nancy.phone" },
     { "settle": true },
     { "peer": "nancy.phone", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }] } },

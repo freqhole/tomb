@@ -1,8 +1,8 @@
 //! direct app data: an app sends a small json body to the same app on another peer over the
 //! authenticated connection, and its subscribers receive `{ app, from, body }`. `from` is the
 //! identity the transport authenticated for the stream, never a field of the frame. the core
-//! authenticates, bounds and delivers; it never decides access: an app checks effective access
-//! for `from` itself. delivery is direct only: no queue and no relay, so an app decides on retry.
+//! checks admission for the app, but the app still authorizes whatever operation the body names.
+//! delivery is direct only: no queue and no relay, so an app decides on retry.
 //!
 //! the frame is the existing app-extension shape `{ "type": "<app>:data", "v": 1, "body": ... }`;
 //! the app id in it is a namespace, not an identity. a frame for an app with no subscriber here
@@ -22,10 +22,16 @@ use serde_json::{json, Value};
 
 use zod_gen_derive::ZodSchema;
 
-use crate::{identity::PeerKey, inbox::read_model::PeerEvent, peer::CancelOnDrop};
+use crate::{
+    acl::{Resource, Role},
+    error::StoreError,
+    identity::PeerKey,
+    inbox::read_model::PeerEvent,
+    peer::CancelOnDrop,
+};
 
 use super::{
-    super::{frame::WireMessage, reachability::Budget, Cancel, Context, PeerCore},
+    super::{frame::WireMessage, reachability::Budget, Cancel, Context, PeerCore, PeerError},
     ScopedError, ScopedPeer,
 };
 
@@ -51,8 +57,8 @@ pub struct AppData {
 }
 
 /// how a direct send ended: handed to a live stream of the recipient, no device of the recipient
-/// could be reached, or refused here before anything was sent (an invalid app, an oversize or
-/// unencodable body, or this peer itself as the recipient).
+/// could be reached, or refused before anything was sent (e.g. an invalid frame or no live grant
+/// for the recipient of a hosted app).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ZodSchema)]
 pub enum AppSend {
     #[serde(rename = "delivered")]
@@ -198,7 +204,92 @@ impl PeerCore {
     }
 }
 
+enum HostedAdmission {
+    NotHosted,
+    NoGrant,
+    Admitted,
+    Refused,
+}
+
 impl Context {
+    async fn joined_with(&self, app: &str, authority: &PeerKey) -> Result<bool, PeerError> {
+        Ok(super::super::joined_apps::list(self.options.store.as_ref())
+            .await?
+            .iter()
+            .any(|joined| joined.authority == *authority && joined.app == app))
+    }
+
+    async fn hosted_app_admission(
+        &self,
+        app: &str,
+        peer: Option<&PeerKey>,
+        sibling: bool,
+    ) -> Result<HostedAdmission, PeerError> {
+        use HostedAdmission::*;
+        let Some(host) = &self.options.resource_host else {
+            return Ok(NotHosted);
+        };
+        let resource = Resource::app(app);
+        match host.policy(&resource).await {
+            Ok(_) => {}
+            Err(StoreError::NotFound) => return Ok(NotHosted),
+            Err(error) => return Err(error.into()),
+        }
+        if sibling {
+            return Ok(Admitted);
+        }
+        let Some(peer) = peer else {
+            return Ok(NoGrant);
+        };
+        match host.standing(&resource, peer).await {
+            Ok(Some(row)) => {
+                let now = self.options.clock.now().get().div_euclid(1000);
+                Ok(
+                    if row.role >= Role::Viewer
+                        && row.removed_at.is_none()
+                        && row.expires_at.is_none_or(|expires| expires > now)
+                    {
+                        Admitted
+                    } else {
+                        Refused
+                    },
+                )
+            }
+            Ok(None) | Err(StoreError::NotFound) => Ok(NoGrant),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// `None` leaves non-hosted, unjoined app data to ordinary peer reachability.
+    pub(in crate::peer::core) async fn app_data_admission(
+        &self,
+        app: &str,
+        from: &PeerKey,
+        verified: bool,
+        sibling: bool,
+    ) -> Result<Option<bool>, PeerError> {
+        if !self.app_peer_allowed(from).await? {
+            return Ok(Some(false));
+        }
+        let hosted = self
+            .hosted_app_admission(app, verified.then_some(from), sibling)
+            .await?;
+        match hosted {
+            HostedAdmission::Admitted => return Ok(Some(true)),
+            HostedAdmission::Refused => return Ok(Some(false)),
+            _ => {}
+        }
+        if sibling {
+            return Ok(Some(false));
+        }
+        if self.joined_with(app, from).await? {
+            return Ok(Some(
+                verified || self.active_devices(from).await?.contains(from),
+            ));
+        }
+        Ok(matches!(hosted, HostedAdmission::NoGrant).then_some(false))
+    }
+
     /// refuses an oversize app data frame from its type alone, before it is decoded.
     pub(in crate::peer::core) fn app_data_oversize(&self, frame: &[u8]) -> bool {
         let oversize = frame.len() > APP_DATA_MAX_BYTES
@@ -244,8 +335,21 @@ impl Context {
     }
 
     async fn send_app_data(&self, app: &str, to: &PeerKey, body: Value) -> AppSend {
-        if !valid_app(app) || to == self.key() {
+        if !valid_app(app) {
             return AppSend::Refused;
+        }
+        let hosted = self
+            .hosted_app_admission(app, Some(to), to == self.key())
+            .await;
+        if !matches!(hosted, Ok(HostedAdmission::NotHosted)) {
+            let allowed = match hosted {
+                Ok(HostedAdmission::Admitted) => true,
+                Ok(HostedAdmission::NoGrant) => matches!(self.joined_with(app, to).await, Ok(true)),
+                _ => false,
+            };
+            if !allowed || !matches!(self.app_peer_allowed(to).await, Ok(true)) {
+                return AppSend::Refused;
+            }
         }
         let message = json!({ "type": format!("{app}{SUFFIX}"), "v": VERSION, "body": body });
         let Ok(frame) = serde_json::to_vec(&message) else {
@@ -257,8 +361,14 @@ impl Context {
         let Ok(devices) = self.active_devices(to).await else {
             return AppSend::Unreachable;
         };
+        if to == self.key() && devices.iter().all(|key| key == self.options.signer.key()) {
+            return AppSend::Refused;
+        }
         let mut delivered = false;
         for device in devices {
+            if &device == self.options.signer.key() {
+                continue;
+            }
             if let Ok(stream) = self.dial_friend(&device, to).await {
                 delivered |= stream.send(frame.clone()).await.is_ok();
                 stream.close();

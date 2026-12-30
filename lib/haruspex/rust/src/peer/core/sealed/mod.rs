@@ -7,7 +7,13 @@
 
 mod carrier;
 
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, Weak},
+};
+
 use serde_json::Value;
+use tokio::sync::Mutex as AsyncMutex;
 
 use crate::{
     identity::{signing::base64url_decode, PeerKey},
@@ -26,6 +32,22 @@ use super::{
 };
 
 pub(super) use carrier::carrier;
+
+#[derive(Default)]
+pub(super) struct TicketExchanges(Mutex<HashMap<PeerKey, Weak<AsyncMutex<()>>>>);
+
+impl TicketExchanges {
+    fn for_device(&self, device: &PeerKey) -> Arc<AsyncMutex<()>> {
+        let mut exchanges = self.0.lock().unwrap();
+        exchanges.retain(|_, exchange| exchange.strong_count() != 0);
+        if let Some(exchange) = exchanges.get(device).and_then(Weak::upgrade) {
+            return exchange;
+        }
+        let exchange = Arc::new(AsyncMutex::new(()));
+        exchanges.insert(device.clone(), Arc::downgrade(&exchange));
+        exchange
+    }
+}
 
 /// whether a hello's features agree on the ticket exchange (and so on direct sealed items).
 pub(super) fn agrees(capabilities: &Capabilities) -> bool {
@@ -54,6 +76,17 @@ pub(super) async fn sync(ctx: &Context, identity: &PeerKey) {
         let lacking = chat.seal.lacking(&devices).await;
         for device in lacking {
             if &device == me || &device == ctx.options.transport.self_key() {
+                continue;
+            }
+            // an inbound hello can schedule sync while a ticket exchange is already underway.
+            let pending = ctx.chat.ticket_exchanges.for_device(&device);
+            let _guard = pending.lock().await;
+            if chat
+                .seal
+                .lacking(std::slice::from_ref(&device))
+                .await
+                .is_empty()
+            {
                 continue;
             }
             if let Err(error) = ctx.with_deadline(exchange(ctx, owner, &device)).await {

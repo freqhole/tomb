@@ -29,6 +29,9 @@ import type { Ciphertext, SealPort, SealedThread } from "../chat.js";
 import type { PeerKey } from "../../identity/index.js";
 import { createIdbKnockStore } from "../../knock/idb.js";
 import { createMemoryKnockStore } from "../../knock/memory.js";
+import { logger } from "../../log.js";
+
+const log = logger("peer.bootstrap.web");
 
 export interface MiddenNodeLike {
   node_id(): string;
@@ -164,8 +167,23 @@ function createLazySeal(options: Parameters<typeof createManagedSeal>[0]): SealP
 
 function createWebStore(databaseName: string): BootstrapStore<P2PIdentity> {
   const open = async () => openExistingDatabase(databaseName);
+  let persistence: Promise<void> | undefined;
+
+  async function requestPersistence() {
+    const storage = globalThis.navigator?.storage;
+    if (!storage?.persist) {
+      if (typeof window !== "undefined") log.warn("storage-persistence-unavailable", "persistent storage request unavailable");
+      return;
+    }
+    try {
+      if (!await storage.persist()) log.warn("storage-persistence-refused", "browser refused persistent storage");
+    } catch {
+      log.warn("storage-persistence-failed", "persistent storage request failed");
+    }
+  }
 
   async function read(): Promise<BootstrapMaterial<P2PIdentity> | undefined> {
+    persistence ??= requestPersistence();
     const db = await open();
     if (!db) return undefined;
     try {
@@ -220,16 +238,39 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
   }
   const createNode = factory as MiddenNodeFactory;
 
-  async function startNode(material: P2PIdentity) {
-    const node = await createNode(material.secret_key);
-    if (node.node_id() !== material.node_id) throw new Error("saved identity key does not match its node id");
-    const signer = ed25519Signer(material.secret_key);
-    const key = peerKeyFromNodeId(node.node_id());
-    if (key === undefined || signer.key !== key) throw new Error("midden secret key does not match its node id");
-    return { key, signer, transport: createMiddenTransport({ node, self: key }) };
+  async function startNode(secret: Uint8Array, self: PeerKey) {
+    const node = await createNode(secret);
+    try {
+      return createMiddenTransport({ node, self });
+    } catch (error) {
+      node.free?.();
+      throw error;
+    }
   }
 
-  function lazyTransport(material: P2PIdentity): Transport {
+  async function claimNode(): Promise<(() => Promise<void>) | undefined> {
+    if (memory) return;
+    const locks = globalThis.navigator?.locks;
+    if (!locks) {
+      if (typeof window === "undefined") return;
+      throw new Error("browser node startup requires Web Locks");
+    }
+    return new Promise((resolve, reject) => {
+      const claimed = locks.request(`haruspex-node:${identityDatabase}`, { ifAvailable: true }, lock => {
+        if (!lock) {
+          reject(new Error("another tab is running the browser node"));
+          return;
+        }
+        return new Promise<void>(release => resolve(async () => {
+          release();
+          await claimed;
+        }));
+      });
+      void claimed.catch(reject);
+    });
+  }
+
+  function lazyTransport(material: P2PIdentity) {
     const signer = ed25519Signer(material.secret_key);
     const self = peerKeyFromNodeId(material.node_id);
     if (self === undefined || signer.key !== self) throw new Error("midden secret key does not match its node id");
@@ -237,6 +278,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
     let opening: Promise<void> | undefined;
     let handler: Parameters<Transport["onStream"]>[0] | undefined;
     let stop: (() => void) | undefined;
+    let release: (() => Promise<void>) | undefined;
     let closed = false;
     let status: TransportStatus = "connecting";
     const listeners = new Set<(status: TransportStatus) => void>();
@@ -248,15 +290,21 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
     const start = () => {
       if (closed) return Promise.resolve();
       return opening ??= (async () => {
-        const { transport } = await startNode(material);
-        if (closed) {
-          await transport.shutdown?.();
-          return;
+        release = await claimNode();
+        try {
+          if (closed) return;
+          const transport = await startNode(material.secret_key, self);
+          if (closed) {
+            await transport.shutdown?.();
+            return;
+          }
+          nodeTransport = transport;
+          transport.subscribeStatus?.(setStatus);
+          if (handler) stop = transport.onStream(handler);
+          setStatus(transport.status?.() ?? "online");
+        } finally {
+          if (!nodeTransport) await release?.();
         }
-        nodeTransport = transport;
-        transport.subscribeStatus?.(setStatus);
-        if (handler) stop = transport.onStream(handler);
-        setStatus(transport.status?.() ?? "online");
       })().catch((error: unknown) => {
         if (!closed) setStatus("offline");
         throw error;
@@ -276,8 +324,14 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
         stop?.();
         stop = undefined;
         setStatus("offline");
-        await nodeTransport?.shutdown?.();
-        nodeTransport = undefined;
+        if (nodeTransport) {
+          try {
+            await nodeTransport.shutdown?.();
+          } finally {
+            nodeTransport = undefined;
+            await release?.();
+          }
+        }
       },
       async dial(to) {
         if (nodeTransport) return nodeTransport.dial(to);
@@ -293,7 +347,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
           stop = undefined;
         };
       },
-    };
+    } satisfies Transport;
   }
 
   const stores = options.stores ?? {};
@@ -466,13 +520,10 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
       return run();
     },
     link: {
-      async prepare(signer, key) {
-        const node = await createNode(key.secret_key);
-        const transport = createMiddenTransport({ node, self: signer.key });
-        return {
-            transport,
-            discard: () => undefined,
-        };
+      async prepare(_signer, key) {
+        const transport = lazyTransport(key);
+        await transport.start();
+        return { transport, discard: transport.shutdown };
       },
       async options(material) {
         const social = memory

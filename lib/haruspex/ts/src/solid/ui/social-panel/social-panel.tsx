@@ -11,6 +11,7 @@ import { useT } from "../i18n/context.jsx";
 import { findApp } from "../apps/app-directory.js";
 import type { AppView } from "../apps/app-directory.js";
 import { createPeerInviteDirectory } from "../apps/peer-invite-directory.js";
+import { createMemberAppDirectory } from "../apps/member-app-directory.js";
 import type { SecurityDevicesSectionProps } from "../devices/security-devices.jsx";
 import { InboxList } from "../inbox/inbox-list.jsx";
 import { PanelToolbar } from "../panel-shell/panel-toolbar.jsx";
@@ -151,7 +152,7 @@ export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
  */
 export function SocialPanel(props: SocialPanelProps) {
   const [selectedGroupId, setSelectedGroupId] = createSignal<string>();
-  const inviteSource = createMemo(() => props.inviteSource ?? (props.inviteResource
+  const inviteSource = createMemo(() => props.inviteSource ?? ("invites" in (props.peer ?? {})
     ? createJoinInviteSource(props.peer, props.inviteResource) : undefined));
   const layout = useContext(WorkspaceLayout);
   const panel = () => <Show keyed when={props.peer} fallback={<LoadingTrigger />}>{peer => <ConnectedPanel {...props} peer={peer} inviteSource={inviteSource()}
@@ -299,6 +300,10 @@ function ConnectedPanel(props: SocialPanelProps & {
     const invitePeer = "admin" in peer && "shares" in peer ? peer as LocalPeer | RemotePeer : undefined;
     const inviteBinding = invitePeer ? createPeerInviteDirectory(() => props.appDirectory, invitePeer, () => props.hostShareConfig) : undefined;
     const appDirectory = createMemo(() => inviteBinding?.directory() ?? props.appDirectory);
+    const memberApps = createMemberAppDirectory(() => view.snapshot.access,
+      "access" in peer ? peer : { apps: peer.apps },
+      id => friends().get(id)?.person.name, run);
+    const listedApps = createMemo(() => ({ apps: [...(appDirectory()?.apps ?? []), ...memberApps.apps] }));
     const appFriends = createMemo(() => [...friends().values()]);
     // snapshot friends are projected from resolved friend-edge peer keys, not transport node ids.
     const friendIdentity = (friend: FriendView) => {
@@ -422,7 +427,7 @@ function ConnectedPanel(props: SocialPanelProps & {
         }} /> : entry.component({
           panel: mergeProps(props, {
             notifications,
-            get appDirectory() { return appDirectory(); },
+            get appDirectory() { return entry.id === "apps" ? listedApps() : appDirectory(); },
           }),
           get conversations() { return conversations ?? (typeof props.conversations === "function" ? undefined : props.conversations); },
           get conversation() { return activeConversation(); },
@@ -478,7 +483,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             unreadOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.unread ?? 0 : undefined,
             mutedOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.muted ?? false : undefined,
             previewOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.lastMessage?.text : undefined,
-            get apps() { return layout?.wide() ? directoryRows(appDirectory()) : undefined; },
+            get apps() { return layout?.wide() ? directoryRows(listedApps()) : undefined; },
             get selectedApp() { return route().tab === "apps" ? route().screens?.at(-1)?.id : undefined; },
             onOpenApp: id => select(navigate({ kind: "app", id })),
             get appDirectory() { return appDirectory(); },
@@ -672,7 +677,9 @@ function ConnectedPanel(props: SocialPanelProps & {
                     </div>
                   </Show>
                   <Show when={target()} keyed>
-                    {target => <WorkspaceDetail><PanelDestination panel={mergeProps(props, { get appDirectory() { return appDirectory(); } })} target={target} groups={groupApi}
+                    {target => <WorkspaceDetail><PanelDestination panel={mergeProps(props, {
+                      get appDirectory() { return target.screen === "app" && findApp(memberApps, target.id) ? memberApps : appDirectory(); },
+                    })} target={target} groups={groupApi}
                       invites={view.snapshot.groups.invites} friends={appFriends()} friendIdentity={friendIdentity} self={view.snapshot.self} onBack={back} consent={consent} /></WorkspaceDetail>}
                   </Show>
                 </div>

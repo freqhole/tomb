@@ -32,6 +32,7 @@ import type { ConsentRequestView } from "../panel/view-models/consent.js";
 import type { AppGrantRecord } from "../social/access/grant.js";
 import type { PeerAccess } from "./access.js";
 import type { PeerInvites } from "./invites.js";
+import type { JoinedApp } from "./joined-apps/schema.js";
 import type { KnockRecord } from "../knock/types.js";
 import type { AdminResource, PeerAdmin } from "./admin.js";
 
@@ -290,7 +291,10 @@ export interface LocalPeer extends Peer {
   readonly invites: PeerInvites;
   admin(resource: AdminResource): Promise<PeerAdmin>;
   administeredResources(): Promise<AdminResource[]>;
-  readonly access: PeerAccess;
+  readonly access: PeerAccess & {
+    /** removes one local membership without changing the app registry or other authorities. */
+    removeJoinedApp(authority: string, app: string): Promise<PeerResult>;
+  };
   readonly apps: PeerApps & AppConsent;
   readonly settings: PeerSettingsApi & {
     /** the knock audience is synced to this identity's other devices. */
@@ -316,4 +320,5 @@ export interface PeerAccessSnapshot {
   readonly knocksOut: readonly KnockRecord[];
   readonly consent: readonly ConsentRequestView[];
   readonly appGrants: readonly AppGrantRecord[];
+  readonly joinedApps?: readonly JoinedApp[];
 }

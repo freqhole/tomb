@@ -17,7 +17,7 @@ export async function admitFrame(
     decision = await reachabilityFor(ctx, from, kind);
   }
   if (decision === "drop") {
-    if (kind !== "hello") ctx.inboundBudget.drop(device, kind);
+    ctx.inboundBudget.drop(device, kind);
     return;
   }
   return { silent: decision === "process_silently", quiet: false };

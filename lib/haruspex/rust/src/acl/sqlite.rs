@@ -707,6 +707,34 @@ mod tests {
 
             assert_eq!(first.role, Role::Member);
             assert_eq!(second.role, Role::Member);
+            assert_eq!(
+                fixture
+                    .host
+                    .standing(&fixture.resource, &fixture.second_device)
+                    .await
+                    .unwrap(),
+                Some(first.clone())
+            );
+            sqlx::query("UPDATE device_nodez SET deleted_at = 103 WHERE node_id = ?1")
+                .bind(fixture.second_device.canonical_text().unwrap())
+                .execute(&fixture.pool)
+                .await
+                .unwrap();
+            assert!(matches!(
+                fixture
+                    .host
+                    .standing(&fixture.resource, &fixture.second_device)
+                    .await,
+                Err(StoreError::NotFound)
+            ));
+            assert_eq!(
+                fixture
+                    .host
+                    .standing(&fixture.resource, &fixture.first_device)
+                    .await
+                    .unwrap(),
+                Some(first)
+            );
             let grants = SqliteGrantStore::new(fixture.pool)
                 .grants_on(fixture.resource)
                 .await

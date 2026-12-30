@@ -32,11 +32,12 @@ import { UnixMillisSchema } from "../../social/core/primitives.js";
 import type { Cancel } from "../ports.js";
 import { createPeerApps, type AppConsent, type PeerApps, type ScopedPeer } from "../apps.js";
 import { createConsent } from "./consent.js";
-import type { EraseNotice, EraseReport, PeerAccessSnapshot, PeerResult } from "../api.js";
+import type { EraseNotice, EraseReport, LocalPeer, PeerAccessSnapshot, PeerResult } from "../api.js";
 import { PEER_CORE_CALLER } from "./ids.js";
 import { settingsFields } from "../../sync/records.js";
 import { createKnocks } from "./knocks.js";
 import { exchangeInvite } from "./invites.js";
+import { readJoinedApps, writeJoinedApp } from "./joined-apps.js";
 import type { PeerInvites } from "../invites.js";
 import type { KnockResult, PeerAccess } from "../access.js";
 import { groupFailure, type GroupResult, type PeerGroups } from "../groups.js";
@@ -103,7 +104,7 @@ export interface PeerCore {
   readonly chat: PeerChat;
   readonly backup: PeerBackup;
   readonly apps: PeerApps & AppConsent;
-  readonly access: PeerAccess;
+  readonly access: LocalPeer["access"];
   readonly invites: PeerInvites;
   as(app: string): ScopedPeer;
   readonly outbox: PeerOutbox;
@@ -425,6 +426,15 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       knock: (...args) => accessCommand<string>((access) => access.knock(...args)),
       knockForApp: (...args) => accessCommand<string>((access) => access.knockForApp(...args)),
       respondToKnock: (...args) => accessCommand<void>((access) => access.respondToKnock(...args)),
+      removeJoinedApp: (authority, app) => enqueue(async () => {
+        try {
+          await ready;
+          if (await writeJoinedApp(ctx, authority, app, false)) ctx.options.onChange?.();
+          return { ok: true };
+        } catch {
+          return { ok: false, reason: "failed", detail: "could not remove joined app" };
+        }
+      }),
     },
     invites: {
       inspect: (input) => enqueue(async () => { await ready; return exchangeInvite(ctx, input, "inspect"); }),
@@ -490,6 +500,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
           knocksIn: knocks.filter(({ direction }) => direction === "inbound"),
           knocksOut: knocks.filter(({ direction }) => direction === "outbound"),
           consent: consent.pending(),
+          joinedApps: await readJoinedApps(current.store),
           appGrants: snapshot.appGrants.filter((row) => row.app !== PEER_CORE_CALLER.app && row.deleted_at === null)
             .sort((a, b) => b.updated_at - a.updated_at || (a.id < b.id ? -1 : Number(a.id !== b.id))).slice(0, 256),
         },
