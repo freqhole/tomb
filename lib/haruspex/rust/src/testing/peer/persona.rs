@@ -939,12 +939,22 @@ impl Runtime {
                 action(BTreeMap::from([("name".to_owned(), name)])).await?;
                 "i painted the wall.".into()
             }
-            "/share-wall" if args.is_empty() => {
-                let Some(action) = self.command_action("share") else {
-                    return Ok(self.reply("sharing is not available yet."));
-                };
-                action(BTreeMap::new()).await?;
-                "i shared the wall.".into()
+            "/share-wall" if args.len() <= 1 => {
+                if let Some(action) = args
+                    .is_empty()
+                    .then(|| self.command_action("share"))
+                    .flatten()
+                {
+                    action(BTreeMap::new()).await?;
+                    "i shared the wall.".into()
+                } else {
+                    let Some(director) = &self.options.director else {
+                        return Ok(self.reply("sharing is not available yet."));
+                    };
+                    director(author.clone(), "wall".into(), text.to_owned())
+                        .await?
+                        .unwrap_or_else(|| "sharing is not available yet.".into())
+                }
             }
             "/who" if args.is_empty() => {
                 let roster = self

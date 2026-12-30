@@ -2,6 +2,22 @@ import type { PeerKey } from "../../../identity/index.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import { decideReachability, type MessageClass } from "../../../social/profile/reachability.js";
 import type { CoreContext } from "../context.js";
+import { targets } from "../devices/dial.js";
+import { hasJoinedApp } from "../joined-apps.js";
+
+export async function appPeerAllowed(ctx: CoreContext, peer: PeerKey): Promise<boolean> {
+  return ctx.reachability !== "nobody" && liveEdge(await ctx.readSender(peer), peer)?.status !== "blocked";
+}
+
+export async function admitAppData(
+  ctx: CoreContext, app: string, from: PeerKey, device: PeerKey, sibling: boolean,
+): Promise<boolean> {
+  if (!await appPeerAllowed(ctx, from)) return false;
+  // a verified sibling can host the app without a local policy on this device.
+  if (sibling) return true;
+  if (await hasJoinedApp(ctx.store, app, from)) return (await targets(ctx, from)).includes(device);
+  return await reachabilityFor(ctx, from, "other") === "answer";
+}
 
 export async function admitFrame(
   ctx: CoreContext, device: PeerKey, from: PeerKey, kind: MessageClass,

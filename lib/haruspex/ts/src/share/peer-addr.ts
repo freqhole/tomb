@@ -5,6 +5,52 @@
 // http url.
 
 import { parsePeerKey } from "../identity/foundation/peer-key.js";
+import type { PeerKey } from "../identity/foundation/types.js";
+
+const FRIEND_FRAGMENT = "#friend/";
+
+function httpsUrl(value: string): URL | undefined {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** normalize the app's HTTPS base before placing any share data in its fragment. */
+export function httpsShareBase(base: string): URL | undefined {
+  const url = httpsUrl(base);
+  if (!url) return;
+  url.hash = "";
+  if (!url.pathname.endsWith("/")) url.pathname += "/";
+  return url;
+}
+
+/** make a profile link using the first valid app-supplied HTTPS base. */
+export function buildFriendShareUrl(id: string, shareUrls?: readonly string[]): string | undefined {
+  const key = parsePeerKey(id);
+  if (!key.ok) return;
+  for (const base of shareUrls ?? []) {
+    const url = httpsShareBase(base);
+    if (!url) continue;
+    url.hash = FRIEND_FRAGMENT + key.peer_key;
+    return url.href;
+  }
+}
+
+/** recognize friend fragments and HTTPS links without interpreting invite tokens. */
+export function parseFriendLink(input: string): PeerKey | undefined {
+  const hash = input.startsWith("#") ? input : httpsUrl(input)?.hash;
+  if (!hash?.startsWith(FRIEND_FRAGMENT)) return;
+  const key = parsePeerKey(hash.slice(FRIEND_FRAGMENT.length));
+  if (key.ok) return key.peer_key;
+}
+
+export function parseFriendInput(input: string): PeerKey | undefined {
+  const key = parsePeerKey(input);
+  return key.ok ? key.peer_key : parseFriendLink(input.trim());
+}
 
 /** true when `value` is an iroh node id, with or without its key prefix. */
 export function isValidNodeId(value: string): boolean {

@@ -1,3 +1,9 @@
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    sync::{Arc, Mutex, Weak},
+};
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -11,8 +17,86 @@ use crate::{
 use super::{
     app_done, app_result, json_value, params, person,
     wire::{BridgeConsentPending, Failure, Success},
-    BridgeError,
+    BridgeError, Reply,
 };
+
+type LocalCall = Arc<dyn Fn(Value) -> Reply<'static> + Send + Sync>;
+type LocalRegistry = BTreeMap<&'static str, (Weak<PeerCore>, LocalCall)>;
+
+pub(super) struct LocalApps(Mutex<Option<LocalRegistry>>);
+
+impl Default for LocalApps {
+    fn default() -> Self {
+        Self(Mutex::new(Some(BTreeMap::new())))
+    }
+}
+
+impl LocalApps {
+    pub(super) fn attach<F, Fut>(&self, app: &'static str, peer: &Arc<PeerCore>, call: F)
+    where
+        F: Fn(Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Value, String>> + Send + 'static,
+    {
+        let call = Arc::new(move |body| {
+            let result = call(body);
+            Box::pin(async move {
+                result
+                    .await
+                    .map_err(|error| BridgeError::new("refused", error))
+            }) as Reply<'static>
+        });
+        if let Some(registry) = self.0.lock().unwrap().as_mut() {
+            registry.insert(app, (Arc::downgrade(peer), call));
+        }
+    }
+
+    pub(super) fn clear(&self) {
+        self.0.lock().unwrap().take();
+    }
+
+    pub(super) fn hosts(&self, core: &PeerCore) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .iter()
+            .flat_map(|registry| registry.iter())
+            .filter(|(_, (peer, _))| std::ptr::eq(peer.as_ptr(), core))
+            .map(|(app, _)| (*app).to_owned())
+            .collect()
+    }
+
+    pub(super) async fn call(&self, core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Input {
+            app: String,
+            body: Value,
+        }
+        let Input { app, body } = params(input)?;
+        let call = self
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|registry| registry.get(app.as_str()))
+            .filter(|(peer, _)| std::ptr::eq(peer.as_ptr(), core))
+            .map(|(_, call)| call.clone());
+        if let Some(call) = call {
+            if core
+                .bridge_device_snapshot()
+                .await?
+                .is_some_and(|device| device.current_is_active())
+            {
+                return call(body).await;
+            }
+        }
+        Err(BridgeError::new(
+            "not_available",
+            "app is not hosted by this bridge",
+        ))
+    }
+}
 
 pub(super) async fn invite(
     core: &PeerCore,

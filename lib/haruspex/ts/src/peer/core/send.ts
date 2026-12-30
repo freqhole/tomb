@@ -105,7 +105,7 @@ const encoder = new TextEncoder();
 
 /** sends app data `body` to `app` on every active device of `to`, directly. */
 export async function sendAppData(ctx: CoreContext, app: string, to: PeerKey, body: unknown): Promise<AppSend> {
-  if (!validApp(app) || to === ctx.key) return "refused";
+  if (!validApp(app)) return "refused";
   let frame: Uint8Array;
   try {
     const text = JSON.stringify({ type: `${app}${APP_DATA_SUFFIX}`, v: APP_DATA_VERSION, body });
@@ -117,7 +117,9 @@ export async function sendAppData(ctx: CoreContext, app: string, to: PeerKey, bo
   if (frame.byteLength > APP_DATA_MAX_BYTES) return "refused";
   let delivered = false;
   const devices = await targets(ctx, to).catch(() => []);
+  if (to === ctx.key && !devices.some(device => device !== ctx.options.transport.self)) return "refused";
   for (const device of devices) {
+    if (device === ctx.options.transport.self) continue;
     const stream = await dialDevice(ctx, to, device).catch(() => undefined);
     if (stream === undefined) continue;
     try {

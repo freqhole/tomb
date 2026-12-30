@@ -9,13 +9,16 @@ import { ToggleRow } from "../settings/toggle-row.jsx";
 const fields = ["friend", "message", "profile", "online"] as const;
 type AudienceField = (typeof fields)[number];
 
-export function AudiencePolicy(props: {
+export interface BlockedPeopleProps {
+  blocked: readonly PersonView[];
+  onUnblock: (id: string) => void;
+}
+
+export function AudiencePolicy(props: BlockedPeopleProps & {
   audiences: Record<AudienceField, PresenceAudience>; // needs: peer.settings
   relay: boolean; // needs: peer.settings
-  blocked: readonly PersonView[];
   onAudienceChange: (field: AudienceField, audience: PresenceAudience) => void;
   onRelayChange: (enabled: boolean) => void;
-  onUnblock: (id: string) => void;
 }) {
   const t = useT();
   const audiences = () => (["friends", "everyone", "nobody"] as const).map(value => ({ value, label: t(`settings-audience-${value}`) }));
@@ -26,6 +29,15 @@ export function AudiencePolicy(props: {
         <SegmentedChoice label={t(`policy-${field}`)} options={audiences()} value={props.audiences[field]} onChange={value => props.onAudienceChange(field, value)} />
       )}</For>
       <ToggleRow label={t("policy-relay")} description={t("policy-relay-detail")} checked={props.relay} onChange={props.onRelayChange} />
+      <BlockedPeople {...props} />
+    </section>
+  );
+}
+
+export function BlockedPeople(props: BlockedPeopleProps) {
+  const t = useT();
+  return (
+    <section class="hx-flow" aria-label={t("policy-blocked")}>
       <h3>{t("policy-blocked")}</h3>
       <Show when={props.blocked.length} fallback={<p>{t("policy-none-blocked")}</p>}>
         <ul class="hx-flow__list">

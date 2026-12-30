@@ -173,7 +173,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
   let commandTail = Promise.resolve();
   const outboxKinds = new Map<string, OutboxKind>();
   const outboxListeners = new Set<(event: OutboxChanged) => void>();
-  const chat = createChat(() => ready.then(() => ctx));
+  const chat = createChat(() => ready.then(() => ctx), (thread) => inbox.clearChatNotices(thread));
   const backup = createBackup(() => ready.then(() => ctx));
   const inbox = createInboxService(() => ready.then(() => ctx), () => ({
     groups: core.groups, outbox: core.outbox, access: core.access, chat: core.chat,

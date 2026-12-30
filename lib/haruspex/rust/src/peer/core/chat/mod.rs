@@ -60,7 +60,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use zod_gen_derive::ZodSchema;
 
-use crate::peer::core::outbox::{OutboxDraft, OutboxItem};
+use crate::peer::core::outbox::OutboxItem;
 use crate::{
     identity::PeerKey,
     social::{LimitReached, OrderedCursor, SocialLimitName, UnixMillis},
@@ -103,6 +103,8 @@ pub enum ChatMessageStatus {
     Sent,
     #[serde(rename = "delivered")]
     Delivered,
+    #[serde(rename = "read")]
+    Read,
     #[serde(rename = "failed")]
     Failed,
 }
@@ -653,10 +655,9 @@ impl PeerChat<'_> {
                     "no such chat message",
                 ));
             };
-            if !apply::hide(&mut record.message, now.get()) {
+            if !record.hide(now) {
                 return Ok(false);
             }
-            record.edit = None;
             let _ = records::clear_marks(tx, message, now).await?;
             let _ = backlog::discard_target(tx, thread, message, now).await?;
             if !records::replace_message(tx, &record).await? {
@@ -740,7 +741,6 @@ async fn mutate(
     let now = ctx.options.clock.now();
     let seed = ctx.options.ids.next("chat-message");
     let nonce = content::id(ctx.options.signer.key(), &seed)?;
-    let item_id = content::id(ctx.key(), &nonce)?;
     let item: Option<OutboxItem> = in_tx!(ctx, |tx| {
         let Some(mut record) = records::find_record(tx, thread, message).await? else {
             return Err(ChatError::new(
@@ -823,7 +823,6 @@ async fn mutate(
                 content::ChatContent::delete(nonce, now.get(), &record.nonce)
             }
         };
-        content.encode()?;
         if matches!(&mutation, Mutation::Edit(_)) && replace.is_some() {
             record.edit = None;
         }
@@ -833,32 +832,7 @@ async fn mutate(
         if !records::replace_message(tx, &record).await? {
             return Err(PeerError::Invalid("chat message disappeared during mutation").into());
         }
-        if replace.is_none() {
-            let pending = active.iter().filter(|item| item.target == friend).count();
-            ctx.check_limit(SocialLimitName::ChatPending, pending)
-                .map_err(ChatError::limited)?;
-        }
-        let body = records::OutBody::Plain {
-            conversation: thread.to_owned(),
-            content: content.clone(),
-        };
-        let item = if let Some((item, row)) = replace {
-            records::put_out(tx, &item.id, Some(&body), Some(&row), now).await?;
-            item
-        } else {
-            records::put_out(tx, &item_id, Some(&body), None, now).await?;
-            ctx.outbox_insert(
-                tx,
-                OutboxDraft {
-                    id: item_id.clone(),
-                    kind: send::CHAT_OUTBOX.to_owned(),
-                    target: friend,
-                    payload_ref: item_id.clone(),
-                    expires_at: None,
-                },
-            )
-            .await?
-        };
+        let item = send::queue_event(ctx, tx, thread, &friend, content, &active, replace).await?;
         Ok(Some(item))
     })?;
     if let Some(item) = item {
@@ -867,15 +841,7 @@ async fn mutate(
             message: message.to_owned(),
         });
         ctx.changed();
-        let task = Arc::clone(ctx);
-        ctx.tasks.lock().unwrap().spawn_on(
-            async move {
-                if let Err(error) = task.outbox_committed(item).await {
-                    task.finding("chat_mutation_attempt_failed", error);
-                }
-            },
-            &ctx.runtime,
-        );
+        send::schedule_event(ctx, item);
     }
     Ok(())
 }

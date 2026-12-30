@@ -69,6 +69,14 @@ pub(in crate::peer) struct BridgeDeviceSnapshot {
     history: BridgeDeviceHistory,
 }
 
+impl BridgeDeviceSnapshot {
+    pub(in crate::peer) fn current_is_active(&self) -> bool {
+        self.history.set.as_ref().is_some_and(|set| {
+            !set.retired && status(set, &self.current_key) == Some(DeviceStatus::Active)
+        })
+    }
+}
+
 #[derive(serde::Serialize, zod_gen_derive::ZodSchema)]
 struct BridgeDeviceHistory {
     set: Option<DeviceSet>,

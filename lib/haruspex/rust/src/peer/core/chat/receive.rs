@@ -16,12 +16,12 @@ use super::{
     content::{id, pair_thread, parse, ChatContent, Kind, Parsed},
     friend_check,
     records::{
-        clear_marks, find_record, put_record, remember_quote, replace_message, resolve_replies,
-        ChatHistoryEntry,
+        clear_marks, find_record, put_recipient_read, put_record, remember_quote, replace_message,
+        resolve_replies, ChatHistoryEntry,
     },
-    send::{carry_all, ensure_pair},
-    ChatDeleteScope, ChatError, ChatErrorCode, ChatEvent, Ciphertext, OpenedChat,
-    CHAT_CONTENT_TYPE,
+    send::{carry_all, ensure_pair, queue_local_read},
+    ChatDeleteScope, ChatError, ChatErrorCode, ChatEvent, ChatMessageStatus, Ciphertext,
+    OpenedChat, CHAT_CONTENT_TYPE,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -125,7 +125,7 @@ async fn authorize(ctx: &Context, item: OpenedChat) -> Result<Option<(Scope, Vec
     )))
 }
 
-async fn apply_parsed(
+pub(super) async fn apply_parsed(
     ctx: &Context,
     scope: Scope,
     parsed: Parsed,
@@ -142,18 +142,25 @@ async fn apply_parsed(
     tracing::debug!("chat content accepted");
     let message_id = id(&scope.sender, &content.nonce)?;
     let own = scope.sender == *ctx.key();
-    let guard = ctx.chat.mutation.lock().await;
     if let Some(target) = content.kind.target(&scope.sender)? {
-        let ignored = own && matches!(content.kind, Kind::Read { .. });
-        let is_mutation = matches!(
-            &content.kind,
-            Kind::React { .. } | Kind::Edit { .. } | Kind::Delete { .. }
-        );
+        let guard = ctx.chat.mutation.lock().await;
+        let receipt = matches!(content.kind, Kind::Read { .. });
         let thread = scope.conversation.clone();
         let result: Result<(usize, bool, bool), PeerError> = in_tx!(ctx, |tx| {
-            let (evicted, changed, waiting) = if ignored {
-                (0, false, false)
-            } else if is_mutation {
+            let (evicted, changed, waiting) = if receipt {
+                let mut changed = false;
+                if !own {
+                    if let Some(record) = find_record(tx, &thread, &target).await? {
+                        if record.message.author == *ctx.key()
+                            && (record.message.status.is_some() || record.message.deleted.is_some())
+                        {
+                            changed = put_recipient_read(tx, &thread, record.message.cursor(), now)
+                                .await?;
+                        }
+                    }
+                }
+                (0, changed, false)
+            } else {
                 if let Some(mut record) = find_record(tx, &thread, &target).await? {
                     let changed =
                         apply_mutation(tx, &mut record, &scope.sender, &content, now).await?;
@@ -175,14 +182,6 @@ async fn apply_parsed(
                     };
                     (backlog::keep_waiting(tx, &item, now).await?, false, true)
                 }
-            } else {
-                let item = Waiting {
-                    scope,
-                    id: message_id,
-                    target: target.clone(),
-                    content,
-                };
-                (backlog::keep_waiting(tx, &item, now).await?, false, true)
             };
             if let Some(row) = replay {
                 backlog::clear(tx, row, now).await?;
@@ -193,9 +192,17 @@ async fn apply_parsed(
         let (evicted, changed, waiting) = result?;
         backlog::report_evictions(evicted);
         if changed {
-            ctx.chat_emit(ChatEvent::Changed {
-                thread,
-                message: target,
+            ctx.chat_emit(if receipt {
+                ChatEvent::Status {
+                    thread,
+                    message: target,
+                    status: ChatMessageStatus::Read,
+                }
+            } else {
+                ChatEvent::Changed {
+                    thread,
+                    message: target,
+                }
             });
             ctx.changed();
         }
@@ -210,6 +217,7 @@ async fn apply_parsed(
     let mut message = apply::text(thread, &message_id, scope.sender, &content, now)
         .ok_or(PeerError::Invalid("expected chat text"))?;
     let notification_guard = ctx.notification_guard().await;
+    let guard = ctx.chat.mutation.lock().await;
     let viewing = ctx.notification_context();
     let focused = viewing.focused && viewing.thread.as_ref() == Some(thread);
     let muted = !own
@@ -269,7 +277,6 @@ async fn apply_parsed(
         Ok((inserted, read, changed, mutation_changed, evicted))
     });
     drop(guard);
-    drop(notification_guard);
     let (inserted, read, changed, mutation_changed, evicted) = stored?;
     backlog::report_evictions(evicted);
     if !inserted {
@@ -277,6 +284,7 @@ async fn apply_parsed(
     }
     if let Some(read) = read {
         ctx.queue_sync(vec![read]);
+        queue_local_read(ctx, thread).await;
     }
     if message.deleted.is_none() && !own && !focused && !muted && replay.is_none() {
         let mut row = entry(
@@ -296,6 +304,7 @@ async fn apply_parsed(
             ctx.add_inbox_entry(row);
         }
     }
+    drop(notification_guard);
     let tombstoned = message.deleted.is_some();
     if tombstoned {
         ctx.chat_emit(ChatEvent::Changed {

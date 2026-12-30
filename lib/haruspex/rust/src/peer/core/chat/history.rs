@@ -10,9 +10,10 @@ use crate::social::{
 };
 
 use super::{
-    records::{list_threads, load_thread, page_messages},
-    ChatCursor, ChatError, ChatErrorCode, ChatPage, Context, PeerChat, PeerChatSnapshot, PeerError,
-    SealStatus, StoredChatMessage, ThreadSummary, CHAT_UNREAD_SCAN,
+    apply::cursor_key,
+    records::{clear_history, latest_visible, list_threads, load_thread, page_messages},
+    ChatCursor, ChatError, ChatErrorCode, ChatEvent, ChatPage, Context, PeerChat, PeerChatSnapshot,
+    PeerError, SealStatus, StoredChatMessage, ThreadSummary, CHAT_UNREAD_SCAN,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
@@ -87,23 +88,18 @@ async fn summaries(
     let mut threads = Vec::new();
     for body in list_threads(tx, ctx.key()).await? {
         let id = body.thread_id;
-        let newest = OrderedPage::Before {
-            cursor: None,
-            limit: 1,
-        };
-        let last_message = page_messages(tx, &id, &newest).await?.pop();
+        let last_message = latest_visible(tx, &id).await?;
         let read_up_to = reads.get(&id).cloned();
-        let after = match read_up_to.clone() {
-            Some(cursor) => OrderedPage::After {
-                cursor,
-                limit: CHAT_UNREAD_SCAN,
-            },
-            None => OrderedPage::Before {
+        // old clear fences must not consume the entire unread window before newer messages.
+        let unread = page_messages(
+            tx,
+            &id,
+            &OrderedPage::Before {
                 cursor: None,
                 limit: CHAT_UNREAD_SCAN,
             },
-        };
-        let unread = page_messages(tx, &id, &after).await?;
+        )
+        .await?;
         threads.push(ThreadSummary {
             members: body
                 .members
@@ -114,7 +110,13 @@ async fn summaries(
             last_activity_at: last_message.as_ref().map_or(body.created_at, |m| m.sent_at),
             unread: unread
                 .iter()
-                .filter(|message| message.author != *ctx.key() && message.deleted.is_none())
+                .filter(|message| {
+                    message.author != *ctx.key()
+                        && message.deleted.is_none()
+                        && read_up_to.as_ref().is_none_or(|read| {
+                            cursor_key(message.sent_at, &message.id) > cursor_key(read.at, &read.id)
+                        })
+                })
                 .count(),
             muted: mutes.get(&id).copied().unwrap_or(false),
             last_message,
@@ -156,17 +158,18 @@ impl Context {
         &self,
         thread: &str,
     ) -> Result<(), PeerError> {
-        let page = OrderedPage::Before {
-            cursor: None,
-            limit: 1,
-        };
-        if let Some(message) = read_page(self, thread, Some(&page))
-            .await?
-            .and_then(|items| items.into_iter().next())
-        {
+        let message: Option<StoredChatMessage> = in_tx!(self, |tx| {
+            if load_thread(tx, thread).await?.is_some() {
+                latest_visible(tx, thread).await
+            } else {
+                Ok(None)
+            }
+        })?;
+        if let Some(message) = message {
             if let Some(row) = self.write_chat_read(thread, &message.cursor()).await? {
                 self.queue_sync(vec![row]);
                 self.changed();
+                super::send::queue_local_read(self, thread).await;
             }
         }
         Ok(())
@@ -174,6 +177,36 @@ impl Context {
 }
 
 impl PeerChat<'_> {
+    /// erases stored content on this device, retaining only history fences.
+    pub async fn clear(&self, thread: &str) -> Result<(), ChatError> {
+        let ctx = self.0;
+        let notifications = ctx.notification_guard().await;
+        let mutation = ctx.chat.mutation.lock().await;
+        let now = ctx.options.clock.now();
+        let messages = in_tx!(ctx, |tx| {
+            if !load_thread(tx, thread)
+                .await?
+                .is_some_and(|row| row.members.contains(ctx.key()))
+            {
+                return Err(ChatError::not_found());
+            }
+            Ok(clear_history(tx, thread, now).await?)
+        })?;
+        let notices = ctx.clear_chat_notices(thread);
+        drop(notifications);
+        drop(mutation);
+        if notices || !messages.is_empty() {
+            for message in messages {
+                ctx.chat_emit(ChatEvent::Changed {
+                    thread: thread.to_owned(),
+                    message,
+                });
+            }
+            ctx.changed();
+        }
+        Ok(())
+    }
+
     /// every thread, the most recent activity first, at most `chatThreads` of them.
     pub async fn threads(&self) -> Result<Vec<ThreadSummary>, ChatError> {
         let ctx = self.0;
@@ -253,6 +286,7 @@ impl PeerChat<'_> {
         if let Some(row) = ctx.write_chat_read(thread, up_to).await? {
             ctx.changed();
             ctx.queue_sync(vec![row]);
+            super::send::queue_local_read(ctx, thread).await;
         }
         Ok(())
     }

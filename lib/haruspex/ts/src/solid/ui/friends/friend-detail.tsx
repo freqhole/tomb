@@ -1,4 +1,4 @@
-import { createSignal, createUniqueId, For, Match, Show, splitProps, Switch } from "solid-js";
+import { createEffect, createSignal, createUniqueId, For, Match, Show, splitProps, Switch } from "solid-js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendDetailView, SharedGroupView } from "../../../panel/view-models/friend-detail.js";
 import type { FriendPresence } from "../../../panel/view-models/friend-list.js";
@@ -8,7 +8,7 @@ import { useT } from "../i18n/context.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { HxPersonAbout } from "../presentation/presentation-card.jsx";
 import { Combobox } from "../patterns/combobox/index.jsx";
-import { BackButton, Button, Icon } from "../primitives/index.js";
+import { BackButton, Button, Checkbox, Icon } from "../primitives/index.js";
 import { AppRows, type AppRowView } from "../apps/app-row.jsx";
 import { LimitNotice } from "../shared/limit-notice.jsx";
 import { PeerKeyDisplay } from "../shared/peer-key-display.jsx";
@@ -83,6 +83,8 @@ export interface FriendDetailProps {
 export function FriendDetail(props: FriendDetailProps) {
   const id = createUniqueId();
   const [tagDraft, setTagDraft] = createSignal<string>();
+  const [alsoBlock, setAlsoBlock] = createSignal(false);
+  createEffect(() => { if (props.removeStep === "idle") setAlsoBlock(false); });
   const tagLimitReached = (name: keyof NonNullable<FriendDetailProps["tagLimits"]>) => {
     const limit = props.tagLimits?.[name];
     return limit !== undefined && limit.current >= limit.max;
@@ -258,10 +260,15 @@ export function FriendDetail(props: FriendDetailProps) {
             <div role="group" aria-label={t(props.pending ? "friends-pending-remove-confirm-title" : "friends-detail-remove-confirm-title")}
               class={joinClasses("hx-friend-detail__confirm", props.classes?.confirm)}>
               <p>{t(props.pending ? "friends-pending-remove-confirm-detail" : "friends-detail-remove-confirm-detail")}</p>
+              <Show when={props.onBlock && !props.pending}>
+                <Checkbox label={t("friends-detail-also-block")} checked={alsoBlock()} onChange={setAlsoBlock}
+                  disabled={props.removeStep === "removing"} />
+              </Show>
               <div class="hx-actions">
                 <button type="button" class={buttonClass()} disabled={props.removeStep === "removing"} onClick={() => props.onRemoveCancel()}>{t("friends-detail-cancel")}</button>
                 <button type="button" class={buttonClass("hx-friend-detail__button--danger")} disabled={props.removeStep === "removing"}
-                  ref={button => focusEntry("remove", button)} onClick={() => props.onRemoveConfirm()}>
+                  ref={button => focusEntry("remove", button)} onClick={() =>
+                    alsoBlock() && props.onBlock ? props.onBlock() : props.onRemoveConfirm()}>
                   {t(props.removeStep === "removing"
                     ? props.pending ? "friends-pending-removing" : "friends-detail-removing"
                     : props.pending ? "friends-pending-remove-confirm" : "friends-detail-remove-confirm")}

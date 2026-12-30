@@ -5,6 +5,9 @@
 import type { PeerKey } from "../identity/index.js";
 import type { PersonView } from "../panel/view-models/add-friend.js";
 import type { LimitReached } from "../social/core/limits.js";
+import type { ChatDeletion, ChatEdited, ChatMessageStatus } from "./codegen/schema.js";
+
+export type { ChatMessageStatus } from "./codegen/schema.js";
 
 export const CHAT_CONTENT_TYPE = "haruspex:chat";
 
@@ -17,8 +20,6 @@ export interface ChatCursor {
   readonly id: string;
 }
 
-export type ChatMessageStatus = "pending" | "sent" | "delivered" | "failed";
-
 export interface StoredChatMessage {
   readonly id: string;
   readonly threadId: string;
@@ -29,6 +30,8 @@ export interface StoredChatMessage {
   /** app data the sender attached, bounded to `CHAT_EXT_MAX` bytes. */
   readonly ext?: Readonly<Record<string, unknown>>;
   readonly reply?: { readonly to: string; readonly state?: "held" | "missing" | "deleted"; readonly quote?: string };
+  readonly edited?: Readonly<ChatEdited>;
+  readonly deleted?: Readonly<ChatDeletion>;
   /** for a message this identity wrote: how far it got. absent on a message received. */
   readonly status?: ChatMessageStatus;
   /** for a message this identity wrote and a relay holds: the relaying apps' ids, until the recipient has it. */
@@ -70,7 +73,8 @@ export interface ChatHistory {
   after(cursor: ChatCursor, limit: number): Promise<ChatPage>;
 }
 
-export type ChatFailureReason = "unavailable" | "not_found" | "stale_thread" | "not_a_friend" | "blocked" | "invalid_text" | "invalid_reaction" | "failed";
+export type ChatFailureReason = "unavailable" | "not_found" | "stale_thread" | "not_a_friend" | "blocked" |
+  "invalid_text" | "invalid_reaction" | "limit_reached" | "failed";
 
 export type ChatResult<T = void> =
   | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })
@@ -88,7 +92,7 @@ export interface PeerChat {
   /** every thread, the most recent activity first. */
   threads(): Promise<readonly ThreadSummary[]>;
   messages(thread: string): ChatHistory;
-  /** moves the read marker forward to `upTo`; an older cursor changes nothing. */
+  /** advances the synced marker and queues a receipt in a direct chat; an older cursor changes nothing. */
   markRead(thread: string, upTo: ChatCursor): Promise<ChatResult>;
   /** changes whether this thread alerts; the setting syncs to sibling devices. */
   mute(thread: string, on: boolean): Promise<ChatResult>;
@@ -106,6 +110,12 @@ export interface PeerChat {
   receive(sealed: Ciphertext): Promise<ChatResult>;
   /** turns this identity's reaction `key` on a message on or off. */
   react(thread: string, message: string, key: string, on: boolean): Promise<ChatResult>;
+  edit(thread: string, message: string, text: string): Promise<ChatResult>;
+  remove(thread: string, message: string): Promise<ChatResult>;
+  /** hides a message on this device without sending an event to peers. */
+  hide(thread: string, message: string): Promise<ChatResult>;
+  /** erases local history and notices, retaining replay fences and synced read state. */
+  clear(thread: string): Promise<ChatResult>;
   subscribe(listener: (event: ChatEvent) => void): () => void;
 }
 

@@ -1,8 +1,14 @@
-// pure text projection; the ordered store owns the first-write-wins check.
+// pure chat projection; the ordered store owns the text first-write-wins check.
 
 import type { PeerKey } from "../../../identity/index.js";
 import { CHAT_CONTENT_TYPE, type StoredChatMessage } from "../../chat.js";
-import { CHAT_REGISTERS_PER_SENDER, type ChatContent } from "./content.js";
+import { CHAT_EDIT_MAX, CHAT_REGISTERS_PER_SENDER, id as contentId, type ChatContent } from "./content.js";
+
+export interface ChatHistoryEntry {
+  message: StoredChatMessage;
+  readonly nonce: string;
+  edit?: Pick<Extract<ChatContent, { kind: "edit" }>, "rev" | "at" | "nonce">;
+}
 
 export interface ReactionRegister {
   readonly sender: PeerKey;
@@ -54,4 +60,35 @@ export function text(conversation: string, id: string, sender: PeerKey, content:
     text: content.text, contentType: CHAT_CONTENT_TYPE, ...(content.ext && { ext: content.ext }),
     ...(content.reply && { reply: { to: content.reply.to } }),
   };
+}
+
+export function edit(record: ChatHistoryEntry, sender: PeerKey, content: ChatContent): boolean {
+  const { message, edit: prior } = record;
+  if (content.kind !== "edit" || message.deleted || sender !== message.author || contentId(sender, content.of) !== message.id ||
+      content.rev < 1 || content.rev > CHAT_EDIT_MAX) return false;
+  const { rev, at, nonce, text } = content;
+  if (prior && (prior.rev > rev || (prior.rev === rev &&
+      (prior.at > at || (prior.at === at && prior.nonce >= nonce))))) return false;
+  record.message = { ...message, text, edited: { at, count: rev } };
+  record.edit = { rev, at, nonce };
+  return true;
+}
+
+export function remove(record: ChatHistoryEntry, sender: PeerKey, content: ChatContent): boolean {
+  const { id, author, deleted } = record.message;
+  if (content.kind !== "delete" || deleted?.scope === "everyone" || sender !== author || contentId(sender, content.of) !== id) return false;
+  scrub(record, { at: content.at, scope: "everyone" });
+  return true;
+}
+
+export function hide(record: ChatHistoryEntry, at: number): boolean {
+  if (record.message.deleted) return false;
+  scrub(record, { at, scope: "me" });
+  return true;
+}
+
+function scrub(record: ChatHistoryEntry, deleted: NonNullable<StoredChatMessage["deleted"]>): void {
+  const { id, threadId, author, sentAt, contentType } = record.message;
+  record.message = { id, threadId, author, sentAt, contentType, text: "", deleted };
+  delete record.edit;
 }

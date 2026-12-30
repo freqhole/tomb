@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     identity::{Ed25519Signer, PeerKey},
-    social::{MemorySocialStore, OrderedPage, SenderProfile, SocialLimitName},
+    social::{MemorySocialStore, OrderedPage, SenderProfile, SocialLimitName, SocialStore},
     testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
 };
 
@@ -46,7 +46,7 @@ fn chat_id_vectors() {
 
 #[test]
 fn chat_content_vectors() {
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
     let cases: Vec<Value> =
         serde_json::from_str(include_str!("../../../../fixtures/chat/content.json")).unwrap();
@@ -54,12 +54,10 @@ fn chat_content_vectors() {
         let mut body = case["body"].clone();
         if let Some(repeat) = case.get("repeat") {
             let field = body.pointer_mut(repeat["path"].as_str().unwrap()).unwrap();
-            *field = json!(
-                field
-                    .as_str()
-                    .unwrap()
-                    .repeat(repeat["count"].as_u64().unwrap() as usize)
-            );
+            *field = json!(field
+                .as_str()
+                .unwrap()
+                .repeat(repeat["count"].as_u64().unwrap() as usize));
         }
         let bytes = serde_json::to_vec(&body).unwrap();
         let actual = match content::parse(&bytes, 4_000) {
@@ -79,7 +77,7 @@ fn chat_content_vectors() {
 
 #[test]
 fn chat_apply_reaction_permutations() {
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
     let cases: Vec<Value> =
         serde_json::from_str(include_str!("../../../../fixtures/chat/apply.json")).unwrap();
@@ -439,12 +437,10 @@ async fn chat_resolve_replies_is_thread_scoped_and_includes_quoteless_replies() 
         .unwrap();
     assert_eq!(marks.quotes.len(), 1);
     assert_eq!(marks.quotes["other/three"], "untrusted");
-    assert!(
-        records::resolve_replies(tx.as_mut(), "first", target, now)
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(records::resolve_replies(tx.as_mut(), "first", target, now)
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(
         records::resolve_replies(tx.as_mut(), "other", target, now)
             .await
@@ -521,27 +517,35 @@ async fn chat_status_updates_preserve_other_marks() {
             .await
             .unwrap()
     );
+    assert!(
+        records::put_status(tx.as_mut(), "message", ChatMessageStatus::Delivered, now)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !records::put_status(tx.as_mut(), "message", ChatMessageStatus::Failed, now)
+            .await
+            .unwrap()
+    );
     let (marks, _) = records::load_marks(tx.as_mut(), "message")
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(marks.status, Some(ChatMessageStatus::Sent));
+    assert_eq!(marks.status, Some(ChatMessageStatus::Delivered));
     assert_eq!(marks.quotes["reply"], "untrusted quote");
-    assert!(
-        tx.load_opaque(
+    assert!(tx
+        .load_opaque(
             "chat_status",
             &RecordId::new("message").unwrap(),
             crate::record::RecordLimits::DEFAULT,
         )
         .await
         .unwrap()
-        .is_none()
-    );
+        .is_none());
     tx.rollback().await;
 }
 
 async fn seeded() -> (PeerCore, PeerKey, String) {
-    let network = LoopbackNetwork::default();
     let local = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
     let friend = Ed25519Signer::from_seed(&[2; 32]).key().clone();
     let store = Arc::new(MemorySocialStore::new(local.key().clone()).unwrap());
@@ -564,7 +568,12 @@ async fn seeded() -> (PeerCore, PeerKey, String) {
     write_chat_history(store.as_ref(), &thread, &messages)
         .await
         .unwrap();
-    let options = PeerOptions::new(
+    (open_core(store, local), friend, thread.thread_id)
+}
+
+fn open_core(store: Arc<dyn SocialStore>, local: Arc<Ed25519Signer>) -> PeerCore {
+    let network = LoopbackNetwork::default();
+    PeerCore::open(PeerOptions::new(
         SenderProfile {
             name: "peer".into(),
             bio: None,
@@ -576,8 +585,8 @@ async fn seeded() -> (PeerCore, PeerKey, String) {
         local,
         Arc::new(ManualClock::default()),
         Arc::new(SeqIds::new("test")),
-    );
-    (PeerCore::open(options).unwrap(), friend, thread.thread_id)
+    ))
+    .unwrap()
 }
 
 fn cursor(n: i64) -> ChatCursor {
@@ -674,4 +683,526 @@ async fn a_page_is_clamped_and_an_unknown_thread_is_empty() {
         chat.messages("missing", zero).await.unwrap(),
         ChatPage::default()
     );
+}
+
+#[tokio::test]
+async fn chat_read_receipts_use_cursor_order_and_ignore_siblings() {
+    use serde_json::Value;
+
+    let cases: Vec<Value> =
+        serde_json::from_str(include_str!("../../../../fixtures/chat/apply.json")).unwrap();
+    let case = cases
+        .iter()
+        .find(|case| case["name"] == "read-cursor-beats-receipt-clock")
+        .unwrap();
+    let (core, friend, _) = seeded().await;
+    let owner = core.inner.key().clone();
+    let thread = case["thread"].as_str().unwrap();
+    let fixture = case["messages"].as_array().unwrap();
+    let now = UnixMillis::new(1_000).unwrap();
+    let messages: Vec<_> = fixture
+        .iter()
+        .map(|item| {
+            let mut message = StoredChatMessage::new(
+                item["id"].as_str().unwrap(),
+                thread,
+                owner.clone(),
+                item["at"].as_i64().unwrap(),
+                "authored",
+            );
+            message.status = Some(ChatMessageStatus::Delivered);
+            message
+        })
+        .collect();
+    let mut events = case["events"].as_array().unwrap().clone();
+    let mut orders = Vec::new();
+    // replay every ordering with an independent receipt row.
+    permutations(&mut events, 0, &mut |events| orders.push(events.to_vec()));
+    for (index, events) in orders.into_iter().enumerate() {
+        let thread = format!("{thread}-{index}");
+        let mut messages = messages.clone();
+        for message in &mut messages {
+            message.thread_id.clone_from(&thread);
+        }
+        write_chat_history(
+            core.inner.options.store.as_ref(),
+            &ThreadRecord {
+                thread_id: thread.clone(),
+                members: vec![owner.clone(), friend.clone()],
+                created_at: 0,
+            },
+            &messages,
+        )
+        .await
+        .unwrap();
+        for event in events.iter().chain(&events) {
+            let sender = if event["sender"] == case["owner"] {
+                &owner
+            } else {
+                &friend
+            };
+            receive::apply_parsed(
+                &core.inner,
+                backlog::Scope {
+                    conversation: thread.clone(),
+                    sender: sender.clone(),
+                    peer: friend.clone(),
+                },
+                content::parse(&serde_json::to_vec(&event["body"]).unwrap(), 4_000),
+                now,
+                None,
+            )
+            .await
+            .unwrap();
+        }
+        let mut tx = core.inner.options.store.begin().await.unwrap();
+        let read = records::load_marks(tx.as_mut(), &thread)
+            .await
+            .unwrap()
+            .unwrap()
+            .0
+            .recipient_read;
+        assert_eq!(
+            serde_json::to_value(read).unwrap(),
+            case["expect"]["readUpTo"]
+        );
+        let page = records::page_messages(
+            tx.as_mut(),
+            &thread,
+            &OrderedPage::Before {
+                cursor: None,
+                limit: 3,
+            },
+        )
+        .await
+        .unwrap();
+        let statuses = page
+            .into_iter()
+            .rev()
+            .map(|row| row.status)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            serde_json::to_value(statuses).unwrap(),
+            case["expect"]["statuses"]
+        );
+        tx.rollback().await;
+    }
+}
+
+#[tokio::test]
+async fn chat_rapid_reads_reuse_one_pending_receipt_and_only_for_a_pair() {
+    let (core, friend, thread) = seeded().await;
+    let ctx = &core.inner;
+    let ids = [
+        "00000000000000000000000000000001",
+        "00000000000000000000000000000002",
+    ];
+    let store = &ctx.options.store;
+    let mut tx = store.begin().await.unwrap();
+    let now = UnixMillis::new(500).unwrap();
+    let group = ThreadRecord {
+        thread_id: "group".into(),
+        members: vec![
+            ctx.key().clone(),
+            friend.clone(),
+            Ed25519Signer::from_seed(&[3; 32]).key().clone(),
+        ],
+        created_at: 0,
+    };
+    records::put_thread(tx.as_mut(), &group).await.unwrap();
+    let sibling = ThreadRecord {
+        thread_id: "sibling".into(),
+        members: vec![ctx.key().clone()],
+        created_at: 0,
+    };
+    records::put_thread(tx.as_mut(), &sibling).await.unwrap();
+    for thread in [&thread, &group.thread_id, &sibling.thread_id] {
+        for (index, id) in ids.into_iter().enumerate() {
+            records::put_record(
+                tx.as_mut(),
+                &records::ChatHistoryEntry {
+                    message: StoredChatMessage::new(
+                        id,
+                        thread,
+                        friend.clone(),
+                        4_000 + index as i64,
+                        "incoming",
+                    ),
+                    nonce: id.into(),
+                    edit: None,
+                },
+            )
+            .await
+            .unwrap();
+        }
+    }
+    let old = ChatCursor {
+        at: 4_000,
+        id: ids[0].into(),
+    };
+    let newest = ChatCursor {
+        at: 4_001,
+        id: ids[1].into(),
+    };
+    for other in [&group.thread_id, &sibling.thread_id] {
+        assert!(send::queue_read(ctx, tx.as_mut(), other, &newest, &[], now)
+            .await
+            .unwrap()
+            .is_none());
+    }
+    let first = send::queue_read(ctx, tx.as_mut(), &thread, &old, &[], now)
+        .await
+        .unwrap()
+        .unwrap();
+    let next = send::queue_read(
+        ctx,
+        tx.as_mut(),
+        &thread,
+        &newest,
+        std::slice::from_ref(&first),
+        now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(first.id, next.id);
+    assert!(
+        send::queue_read(ctx, tx.as_mut(), &thread, &old, &[next], now)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let (_, body) = records::load_out(tx.as_mut(), &first.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        matches!(body, Some(records::OutBody::Plain { content, .. }) if matches!(&content.kind, content::Kind::Read { to } if to == ids[1]))
+    );
+    tx.commit().await.unwrap();
+    for other in [&group.thread_id, &sibling.thread_id] {
+        core.chat().mark_read(other, &newest).await.unwrap();
+        assert_eq!(ctx.chat_reads().await.unwrap().get(other), Some(&newest));
+    }
+}
+
+#[tokio::test]
+async fn chat_clear_memory() {
+    let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let store = MemorySocialStore::new(signer.key().clone()).unwrap();
+    clear_round_trip(Arc::new(store), signer).await;
+}
+
+#[tokio::test]
+async fn chat_clear_sqlite() {
+    let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let pool = crate::testing::open_in_memory().await;
+    let store = crate::social::SqliteSocialStore::new(pool, signer.key().clone()).unwrap();
+    clear_round_trip(Arc::new(store), signer).await;
+}
+
+async fn clear_round_trip(store: Arc<dyn SocialStore>, signer: Arc<Ed25519Signer>) {
+    use crate::{
+        inbox::read_model::InboxListOptions,
+        social::{OrderedEntry, ORDERED_PAGE_MAX},
+    };
+
+    let peer = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+    let other = Ed25519Signer::from_seed(&[3; 32]).key().clone();
+    let thread = pair_thread(signer.key(), &peer).unwrap();
+    let untouched = pair_thread(signer.key(), &other).unwrap();
+    let core = open_core(store.clone(), signer.clone());
+    core.idle().await.unwrap();
+    let now = UnixMillis::new(1_000).unwrap();
+    let scope = backlog::Scope {
+        conversation: thread.clone(),
+        sender: peer.clone(),
+        peer: peer.clone(),
+    };
+    let receive = |body| {
+        receive::apply_parsed(
+            &core.inner,
+            scope.clone(),
+            content::Parsed::Known(body),
+            now,
+            None,
+        )
+    };
+    let nonce = "00000000000000000000000000000001";
+    let old = content::ChatContent::text(nonce.into(), 900, "clear this");
+    receive(old.clone()).await.unwrap();
+    let bulk: Vec<_> = (1..=ORDERED_PAGE_MAX)
+        .map(|i| {
+            StoredChatMessage::new(
+                &format!("history-{i}"),
+                &thread,
+                peer.clone(),
+                i as i64,
+                "private history",
+            )
+        })
+        .collect();
+    for (id, friend, messages) in [
+        (&thread, &peer, bulk.as_slice()),
+        (
+            &untouched,
+            &other,
+            &[StoredChatMessage::new(
+                "other",
+                &untouched,
+                other.clone(),
+                1,
+                "keep this",
+            )][..],
+        ),
+    ] {
+        write_chat_history(
+            store.as_ref(),
+            &ThreadRecord {
+                thread_id: id.clone(),
+                members: vec![signer.key().clone(), friend.clone()],
+                created_at: 0,
+            },
+            messages,
+        )
+        .await
+        .unwrap();
+    }
+    core.chat()
+        .mark_read(&thread, &bulk[0].cursor())
+        .await
+        .unwrap();
+    let scope_other = backlog::Scope {
+        conversation: untouched.clone(),
+        sender: other.clone(),
+        peer: other.clone(),
+    };
+    receive::apply_parsed(
+        &core.inner,
+        scope_other,
+        content::Parsed::Known(content::ChatContent::text(
+            nonce.into(),
+            901,
+            "unrelated notice",
+        )),
+        now,
+        None,
+    )
+    .await
+    .unwrap();
+    let quote_target = "00000000000000000000000000000002";
+    let mut tx = store.begin().await.unwrap();
+    let quote = content::Reply {
+        to: quote_target.into(),
+        quote: Some("private quote".into()),
+    };
+    for stream in [&thread, &untouched] {
+        records::remember_quote(
+            tx.as_mut(),
+            stream,
+            "missing-parent-reply",
+            Some(&quote),
+            now,
+        )
+        .await
+        .unwrap();
+    }
+    let read = ChatCursor {
+        at: 4,
+        id: "history-4".into(),
+    };
+    records::put_recipient_read(tx.as_mut(), &thread, read.clone(), now)
+        .await
+        .unwrap();
+    // fail only after the first full page was replaced.
+    tx.put_ordered(
+        "chat_message",
+        &thread,
+        OrderedEntry {
+            id: "bad".into(),
+            at: 0,
+            value: serde_json::Value::Null,
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let inbox = core.inbox();
+    let list = || inbox.list(InboxListOptions::default());
+    assert!(core.chat().clear(&thread).await.is_err());
+    assert!(list()
+        .await
+        .unwrap()
+        .items
+        .iter()
+        .any(|item| item.target.id == thread));
+    let preview = core
+        .chat()
+        .messages(
+            &thread,
+            OrderedPage::Before {
+                cursor: None,
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(preview.items[0].text, "clear this");
+    let mut tx = store.begin().await.unwrap();
+    let valid = records::ChatHistoryEntry {
+        message: StoredChatMessage::new("bad", &thread, peer.clone(), 0, "late page secret"),
+        nonce: "bad".into(),
+        edit: None,
+    };
+    tx.replace_ordered(
+        "chat_message",
+        &thread,
+        "bad",
+        serde_json::to_value(valid).unwrap(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        core.chat().clear("unknown").await.unwrap_err().code,
+        ChatErrorCode::NotFound
+    );
+    core.chat().clear(&thread).await.unwrap();
+    let items = list().await.unwrap().items;
+    assert!(!items.iter().any(|item| item.target.id == thread));
+    assert!(items.iter().any(|item| item.target.id == untouched));
+    let mut tx = store.begin().await.unwrap();
+    let (marks, _) = records::load_marks(tx.as_mut(), quote_target)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        marks.quotes.keys().collect::<Vec<_>>(),
+        [&format!("{untouched}/missing-parent-reply")]
+    );
+    assert_eq!(
+        records::load_marks(tx.as_mut(), &thread)
+            .await
+            .unwrap()
+            .unwrap()
+            .0
+            .recipient_read,
+        Some(read)
+    );
+    tx.rollback().await;
+    core.shutdown().await.unwrap();
+
+    let core = open_core(store, signer);
+    core.idle().await.unwrap();
+    let alerts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let received = alerts.clone();
+    let _subscription = core.subscribe_events(Arc::new(move |event| {
+        if let crate::inbox::read_model::PeerEvent::Notification { notification } = event {
+            received.lock().unwrap().push(notification.target.id);
+        }
+    }));
+    let snapshot = core.chat().threads().await.unwrap();
+    let cleared = snapshot.iter().find(|row| row.id == thread).unwrap();
+    assert!(cleared.last_message.is_none());
+    assert_eq!(cleared.unread, 0);
+    assert_eq!(cleared.read_up_to, Some(bulk[0].cursor()));
+    assert_eq!(
+        snapshot
+            .iter()
+            .find(|row| row.id == untouched)
+            .unwrap()
+            .unread,
+        2
+    );
+    let late_edit = content::ChatContent::edit(
+        "00000000000000000000000000000003".into(),
+        950,
+        nonce,
+        1,
+        "never restore",
+    );
+    for body in [
+        old,
+        late_edit,
+        content::ChatContent::text(
+            "00000000000000000000000000000004".into(),
+            950,
+            "new message",
+        ),
+    ] {
+        receive::apply_parsed(
+            &core.inner,
+            scope.clone(),
+            content::Parsed::Known(body),
+            now,
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    let page = core
+        .chat()
+        .messages(
+            &thread,
+            OrderedPage::Before {
+                cursor: None,
+                limit: ORDERED_PAGE_MAX,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.items[0].text, "new message");
+    assert_eq!(
+        core.chat()
+            .threads()
+            .await
+            .unwrap()
+            .iter()
+            .find(|row| row.id == thread)
+            .unwrap()
+            .unread,
+        1
+    );
+    let old_rows = page.items[1..].iter().cloned().chain(
+        core.chat()
+            .messages(
+                &thread,
+                OrderedPage::Before {
+                    cursor: page.next.clone(),
+                    limit: ORDERED_PAGE_MAX,
+                },
+            )
+            .await
+            .unwrap()
+            .items,
+    );
+    assert_eq!(
+        old_rows
+            .filter(|message| message.text.is_empty()
+                && message
+                    .deleted
+                    .as_ref()
+                    .is_some_and(|row| row.scope == ChatDeleteScope::Me))
+            .count(),
+        ORDERED_PAGE_MAX + 2
+    );
+    assert_eq!(
+        core.inbox()
+            .list(InboxListOptions::default())
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .filter(|item| item.target.id == thread)
+            .count(),
+        1
+    );
+    assert!(core
+        .inner
+        .outbox_active(send::CHAT_OUTBOX)
+        .await
+        .unwrap()
+        .is_empty());
+    core.idle().await.unwrap();
+    assert_eq!(*alerts.lock().unwrap(), [thread]);
 }

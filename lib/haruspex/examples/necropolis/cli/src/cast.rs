@@ -14,7 +14,7 @@ use haruspex::{
             open_bootstrap, BootstrapOptions, BootstrapSettings, BootstrapState,
             CreateIdentityInput,
         },
-        Clock, PeerCore, PeerSnapshot, RandomIds, SystemClock, TransportStatus,
+        AppData, AppSend, Clock, PeerCore, PeerSnapshot, RandomIds, SystemClock, TransportStatus,
     },
     social::{Reachability, UnixMillis},
     testing::{
@@ -26,14 +26,17 @@ use haruspex::{
         world::persona::{CastPersona, CastPersonaCommandScope},
     },
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::JoinSet,
     time::{sleep, timeout},
 };
 
-use crate::Error;
+use crate::{
+    wall::{actions, WallHost, APP},
+    Error,
+};
 
 #[cfg(test)]
 #[path = "cast_tests.rs"]
@@ -50,6 +53,75 @@ pub(crate) struct ActionContext {
 pub(crate) type AppActionHandler =
     Arc<dyn Fn(ActionContext, BTreeMap<String, String>) -> ActionFuture + Send + Sync>;
 pub(crate) type AppActions = BTreeMap<String, BTreeMap<String, AppActionHandler>>;
+
+pub(crate) fn register_cast_actions(actions: &mut AppActions, authority: PeerKey) {
+    let paint = Arc::new(move |context: ActionContext, args| {
+        let authority = authority.clone();
+        Box::pin(async move {
+            let (tx, mut rx) = mpsc::channel::<AppData>(16);
+            let from = authority.clone();
+            let _subscription = context
+                .peer
+                .for_app(APP)
+                .subscribe(Arc::new(move |data| {
+                    if data.from == from && tx.try_send(data.clone()).is_err() {
+                        tracing::warn!("cast wall response queue is full or closed");
+                    }
+                }))
+                .map_err(|error| error.to_string())?
+                .on_drop();
+            let request = |op: &str| format!("{}-{op}", uuid::Uuid::new_v4());
+            let view = json!({ "op": "view", "id": request("view") });
+            let response = cast_wall_request(&context.peer, &authority, &mut rx, view).await?;
+            let generation = response["board"]["generation"]
+                .as_u64()
+                .ok_or("wall snapshot missing generation")?;
+            let (x, y, color) = actions::paint(&context.member, &args)?;
+            let op = json!({
+                "op": "paint", "id": request("paint"), "generation": generation,
+                "cells": [{ "x": x, "y": y, "color": color }],
+            });
+            cast_wall_request(&context.peer, &authority, &mut rx, op).await?;
+            Ok(())
+        }) as ActionFuture
+    });
+    actions
+        .entry("necropolis".to_owned())
+        .or_default()
+        .insert("paint".to_owned(), paint);
+}
+
+async fn cast_wall_request(
+    peer: &PeerCore,
+    authority: &PeerKey,
+    rx: &mut mpsc::Receiver<AppData>,
+    body: Value,
+) -> Result<Value, String> {
+    let id = body["id"]
+        .as_str()
+        .ok_or("wall request has no id")?
+        .to_owned();
+    let sent = peer.for_app(APP).send(authority, body).await;
+    if sent != AppSend::Delivered {
+        return Err(format!("wall request was not delivered: {sent:?}"));
+    }
+    timeout(Duration::from_secs(20), async {
+        while let Some(data) = rx.recv().await {
+            if let Some(result) = data.body["results"]
+                .as_array()
+                .and_then(|results| results.iter().find(|result| result["id"] == id))
+            {
+                if let Some(error) = result["error"].as_str() {
+                    return Err(error.to_owned());
+                }
+                return Ok(data.body);
+            }
+        }
+        Err("wall response stream closed".to_owned())
+    })
+    .await
+    .map_err(|_| "wall response timed out".to_owned())?
+}
 
 fn bind_actions(
     actions: &AppActions,
@@ -72,22 +144,67 @@ fn bind_actions(
         .collect()
 }
 
-pub(crate) struct CastApps {
-    pub(crate) wall_peer: Arc<PeerCore>,
-    pub(crate) app_actions: AppActions,
+struct CastApps {
+    wall_peer: Arc<PeerCore>,
+    wall: Arc<WallHost>,
+    app_actions: AppActions,
 }
 
 impl CastApps {
     async fn open(root: &Path) -> Result<Self, Error> {
-        let wall_peer = open_peer(
-            BootstrapOptions::new(root.join("apps/wall")),
-            CreateIdentityInput::new("necropolis wall"),
+        let dir = root.join("apps/wall");
+        let mut options = BootstrapOptions::new(&dir);
+        let wall = Arc::new(WallHost::prepare(&mut options, &dir.join("authority")).await?);
+        let wall_peer = open_peer(options, CreateIdentityInput::new("necropolis wall")).await?;
+        let snapshot = wall_peer.snapshot().await?;
+        wall.seed(
+            &snapshot.social.local_peer,
+            Some(&snapshot.device_key),
+            Role::Root,
         )
         .await?;
+        crate::wall::register(&wall_peer).await?;
+        let mut app_actions = AppActions::new();
+        register_cast_actions(&mut app_actions, snapshot.social.local_peer);
         Ok(Self {
             wall_peer,
-            app_actions: AppActions::new(),
+            wall,
+            app_actions,
         })
+    }
+}
+
+#[derive(Clone, Default)]
+struct CommandRoutes {
+    members: Arc<RwLock<BTreeMap<String, PersonaCommandHandle>>>,
+    wall: Option<Arc<CastWallInvites>>,
+}
+
+struct CastWallInvites {
+    host: Arc<WallHost>,
+    peer: Arc<PeerCore>,
+    owners: Owners,
+}
+
+impl CastWallInvites {
+    async fn run(&self, author: &PeerKey, command: &str) -> Result<String, String> {
+        if !self.owners.keys.contains(author) {
+            return Ok("only a configured cast owner can share the wall.".into());
+        }
+        let mut parts = command.split_whitespace();
+        let recipient = match (parts.next(), parts.next(), parts.next()) {
+            (Some("/share-wall"), Some(key), None) => PeerKey::parse(key).ok(),
+            _ => None,
+        };
+        let Some(recipient) = recipient else {
+            return Ok("use /share-wall with the recipient's peer key.".into());
+        };
+        let invite = self
+            .host
+            .mint_viewer_invite(&self.peer, &recipient)
+            .await
+            .map_err(|_| "could not create the wall invite".to_owned())?;
+        serde_json::to_string(&invite).map_err(|_| "could not encode the wall invite".to_owned())
     }
 }
 
@@ -128,17 +245,21 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.data/cast");
     let owners = Owners::load(&root, owner)?;
     let cast = PersonaRoster::default();
-    let routes = Arc::new(RwLock::new(BTreeMap::new()));
     if owners.any {
         eprintln!(
             "owner=any: anyone who can friend these bots can command them: local testing only"
         );
     }
-    let mut apps = CastApps::open(&root).await?;
-    crate::wall::register_cast_peer_actions(&mut apps.app_actions, &apps.wall_peer).await?;
-    let wall = Arc::new(
-        crate::wall::WallHost::open(&apps.wall_peer, &root.join("apps/wall/authority")).await?,
-    );
+    let apps = CastApps::open(&root).await?;
+    let routes = CommandRoutes {
+        wall: Some(Arc::new(CastWallInvites {
+            host: apps.wall.clone(),
+            peer: apps.wall_peer.clone(),
+            owners: owners.clone(),
+        })),
+        ..Default::default()
+    };
+    let wall = &apps.wall;
     if owners.keys.is_empty() {
         tracing::warn!("wall has no administrator; start the cast with --owner");
     }
@@ -309,7 +430,7 @@ struct Member {
     owners: Owners,
     app_actions: AppActions,
     cast: PersonaRoster,
-    routes: Arc<RwLock<BTreeMap<String, PersonaCommandHandle>>>,
+    routes: CommandRoutes,
     clock: Arc<SystemClock>,
     ids: Arc<RandomIds>,
     commands: mpsc::UnboundedReceiver<Control>,
@@ -327,7 +448,7 @@ impl Member {
         owners: Owners,
         app_actions: &AppActions,
         cast: PersonaRoster,
-        routes: Arc<RwLock<BTreeMap<String, PersonaCommandHandle>>>,
+        routes: CommandRoutes,
     ) -> Result<(Self, Link), Error> {
         let mut profile = CreateIdentityInput::new(person["name"].as_str().ok_or("missing name")?);
         profile.bio = Some(person["bio"].as_str().ok_or("missing bio")?.to_owned());
@@ -403,7 +524,14 @@ impl Member {
         let director: PersonaDirector = Arc::new(move |author, target, command| {
             let routes = routes.clone();
             Box::pin(async move {
+                if target == "wall" {
+                    return match routes.wall {
+                        Some(wall) => wall.run(&author, &command).await.map(Some),
+                        None => Ok(None),
+                    };
+                }
                 let handle = routes
+                    .members
                     .read()
                     .map_err(|error| error.to_string())?
                     .get(&target)
@@ -438,6 +566,7 @@ impl Member {
         )
         .await?;
         self.routes
+            .members
             .write()
             .map_err(|error| error.to_string())?
             .insert(self.name.clone(), engine.command_handle());
@@ -450,6 +579,7 @@ impl Member {
         match control {
             Control::Pause => {
                 self.routes
+                    .members
                     .write()
                     .map_err(|error| error.to_string())?
                     .remove(&self.name);
@@ -509,6 +639,7 @@ impl Member {
         }
         .await;
         self.routes
+            .members
             .write()
             .map_err(|error| error.to_string())?
             .remove(&self.name);

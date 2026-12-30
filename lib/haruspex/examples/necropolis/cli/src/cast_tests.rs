@@ -2,10 +2,11 @@ use std::process::Command;
 
 use haruspex::{
     friend::FriendStatus,
-    peer::{IdSource, SealedState},
+    peer::{IdSource, PeerBridge, SealedState},
     social::{FriendRequestStatus, OrderedPage},
     testing::peer::{cast_key, CastName},
 };
+use serde_json::json;
 
 use super::*;
 
@@ -13,10 +14,288 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(RandomIds.next("necropolis-cast-test"));
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(RandomIds.next("necropolis-cast-test"));
         fs::create_dir(&path).unwrap();
         Self(path)
     }
+}
+
+#[tokio::test]
+async fn own_wall_bridge_attaches_after_bootstrap_and_dispatches_directly() -> Result<(), Error> {
+    let root = Scratch::new();
+    let mut visitor_options = BootstrapOptions::new(root.0.join("visitor"));
+    visitor_options.memory = true;
+    let visitor = open_peer(visitor_options, CreateIdentityInput::new("visitor")).await?;
+    let visitor_snapshot = wait_online(&visitor).await?;
+    let visitor_key = visitor_snapshot.social.local_peer;
+    let visitor_text = visitor_key.canonical_text()?;
+    let dir = root.0.join("own");
+    let authority_dir = dir.join("authority");
+    let mut options = BootstrapOptions::new(&dir);
+    options.memory = true;
+    // provision an authorized external viewer using the existing trusted host setup.
+    let host = crate::wall::WallHost::prepare(&mut options, &authority_dir).await?;
+    host.seed(
+        &visitor_key,
+        Some(&visitor_snapshot.device_key),
+        Role::Viewer,
+    )
+    .await?;
+    drop(host);
+    let bridge = crate::wall::open_own_bridge(options, &authority_dir).await?;
+    let direct = |body| json!({ "app": "wall", "body": body });
+    assert!(bridge
+        .call("local_app_call", direct(json!({"op": "view"})))
+        .await
+        .is_err());
+    bridge
+        .call("bootstrap_create_identity", json!({"name": "me"}))
+        .await?;
+    let snapshot = timeout(Duration::from_secs(10), async {
+        loop {
+            let snapshot = bridge.snapshot().await?;
+            if snapshot["localAppHosts"] == json!(["wall"]) {
+                break Ok::<_, Error>(snapshot);
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    let own = &snapshot["key"];
+    assert_eq!(
+        bridge
+            .call(
+                "app_send",
+                json!({"app":"wall","to":own,"body":{"op":"view"}})
+            )
+            .await?,
+        "refused"
+    );
+    assert!(bridge
+        .call(
+            "local_app_call",
+            json!({"app":"wall","body":{"op":"view"},"to":own}),
+        )
+        .await
+        .is_err());
+    let view = bridge
+        .call(
+            "local_app_call",
+            direct(json!({"op":"view","username":"me"})),
+        )
+        .await?;
+    assert_eq!(view["kind"], "snapshot");
+    assert_eq!(view["name"], "me's wall");
+    assert_eq!(view["canReset"], true);
+    let updated = bridge
+        .call(
+            "local_app_call",
+            direct(json!({
+                "op": "reset", "generation": view["board"]["generation"], "image": "black",
+            })),
+        )
+        .await?;
+    assert_eq!(updated["board"]["generation"], 1);
+    let admin = |request| json!({"resource":{"kind":"app","id":"wall"},"request":request});
+    let members = bridge
+        .call("admin", admin(json!({"kind":"list_members"})))
+        .await?;
+    let root_id = members
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|member| member["role"] == "root")
+        .ok_or("own wall has no root")?["id"]
+        .clone();
+    let attempted = bridge
+        .handle(json!({
+            "method":"admin",
+            "params":admin(json!({"kind":"remove","id":root_id})),
+        }))
+        .await;
+    assert_eq!(attempted["error"]["code"], "root_protected");
+    let own_key = PeerKey::parse(own.as_str().ok_or("own key is missing")?)?;
+    visitor.add_friend(own_key.clone(), None).await?;
+    let request_id = timeout(Duration::from_secs(30), async {
+        loop {
+            let snapshot = bridge.snapshot().await?;
+            if let Some(request) = snapshot["pendingRequests"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|request| request["from"]["key"] == visitor_text)
+            {
+                return Ok::<_, Error>(request["id"].clone());
+            }
+            sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await??;
+    bridge
+        .call(
+            "respondToRequest",
+            json!({"requestId":request_id,"action":"accept"}),
+        )
+        .await?;
+    timeout(Duration::from_secs(30), async {
+        loop {
+            if visitor.snapshot().await?.social.edges.iter().any(|edge| {
+                edge.peer_key.as_ref() == Some(&own_key) && edge.status == FriendStatus::Accepted
+            }) {
+                return Ok::<_, Error>(());
+            }
+            sleep(Duration::from_millis(40)).await;
+        }
+    })
+    .await??;
+    let visitor = PeerBridge::new(Arc::try_unwrap(visitor).map_err(|_| "visitor still shared")?);
+    let (events, mut received) = mpsc::unbounded_channel();
+    let forward = visitor
+        .subscribe_events(move |event| {
+            let _ = events.send(event);
+        })?
+        .on_drop();
+    visitor.call("app_subscribe", json!({"app":"wall"})).await?;
+    assert_eq!(
+        visitor
+            .call(
+                "app_send",
+                json!({"app":"wall","to":own,"body":{"op":"view"}}),
+            )
+            .await?,
+        "delivered"
+    );
+    let data = next_app_data(&mut received).await?;
+    assert_eq!(data["from"], *own);
+    assert_eq!(data["body"]["kind"], "snapshot");
+    assert_eq!(data["body"]["board"], updated["board"]);
+    assert_eq!(data["body"]["canReset"], false);
+    drop(forward);
+    visitor.shutdown().await?;
+    bridge.shutdown().await?;
+    assert!(bridge
+        .call("local_app_call", direct(json!({"op": "view"})))
+        .await
+        .is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn cast_wall_invite_from_owner_admits_a_non_owner_bridge_client() -> Result<(), Error> {
+    let root = Scratch::new();
+    let apps = CastApps::open(&root.0).await?;
+    let wall_key = wait_online(&apps.wall_peer).await?.social.local_peer;
+    let mut options = BootstrapOptions::new(&root.0);
+    options.memory = true;
+    let guest = open_peer(options, CreateIdentityInput::new("nancy")).await?;
+    let guest_key = wait_online(&guest).await?.social.local_peer;
+    let owner = cast_key(CastName::Nancy).clone();
+    let owner_keys = Owners {
+        keys: [owner.clone()].into(),
+        any: true,
+    };
+    let routes = CommandRoutes {
+        wall: Some(Arc::new(CastWallInvites {
+            host: apps.wall.clone(),
+            peer: apps.wall_peer.clone(),
+            owners: owner_keys.clone(),
+        })),
+        ..Default::default()
+    };
+    let world: Value = serde_json::from_str(WORLD)?;
+    let (mut nancy, _) = Member::new(
+        "nancy",
+        &world["people"]["nancy"],
+        &root.0,
+        owner_keys,
+        &apps.app_actions,
+        PersonaRoster::default(),
+        routes,
+    )
+    .await?;
+    let command = nancy.engine.as_ref().unwrap().command_handle();
+    let guest_text = guest_key.canonical_text()?;
+    let share = format!("/share-wall {guest_text}");
+    let denied = command.run_command(guest_key.clone(), &share).await?;
+    assert!(denied.contains("only a configured cast owner"));
+    assert!(apps
+        .wall_peer
+        .admin(crate::wall::admin_resource())
+        .await?
+        .list_invites(false)
+        .await?
+        .is_empty());
+
+    // this candidate establishes friendship explicitly; the invite itself never friends anyone.
+    let authority = apps.wall_peer.clone();
+    let allowed = tokio::sync::Mutex::new([guest_key.clone()].into());
+    let accept =
+        tokio::spawn(async move { crate::wall::accept_seeded_friends(&authority, &allowed).await });
+    let connected = crate::wall::connect_cast_member(&guest, &apps.wall_peer).await;
+    accept.abort();
+    let _ = accept.await;
+    connected?;
+    let confirmation = command.run_command(owner, share).await?;
+    let (_, payload) = confirmation
+        .split_once('{')
+        .ok_or("missing invite payload")?;
+    let payload: Value = serde_json::from_str(&format!("{{{payload}"))?;
+    assert_eq!(payload["nodeId"], wall_key.canonical_text()?);
+    assert_eq!(payload["resourceId"], "wall");
+    let service = apps.wall.clone().start_live(apps.wall_peer.clone())?;
+
+    // the same request/event bridge a browser uses, but exercised headless over real iroh.
+    let visitor = PeerBridge::new(Arc::try_unwrap(guest).map_err(|_| "guest still shared")?);
+    assert!(visitor.snapshot().await?.get("localAppHosts").is_none());
+    assert!(visitor
+        .call("local_app_call", json!({"app":"wall","body":{"op":"view"}}))
+        .await
+        .is_err());
+    assert_eq!(
+        visitor.call("administeredResources", json!({})).await?,
+        json!([])
+    );
+    let (events, mut received) = mpsc::unbounded_channel();
+    let forward = visitor
+        .subscribe_events(move |event| {
+            let _ = events.send(event);
+        })?
+        .on_drop();
+    visitor.call("app_subscribe", json!({"app":"wall"})).await?;
+    let view = json!({"app":"wall","to":payload["nodeId"],"body":{"op":"view","id":"guest-view"}});
+    visitor.call("app_send", view.clone()).await?;
+    assert!(timeout(Duration::from_millis(600), received.recv())
+        .await
+        .is_err());
+    assert_eq!(visitor.call("invites_redeem", json!({
+        "authority":payload["nodeId"],"resource":payload["resourceId"],"code":payload["code"],
+    })).await?, json!({"status":"joined","role":"viewer"}));
+    assert_eq!(visitor.call("app_send", view).await?, "delivered");
+    let data = next_app_data(&mut received).await?;
+    assert_eq!(data["from"], payload["nodeId"]);
+    assert_eq!(data["body"]["kind"], "snapshot");
+    assert_eq!(data["body"]["canReset"], false);
+    assert_eq!(data["body"]["canPaint"], false);
+    drop((forward, service));
+    visitor.shutdown().await?;
+    let (_stop, stopping) = watch::channel(());
+    drop(_stop);
+    nancy.run(stopping).await?;
+    apps.wall_peer.shutdown().await?;
+    Ok(())
+}
+
+async fn next_app_data(received: &mut mpsc::UnboundedReceiver<Value>) -> Result<Value, Error> {
+    timeout(Duration::from_secs(10), async {
+        while let Some(event) = received.recv().await {
+            if event["type"] == "app.data" {
+                return Ok(event["item"].clone());
+            }
+        }
+        Err("bridge event stream closed".into())
+    })
+    .await?
 }
 
 #[test]
@@ -117,7 +396,7 @@ async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<()
                 Owners::default(),
                 &apps.app_actions,
                 PersonaRoster::default(),
-                Arc::new(RwLock::new(BTreeMap::new())),
+                CommandRoutes::default(),
             )
             .await?;
             let fields: Vec<_> = line.split('\t').collect();
@@ -222,7 +501,7 @@ async fn real_iroh_owner_routes_approve_all_to_fritzi() -> Result<(), Error> {
     let owners = Owners::load(&root.0, Some(&owner_node.to_uppercase()))?;
     let world: Value = serde_json::from_str(WORLD)?;
     let cast = PersonaRoster::default();
-    let routes = Arc::new(RwLock::new(BTreeMap::new()));
+    let routes = CommandRoutes::default();
     let (mut nancy, nancy_link) = Member::new(
         "nancy",
         &world["people"]["nancy"],
@@ -387,7 +666,7 @@ async fn steer_nancy_over_iroh(any: bool) -> Result<(), Error> {
         owners,
         &AppActions::new(),
         PersonaRoster::default(),
-        Arc::new(RwLock::new(BTreeMap::new())),
+        CommandRoutes::default(),
     )
     .await?;
     let target = PeerKey::parse(link.line.split_once("friend link: ").unwrap().1)?;

@@ -283,12 +283,7 @@ impl PeerNotifications<'_> {
         if context.focused {
             if let Some(thread) = context.thread {
                 self.0.inner.mark_viewed_thread(&thread).await?;
-                let mut entries = self.0.inner.inbox_events.ephemeral.lock().unwrap();
-                let before = entries.len();
-                entries.retain(|row| row.kind != "chat-message" || row.target.id != thread);
-                let changed = entries.len() != before;
-                drop(entries);
-                if changed {
+                if self.0.inner.clear_chat_notices(&thread) {
                     self.0.inner.changed();
                 }
             }
@@ -645,6 +640,13 @@ impl Context {
         ephemeral.drain(..excess);
         drop(ephemeral);
         self.changed();
+    }
+
+    pub(super) fn clear_chat_notices(&self, thread: &str) -> bool {
+        let mut entries = self.inbox_events.ephemeral.lock().unwrap();
+        let before = entries.len();
+        entries.retain(|row| row.kind != "chat-message" || row.target.id != thread);
+        entries.len() != before
     }
 
     pub(super) fn note_limit(&self, limit: SocialLimitName) {

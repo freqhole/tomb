@@ -1,4 +1,4 @@
-import { navigate, Workspace, type SocialPanelRoute, type SocialPanelTarget } from "../../../ts/src/solid/ui/index.js";
+import { navigate, Workspace, type SocialPanelRoute, type SocialPanelTarget, type WorkspaceProps } from "../../../ts/src/solid/ui/index.js";
 import type { RemotePeer } from "../../../ts/src/peer/peer.js";
 import type { Peer } from "../../../ts/src/peer/api.js";
 import { notificationSink } from "../../../ts/src/peer/notification-sink.js";
@@ -8,7 +8,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isPermissionGranted, onAction, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { shellErrors } from "./shell.js";
 
-export function HelloTauriUi(props: { peer: Peer | RemotePeer }) {
+export function HelloTauriUi(props: { peer: Peer | RemotePeer; hostShareConfig?: WorkspaceProps["hostShareConfig"] }) {
   const [error, setError] = createSignal<string>();
   const [route, setRoute] = createSignal<SocialPanelRoute>({ tab: "friends" });
   const [focused, setFocused] = createSignal(false);
@@ -72,8 +72,8 @@ export function HelloTauriUi(props: { peer: Peer | RemotePeer }) {
   return (
     <main class="app-shell">
       {error() && <p role="alert">{error()}</p>}
-      <Workspace peer={props.peer} chat="tab" route={route()} onRouteChange={setRoute}
-        notificationSink={show} notificationFocused={focused()} />
+      <Workspace peer={props.peer} chat="tab" route={route()} onRouteChange={setRoute} openFriendLinks
+        hostShareConfig={props.hostShareConfig} notificationSink={show} notificationFocused={focused()} />
     </main>
   );
 }

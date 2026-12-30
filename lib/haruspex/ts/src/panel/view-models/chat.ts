@@ -45,9 +45,10 @@ const atOrBefore = (message: StoredChatMessage, cursor: ChatCursor) =>
   message.sentAt < cursor.at || (message.sentAt === cursor.at && message.id <= cursor.id);
 
 export function chatMessage(message: StoredChatMessage, context: ChatMessageContext): ChatMessage {
+  const read = message.author === context.self && message.status === "read";
   const readers = context.members.filter(({ id }) => {
     const cursor = context.readBy?.[id];
-    return cursor !== undefined && id !== message.author && atOrBefore(message, cursor);
+    return id !== message.author && ((read && context.members.length === 1) || (cursor !== undefined && atOrBefore(message, cursor)));
   }).map(reader);
   const name = (id: string) => id === context.self ? context.selfName ?? id : context.members.find(member => member.id === id)?.name ?? id;
   const reactions = message.reactions?.filter(({ by }) => by.length > 0)
@@ -57,8 +58,9 @@ export function chatMessage(message: StoredChatMessage, context: ChatMessageCont
     sentAt: message.sentAt, ...(readers.length > 0 && { readers }), ...(reactions?.length && { reactions }),
   };
   if (message.author === context.self) {
+    const status = message.status === "read" ? "delivered" : message.status;
     const heldBy = message.heldBy?.map(id => context.app?.(id) ?? { id, name: id });
-    return { ...content, direction: "own", ...(message.status && { status: message.status }), ...(heldBy?.length && { heldBy }) };
+    return { ...content, direction: "own", ...(status && { status }), ...(heldBy?.length && { heldBy }) };
   }
   const sender = context.members.find(({ id }) => id === message.author);
   return { ...content, direction: "theirs", sender: sender?.name ?? message.author, ...(sender && { accent: sender.accent ?? sender.tone }) };

@@ -26,7 +26,6 @@ export interface KnockOptions {
 export interface KnockService {
   readonly api: PeerAccess;
   records(): Promise<KnockRecord[]>;
-  admit(from: PeerKey, request: boolean): Promise<boolean>;
-  receive(from: PeerKey, message: KnockRequestMessage | KnockOutcomeMessage, stream: Stream): Promise<void>;
+  receive(from: PeerKey, message: KnockRequestMessage | KnockOutcomeMessage, stream: Stream): Promise<boolean>;
   arrived(from?: PeerKey): Promise<void>;
 }

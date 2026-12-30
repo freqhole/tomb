@@ -144,16 +144,21 @@ export function createDeviceDirectory(view: {
       const keys = set.devices.filter(({ status }) => status === "active").map(({ key }) => key);
       return keys.includes(ref) ? [ref, ...keys.filter((key) => key !== ref)] : keys;
     },
-    async resolve(device: PeerKey) {
+    async resolve(device: PeerKey, registered = false) {
       const refs = (await ops.identities()).filter((ref) => ref !== identity);
       const snapshot = await view.read([...refs, device]);
-      const sets = await Promise.all(refs.filter((ref) => isFriend(liveEdge(snapshot, ref)?.status)).map(setFor));
-      const known = sets.filter((set) => set !== undefined);
+      const friend = (ref: PeerKey) => isFriend(liveEdge(snapshot, ref)?.status);
+      const sets = (refs: readonly PeerKey[]) => Promise.all(refs.map(setFor));
+      const known = (await sets(refs.filter(friend))).filter((set) => set !== undefined);
       const result = resolveSender(device, identity, await setFor(identity), known);
       if (result.kind !== "unknown") return result;
-      return isFriend(liveEdge(snapshot, device)?.status) &&
-        !known.some((set) => set.identity === device || set.devices.some(({ key }) => key === device))
-        ? { kind: "friend", identity: device } as const : result;
+      if (friend(device) && !known.some((set) => set.identity === device || set.devices.some(({ key }) => key === device))) {
+        return { kind: "friend", identity: device } as const;
+      }
+      // app traffic can authenticate against stored non-friend history without adopting it.
+      if (!registered) return result;
+      const others = (await sets(refs.filter((ref) => !friend(ref)))).filter((set) => set !== undefined);
+      return resolveSender(device, identity, undefined, [...known, ...others]);
     },
     serialize,
     strangers,

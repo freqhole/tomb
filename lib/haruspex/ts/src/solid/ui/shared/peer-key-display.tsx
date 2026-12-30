@@ -2,6 +2,7 @@ import { createEffect, createSignal, onCleanup, Show, type JSX } from "solid-js"
 import { Portal } from "solid-js/web";
 import QRCode from "qrcode";
 import { logger } from "../../../log.js";
+import { buildFriendShareUrl } from "../../../share/peer-addr.js";
 import { useT } from "../i18n/context.jsx";
 import { Divider } from "../primitives/divider/index.jsx";
 import { Icon } from "../primitives/icon/index.jsx";
@@ -71,12 +72,12 @@ export function PeerKeyDisplay(props: { value: string; kind?: PeerKeyKind; inlin
   );
 }
 
-/** your own id with its qr, so someone else can send you a friend request. */
-export function ShareProfile(props: { id: string }) {
+/** your own profile link or id, so someone else can send you a friend request. */
+export function ShareProfile(props: { id: string; shareUrls?: readonly string[] }) {
   const t = useT();
   return <>
     <p>{t("friends-share-profile-detail")}</p>
-    <PeerKeyDisplay value={props.id} kind="profile" inlineQr />
+    <PeerKeyDisplay value={buildFriendShareUrl(props.id, props.shareUrls) ?? props.id} kind="profile" inlineQr />
   </>;
 }
 
@@ -86,13 +87,18 @@ export function ShareProfile(props: { id: string }) {
  */
 export function QrLightboxButton(props: { value: string; label: string; class?: string; children?: JSX.Element }) {
   const t = useT();
-  const [src, setSrc] = createSignal("");
+  const [qr, setQr] = createSignal<{ value: string; src: string }>();
+  const src = () => {
+    const cached = qr();
+    return cached?.value === props.value ? cached.src : undefined;
+  };
   let lightbox: HTMLDivElement | undefined;
   const open = () => {
     lightbox?.showPopover?.();
     if (src()) return;
-    void QRCode.toDataURL(props.value, { errorCorrectionLevel: "M", margin: 4, width: 1024 })
-      .then(setSrc, () => log.error("qr", "qr code failed"));
+    const value = props.value;
+    void QRCode.toDataURL(value, { errorCorrectionLevel: "M", margin: 4, width: 1024 })
+      .then(src => { if (props.value === value) setQr({ value, src }); }, () => log.error("qr", "qr code failed"));
   };
   return <>
     <button type="button" class={props.children ? props.class : `hx-button hx-button--ghost ${props.class ?? ""}`}

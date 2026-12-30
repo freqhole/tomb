@@ -4,12 +4,13 @@ import { describe, expect, inject, it, vi } from "vitest";
 import { buildSealedChatWorld } from "../../testing/peer/chat/sealed.js";
 import { expectDeclaredNotices, previousPeers } from "../../testing/peer/declared.js";
 import { buildDeviceWorld } from "../../testing/peer/device-world.js";
+import { hasResourceSetup } from "../../testing/peer/resource-host.js";
 import { expectScenarioPasses, parseDeviceScenario, parseScenario, runScenario, settleScenario } from "../../testing/peer/scenario.js";
 import { buildAddressWorld, buildWorld } from "../../testing/peer/world.js";
 import { makeStore, setupKnockStoreTestEnvironment } from "../../testing/knock/idb.test-helpers.js";
 import { cast } from "../../testing/peer/cast.js";
 import type { DeclaredScenario } from "../../testing/peer/declared.js";
-import type { CastName } from "../../testing/peer/types.js";
+import type { CastAddress, CastName } from "../../testing/peer/types.js";
 
 const scenarioDir = new URL("../../../../rust/fixtures/scenarios/", import.meta.url);
 const files = (dir: string) => readdirSync(new URL(`${dir}/`, scenarioDir))
@@ -18,6 +19,8 @@ const retry = "devices/unverified-duplicate-gets-no-reply.json";
 const groupDevices = "groups/group-device-authority.json";
 const backupDevices = "backup/erase-device-retracts-backup.json";
 const relayProfile = "relay/shared-app-learned-from-profile.json";
+const needsDeviceWorld = ({ cast, peers }: DeclaredScenario<CastAddress>) =>
+  cast.some(name => name.includes(".") || hasResourceSetup(peers?.[name]));
 
 function normalizeRelayFixture(raw: unknown): unknown {
   if (typeof raw !== "object" || raw === null) return raw;
@@ -75,9 +78,9 @@ describe("shared access scenarios", () => {
       await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
     }
   });
-  it.each(files("access").filter((file) => file !== "access/resource-admission.json"))("%s", async (file) => {
+  it.each(files("access"))("%s", async (file) => {
     const scenario = parseDeviceScenario(normalizeRelayFixture(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8"))));
-    const world = scenario.cast.some((name) => name.includes(".")) ? await buildDeviceWorld(scenario)
+    const world = needsDeviceWorld(scenario) ? await buildDeviceWorld(scenario)
       : buildAddressWorld(scenario.cast, previousPeers(scenario), scenario.peers, (name) => {
         const extensions = new Map<string, unknown>([["hello_music", "fixture"]]);
         return {
@@ -137,8 +140,7 @@ describe("shared scenarios through the peer facade", () => {
       && ((raw as { cast: unknown[] }).cast).some(address => typeof address === "string" && address.includes("."))
       ? parseDeviceScenario(raw)
       : parseScenario(raw);
-    const isAddressed = scenario.cast.some(address => typeof address === "string" && address.includes("."));
-    const world: any = isAddressed
+    const world: any = needsDeviceWorld(scenario)
       ? await buildDeviceWorld(scenario)
       : buildWorld(scenario.cast as any, previousPeers(scenario as any), scenario.peers as any);
     try {

@@ -213,10 +213,7 @@ enum HostedAdmission {
 
 impl Context {
     async fn joined_with(&self, app: &str, authority: &PeerKey) -> Result<bool, PeerError> {
-        Ok(super::super::joined_apps::list(self.options.store.as_ref())
-            .await?
-            .iter()
-            .any(|joined| joined.authority == *authority && joined.app == app))
+        super::super::joined_apps::contains(self.options.store.as_ref(), authority, app).await
     }
 
     async fn hosted_app_admission(
@@ -271,16 +268,17 @@ impl Context {
         if !self.app_peer_allowed(from).await? {
             return Ok(Some(false));
         }
+        // the verified sibling may be the host replying to a device with no local policy.
+        if sibling {
+            return Ok(Some(verified));
+        }
         let hosted = self
-            .hosted_app_admission(app, verified.then_some(from), sibling)
+            .hosted_app_admission(app, verified.then_some(from), false)
             .await?;
         match hosted {
             HostedAdmission::Admitted => return Ok(Some(true)),
             HostedAdmission::Refused => return Ok(Some(false)),
             _ => {}
-        }
-        if sibling {
-            return Ok(Some(false));
         }
         if self.joined_with(app, from).await? {
             return Ok(Some(

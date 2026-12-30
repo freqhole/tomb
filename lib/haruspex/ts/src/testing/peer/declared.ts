@@ -29,6 +29,13 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
     device: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
     linked: z.boolean().optional(),
     knows: z.array(names).optional(),
+    resourcePolicies: z.record(z.string().min(1), z.strictObject({
+      v: z.literal(1),
+      knock: z.enum(["friends", "anyone", "off"]),
+      memberInvites: z.boolean(),
+    })).optional(),
+    blockedResources: z.record(z.string().min(1), z.array(names)).optional(),
+    removedResources: z.record(z.string().min(1), z.array(names)).optional(),
     agent: z.strictObject({ name: z.string(), version: z.string() }).optional(),
     features: z.record(z.string(), z.number().int().positive()).optional(),
     apps: z.record(z.string().min(1), z.union([z.string().min(1), z.strictObject({

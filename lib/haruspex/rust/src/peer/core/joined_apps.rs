@@ -48,6 +48,18 @@ pub(super) async fn list(store: &dyn SocialStore) -> Result<Vec<JoinedApp>, Peer
     Ok(rows?.into_iter().filter_map(decode).collect())
 }
 
+pub(super) async fn contains(
+    store: &dyn SocialStore,
+    authority: &PeerKey,
+    app: &str,
+) -> Result<bool, PeerError> {
+    let id = key(authority, app)?;
+    let mut tx = store.begin().await?;
+    let row = tx.load_opaque(KIND, &id, RecordLimits::DEFAULT).await;
+    tx.rollback_checked().await?;
+    Ok(row?.and_then(decode).is_some())
+}
+
 async fn change(
     store: &dyn SocialStore,
     authority: &PeerKey,
@@ -183,7 +195,14 @@ mod tests {
         drop(store);
         let store = open();
         assert_eq!(list(&store).await.unwrap(), fixture);
+        assert!(contains(&store, &alice.authority, &alice.app)
+            .await
+            .unwrap());
+        assert!(!contains(&store, &alice.authority, "other").await.unwrap());
         assert!(change(&store, &alice.authority, &alice.app, later, false)
+            .await
+            .unwrap());
+        assert!(!contains(&store, &alice.authority, &alice.app)
             .await
             .unwrap());
         assert_eq!(list(&open()).await.unwrap(), fixture[1..]);

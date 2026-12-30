@@ -102,7 +102,7 @@ test("reply apply fixtures converge in every order with duplicates", async () =>
           const messageId = id(event.sender, parsed.content.nonce);
           const message = text("thread", messageId, event.sender, parsed.content, 100);
           if (!message) throw new Error("expected text");
-          if (await putMessage(tx, message)) {
+          if (await putMessage(tx, { message, nonce: parsed.content.nonce })) {
             await rememberQuote(tx, "thread", messageId, parsed.content.reply, 100);
             await resolveReplies(tx, "thread", messageId, 100);
           }

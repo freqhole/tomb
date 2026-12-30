@@ -1,7 +1,7 @@
 import QrScanner from "qr-scanner";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
-import { parsePeerKey } from "../../../identity/foundation/index.js";
 import { logger } from "../../../log.js";
+import { parseFriendInput } from "../../../share/peer-addr.js";
 import { useT } from "../i18n/context.jsx";
 
 const log = logger("solid.friend.peer-id");
@@ -33,10 +33,7 @@ export function PeerIdScanner(props: {
       current = new QrScanner(video, result => {
         if (!active || currentAttempt !== attempt) return;
         const text = result.data.trim();
-        const key = props.parse ? props.parse(text) : (() => {
-          const parsed = parsePeerKey(text);
-          return parsed.ok ? parsed.peer_key : null;
-        })();
+        const key = props.parse ? props.parse(text) : parseFriendInput(text) ?? null;
         if (key === null) {
           ++attempt;
           if (current) stop(current);

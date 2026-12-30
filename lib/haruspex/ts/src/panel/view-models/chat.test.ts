@@ -22,6 +22,8 @@ it("maps direction, status, sender, readers, reactions and the relays holding a 
   };
   expect(chatMessage({ ...message("b", "nancy", 2), status: "delivered" }, context))
     .toMatchObject({ direction: "own", status: "delivered", timeLabel: "2", readers: [{ id: "sluggo" }] });
+  expect(chatMessage({ ...message("c", "nancy", 3), status: "read" }, { ...context, readBy: undefined }))
+    .toMatchObject({ direction: "own", status: "delivered", readers: [{ id: "sluggo" }] });
   expect(chatMessage(message("c", "nancy", 3), context)).not.toHaveProperty("readers");
   expect(chatMessage({ ...message("d", "nancy", 4), status: "sent", heldBy: ["freqhole", "skein"] }, context)).toMatchObject({
     heldBy: [{ id: "freqhole", name: "freqhole", icon: "data:image/png;base64,AAAA" }, { id: "skein", name: "skein" }],

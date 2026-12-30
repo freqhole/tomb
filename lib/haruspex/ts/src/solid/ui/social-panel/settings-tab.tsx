@@ -10,6 +10,7 @@ import { SecurityDevicesSection } from "../devices/security-devices.jsx";
 import { useNow, useT } from "../i18n/context.jsx";
 import { BackButton } from "../primitives/index.js";
 import { Loading } from "../primitives/loading/index.jsx";
+import { BlockedPeople } from "../policy/audience-policy.jsx";
 import { createHostBack, HostBackProvider, useHostBack } from "../shared/host-back.jsx";
 import { SettingsHub, type SettingsHubProps, type SettingsHubScreen } from "../settings/hub/settings-hub.jsx";
 import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
@@ -17,7 +18,7 @@ import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
 const log = logger("solid.social.settings");
 
 export function SettingsTab(props: {
-  view: Pick<PeerSnapshot, "settings" | "self" | "devices" | "access">;
+  view: Pick<PeerSnapshot, "settings" | "self" | "devices" | "access" | "blocked">;
   panel: Pick<SettingsHubProps, "onLinkDevice" | "security" | "notifications"> & {
     devices?: JSX.Element;
     apps?: ComponentProps<typeof ConnectedApps>;
@@ -223,6 +224,9 @@ export function SettingsTab(props: {
           danger={dangerProps()}
           notifications={props.panel.notifications}
         />
+        <Show when={!screen() && !active() && props.view.blocked?.length}>
+          <BlockedPeople blocked={props.view.blocked} onUnblock={id => { void props.run(() => peer.unblock(id)); }} />
+        </Show>
       </div>
     </Show>
     <Show when={active()} keyed>{item => <WorkspaceDetail><div data-back-layout="host">

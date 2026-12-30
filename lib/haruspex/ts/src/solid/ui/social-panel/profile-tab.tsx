@@ -71,6 +71,7 @@ export function ProfileTab(props: {
   busy: boolean;
   save: (patch: ProfilePatch) => Promise<PeerResult>;
   showUnavailable?: boolean;
+  shareUrls?: readonly string[];
   /** opens the status editor each time it changes to a nonzero value. */
   statusRequest?: () => number;
 }) {
@@ -276,7 +277,7 @@ export function ProfileTab(props: {
       </Show>
       <Show when={!editing()}>
         <Show when={sharing()} fallback={<PeerKeyDisplay value={props.person.id} kind="profile" />}>
-          <ShareProfile id={props.person.id} />
+          <ShareProfile id={props.person.id} shareUrls={props.shareUrls} />
         </Show>
         <Button variant="secondary" aria-expanded={sharing()} onClick={() => setSharing(!sharing())}>{t("friends-share-profile")}</Button>
       </Show>

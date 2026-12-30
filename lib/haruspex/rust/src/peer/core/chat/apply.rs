@@ -2,7 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{identity::PeerKey, social::UnixMillis};
+use crate::{
+    identity::PeerKey,
+    social::{OrderedCursor, UnixMillis},
+};
 
 use super::{
     content::{id, ChatContent, EditState, Kind, CHAT_EDIT_MAX, CHAT_REGISTERS_PER_SENDER},
@@ -10,6 +13,21 @@ use super::{
 };
 
 const CHAT_CLOCK_SKEW_MS: i64 = 120_000;
+
+pub(super) fn cursor_key(at: i64, id: &str) -> (i64, &str) {
+    (at, id)
+}
+
+pub(super) fn advance_read(held: &mut Option<OrderedCursor>, next: OrderedCursor) -> bool {
+    if held
+        .as_ref()
+        .is_some_and(|held| cursor_key(held.at, &held.id) >= cursor_key(next.at, &next.id))
+    {
+        return false;
+    }
+    *held = Some(next);
+    true
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -75,7 +75,7 @@ export function target(content: Kind, sender: PeerKey): string | undefined {
   }
 }
 
-export function textContent(nonce: string, at: number, text: string): ChatContent {
+export function textContent(nonce: string, at: number, text: string): Extract<ChatContent, { kind: "text" }> {
   return { v: VERSION, nonce, at, kind: "text", text };
 }
 
@@ -92,7 +92,7 @@ export function encode(content: ChatContent): Uint8Array {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isString = (value: unknown): value is string => typeof value === "string";
-const hexId = (value: unknown): value is string => isString(value) && /^[0-9a-f]{32}$/.test(value);
+export const hexId = (value: unknown): value is string => isString(value) && /^[0-9a-f]{32}$/.test(value);
 const chars = (text: string) => [...text].length;
 const blank = (text: string) => /^\p{White_Space}*$/u.test(text);
 export const validReactionKey = (key: string) =>

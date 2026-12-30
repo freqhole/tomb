@@ -11,7 +11,7 @@ import { DEFAULT_RECORD_LIMITS, measureJson } from "../../../record/extra.js";
 import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../../../social/core/contracts.js";
 import type { JsonValue } from "../../../social/policy/validate.js";
 import { SOCIAL_LIMIT_BOUNDS } from "../../../social/core/limits.js";
-import { ORDERED_PAGE_MAX, type OrderedPage } from "../../../social/core/ordered.js";
+import { compareOrdered, ORDERED_PAGE_MAX, OrderedCursorSchema, type OrderedEntry, type OrderedPage } from "../../../social/core/ordered.js";
 import { RecordIdSchema } from "../../../social/core/primitives.js";
 import { SocialStoreError } from "../../../social/core/store-error.js";
 import type { PeerKey } from "../../../identity/index.js";
@@ -20,10 +20,11 @@ import {
   type StoredChatMessage,
 } from "../../chat.js";
 import {
-  ChatMessageStatusSchema, ChatReactionSchema, ChatReplySchema, ChatReplyStateSchema, StoredChatMessageSchema,
+  ChatDeletionSchema, ChatEditedSchema, ChatMessageStatusSchema, ChatReactionSchema, ChatReplySchema,
+  ChatReplyStateSchema, StoredChatMessageSchema,
 } from "../../codegen/schema.js";
-import { CHAT_EXT_MAX, pairThread, parse, type ChatContent, type Reply } from "./content.js";
-import { projectReactions, reaction, type ReactionRegister } from "./apply.js";
+import { CHAT_EDIT_MAX, CHAT_EXT_MAX, hexId, pairThread, parse, type ChatContent, type Reply } from "./content.js";
+import { hide, projectReactions, reaction, type ChatHistoryEntry, type ReactionRegister } from "./apply.js";
 
 export const CHAT_OUTBOX = "chat-message";
 export const THREAD_KIND = "chat_thread";
@@ -31,6 +32,7 @@ export const MESSAGE_KIND = "chat_message";
 
 const chatId = z.string().min(1).max(128);
 const at = z.int().nonnegative();
+const editRevision = z.int().min(1).max(CHAT_EDIT_MAX);
 
 /** characters as a person counts them: code points, not utf-16 units. */
 export const textLength = (text: string): number => [...text].length;
@@ -66,8 +68,18 @@ export const chatMessageSchema = StoredChatMessageSchema.extend({
   reply: ChatReplySchema.extend({ to: chatId, quote: z.string().optional(), state: ChatReplyStateSchema.optional() }).strict().optional(),
   reactions: z.array(ChatReactionSchema.extend({ by: z.array(peerKeyText) }).strict()).optional(),
   ext: extBody.optional(),
+  edited: ChatEditedSchema.extend({ at, count: editRevision }).strict().optional(),
+  deleted: ChatDeletionSchema.extend({ at }).strict().optional(),
   status: ChatMessageStatusSchema.optional(),
 }).strict();
+
+const historyBody = z.strictObject({
+  message: chatMessageSchema,
+  nonce: z.string(),
+  edit: z.strictObject({ rev: editRevision, at, nonce: z.string().refine(hexId) }).optional(),
+}).refine(({ message: { edited, deleted, text, reply, reactions, ext, status }, edit }) =>
+  edited?.at === edit?.at && edited?.count === edit?.rev &&
+  (!deleted || (!text && !reply && !reactions?.length && !ext && !status && !edit)));
 
 export async function listThreads(tx: SocialTransaction, me: PeerKey): Promise<{ row: OpaqueSocialRecord; body: ThreadRecord }[]> {
   return (await tx.listOpaque(THREAD_KIND, DEFAULT_RECORD_LIMITS)).flatMap((row) => {
@@ -87,7 +99,7 @@ export async function loadThread(tx: SocialTransaction, thread: string): Promise
   const row = await tx.loadOpaque(THREAD_KIND, RecordIdSchema.parse(parsed.data), DEFAULT_RECORD_LIMITS);
   if (row === null || row.deletedAt !== null) return;
   const body = threadBody.safeParse(row.value);
-  if (!body.success) throw new SocialStoreError("corrupt_record", "invalid chat thread record", row.id);
+  if (!body.success || body.data.threadId !== thread) throw corrupt(row.id, "invalid chat thread record");
   return body.data;
 }
 
@@ -100,34 +112,46 @@ export async function putThread(tx: SocialTransaction, body: ThreadRecord): Prom
 }
 
 /** stores one message in its thread's history; false when the thread already holds its id. */
-export function putMessage(tx: SocialTransaction, message: StoredChatMessage): Promise<boolean> {
-  const value = chatMessageSchema.parse(message);
-  return tx.putOrdered(MESSAGE_KIND, value.threadId, { id: value.id, at: value.sentAt, value: value as JsonValue });
+export function putMessage(tx: SocialTransaction, record: ChatHistoryEntry): Promise<boolean> {
+  const { id, sentAt: at, threadId } = record.message;
+  return tx.putOrdered(MESSAGE_KIND, threadId, { id, at, value: historyBody.parse(record) as JsonValue });
+}
+
+export function replaceMessage(tx: SocialTransaction, record: ChatHistoryEntry): Promise<boolean> {
+  const { id, threadId } = record.message;
+  return tx.replaceOrdered(MESSAGE_KIND, threadId, id, historyBody.parse(record) as JsonValue);
+}
+
+function readHistory(entry: OrderedEntry, thread: string): ChatHistoryEntry {
+  const body = historyBody.safeParse(entry.value);
+  if (!body.success || body.data.message.id !== entry.id || body.data.message.sentAt !== entry.at || body.data.message.threadId !== thread) {
+    throw corrupt(entry.id, "invalid chat message record");
+  }
+  return body.data as ChatHistoryEntry;
 }
 
 export async function pageMessages(
   tx: SocialTransaction, thread: string, page: OrderedPage,
 ): Promise<StoredChatMessage[]> {
-  const messages = (await tx.pageOrdered(MESSAGE_KIND, thread, page)).map((entry) => {
-    const body = chatMessageSchema.safeParse(entry.value);
-    if (!body.success || body.data.id !== entry.id || body.data.sentAt !== entry.at || body.data.threadId !== thread) {
-      throw new SocialStoreError("corrupt_record", "invalid chat message record", RecordIdSchema.parse(entry.id));
-    }
-    return body.data as StoredChatMessage;
-  });
-  return Promise.all(messages.map(async (message) => {
-    const marks = (await loadMarks(tx, message.id))?.body;
-    const status = message.status && marks?.status;
-    const reactions = projectReactions(marks?.reactions[thread] ?? []);
-    let reply = message.reply;
-    if (reply) {
-      const held = await findMessage(tx, thread, reply.to);
-      const parentMarks = held ? undefined : (await loadMarks(tx, reply.to))?.body;
-      const quote = parentMarks?.quotes[`${thread}/${message.id}`];
-      reply = { to: reply.to, state: held ? "held" : "missing", ...(quote !== undefined && { quote }) };
-    }
-    return { ...message, ...(status && { status }), ...(reply && { reply }), ...(reactions.length > 0 && { reactions }) };
-  }));
+  const read = await recipientRead(tx, thread);
+  const entries = await tx.pageOrdered(MESSAGE_KIND, thread, page);
+  return Promise.all(entries.map((entry) => projectMessage(tx, readHistory(entry, thread).message, read)));
+}
+
+async function projectMessage(tx: SocialTransaction, message: StoredChatMessage, read: ChatCursor | undefined): Promise<StoredChatMessage> {
+  if (message.deleted) return message;
+  const { threadId: thread, id } = message;
+  const marks = (await loadMarks(tx, id))?.body;
+  const status = message.status && (read && compareOrdered(cursorOf(message), read) <= 0 ? "read" : marks?.status);
+  const reactions = projectReactions(marks?.reactions[thread] ?? []);
+  let reply = message.reply;
+  if (reply) {
+    const held = await findMessage(tx, thread, reply.to);
+    const parentMarks = held ? undefined : (await loadMarks(tx, reply.to))?.body;
+    const quote = parentMarks?.quotes[`${thread}/${id}`];
+    reply = { to: reply.to, state: held ? held.deleted ? "deleted" : "held" : "missing", ...(quote !== undefined && { quote }) };
+  }
+  return { ...message, ...(status && { status }), ...(reply && { reply }), ...(reactions.length > 0 && { reactions }) };
 }
 
 const MARKS_KIND = "chat_marks";
@@ -138,19 +162,19 @@ const registerBody = z.strictObject({
   sender: peerKeyText, key: z.string(), on: z.boolean(), at: z.int().nonnegative(), nonce: z.string(),
 });
 const marksBody = z.strictObject({
-  status: z.enum(["pending", "sent", "delivered", "failed"]).optional(),
+  status: ChatMessageStatusSchema.optional(),
+  recipient_read: OrderedCursorSchema.optional(),
   reactions: z.record(z.string(), z.array(registerBody)).default({}),
   quotes: z.record(z.string(), z.string()).default({}),
   references: z.record(z.string(), z.array(z.string())).default({}),
 });
-export type Marks = { status?: ChatMessageStatus; reactions: Record<string, ReactionRegister[]>;
-  quotes: Record<string, string>; references: Record<string, string[]> };
+export type Marks = Omit<z.output<typeof marksBody>, "reactions"> & { reactions: Record<string, ReactionRegister[]> };
 const sealedItem = z.strictObject({
   to: peerKeyText, device: z.string(), out: z.int().nonnegative(), sealed: z.string().regex(/^(?:[0-9a-f]{2})*$/),
 });
 const outBody = z.union([
   z.strictObject({ conversation: z.string(), content: z.record(z.string(), z.unknown()) }),
-  z.strictObject({ items: z.array(sealedItem) }),
+  z.strictObject({ items: z.array(sealedItem), text: z.boolean() }),
 ]);
 
 export function corrupt(id: string, message: string): SocialStoreError {
@@ -174,10 +198,13 @@ async function loadRecord(tx: SocialTransaction, kind: string, id: string): Prom
 
 export async function loadMarks(tx: SocialTransaction, message: string): Promise<{ body: Marks; row: OpaqueSocialRecord } | undefined> {
   const row = await loadRecord(tx, MARKS_KIND, message);
-  if (!row) return undefined;
+  if (row) return { body: readMarks(row), row };
+}
+
+function readMarks(row: OpaqueSocialRecord): Marks {
   const body = marksBody.safeParse(row.value);
-  if (!body.success || row.version !== 1) throw new SocialStoreError("corrupt_record", "invalid chat marks record", row.id);
-  return { body: body.data as Marks, row };
+  if (!body.success || row.version !== 1 || row.deletedAt !== null) throw corrupt(row.id, "invalid chat marks record");
+  return body.data as Marks;
 }
 
 export const emptyMarks = (): Marks => ({ reactions: {}, quotes: {}, references: {} });
@@ -185,7 +212,12 @@ export const emptyMarks = (): Marks => ({ reactions: {}, quotes: {}, references:
 export async function putMarks(tx: SocialTransaction, message: string, marks: Marks,
   previous: OpaqueSocialRecord | undefined, at: number): Promise<void> {
   const value = marksBody.parse(marks);
-  await putRecord(tx, MARKS_KIND, message, value as JsonValue, previous, at);
+  await putRecord(tx, MARKS_KIND, message, z.json().parse(value), previous, at);
+}
+
+export async function clearMarks(tx: SocialTransaction, message: string, at: number): Promise<void> {
+  const previous = await loadMarks(tx, message);
+  if (previous) await putMarks(tx, message, emptyMarks(), previous.row, at);
 }
 
 export async function applyReaction(tx: SocialTransaction, thread: string, message: string, sender: PeerKey,
@@ -199,28 +231,61 @@ export async function applyReaction(tx: SocialTransaction, thread: string, messa
 }
 
 /** records an own message's status; false when it already had it. */
-export async function putStatus(tx: SocialTransaction, message: string, status: ChatMessageStatus, at: number): Promise<boolean> {
-  const previous = await loadMarks(tx, message);
-  if (previous?.body.status === status) return false;
-  await putMarks(tx, message, { ...(previous?.body ?? emptyMarks()), status }, previous?.row, at);
+export async function putStatus(tx: SocialTransaction, thread: string, id: string, status: ChatMessageStatus, at: number): Promise<boolean> {
+  const message = await findMessage(tx, thread, id);
+  if (!message || message.deleted) return false;
+  const read = await recipientRead(tx, thread);
+  if (read && compareOrdered(cursorOf(message), read) <= 0) return false;
+  const previous = await loadMarks(tx, id);
+  const before = previous?.body.status;
+  if (before === status || before === "read" || (before === "delivered" && status !== "read")) return false;
+  await putMarks(tx, id, { ...(previous?.body ?? emptyMarks()), status }, previous?.row, at);
   return true;
 }
 
-export async function findMessage(tx: SocialTransaction, thread: string, id: string): Promise<StoredChatMessage | undefined> {
-  let before: { at: number; id: string } | undefined;
+async function* historyRecords(tx: SocialTransaction, thread: string): AsyncGenerator<ChatHistoryEntry> {
+  let before: ChatCursor | undefined;
   for (;;) {
     const entries = await tx.pageOrdered(MESSAGE_KIND, thread, { before, limit: ORDERED_PAGE_MAX });
-    for (const entry of entries) {
-      const body = chatMessageSchema.safeParse(entry.value);
-      if (!body.success || body.data.id !== entry.id || body.data.sentAt !== entry.at || body.data.threadId !== thread) {
-        throw corrupt(entry.id, "invalid chat message record");
-      }
-      if (entry.id === id) return body.data as StoredChatMessage;
-    }
-    if (entries.length < ORDERED_PAGE_MAX) return undefined;
+    for (const entry of entries) yield readHistory(entry, thread);
+    if (entries.length < ORDERED_PAGE_MAX) return;
     const last = entries[entries.length - 1];
     before = { at: last.at, id: last.id };
   }
+}
+
+export async function latestRecord(tx: SocialTransaction, thread: string, matches: (record: ChatHistoryEntry) => boolean) {
+  for await (const record of historyRecords(tx, thread)) if (matches(record)) return record;
+}
+
+export function findRecord(tx: SocialTransaction, thread: string, id: string) {
+  return latestRecord(tx, thread, ({ message }) => message.id === id);
+}
+
+export async function findMessage(tx: SocialTransaction, thread: string, id: string): Promise<StoredChatMessage | undefined> {
+  return (await findRecord(tx, thread, id))?.message;
+}
+
+export async function latestVisible(tx: SocialTransaction, thread: string) {
+  const record = await latestRecord(tx, thread, ({ message }) => !message.deleted);
+  if (record) return projectMessage(tx, record.message, await recipientRead(tx, thread));
+}
+
+export async function clearHistory(tx: SocialTransaction, thread: string, now: number): Promise<string[]> {
+  const changed: string[] = [];
+  for await (const record of historyRecords(tx, thread)) {
+    if (!hide(record, now)) continue;
+    if (!await replaceMessage(tx, record)) throw new Error("chat message disappeared during clear");
+    changed.push(record.message.id);
+  }
+  // quotes can be keyed by a parent that never arrived.
+  for (const row of await tx.listOpaque(MARKS_KIND, DEFAULT_RECORD_LIMITS)) {
+    const marks = readMarks(row);
+    const reactions = Object.hasOwn(marks.reactions, thread);
+    delete marks.reactions[thread];
+    if (removeReplies(marks, thread) || reactions) await putMarks(tx, row.id, marks, row, now);
+  }
+  return changed;
 }
 
 export async function rememberQuote(tx: SocialTransaction, thread: string, message: string,
@@ -237,11 +302,34 @@ export async function rememberQuote(tx: SocialTransaction, thread: string, messa
 export async function resolveReplies(tx: SocialTransaction, thread: string, parent: string, at: number): Promise<string[]> {
   const previous = await loadMarks(tx, parent);
   if (!previous) return [];
-  const replies = previous.body.references[thread] ?? [];
-  delete previous.body.references[thread];
-  for (const reply of replies) delete previous.body.quotes[`${thread}/${reply}`];
-  if (replies.length > 0) await putMarks(tx, parent, previous.body, previous.row, at);
+  const replies = removeReplies(previous.body, thread);
+  if (replies) await putMarks(tx, parent, previous.body, previous.row, at);
+  return replies ?? [];
+}
+
+function removeReplies(marks: Marks, thread: string): string[] | undefined {
+  if (!Object.hasOwn(marks.references, thread)) return;
+  const replies = marks.references[thread];
+  delete marks.references[thread];
+  for (const reply of replies) delete marks.quotes[`${thread}/${reply}`];
   return replies;
+}
+
+export async function recipientRead(tx: SocialTransaction, thread: string): Promise<ChatCursor | undefined> {
+  return (await loadMarks(tx, thread))?.body.recipient_read;
+}
+
+export async function applyRead(tx: SocialTransaction, me: PeerKey, thread: string, sender: PeerKey,
+  target: string, now: number): Promise<boolean> {
+  if (sender === me) return false;
+  const message = await findMessage(tx, thread, target);
+  if (message?.author !== me || (!message.status && !message.deleted)) return false;
+  const upTo = cursorOf(message);
+  const previous = await loadMarks(tx, thread);
+  const marks = previous?.body ?? emptyMarks();
+  if (marks.recipient_read && compareOrdered(upTo, marks.recipient_read) <= 0) return false;
+  await putMarks(tx, thread, { ...marks, recipient_read: upTo }, previous?.row, now);
+  return true;
 }
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -250,7 +338,7 @@ const unhex = (text: string) => Uint8Array.from(text.match(/../g) ?? [], (pair) 
 /** a message's outbox body: its content before the seal, then the ciphertext items still to carry. */
 export type OutBody =
   | { readonly conversation: string; readonly content: ChatContent }
-  | { readonly items: readonly ChatCarrierEnvelope[] };
+  | { readonly items: readonly ChatCarrierEnvelope[]; readonly text: boolean };
 
 /**
  * a message's outbox record; `body` is absent on the tombstone, which means the carrier finished
@@ -267,7 +355,7 @@ export async function loadOut(tx: SocialTransaction, message: string): Promise<{
   if ("items" in body.data) {
     return { row, body: { items: body.data.items.map(({ to, device, out, sealed }) => ({
       to: to as PeerKey, device, out, sealed: ciphertextFromSealed(unhex(sealed)),
-    })) } };
+    })), text: body.data.text } };
   }
   const content = parse(new TextEncoder().encode(JSON.stringify(body.data.content)), SOCIAL_LIMIT_BOUNDS.chatText.max);
   if (content.type !== "known") throw corrupt(message, "invalid chat outbox record");
@@ -278,7 +366,7 @@ export async function loadOut(tx: SocialTransaction, message: string): Promise<{
 export function putOut(tx: SocialTransaction, message: string, body: OutBody | undefined,
   previous: OpaqueSocialRecord | undefined, at: number): Promise<OpaqueSocialRecord> {
   const value: JsonValue = body === undefined ? null : "items" in body
-    ? { items: body.items.map(({ to, device, out, sealed }) => ({ to, device, out, sealed: hex(sealed) })) }
+    ? { items: body.items.map(({ to, device, out, sealed }) => ({ to, device, out, sealed: hex(sealed) })), text: body.text }
     : { conversation: body.conversation, content: body.content as unknown as JsonValue };
   return putRecord(tx, OUT_KIND, message, value, previous, at, body === undefined, OUT_LIMITS);
 }
@@ -296,7 +384,7 @@ export async function writeChatHistory(store: SocialStore, { thread, messages }:
   try {
     if (!await loadThread(tx, thread.threadId)) await putThread(tx, thread);
     for (const message of messages) {
-      await putMessage(tx, { ...message, threadId: thread.threadId, contentType: CHAT_CONTENT_TYPE });
+      await putMessage(tx, { nonce: message.id, message: { ...message, threadId: thread.threadId, contentType: CHAT_CONTENT_TYPE } });
     }
     await tx.commit();
   } catch (error) {

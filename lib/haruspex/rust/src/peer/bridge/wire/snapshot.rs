@@ -55,6 +55,9 @@ pub(crate) struct BridgeSnapshot {
     pub(crate) reachability: Reachability,
     pub(crate) settings: PeerSettings,
     pub(crate) access: BridgeAccess,
+    /// apps explicitly attached to this local bridge for the active peer.
+    #[serde(rename = "localAppHosts", skip_serializing_if = "Option::is_none")]
+    pub(crate) local_app_hosts: Option<Vec<String>>,
     pub(crate) limits: SocialLimits,
     pub(crate) outbox: OutboxCounts,
     pub(crate) inbox: InboxCounts,

@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use tokio::time::Instant;
 
-use super::{Image, Operation, Paint, View};
+use super::{BoardError, Error, Image, Operation, Paint, View};
 
 pub(super) struct Viewer {
     pub(super) sent: Option<View>,
@@ -84,6 +84,18 @@ pub fn request_operation(body: &Value, can_reset: bool) -> Result<Operation, &'s
             .unwrap_or(Operation::View));
     }
     operation(body)
+}
+
+pub(super) fn notice(error: Error) -> &'static str {
+    match error {
+        Error::Denied => "operation not allowed",
+        Error::Board(BoardError::Generation) => "wall changed; paint again",
+        Error::Board(_) | Error::Name => "invalid wall operation",
+        Error::Access(_) | Error::Clock => {
+            tracing::error!(?error, "wall operation failed");
+            "wall operation failed"
+        }
+    }
 }
 
 pub fn message(

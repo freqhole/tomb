@@ -7,16 +7,23 @@ import { ZodError } from "zod";
 import { parsePeerKey, type PeerKey } from "../../../identity/index.js";
 import { logger } from "../../../log.js";
 import { SocialStoreError } from "../../../social/core/store-error.js";
-import { ORDERED_PAGE_MAX, OrderedCursorSchema } from "../../../social/core/ordered.js";
+import { compareOrdered, ORDERED_PAGE_MAX, OrderedCursorSchema } from "../../../social/core/ordered.js";
 import {
   CHAT_UNAVAILABLE, CHAT_UNREAD_SCAN, chatFailure, type ChatCursor, type ChatEvent, type ChatHistory,
   type ChatCarrierEnvelope, type ChatPage, type ChatResult, type Ciphertext, type PeerChat, type ThreadSummary,
 } from "../../chat.js";
 import type { OutboxItem } from "../../outbox.js";
 import type { CoreContext } from "../context.js";
+import { hide } from "./apply.js";
+import { discardTarget } from "./backlog.js";
+import { hexId } from "./content.js";
+import { chatMutation } from "./mutation.js";
 import { createReceive } from "./receive.js";
-import { CHAT_OUTBOX, cursorOf, listThreads, loadThread, pageMessages, textLength } from "./records.js";
-import { carrierOf, carry, detail, failed, friendCheck, reading, sendText, threadWith } from "./send.js";
+import {
+  CHAT_OUTBOX, clearHistory, clearMarks, cursorOf, findRecord, latestVisible, listThreads, loadThread, pageMessages,
+  replaceMessage,
+} from "./records.js";
+import { carrierOf, carry, detail, failed, friendCheck, invalidText, queueLocalRead, reading, sendMutation, sendText, threadWith, writing } from "./send.js";
 import { sendReaction } from "./reaction.js";
 
 const noThread = chatFailure("not_found", "no such chat thread");
@@ -30,13 +37,15 @@ export async function readThreads(ctx: CoreContext): Promise<ThreadSummary[]> {
   const mutes = await ctx.syncStore.chatMutes();
   const threads = await reading(ctx.store, async (tx) => Promise.all((await listThreads(tx, ctx.key)).map(async ({ body }) => {
     const { threadId: id, createdAt } = body;
-    const [lastMessage] = await pageMessages(tx, id, { limit: 1 });
+    const lastMessage = await latestVisible(tx, id);
     const readUpTo = reads.get(id);
-    const after = await pageMessages(tx, id, readUpTo ? { after: readUpTo, limit: CHAT_UNREAD_SCAN } : { limit: CHAT_UNREAD_SCAN });
+    // old clear fences must not consume the entire unread window before newer messages.
+    const recent = await pageMessages(tx, id, { limit: CHAT_UNREAD_SCAN });
     const summary: ThreadSummary = {
       id, createdAt, members: body.members.filter((key) => key !== ctx.key) as PeerKey[],
       lastActivityAt: lastMessage?.sentAt ?? createdAt,
-      unread: after.filter(({ author }) => author !== ctx.key).length,
+      unread: recent.filter((message) => message.author !== ctx.key && !message.deleted &&
+        (!readUpTo || compareOrdered(cursorOf(message), readUpTo) > 0)).length,
       muted: mutes.get(id) === true,
       ...(lastMessage && { lastMessage }), ...(readUpTo && { readUpTo }),
     };
@@ -81,14 +90,18 @@ export async function carryAll(current: CoreContext, items: readonly ChatCarrier
  * the chat half of a core: the facade, the `chat-message` outbox kind each open context registers,
  * and the hook that marks a message failed when its outbox item fails.
  */
-export function createChat(ctx: () => Promise<CoreContext>) {
+export function createChat(ctx: () => Promise<CoreContext>, clearNotices?: (thread: string) => boolean) {
   const listeners = new Set<(event: ChatEvent) => void>();
 
-  function emit(current: CoreContext, event: ChatEvent): void {
+  function broadcast(event: ChatEvent): void {
     for (const listener of [...listeners]) {
       try { listener(event); }
       catch { log.error("listener", "chat listener failed"); }
     }
+  }
+
+  function emit(current: CoreContext, event: ChatEvent): void {
+    broadcast(event);
     current.options.onChange?.();
   }
 
@@ -119,6 +132,7 @@ export function createChat(ctx: () => Promise<CoreContext>) {
       if (next) {
         current.options.onChange?.();
         if (current.sync) current.track(current.sync.push([next]));
+        await queueLocalRead(current, thread);
       }
       return { ok: true };
     }),
@@ -145,17 +159,11 @@ export function createChat(ctx: () => Promise<CoreContext>) {
       }
     },
     send: (thread, input) => withThread(thread, async (current) => {
-      const { text } = input;
-      const length = textLength(text);
-      if (text.trim() === "") {
-        log.warn("text-invalid", "chat queue refused", { reason: "invalid_text" });
-        return chatFailure("invalid_text", "a chat message needs text");
-      }
-      const max = current.limits.chatText;
-      if (length > max) {
-        log.warn("text-limit", "chat queue refused", { reason: "limit_reached" });
-        return { ok: false, reason: "limit_reached", limit: "chatText", max, current: length,
-          detail: `chatText limit reached (${length} of ${max})` };
+      const invalid = invalidText(input.text, current.limits.chatText);
+      if (invalid) {
+        if (invalid.reason === "invalid_text") log.warn("text-invalid", "chat queue refused", { reason: invalid.reason });
+        else log.warn("text-limit", "chat queue refused", { reason: invalid.reason });
+        return invalid;
       }
       if (!current.options.chat) {
         log.warn("seal-unavailable", "chat queue refused", { reason: "unavailable" });
@@ -165,6 +173,36 @@ export function createChat(ctx: () => Promise<CoreContext>) {
     }),
     react: (thread, message, key, on) => withThread(thread, (current) =>
       current.options.chat ? sendReaction(current, emit, thread, message, key, on) : Promise.resolve(CHAT_UNAVAILABLE)),
+    edit: (thread, message, text) => withThread(thread, (current) => sendMutation(current, emit, thread, message, text)),
+    remove: (thread, message) => withThread(thread, (current) => sendMutation(current, emit, thread, message)),
+    hide: (thread, message) => withThread(thread, async (current) => {
+      const result = await chatMutation(current, () => writing(current.store, async (tx) => {
+        const record = hexId(message) && await findRecord(tx, thread, message);
+        if (!record) return chatFailure("not_found", "no such chat message");
+        const now = current.clock.now();
+        if (!hide(record, now)) return false;
+        await clearMarks(tx, message, now);
+        await discardTarget(tx, thread, message, now);
+        if (!await replaceMessage(tx, record)) throw new Error("chat message disappeared while hiding");
+        return true;
+      }));
+      if (typeof result !== "boolean") return result;
+      if (result) emit(current, { type: "chat.changed", thread, message });
+      return { ok: true };
+    }),
+    clear: (thread) => withThread(thread, async (current) => {
+      const result = await current.withNotificationContext(() => chatMutation(current, async () => {
+        const messages = await writing(current.store, async (tx) => {
+          const row = await loadThread(tx, thread);
+          return row?.members.includes(current.key) ? clearHistory(tx, thread, current.clock.now()) : noThread;
+        });
+        return Array.isArray(messages) ? { messages, notices: clearNotices?.(thread) } : messages;
+      }));
+      if ("ok" in result) return result;
+      for (const message of result.messages) broadcast({ type: "chat.changed", thread, message });
+      if (result.notices || result.messages.length > 0) current.options.onChange?.();
+      return { ok: true };
+    }),
     async receive(sealed) {
       try {
         const received = await receiver.receive(await ctx(), sealed);

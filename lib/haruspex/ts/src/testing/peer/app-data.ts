@@ -6,6 +6,7 @@
 
 import type { PeerKey } from "../../identity/index.js";
 import type { LocalPeer, PeerFinding } from "../../peer/api.js";
+import type { createAppData } from "../../peer/core/app-data.js";
 import type { createProbe } from "./probe.js";
 
 const COMMANDS = new Set(["subscribeAppData", "sendAppData", "probeAppData"]);
@@ -16,6 +17,10 @@ export const isAppDataCommand = (command: string) => COMMANDS.has(command);
 export function createAppDataScenario(
   peer: LocalPeer, keyOf: (value: unknown, device?: boolean) => PeerKey | undefined,
   nameOf: (id: string) => string, probe?: ReturnType<typeof createProbe>,
+  host?: {
+    appData: Pick<ReturnType<typeof createAppData>, "subscribe">;
+    canSend(app: string, to: PeerKey): Promise<boolean>;
+  },
 ) {
   const received: { app: string; from: string; body: unknown }[] = [];
   return {
@@ -25,9 +30,11 @@ export function createAppDataScenario(
       const body = typeof args.pad === "number" ? "x".repeat(args.pad) : args.body ?? null;
       switch (command) {
         case "subscribeAppData": {
-          const subscribed = await peer.as(app).subscribe(({ app, from, body }) => {
+          const listener: Parameters<ReturnType<LocalPeer["as"]>["subscribe"]>[0] = ({ app, from, body }) => {
             received.push({ app, from: nameOf(from), body });
-          });
+          };
+          const subscribed = await peer.as(app).subscribe(listener);
+          if (subscribed.ok) host?.appData.subscribe(app, listener);
           const refused = subscribed.ok ? undefined : subscribed.reason;
           return refused === args.refused ? { ok: true }
             : { ok: false, error: `expected refusal ${String(args.refused)}, got ${String(refused)}` };
@@ -37,7 +44,7 @@ export function createAppDataScenario(
           if (to === undefined) return { ok: false, error: "unknown app data target" };
           const times = typeof args.times === "number" ? args.times : 1;
           for (let index = 0; index < times; index++) {
-            const result = await peer.as(app).send(to, body);
+            const result = host && !await host.canSend(app, to) ? "refused" : await peer.as(app).send(to, body);
             if (result !== args.result) return { ok: false, error: `expected ${String(args.result)}, got ${result}` };
           }
           return { ok: true };

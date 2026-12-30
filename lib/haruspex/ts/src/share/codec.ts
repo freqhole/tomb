@@ -17,6 +17,7 @@
 
 import type { z } from "zod";
 import { assertUnreachable } from "../exhaustive.js";
+import { httpsShareBase } from "./peer-addr.js";
 import {
   CURRENT_WIRE_VERSION,
   DocBareLegacySchema,
@@ -210,11 +211,9 @@ export function inviteForms(
   const plain = encodeShareToken(payload);
   let https: string | undefined;
   for (const base of options.shareUrls ?? []) {
+    const url = httpsShareBase(base);
+    if (!url) continue;
     try {
-      const url = new URL(base);
-      if (url.protocol !== "https:") continue;
-      url.hash = "";
-      if (!url.pathname.endsWith("/")) url.pathname += "/";
       const requestUrl = url.href;
       const decoded = decodeURIComponent(requestUrl);
       if (requestUrl.includes(payload.code) || requestUrl.includes(plain) ||

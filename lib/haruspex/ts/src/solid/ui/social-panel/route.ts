@@ -1,4 +1,7 @@
+import { parseFriendLink } from "../../../share/peer-addr.js";
+
 const destinations = {
+  "friend-link": ["friends", "add-friend"],
   "friend-request": ["inbox", "request"],
   "request-outcome": ["inbox", "entry"],
   "group-invite": ["inbox", "group-invite"],
@@ -35,4 +38,10 @@ export function navigate(target: SocialPanelTarget): SocialPanelRoute {
   const [tab, screen] = Object.hasOwn(destinations, target.kind)
     ? destinations[target.kind as keyof typeof destinations] : destinations.system;
   return { tab, screens: [{ screen, id: target.id }] };
+}
+
+/** a friend link opens the composer; invite links belong to first run's invite review. */
+export function openedFriendRoute(hash: string): SocialPanelRoute | undefined {
+  const id = parseFriendLink(hash);
+  if (id) return navigate({ kind: "friend-link", id });
 }

@@ -117,7 +117,7 @@ export interface SocialPanelProps extends SocialPanelConfig, PanelDestinations {
   inviteSource?: JoinInviteSource;
   /** identifies the host app for invite matching; never inferred from an invite. */
   inviteResource?: JoinInviteSourceOptions;
-  /** host-registered invite link forms, used when the invited app has none. */
+  /** host share-link forms for profiles and as a fallback for app invites. */
   hostShareConfig?: Pick<AppView, "shareUrls" | "deepLinks">;
   onLinkDevice?: () => void;
   security?: SecurityDevicesSectionProps;
@@ -235,6 +235,7 @@ function ConnectedPanel(props: SocialPanelProps & {
   createEffect(on(open, visible => { if (visible) refresh(value => value + 1); }, { defer: true }));
   const [localRoute, setLocalRoute] = createSignal<SocialPanelRoute>({ tab: "friends" });
   const route = () => props.route ?? localRoute();
+  const routeTarget = () => route().screens?.at(-1);
   const select = (next: SocialPanelRoute) => {
     setFailed(false);
     if (props.route === undefined) setLocalRoute(next);
@@ -354,7 +355,7 @@ function ConnectedPanel(props: SocialPanelProps & {
     };
     const routeControlsConversation = () => Boolean(props.onRouteChange || (layout && props.route === undefined));
     const activeConversation = createMemo(() => {
-      const target = route().screens?.at(-1);
+      const target = routeTarget();
       if (route().tab !== "conversations" || target?.screen !== "conversation") return routeControlsConversation() ? undefined : conversation();
       const friend = friends().get(target.id);
       return { id: target.id, ...(friend ? { friend } : {}) };
@@ -454,6 +455,11 @@ function ConnectedPanel(props: SocialPanelProps & {
             get busy() { return busy(); },
             get showUnavailable() { return props.showUnavailable; },
             addFriend: (key, intro) => run(() => peer.addFriend(key, intro), addFriendFailure),
+            get openedFriend() {
+              const target = routeTarget();
+              return route().tab === "friends" && target?.screen === "add-friend" ? target : undefined;
+            },
+            onOpenedFriendClose: back,
             get inviteSource() { return props.inviteSource; },
             manage: (id, action, value) => run(() => peer.manageFriend(id, action, value)),
             get pending() { return view.snapshot.requests.outgoing.filter(request => request.status === "pending"); },
@@ -489,6 +495,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             get appDirectory() { return appDirectory(); },
             friendIdentity,
             get self() { return { id: view.snapshot.self.id, name: view.snapshot.self.name }; },
+            get shareUrls() { return props.hostShareConfig?.shareUrls; },
             appsOf: id => {
               const friend = friends().get(id);
               const directory = appDirectory();
@@ -511,7 +518,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             },
           },
           profile: options => <ProfileTab person={view.snapshot.self} busy={busy()} showUnavailable={props.showUnavailable}
-            statusRequest={options?.statusRequest}
+            statusRequest={options?.statusRequest} shareUrls={props.hostShareConfig?.shareUrls}
             canEdit={Boolean(canEdit())}
             save={patch => runProfileUpdate(() => profile?.update(patch) ?? Promise.resolve({
               ok: false, reason: "not_implemented", capability: "setProfile",
@@ -601,8 +608,8 @@ function ConnectedPanel(props: SocialPanelProps & {
     }, { defer: true }));
     const selected = () => tabs().some(entry => entry.id === route().tab) ? route().tab : "friends";
     const destination = () => {
-      const target = route().screens?.at(-1);
-      return selected() === route().tab && target?.screen !== "conversation" ? target : undefined;
+      const target = routeTarget();
+      return selected() === route().tab && target?.screen !== "conversation" && target?.screen !== "add-friend" ? target : undefined;
     };
     createEffect(() => { if (props.route === undefined && selected() !== route().tab) choose(selected()); });
     createEffect(on([destination, open], ([target, visible], previous) => {

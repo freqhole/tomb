@@ -5,6 +5,7 @@ import type { OutboxFailure, OutboxResult } from "../../peer/outbox.js";
 import { sharedGroups } from "../../panel/view-models/friend-detail.js";
 import { filterFriendRequests } from "../../panel/view-models/friend-requests.js";
 import { parseReachability } from "../../social/profile/reachability.js";
+import { WireKnockScopeSchema } from "../../protocol/schema.js";
 import { addressIdentity, cast, castAddressSigner, castByKey, isCastAddress } from "./cast.js";
 import { groupScenarioView, isGroupCommand, runGroupScenario } from "./groups/adapter.js";
 import { createChatScenario, isChatCommand, type SealedChatWorld } from "./chat/adapter.js";
@@ -12,6 +13,7 @@ import { createBackupScenario, isBackupCommand } from "./backup/adapter.js";
 import { createAppDataScenario, isAppDataCommand } from "./app-data.js";
 import type { ChatHistorySeed } from "../../peer/core/chat/records.js";
 import type { createProbe } from "./probe.js";
+import type { createFixtureResourceHost } from "./resource-host.js";
 import { isRefusal, matchRefusal } from "./refusal.js";
 import type { CastAddress, ScenarioPeer, ScenarioView } from "./types.js";
 import type { AppConsent } from "../../peer/apps.js";
@@ -44,10 +46,11 @@ export function createScenarioPeer<Name extends CastAddress>(
   outboxFixture?: { failures: readonly OutboxFailure[]; now(): number },
   seedChat?: (history: ChatHistorySeed) => Promise<void>,
   sealedChat?: SealedChatWorld,
+  resourceHost?: ReturnType<typeof createFixtureResourceHost>,
 ): ScenarioPeer<Name> {
   const chat = createChatScenario(peer, keyOf, nameOf, seedChat, sealedChat, castAddressSigner(name).key, deviceName);
   const backup = createBackupScenario(name, peer, keyOf, nameOf);
-  const appData = createAppDataScenario(peer, keyOf, nameOf, probe);
+  const appData = createAppDataScenario(peer, keyOf, nameOf, probe, resourceHost);
   // set by every change notice; `markNotified` clears it so a step can ask whether subscribers heard.
   let notified = false;
   peer.subscribe(() => { notified = true; });
@@ -76,17 +79,30 @@ export function createScenarioPeer<Name extends CastAddress>(
         case "knock": {
           const to = keyOf(args.to);
           if (!to) return { ok: false, error: "unknown knock recipient" };
-          return commandResult(await peer.access.knock(to, args.scope as KnockScope, args.message as string | undefined), args.refused);
+          const scope = args.scope as KnockScope;
+          const message = typeof args.message === "string" ? args.message : undefined;
+          return commandResult(typeof args.app === "string" ? await peer.access.knockForApp(args.app, to, scope, message)
+            : await peer.access.knock(to, scope, message), args.refused);
         }
         case "probeKnock": {
           const to = keyOf(args.to, true);
           if (!to || !probe) return { ok: false, error: "expected probe recipient" };
-          return probe.send(to, "knock", undefined);
+          return probe.send(to, "knock", undefined, {
+            knockId: typeof args.wireId === "string" ? args.wireId : "fixture-knock",
+            scope: WireKnockScopeSchema.parse(args.scope ?? { kind: "browse" }),
+            app: typeof args.app === "string" ? args.app : undefined,
+          });
         }
         case "answerKnock": {
+          if (typeof args.app === "string" && resourceHost) {
+            return commandResult(await resourceHost.answer(args.app, args), args.refused);
+          }
           const knock = (await peer.snapshot()).access.knocksIn.find(({ status }) => status === "pending");
           if (!knock) return { ok: false, error: "no pending knock" };
-          return commandResult(await peer.access.respondToKnock(knock.id, args.decision as "accept" | "deny" | "ignore"), args.refused);
+          return commandResult(await peer.access.respondToKnock(knock.id, args.decision as "accept" | "deny" | "ignore", {
+            role: typeof args.role === "string" ? args.role : undefined,
+            expiresAt: typeof args.expiresAt === "number" ? args.expiresAt : undefined,
+          }), args.refused);
         }
         case "requestConsent":
           return commandResult(await peer.apps.request(String(args.app), args.scopes as Parameters<AppConsent["request"]>[1],
@@ -260,6 +276,7 @@ export function createScenarioPeer<Name extends CastAddress>(
           grantedApps: access.appGrants.map(({ app }) => app),
           inboxKnocks: inbox.byKind.knock?.unread ?? 0,
           inboxOutcomes: inbox.byKind["knock-outcome"]?.unread ?? 0,
+          ...(resourceHost && { resourceRoles: resourceHost.roles(nameOf) }),
         },
         profile: { status } satisfies Pick<OwnProfile, "status">,
         apps: apps.ok ? apps.value : undefined,

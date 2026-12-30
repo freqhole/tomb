@@ -9,6 +9,7 @@ import { bootstrap } from "./peer.js";
 import "./style.css";
 
 function HelloPwa(props: { peer: Peer | RemotePeer }) {
+  const hostShareConfig = { shareUrls: [new URL(import.meta.env.BASE_URL, window.location.href).href] };
   const [route, setRoute] = createSignal<SocialPanelRoute>({ tab: "friends" });
   const [prompt, setPrompt] = createSignal(
     "Notification" in window && Notification.permission === "default" &&
@@ -41,7 +42,8 @@ function HelloPwa(props: { peer: Peer | RemotePeer }) {
         <Button variant="primary" onClick={allow}>{t("inbox-notification-permission-allow")}</Button>
       </div>
     </div>}
-    <Workspace peer={props.peer} chat="tab" route={route()} onRouteChange={setRoute} notificationSink={show} />
+    <Workspace peer={props.peer} chat="tab" route={route()} onRouteChange={setRoute} openFriendLinks
+      hostShareConfig={hostShareConfig} notificationSink={show} />
   </main>;
 }
 

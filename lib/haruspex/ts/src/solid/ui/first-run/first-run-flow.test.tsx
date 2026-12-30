@@ -141,6 +141,8 @@ it.each(["create", "link"] as const)("keeps an opened invite through reload and 
     expect(location.search).toBe("?existing=1");
     expect(history.state).toEqual({ existing: true });
     expect(host.textContent).toContain("set up this device first");
+    expect(inspect).not.toHaveBeenCalled();
+    expect(join).not.toHaveBeenCalled();
 
     dispose();
     dispose = mount();
@@ -198,6 +200,39 @@ it("leaves unrelated hash routes alone", () => {
   } finally {
     dispose();
     host.remove();
+    history.replaceState(null, "", oldUrl);
+  }
+});
+
+it("reviews an invite hash on an already set-up host without redeeming it", async () => {
+  const oldUrl = location.href;
+  history.replaceState(null, "", "/hello?existing=1");
+  const code = "old_host_invite_secret";
+  const fragment = shareFragment({ kind: "invite", nodeId: "a".repeat(64), resourceId: "wall", title: "wall", code });
+  const call = vi.fn((request: BridgeRequest): BridgeReply => {
+    if (request.method === "bootstrap_state") return { ok: true, value: { phase: "ready", capabilities: { connectExisting: true, restore: false } } };
+    if (request.method === "invites_inspect") return { ok: true, value: { status: "available", role: "viewer", bound: false } };
+    if (request.method === "bootstrap_cancel") return { ok: true, value: null };
+    throw new Error(`unexpected call: ${request.method}`);
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const bootstrap = createRemoteBootstrap(createLoopbackChannel(call));
+  const dispose = render(() => <FirstRunFlow bootstrap={bootstrap}>{() => <p>ready</p>}</FirstRunFlow>, host);
+  try {
+    await vi.waitFor(() => expect(host.textContent).toContain("ready"));
+    history.replaceState(null, "", `/hello?existing=1${fragment}`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    await vi.waitFor(() => expect(host.textContent?.replace(/[\u2068\u2069]/g, "")).toContain("join wall"));
+    expect(location.hash).toBe("");
+    expect(location.search).toBe("?existing=1");
+    expect(call).toHaveBeenCalledWith({ method: "invites_inspect", params: {
+      authority: `ed25519-v1:${"a".repeat(64)}`, resource: "wall", code,
+    } });
+    expect(call).not.toHaveBeenCalledWith(expect.objectContaining({ method: "invites_redeem" }));
+  } finally {
+    dispose();
+    host.remove();
+    localStorage.removeItem("haruspex.pending-invite");
     history.replaceState(null, "", oldUrl);
   }
 });

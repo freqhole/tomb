@@ -101,6 +101,11 @@ async fn chat_edits_and_removals_round_trip_over_bridge() {
     assert_eq!(received["value"]["items"][0]["text"], "first", "{received}");
 
     for revision in 1..=10 {
+        // each hello and ciphertext frame shares the same per-device ingress window.
+        if revision % 3 == 1 {
+            world.clock.advance(60_001).unwrap();
+            world.settle().await.unwrap();
+        }
         let edited = nancy
             .bridge(json!({
                 "method": "chat_edit",
@@ -114,6 +119,17 @@ async fn chat_edits_and_removals_round_trip_over_bridge() {
             .unwrap();
         assert_eq!(edited["ok"], true, "{edited}");
         world.settle().await.unwrap();
+        let page = sluggo
+            .bridge(json!({
+                "method": "chat_messages",
+                "params": {"thread": thread, "limit": 1}
+            }))
+            .await
+            .unwrap();
+        assert_eq!(
+            page["value"]["items"][0]["edited"]["count"], revision,
+            "{page}"
+        );
     }
     let outbox = nancy
         .bridge(json!({
@@ -245,6 +261,33 @@ async fn chat_hide_is_local_and_never_reaches_the_other_identity() {
     let message = sent["value"].as_str().unwrap();
     world.settle().await.unwrap();
 
+    let page = nancy
+        .bridge(json!({
+            "method": "chat_messages",
+            "params": {"thread": thread, "limit": 1}
+        }))
+        .await
+        .unwrap();
+    let item = &page["value"]["items"][0];
+    assert_eq!(item["status"], "delivered");
+    let mark = sluggo
+        .bridge(json!({
+            "method": "chat_mark_read",
+            "params": {"thread": thread, "upTo": {"at": item["sentAt"], "id": message}}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(mark["ok"], true, "{mark}");
+    world.settle().await.unwrap();
+    let page = nancy
+        .bridge(json!({
+            "method": "chat_messages",
+            "params": {"thread": thread, "limit": 1}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(page["value"]["items"][0]["status"], "read");
+
     let hidden = nancy
         .bridge(json!({
             "method": "chat_hide",
@@ -272,4 +315,43 @@ async fn chat_hide_is_local_and_never_reaches_the_other_identity() {
         .unwrap();
     assert_eq!(remote["value"]["items"][0]["text"], "keep this remotely");
     assert!(remote["value"]["items"][0].get("deleted").is_none());
+
+    world.network.set_online(cast_key(CastName::Sluggo), false);
+    let queued = nancy
+        .bridge(json!({
+            "method": "chat_send",
+            "params": {"thread": thread, "text": "still travels"}
+        }))
+        .await
+        .unwrap();
+    assert_eq!(queued["ok"], true, "{queued}");
+    world.settle().await.unwrap();
+    let cleared = nancy
+        .bridge(json!({"method": "chat_clear", "params": {"thread": thread}}))
+        .await
+        .unwrap();
+    assert_eq!(cleared, json!({"ok": true, "value": null}));
+    world.network.set_online(cast_key(CastName::Sluggo), true);
+    world.clock.advance(60_001).unwrap();
+    world.settle().await.unwrap();
+    for (peer, expected) in [(nancy, ""), (sluggo, "still travels")] {
+        let page = peer
+            .bridge(json!({
+                "method": "chat_messages",
+                "params": {"thread": thread, "limit": 5}
+            }))
+            .await
+            .unwrap();
+        let item = page["value"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == queued["value"])
+            .unwrap();
+        assert_eq!(item["text"], expected, "{page}");
+        if expected.is_empty() {
+            assert_eq!(item["deleted"]["scope"], "me");
+            assert!(item.get("status").is_none());
+        }
+    }
 }

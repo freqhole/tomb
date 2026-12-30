@@ -153,5 +153,24 @@
       { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 1, "text": "never persist me" } }
     ],
     "expect": { "text": "", "edited": null, "deleted": { "at": 130, "scope": "everyone" } }
+  },
+  {
+    "name": "read-cursor-beats-receipt-clock",
+    "thread": "thread",
+    "owner": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d",
+    "messages": [
+      { "at": 1, "id": "00000000000000000000000000000001" },
+      { "at": 1, "id": "00000000000000000000000000000002" },
+      { "at": 2, "id": "00000000000000000000000000000003" }
+    ],
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "read", "nonce": "00000000000000000000000000000005", "at": 120, "to": "00000000000000000000000000000001" } },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "read", "nonce": "00000000000000000000000000000004", "at": 100, "to": "00000000000000000000000000000002" } },
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "thread": "thread", "body": { "v": 2, "kind": "read", "nonce": "00000000000000000000000000000006", "at": 130, "to": "00000000000000000000000000000003" } }
+    ],
+    "expect": {
+      "readUpTo": { "at": 1, "id": "00000000000000000000000000000002" },
+      "statuses": ["read", "read", "delivered"]
+    }
   }
 ]

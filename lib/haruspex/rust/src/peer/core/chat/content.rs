@@ -167,6 +167,17 @@ impl ChatContent {
         }
     }
 
+    pub(super) fn read(nonce: String, at: i64, to: &str) -> Self {
+        Self {
+            v: VERSION,
+            nonce,
+            at,
+            needs: Vec::new(),
+            ext: None,
+            kind: Kind::Read { to: to.to_owned() },
+        }
+    }
+
     pub(super) fn encode(&self) -> Result<Vec<u8>, PeerError> {
         if self.v != VERSION {
             return Err(PeerError::Invalid(

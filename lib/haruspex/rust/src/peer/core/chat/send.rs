@@ -10,7 +10,7 @@ use crate::peer::core::{
 };
 use crate::{
     identity::PeerKey,
-    social::{LimitReached, SocialLimitName, SocialTransaction},
+    social::{LimitReached, OpaqueSocialRecord, SocialLimitName, SocialTransaction, UnixMillis},
 };
 
 use super::{
@@ -20,14 +20,176 @@ use super::{
     history::known_thread,
     records::{
         find_message, find_record, list_threads, load_out, load_thread, load_thread_row, put_out,
-        put_record, put_status, put_thread, resolve_replies, ChatHistoryEntry, OutBody,
-        ThreadRecord,
+        put_record, put_status, put_thread, recipient_read, resolve_replies, ChatHistoryEntry,
+        OutBody, ThreadRecord,
     },
-    CarrierReceipt, ChatCarrierEnvelope, ChatError, ChatErrorCode, ChatEvent, ChatMessageStatus,
-    ChatSendInput, CiphertextCarrier, PeerChat, PeerChatOptions, CHAT_CONTENT_TYPE,
+    CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatError, ChatErrorCode, ChatEvent,
+    ChatMessageStatus, ChatSendInput, CiphertextCarrier, PeerChat, PeerChatOptions,
+    CHAT_CONTENT_TYPE,
 };
 
 pub(crate) const CHAT_OUTBOX: &str = "chat-message";
+
+pub(super) async fn queue_event(
+    ctx: &Context,
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    friend: &PeerKey,
+    content: ChatContent,
+    active: &[OutboxItem],
+    replace: Option<(OutboxItem, OpaqueSocialRecord)>,
+) -> Result<OutboxItem, ChatError> {
+    content.encode()?;
+    let now = ctx.options.clock.now();
+    let id = id(ctx.key(), &content.nonce)?;
+    let body = OutBody::Plain {
+        conversation: thread.to_owned(),
+        content,
+    };
+    if let Some((item, row)) = replace {
+        put_out(tx, &item.id, Some(&body), Some(&row), now).await?;
+        return Ok(item);
+    }
+    ctx.check_limit(
+        SocialLimitName::ChatPending,
+        active.iter().filter(|item| &item.target == friend).count(),
+    )
+    .map_err(ChatError::limited)?;
+    put_out(tx, &id, Some(&body), None, now).await?;
+    Ok(ctx
+        .outbox_insert(
+            tx,
+            OutboxDraft {
+                id: id.clone(),
+                kind: CHAT_OUTBOX.to_owned(),
+                target: friend.clone(),
+                payload_ref: id,
+                expires_at: None,
+            },
+        )
+        .await?)
+}
+
+pub(super) async fn queue_read(
+    ctx: &Context,
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    up_to: &ChatCursor,
+    active: &[OutboxItem],
+    now: UnixMillis,
+) -> Result<Option<OutboxItem>, ChatError> {
+    let Some(record) = load_thread(tx, thread).await? else {
+        return Ok(None);
+    };
+    let Some(friend) = record.pair_peer(ctx.key()) else {
+        return Ok(None);
+    };
+    if pair_thread(ctx.key(), friend)? != thread {
+        return Ok(None);
+    }
+    let Some(target) = super::records::latest_record(tx, thread, |record| {
+        let message = &record.message;
+        &message.author == friend
+            && message.deleted.is_none()
+            && super::apply::cursor_key(message.sent_at, &message.id)
+                <= super::apply::cursor_key(up_to.at, &up_to.id)
+            && hex_id(&message.id)
+    })
+    .await?
+    else {
+        return Ok(None);
+    };
+    let mut replace = None;
+    for item in active.iter().filter(|item| &item.target == friend) {
+        if let Some((
+            row,
+            Some(OutBody::Plain {
+                conversation,
+                content:
+                    ChatContent {
+                        kind: Kind::Read { to },
+                        ..
+                    },
+            }),
+        )) = load_out(tx, &item.id).await?
+        {
+            if conversation == thread {
+                if find_record(tx, thread, &to).await?.is_some_and(|row| {
+                    super::apply::cursor_key(row.message.sent_at, &row.message.id)
+                        >= super::apply::cursor_key(target.message.sent_at, &target.message.id)
+                }) {
+                    return Ok(None);
+                }
+                replace = Some((item.clone(), row));
+                break;
+            }
+        }
+    }
+    let nonce = id(
+        ctx.options.signer.key(),
+        &ctx.options.ids.next("chat-message"),
+    )?;
+    let content = ChatContent::read(nonce, now.get(), &target.message.id);
+    queue_event(ctx, tx, thread, friend, content, active, replace)
+        .await
+        .map(Some)
+}
+
+pub(super) async fn queue_local_read(ctx: &Context, thread: &str) {
+    if ctx.options.chat.is_none() {
+        return;
+    }
+    let Some(ctx) = ctx.weak.upgrade() else {
+        return;
+    };
+    let queued: Result<_, ChatError> = async {
+        let _guard = ctx.chat.mutation.lock().await;
+        let Some(up_to) = ctx.chat_reads().await?.remove(thread) else {
+            return Ok(None);
+        };
+        let Some(pair) = in_tx!(ctx, |tx| load_thread(tx, thread).await)? else {
+            return Ok(None);
+        };
+        let Some(friend) = pair.pair_peer(ctx.key()) else {
+            return Ok(None);
+        };
+        match friend_check(&ctx, friend).await {
+            Ok(()) => {}
+            Err(error)
+                if matches!(
+                    error.code,
+                    ChatErrorCode::NotAFriend | ChatErrorCode::Blocked
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        }
+        ctx.outbox_start().await?;
+        let active = ctx.outbox_active(CHAT_OUTBOX).await?;
+        let now = ctx.options.clock.now();
+        in_tx!(ctx, |tx| queue_read(&ctx, tx, thread, &up_to, &active, now)
+            .await)
+    }
+    .await;
+    match queued {
+        Ok(Some(item)) => schedule_event(&ctx, item),
+        Ok(None) => {}
+        Err(error) => ctx.finding("chat_read_queue_failed", error),
+    }
+}
+
+pub(super) fn schedule_event(ctx: &Arc<Context>, item: OutboxItem) {
+    let task = Arc::clone(ctx);
+    ctx.tasks.lock().unwrap().spawn_on(
+        async move {
+            if let Err(error) = task.outbox_committed(item).await {
+                task.finding("chat_send_attempt_failed", error);
+            }
+        },
+        &ctx.runtime,
+    );
+}
 
 fn short_thread(thread: &str) -> &str {
     let id = thread.strip_prefix("chat-thread:").unwrap_or(thread);
@@ -313,15 +475,7 @@ pub(super) async fn send(
         });
     }
     ctx.changed();
-    let task = Arc::clone(ctx);
-    ctx.tasks.lock().unwrap().spawn_on(
-        async move {
-            if let Err(error) = task.outbox_committed(item).await {
-                task.finding("chat_send_attempt_failed", error);
-            }
-        },
-        &ctx.runtime,
-    );
+    schedule_event(ctx, item);
     Ok(id)
 }
 
@@ -343,8 +497,11 @@ async fn failed(ctx: &Context, item: &OutboxItem) -> Result<(), PeerError> {
         return Ok(());
     }
     let status = ChatMessageStatus::Failed;
-    if in_tx!(ctx, |tx| put_status(tx, &item.id, status, now).await)? {
-        emit_status(ctx, pair_thread(ctx.key(), &item.target)?, item, status);
+    let thread = pair_thread(ctx.key(), &item.target)?;
+    if retry_write!(ctx, |tx| update_status(tx, &thread, &item.id, status, now)
+        .await)?
+    {
+        emit_status(ctx, thread, item, status);
     }
     Ok(())
 }
@@ -442,13 +599,16 @@ async fn carry(
         return Ok(OutboxDelivery::Retry("chat has no carrier".into()));
     };
     let mut queue = VecDeque::from(waiting);
-    let mut held = false;
+    let mut recipient_delivered = false;
     let mut refused = None;
     while let Some(envelope) = queue.pop_front() {
         let receipt = carrier.deliver(&envelope).await;
         let released = chat.seal.acked(envelope.out, receipt.clone(), now).await;
         match receipt {
-            Ok(receipt) => held |= receipt == CarrierReceipt::Held,
+            Ok(receipt) => {
+                recipient_delivered |=
+                    receipt == CarrierReceipt::Delivered && envelope.to == item.target;
+            }
             Err(reason) => {
                 queue.push_front(envelope);
                 refused = Some(reason);
@@ -461,19 +621,28 @@ async fn carry(
     }
     if let Some(reason) = refused {
         let body = OutBody::sealed(queue.make_contiguous(), text);
-        retry_write!(ctx, |tx| put_out(tx, id, Some(&body), Some(&row), now)
-            .await)?;
+        let changed = retry_write!(ctx, |tx| {
+            put_out(tx, id, Some(&body), Some(&row), now).await?;
+            if text && recipient_delivered {
+                update_status(tx, &thread, id, ChatMessageStatus::Delivered, now).await
+            } else {
+                Ok(false)
+            }
+        })?;
+        if changed {
+            emit_status(ctx, thread, item, ChatMessageStatus::Delivered);
+        }
         return Ok(OutboxDelivery::Retry(reason));
     }
-    let status = if held {
-        ChatMessageStatus::Sent
-    } else {
+    let status = if recipient_delivered {
         ChatMessageStatus::Delivered
+    } else {
+        ChatMessageStatus::Sent
     };
     let changed: Result<bool, PeerError> = retry_write!(ctx, |tx| {
         put_out(tx, id, None, Some(&row), now).await?;
         if text {
-            put_status(tx, id, status, now).await
+            update_status(tx, &thread, id, status, now).await
         } else {
             Ok(false)
         }
@@ -482,6 +651,28 @@ async fn carry(
         emit_status(ctx, thread, item, status);
     }
     Ok(OutboxDelivery::Accepted)
+}
+
+async fn update_status(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    id: &str,
+    status: ChatMessageStatus,
+    now: UnixMillis,
+) -> Result<bool, PeerError> {
+    let Some(row) = find_record(tx, thread, id)
+        .await?
+        .filter(|row| row.message.deleted.is_none())
+    else {
+        return Ok(false);
+    };
+    if recipient_read(tx, thread).await?.is_some_and(|read| {
+        super::apply::cursor_key(read.at, &read.id)
+            >= super::apply::cursor_key(row.message.sent_at, id)
+    }) {
+        return Ok(false);
+    }
+    put_status(tx, id, status, now).await
 }
 
 fn carrier(ctx: &Context, chat: &PeerChatOptions) -> Option<Arc<dyn CiphertextCarrier>> {

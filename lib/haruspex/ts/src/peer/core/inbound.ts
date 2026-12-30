@@ -22,7 +22,10 @@ import type { Stream } from "../../transport/ports.js";
 import { MAX_SYNC_BYTES } from "../../sync/messages.js";
 import { agreesOnLink, decodeLink } from "../../devices/link/wire.js";
 import { offersSync } from "../../sync/session.js";
+import { APP_DATA_MAX_BYTES } from "../apps.js";
+import { addressedApp, decodeAppData } from "./app-data.js";
 import type { CoreContext } from "./context.js";
+import { targets } from "./devices/dial.js";
 import { isFriend } from "./devices/directory.js";
 import { agreedGroups } from "./groups/wire.js";
 import { decisionIds, scopeFor } from "./ids.js";
@@ -30,10 +33,8 @@ import { capPending } from "./limits/pending.js";
 import { answerResolvedDuplicate } from "./outbound.js";
 import { outcomeEvent, requestEvent } from "./proof.js";
 import { observeProfileRevision, profileReply, receiveProfile } from "./profile/index.js";
-import { admitFrame, reachabilityFor } from "./reachability/inbound.js";
+import { admitAppData, admitFrame, reachabilityFor } from "./reachability/inbound.js";
 import { frameClass, frameType, messageClass } from "./reachability/frame.js";
-import { APP_DATA_MAX_BYTES } from "../apps.js";
-import { addressedApp, decodeAppData } from "./app-data.js";
 import { hold, isRelayRequest, serve } from "./relay/hold.js";
 import { agreesSealed, isSealTickets, MLS_KIND } from "./sealed/service.js";
 import { refuses } from "./version/boundary.js";
@@ -312,7 +313,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
       try {
         const openingHello = opening && kind === "hello";
         const resolved = (!quiet || (openingHello && frame.byteLength <= MAX_SYNC_BYTES))
-          ? await ctx.devices?.resolve(device) : undefined;
+          ? await ctx.devices?.resolve(device, app !== undefined || kind === "knock_outcome") : undefined;
         if (quiet && sync && resolved?.kind === "own_sibling") {
           const first = decodeWire(frame);
           if (first?.type === "hello" && offersSync(first)) {
@@ -328,7 +329,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           continue;
         }
         if (resolved?.kind === "removed" || (resolved?.kind === "suspended" && kind !== "device_ops")) {
-          ctx.inboundBudget.drop(device, kind);
+          ctx.inboundBudget.drop(device, app === undefined ? kind : "app_data");
           return;
         }
         if (openingHello && frame.byteLength <= MAX_LINK_HELLO_BYTES) {
@@ -357,8 +358,8 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
             && kind !== "other" && kind !== "relay_items") return;
         if (resolved?.kind === "friend") from = resolved.identity;
         if (app !== undefined) {
-          if (sibling) return;
-          if (await reachabilityFor(ctx, from, kind) !== "answer") {
+          if (sibling) from = ctx.key;
+          if (!await admitAppData(ctx, app, from, device, sibling)) {
             ctx.inboundBudget.drop(device, "app_data");
             return;
           }
@@ -372,15 +373,14 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           continue;
         }
         if (kind === "knock_request" || kind === "knock_outcome") {
-          if (!await ctx.knocksAccess.admit(from, kind === "knock_request")) {
+          const message = decodeWire(frame);
+          if (from === ctx.key || (message?.type !== "knock-request" && message?.type !== "knock-outcome") ||
+              messageClass(message.type) !== kind ||
+              (message.type === "knock-outcome" && !(await targets(ctx, from)).includes(device)) ||
+              await refuses(ctx, from, message.type, stream, true, message.knockId) ||
+              !await ctx.knocksAccess.receive(from, message, stream)) {
             ctx.inboundBudget.drop(device, kind);
             return;
-          }
-          const message = decodeWire(frame);
-          if (message === undefined || messageClass(message.type) !== kind) return;
-          if (message.type === "knock-request" || message.type === "knock-outcome") {
-            if (await refuses(ctx, from, message.type, stream, true, message.knockId ?? null)) return;
-            await ctx.knocksAccess.receive(from, message, stream);
           }
           continue;
         }

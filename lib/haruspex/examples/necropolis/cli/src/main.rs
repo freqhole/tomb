@@ -3,7 +3,7 @@ use std::{collections::HashSet, io, sync::Arc, time::Duration};
 use haruspex::{
     peer::{
         bootstrap::{open_bootstrap, BootstrapOptions, BootstrapState},
-        changed_event, PeerBridge, PeerCore,
+        changed_event, PeerCore,
     },
     social::OrderedPage,
     testing::{
@@ -21,6 +21,10 @@ use tokio::{
 #[allow(dead_code)]
 #[path = "../../wall/haruspex.rs"]
 mod wall;
+
+#[cfg(test)]
+#[path = "../../wall/authority.test.rs"]
+mod wall_tests;
 
 mod cast;
 
@@ -70,32 +74,17 @@ async fn serve_seeded(name: &str, flags: &[String]) -> Result<(), Error> {
         .filter(|token| !token.is_empty())
         .ok_or("--serve-bridge needs --token <token>")?;
     let (events, _) = broadcast::channel(64);
-    let mut options = BootstrapOptions::new(".");
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../.data/dev-bridge")
+        .join(name);
+    let mut options = BootstrapOptions::new(&root);
     options.memory = true;
     options.seed = Some(cast_seed(name)?);
     let sender = events.clone();
     options.on_change = Some(Arc::new(move || {
         let _ = sender.send(changed_event());
     }));
-    let bootstrap = match open_bootstrap(options).await {
-        Ok(bootstrap) => bootstrap,
-        Err(error) => {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
-    };
-    let BootstrapState::Ready { peer } = bootstrap.state() else {
-        eprintln!("seeded peer is not ready");
-        std::process::exit(1);
-    };
-    let _wall = match wall::open(&peer).await {
-        Ok(wall) => wall,
-        Err(error) => {
-            eprintln!("could not initialize wall: {error}");
-            std::process::exit(1);
-        }
-    };
-    let bridge = Arc::new(PeerBridge::from_bootstrap(bootstrap));
+    let bridge = wall::open_own_bridge(options, &root.join("authority")).await?;
     let result = tokio::select! {
         result = serve_bridge(bridge.clone(), events, ([127, 0, 0, 1], port).into(), token) => result,
         result = tokio::signal::ctrl_c() => result,

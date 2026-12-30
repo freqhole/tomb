@@ -42,7 +42,7 @@ pub struct SqliteAdminAuthority {
     knocks: Arc<SqliteKnockStore>,
     invites: SqliteInviteStore,
     admission: Arc<SqliteResourceHost>,
-    lock: Mutex<()>,
+    lock: Arc<Mutex<()>>,
 }
 
 impl SqliteAdminAuthority {
@@ -64,7 +64,7 @@ impl SqliteAdminAuthority {
             knocks: Arc::new(SqliteKnockStore::new(pool.clone())),
             invites: SqliteInviteStore::new(pool.clone()),
             admission: Arc::new(SqliteResourceHost::new(pool.clone())),
-            lock: Mutex::new(()),
+            lock: Arc::new(Mutex::new(())),
             pool,
             resources,
             clock,
@@ -76,6 +76,11 @@ impl SqliteAdminAuthority {
 
     pub fn admission(&self) -> Arc<SqliteResourceHost> {
         self.admission.clone()
+    }
+
+    /// shared with the resource's operation commits so revocation cannot race a stale grant.
+    pub fn commit_lock(&self) -> Arc<Mutex<()>> {
+        self.lock.clone()
     }
 
     /// attach the same authority and request store to the peer's local facade

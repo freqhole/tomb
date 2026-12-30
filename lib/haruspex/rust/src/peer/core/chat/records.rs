@@ -21,8 +21,8 @@ use crate::{
 use super::{
     apply::ReactionRegister,
     content::{pair_thread, ChatContent, EditState, Reply, CHAT_EDIT_MAX, CHAT_EXT_MAX},
-    ChatCarrierEnvelope, ChatMessageStatus, ChatReplyState, Ciphertext, StoredChatMessage,
-    CHAT_CONTENT_TYPE,
+    ChatCarrierEnvelope, ChatCursor, ChatMessageStatus, ChatReplyState, Ciphertext,
+    StoredChatMessage, CHAT_CONTENT_TYPE,
 };
 use crate::peer::core::{groups, PeerError};
 
@@ -162,9 +162,21 @@ pub(super) async fn page_messages(
     page: &OrderedPage,
 ) -> Result<Vec<StoredChatMessage>, PeerError> {
     let mut messages = Vec::new();
+    let read = recipient_read(tx, thread).await?;
     for entry in tx.page_ordered(MESSAGE_KIND, thread, page).await? {
         let record = read_record(entry, thread)?;
-        let mut message = record.message;
+        messages.push(project_message(tx, record.message, read.as_ref()).await?);
+    }
+    Ok(messages)
+}
+
+async fn project_message(
+    tx: &mut dyn SocialTransaction,
+    mut message: StoredChatMessage,
+    read: Option<&ChatCursor>,
+) -> Result<StoredChatMessage, PeerError> {
+    if message.deleted.is_none() {
+        let thread = &message.thread_id;
         if let Some((marks, _)) = load_marks(tx, &message.id).await? {
             if message.status.is_some() {
                 if let Some(status) = marks.status {
@@ -190,9 +202,16 @@ pub(super) async fn page_messages(
                 }
             }
         }
-        messages.push(message);
+        if message.status.is_some()
+            && read.is_some_and(|read| {
+                super::apply::cursor_key(message.sent_at, &message.id)
+                    <= super::apply::cursor_key(read.at, &read.id)
+            })
+        {
+            message.status = Some(ChatMessageStatus::Read);
+        }
     }
-    Ok(messages)
+    Ok(message)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -202,6 +221,16 @@ pub(super) struct ChatHistoryEntry {
     pub(super) nonce: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) edit: Option<EditState>,
+}
+
+impl ChatHistoryEntry {
+    pub(super) fn hide(&mut self, at: UnixMillis) -> bool {
+        if !super::apply::hide(&mut self.message, at.get()) {
+            return false;
+        }
+        self.edit = None;
+        true
+    }
 }
 
 fn valid_history(record: &ChatHistoryEntry) -> bool {
@@ -235,33 +264,102 @@ pub(super) async fn find_record(
     thread: &str,
     id: &str,
 ) -> Result<Option<ChatHistoryEntry>, PeerError> {
+    latest_record(tx, thread, |record| record.message.id == id).await
+}
+
+pub(super) async fn latest_record(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    matches: impl Fn(&ChatHistoryEntry) -> bool,
+) -> Result<Option<ChatHistoryEntry>, PeerError> {
     let mut cursor = None;
     loop {
-        let entries = tx
-            .page_ordered(
-                MESSAGE_KIND,
-                thread,
-                &OrderedPage::Before {
-                    cursor,
-                    limit: ORDERED_PAGE_MAX,
-                },
-            )
-            .await?;
-        let done = entries.len() < ORDERED_PAGE_MAX;
-        cursor = entries.last().map(|entry| super::ChatCursor {
-            at: entry.at,
-            id: entry.id.clone(),
-        });
+        let (entries, next) = history_batch(tx, thread, cursor).await?;
         for entry in entries {
             let record = read_record(entry, thread)?;
-            if record.message.id == id {
+            if matches(&record) {
                 return Ok(Some(record));
             }
         }
-        if done {
+        if next.is_none() {
             return Ok(None);
         }
+        cursor = next;
     }
+}
+
+async fn history_batch(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    cursor: Option<ChatCursor>,
+) -> Result<(Vec<OrderedEntry>, Option<ChatCursor>), PeerError> {
+    let entries = tx
+        .page_ordered(
+            MESSAGE_KIND,
+            thread,
+            &OrderedPage::Before {
+                cursor,
+                limit: ORDERED_PAGE_MAX,
+            },
+        )
+        .await?;
+    let next = entries
+        .last()
+        .filter(|_| entries.len() == ORDERED_PAGE_MAX)
+        .map(|entry| ChatCursor {
+            at: entry.at,
+            id: entry.id.clone(),
+        });
+    Ok((entries, next))
+}
+
+pub(super) async fn latest_visible(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+) -> Result<Option<StoredChatMessage>, PeerError> {
+    match latest_record(tx, thread, |record| record.message.deleted.is_none()).await? {
+        Some(record) => {
+            let read = recipient_read(tx, thread).await?;
+            project_message(tx, record.message, read.as_ref())
+                .await
+                .map(Some)
+        }
+        None => Ok(None),
+    }
+}
+
+pub(super) async fn clear_history(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    now: UnixMillis,
+) -> Result<Vec<String>, PeerError> {
+    let mut changed = Vec::new();
+    let mut cursor = None;
+    loop {
+        let (entries, next) = history_batch(tx, thread, cursor).await?;
+        for entry in entries {
+            let mut record = read_record(entry, thread)?;
+            if record.hide(now) {
+                if !replace_message(tx, &record).await? {
+                    return Err(PeerError::Invalid("chat message disappeared during clear"));
+                }
+                changed.push(record.message.id);
+            }
+        }
+        if next.is_none() {
+            break;
+        }
+        cursor = next;
+    }
+    // a cached quote can live under the id of a parent that never arrived.
+    for row in tx.list_opaque(MARKS_KIND, RecordLimits::DEFAULT).await? {
+        let mut marks = read_marks(&row)?;
+        let reactions = marks.reactions.remove(thread).is_some();
+        if marks.remove_replies(thread).is_some() || reactions {
+            put_marks(tx, row.id.as_str(), &marks, Some(&row), now).await?;
+        }
+    }
+    Ok(changed)
 }
 
 pub(super) async fn find_message(
@@ -315,13 +413,10 @@ pub(super) async fn resolve_replies(
     let Some((mut marks, row)) = load_marks(tx, parent).await? else {
         return Ok(Vec::new());
     };
-    let replies = marks.references.remove(thread).unwrap_or_default();
-    for reply in &replies {
-        marks.quotes.remove(&quote_key(thread, reply));
-    }
-    if !replies.is_empty() {
-        put_marks(tx, parent, &marks, Some(&row), at).await?;
-    }
+    let Some(replies) = marks.remove_replies(thread) else {
+        return Ok(Vec::new());
+    };
+    put_marks(tx, parent, &marks, Some(&row), at).await?;
     Ok(replies)
 }
 
@@ -389,12 +484,24 @@ pub(super) async fn put_thread(
 pub(super) struct Marks {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) status: Option<ChatMessageStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) recipient_read: Option<ChatCursor>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) reactions: BTreeMap<String, Vec<ReactionRegister>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) quotes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     references: BTreeMap<String, Vec<String>>,
+}
+
+impl Marks {
+    fn remove_replies(&mut self, thread: &str) -> Option<Vec<String>> {
+        let replies = self.references.remove(thread)?;
+        for reply in &replies {
+            self.quotes.remove(&quote_key(thread, reply));
+        }
+        Some(replies)
+    }
 }
 
 pub(super) async fn load_marks(
@@ -410,12 +517,16 @@ pub(super) async fn load_marks(
     else {
         return Ok(None);
     };
-    if row.v != 1 || row.deleted_at.is_some() {
-        return Err(corrupt(message, "unsupported or deleted chat marks record"));
-    }
-    let body = serde_json::from_value(row.value.clone())
-        .map_err(|_| corrupt(message, "invalid chat marks record"))?;
+    let body = read_marks(&row)?;
     Ok(Some((body, row)))
+}
+
+fn read_marks(row: &OpaqueSocialRecord) -> Result<Marks, PeerError> {
+    let id = row.id.as_str();
+    if row.v != 1 || row.deleted_at.is_some() {
+        return Err(corrupt(id, "unsupported or deleted chat marks record"));
+    }
+    Marks::deserialize(&row.value).map_err(|_| corrupt(id, "invalid chat marks record"))
 }
 
 pub(super) async fn put_marks(
@@ -428,6 +539,32 @@ pub(super) async fn put_marks(
     groups::put_record(tx, MARKS_KIND, message, marks, previous, at, false).await
 }
 
+pub(super) async fn put_recipient_read(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    up_to: ChatCursor,
+    now: UnixMillis,
+) -> Result<bool, PeerError> {
+    let (mut marks, row) = load_marks(tx, thread).await?.map_or_else(
+        || (Marks::default(), None),
+        |(marks, row)| (marks, Some(row)),
+    );
+    if !super::apply::advance_read(&mut marks.recipient_read, up_to) {
+        return Ok(false);
+    }
+    put_marks(tx, thread, &marks, row.as_ref(), now).await?;
+    Ok(true)
+}
+
+pub(super) async fn recipient_read(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+) -> Result<Option<ChatCursor>, PeerError> {
+    Ok(load_marks(tx, thread)
+        .await?
+        .and_then(|(marks, _)| marks.recipient_read))
+}
+
 /// records how far an own message got; answers false when it already was there.
 pub(super) async fn put_status(
     tx: &mut dyn SocialTransaction,
@@ -436,10 +573,12 @@ pub(super) async fn put_status(
     at: UnixMillis,
 ) -> Result<bool, PeerError> {
     let previous = load_marks(tx, message).await?;
-    if previous
-        .as_ref()
-        .is_some_and(|(current, _)| current.status == Some(status))
-    {
+    if previous.as_ref().is_some_and(|(current, _)| {
+        current.status == Some(status)
+            || matches!(current.status, Some(ChatMessageStatus::Read))
+            || (current.status == Some(ChatMessageStatus::Delivered)
+                && status != ChatMessageStatus::Read)
+    }) {
         return Ok(false);
     }
     let (mut marks, previous) = match previous {

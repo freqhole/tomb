@@ -1,11 +1,11 @@
 #[path = "actions.rs"]
-mod actions;
+pub(crate) mod actions;
 #[path = "authority.rs"]
 mod authority;
 #[path = "board.rs"]
 mod board;
 #[path = "live.rs"]
-mod live;
+pub(crate) mod live;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -16,18 +16,25 @@ use std::{
 
 use haruspex::{
     acl::{
-        AclEvaluator, ActionScope, ActionScopes, Caller, GrantStore, Resource, Role, RoleGrant,
-        Subject,
+        AclEvaluator, ActionScope, ActionScopes, Caller, GrantStore, Resource, ResourceHost,
+        ResourcePolicy, Role, RoleGrant, Subject,
     },
+    api::knocks::{KnockEvents, KnockRequest},
     identity::{
         lookup::active_identity_for_device, DeviceNode, Identity, IdentityStore,
         IdentityUniqueMetadataStore, PeerKey,
     },
-    peer::{AppData, AppError, AppRegistration, AppSend, Cancel, PeerCore, ScopedError},
+    peer::{
+        admin::{AdminInviteOptions, AdminInvitePayload, AdminResource, AdminResourceKind},
+        bootstrap::{open_bootstrap, BootstrapOptions, BootstrapState},
+        AppData, AppError, AppRegistration, AppSend, Cancel, ChangeHook, PeerBridge, PeerCore,
+        ScopedError, SystemClock,
+    },
     social::{Scope, ScopedVerb, Verb},
 };
+use serde_json::Value;
 use tokio::{
-    sync::{mpsc, Mutex},
+    sync::{mpsc, Mutex, Notify},
     task::JoinHandle,
     time::Instant,
 };
@@ -39,7 +46,8 @@ pub use authority::{Error, Operation, Paint, View};
 pub use board::Board;
 pub use board::{BoardError, Image};
 
-const APP: &str = "wall";
+pub(crate) const APP: &str = "wall";
+type HostError = Box<dyn std::error::Error + Send + Sync>;
 
 pub fn resource() -> Resource {
     Resource {
@@ -76,37 +84,57 @@ pub async fn register(peer: &PeerCore) -> Result<(), AppError> {
         .await
 }
 
-pub async fn open(peer: &PeerCore) -> Result<WallAuthority, String> {
-    register(peer).await.map_err(|error| error.to_string())?;
-    // use the example's in-memory stores until the host supplies its app authority.
-    let pool = haruspex::testing::open_in_memory().await;
-    let evaluator = AclEvaluator::new(
-        Arc::new(haruspex::testing::grant_store(&pool)),
-        Arc::new(haruspex::testing::group_store(&pool)),
-    );
-    WallAuthority::new(evaluator, Arc::new(Mutex::new(())))
-        .map_err(|error| format!("invalid wall board: {error:?}"))
+pub fn admin_resource() -> AdminResource {
+    AdminResource {
+        kind: AdminResourceKind::App,
+        id: APP.into(),
+    }
+}
+
+struct WallKnockEvents;
+
+impl KnockEvents for WallKnockEvents {
+    fn created(&self, _: &KnockRequest) {}
+    fn accepted(&self, _: &KnockRequest) {}
 }
 
 pub struct WallHost {
     pub authority: Arc<WallAuthority>,
-    identities: haruspex::identity::sqlite::SqliteIdentityStore,
-    grants: Arc<haruspex::acl::sqlite::SqliteGrantStore>,
-    commit_lock: Arc<Mutex<()>>,
+    pub(crate) identities: haruspex::identity::sqlite::SqliteIdentityStore,
+    pub(crate) grants: Arc<haruspex::acl::sqlite::SqliteGrantStore>,
+    pub(crate) commit_lock: Arc<Mutex<()>>,
 }
 
 impl WallHost {
-    pub async fn open(
-        peer: &PeerCore,
-        dir: &Path,
-    ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        register(peer).await?;
+    pub async fn prepare(options: &mut BootstrapOptions, dir: &Path) -> Result<Self, HostError> {
         // keep the example's grants and identity bindings in the app's own store.
         let pool = haruspex::sqlite::open(dir).await?;
         let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
         let grants = Arc::new(haruspex::acl::sqlite::SqliteGrantStore::new(pool.clone()));
-        let groups = Arc::new(haruspex::group::sqlite::SqliteGroupStore::new(pool));
-        let commit_lock = Arc::new(Mutex::new(()));
+        let groups = Arc::new(haruspex::group::sqlite::SqliteGroupStore::new(pool.clone()));
+        let clock = options
+            .clock
+            .get_or_insert_with(|| Arc::new(SystemClock::new()));
+        let admin = Arc::new(haruspex::sqlite::admin::SqliteAdminAuthority::new(
+            pool,
+            vec![admin_resource()],
+            clock.clone(),
+            Arc::new(WallKnockEvents),
+            None,
+            Vec::new(),
+        ));
+        let admission = admin.admission();
+        match admission.policy(&resource()).await {
+            Ok(_) => {}
+            Err(haruspex::error::StoreError::NotFound) => {
+                admission
+                    .set_policy(&resource(), &ResourcePolicy::default())
+                    .await?;
+            }
+            Err(error) => return Err(error.into()),
+        }
+        let commit_lock = admin.commit_lock();
+        options.admin_authority = Some(admin);
         let evaluator = AclEvaluator::new(grants.clone(), groups);
         let authority = Arc::new(
             WallAuthority::new(evaluator, commit_lock.clone())
@@ -125,10 +153,44 @@ impl WallHost {
         key: &PeerKey,
         device: Option<&PeerKey>,
         role: Role,
-    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<(), HostError> {
         let _commit = self.commit_lock.lock().await;
-        let key = key.canonical_text()?;
         let now = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())?;
+        let identity = self.bind_identity(key, device, now).await?;
+        let subject = Subject::Identity {
+            identity_id: identity.id,
+        };
+        if role == Role::Root
+            && self
+                .grants
+                .grants_on(resource())
+                .await?
+                .iter()
+                .any(|grant| grant.role == Role::Root && grant.subject != subject)
+        {
+            return Err("the wall already has a different root identity".into());
+        }
+        self.grants
+            .grant(RoleGrant {
+                subject,
+                resource: resource(),
+                role,
+                granted_by: "necropolis".into(),
+                granted_at: now,
+                expires_at: None,
+                removed_at: None,
+            })
+            .await?;
+        Ok(())
+    }
+
+    async fn bind_identity(
+        &self,
+        key: &PeerKey,
+        device: Option<&PeerKey>,
+        now: i64,
+    ) -> Result<Identity, HostError> {
+        let key = key.canonical_text()?;
         // use unique identity metadata rather than deriving an ACL id from a key.
         let identity = match self
             .identities
@@ -155,12 +217,14 @@ impl WallHost {
                 identity
             }
         };
-        if let Some(device) = device {
-            // register only a host-known device as belonging to this identity.
+        let device = device.map(PeerKey::canonical_text).transpose()?;
+        for node_id in
+            std::iter::once(key.as_str()).chain(device.as_deref().filter(|device| *device != key))
+        {
             self.identities
                 .add_device(DeviceNode {
                     identity_id: identity.id,
-                    node_id: device.canonical_text()?,
+                    node_id: node_id.to_owned(),
                     instance_name: None,
                     created_at: now,
                     last_seen_at: now,
@@ -168,21 +232,7 @@ impl WallHost {
                 })
                 .await?;
         }
-        // seed the app resource role; the ACL evaluator remains the authority for operations.
-        self.grants
-            .grant(RoleGrant {
-                subject: Subject::Identity {
-                    identity_id: identity.id,
-                },
-                resource: resource(),
-                role,
-                granted_by: "necropolis".into(),
-                granted_at: now,
-                expires_at: None,
-                removed_at: None,
-            })
-            .await?;
-        Ok(())
+        Ok(identity)
     }
 
     pub async fn seed_cast_member(
@@ -225,8 +275,8 @@ impl WallHost {
 }
 
 pub struct WallAuthority {
-    evaluator: AclEvaluator,
-    actions: ActionScopes,
+    pub(crate) evaluator: AclEvaluator,
+    pub(crate) actions: ActionScopes,
     commit_lock: Arc<Mutex<()>>,
     engine: WallEngine,
 }
@@ -245,7 +295,7 @@ impl WallAuthority {
         Self::create(evaluator, commit_lock, username, true, Self::random_seed)
     }
 
-    fn create<F>(
+    pub(crate) fn create<F>(
         evaluator: AclEvaluator,
         commit_lock: Arc<Mutex<()>>,
         username: &str,
@@ -302,6 +352,7 @@ impl WallAuthority {
 pub struct WallLive {
     subscription: Cancel,
     task: JoinHandle<()>,
+    dirty: Arc<Notify>,
 }
 
 impl Drop for WallLive {
@@ -314,7 +365,48 @@ impl Drop for WallLive {
 }
 
 impl WallHost {
+    pub async fn mint_viewer_invite(
+        &self,
+        peer: &PeerCore,
+        recipient: &PeerKey,
+    ) -> Result<AdminInvitePayload, HostError> {
+        let admin = peer.admin(admin_resource()).await?;
+        {
+            let _commit = self.commit_lock.lock().await;
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)?
+                .as_secs()
+                .try_into()?;
+            // this pins the recipient for the invite, not a grant or transport proof.
+            self.bind_identity(recipient, None, now).await?;
+        }
+        let codes = admin
+            .generate_invites(
+                AdminInviteOptions {
+                    role: Role::Viewer,
+                    count: Some(1),
+                    word_count: None,
+                    expires_hours: Some(1),
+                    uses: Some(1),
+                    recipient: Some(recipient.canonical_text()?),
+                },
+                None,
+            )
+            .await?;
+        Ok(admin
+            .invite_payload(codes.first().ok_or("wall invite was not created")?)
+            .await?)
+    }
+
     pub fn start_live(self: Arc<Self>, peer: Arc<PeerCore>) -> Result<WallLive, ScopedError> {
+        self.start_live_notifying(peer, None)
+    }
+
+    fn start_live_notifying(
+        self: Arc<Self>,
+        peer: Arc<PeerCore>,
+        changed: Option<ChangeHook>,
+    ) -> Result<WallLive, ScopedError> {
         let (tx, mut rx) = mpsc::channel::<AppData>(128);
         // subscribe to transport-authenticated wall messages on the app peer.
         let subscription = peer.for_app(APP).subscribe(Arc::new(move |data| {
@@ -322,18 +414,86 @@ impl WallHost {
                 tracing::warn!("wall inbound queue is full or closed");
             }
         }))?;
+        let dirty = Arc::new(Notify::new());
+        let updates = dirty.clone();
         let task = tokio::spawn(async move {
             let mut viewers = HashMap::<PeerKey, live::Viewer>::new();
             let mut timer = tokio::time::interval(Duration::from_millis(250));
             loop {
                 tokio::select! {
-                    Some(data) = rx.recv() => self.receive(data, &mut viewers).await,
+                    Some(data) = rx.recv() => self.receive(data, &mut viewers, changed.as_ref()).await,
+                    _ = updates.notified() => viewers.values_mut().for_each(|viewer| viewer.dirty = true),
                     _ = timer.tick() => self.flush(&peer, &mut viewers).await,
                     else => break,
                 }
             }
         });
-        Ok(WallLive { subscription, task })
+        Ok(WallLive {
+            subscription,
+            task,
+            dirty,
+        })
+    }
+
+    async fn mount(
+        self: Arc<Self>,
+        bridge: &PeerBridge,
+        peer: Arc<PeerCore>,
+        changed: Option<ChangeHook>,
+    ) -> Result<(), HostError> {
+        let snapshot = peer.snapshot().await?;
+        if snapshot.retired {
+            return Ok(());
+        }
+        let root = snapshot.social.local_peer;
+        self.seed(&root, Some(&snapshot.device_key), Role::Root)
+            .await?;
+        register(&peer).await?;
+        let service = Arc::new(
+            self.clone()
+                .start_live_notifying(peer.clone(), changed.clone())?,
+        );
+        let on_change = changed.clone();
+        bridge.attach_local_app(APP, &peer, move |body| {
+            let (host, root, service, changed) = (
+                self.clone(),
+                root.clone(),
+                service.clone(),
+                on_change.clone(),
+            );
+            async move {
+                let (view, mutated) = host.local_call(&root, &body).await?;
+                if mutated {
+                    service.dirty.notify_one();
+                    if let Some(changed) = changed {
+                        changed();
+                    }
+                }
+                live::message(&view, None, None).map_err(|_| "wall snapshot failed".to_owned())
+            }
+        });
+        if let Some(changed) = changed {
+            changed();
+        }
+        Ok(())
+    }
+
+    async fn local_call(&self, root: &PeerKey, body: &Value) -> Result<(View, bool), &'static str> {
+        let _commit = self.commit_lock.lock().await;
+        let caller = self.caller(root).await.ok_or("wall access denied")?;
+        let current = self
+            .authority
+            .apply_locked(Operation::View, &caller)
+            .await
+            .map_err(live::notice)?;
+        let operation = live::request_operation(body, current.can_reset)?;
+        let view = self
+            .authority
+            .apply_locked(operation, &caller)
+            .await
+            .map_err(live::notice)?;
+        let changed = view.revision != current.revision;
+        Ok((view, changed))
     }
 
     async fn caller(&self, from: &PeerKey) -> Option<Caller> {
@@ -349,7 +509,12 @@ impl WallHost {
         }
     }
 
-    async fn receive(&self, data: AppData, viewers: &mut HashMap<PeerKey, live::Viewer>) {
+    async fn receive(
+        &self,
+        data: AppData,
+        viewers: &mut HashMap<PeerKey, live::Viewer>,
+        on_change: Option<&ChangeHook>,
+    ) {
         let id = data.body["id"].as_str();
         let Some(caller) = self.caller(&data.from).await else {
             return;
@@ -387,6 +552,9 @@ impl WallHost {
             for viewer in viewers.values_mut() {
                 viewer.dirty = true;
             }
+            if let Some(changed) = on_change {
+                changed();
+            }
         }
         let viewer = viewers.entry(data.from).or_insert_with(live::Viewer::new);
         if is_view {
@@ -395,15 +563,7 @@ impl WallHost {
         viewer.dirty = true;
         let notice = if let Err(error) = result {
             viewer.sent = None;
-            Some(match error {
-                Error::Denied => "operation not allowed",
-                Error::Board(BoardError::Generation) => "wall changed; paint again",
-                Error::Board(_) | Error::Name => "invalid wall operation",
-                Error::Access(_) | Error::Clock => {
-                    tracing::error!(?error, "wall operation failed");
-                    "wall operation failed"
-                }
-            })
+            Some(live::notice(error))
         } else {
             None
         };
@@ -465,74 +625,35 @@ impl WallHost {
     }
 }
 
-struct CastSubscription(Cancel);
-
-impl Drop for CastSubscription {
-    fn drop(&mut self) {
-        // release the cast member's temporary app-data listener.
-        self.0.cancel();
-    }
-}
-
-pub fn register_cast_actions(actions: &mut crate::cast::AppActions, authority: PeerKey) {
-    let paint = Arc::new(
-        move |context: crate::cast::ActionContext,
-              args: std::collections::BTreeMap<String, String>| {
-            let authority = authority.clone();
-            Box::pin(async move {
-                let (tx, mut rx) = mpsc::channel::<AppData>(16);
-                let from = authority.clone();
-                // receive responses only from the authenticated wall authority.
-                let subscription = context
-                    .peer
-                    .for_app(APP)
-                    .subscribe(Arc::new(move |data| {
-                        if data.from == from && tx.try_send(data.clone()).is_err() {
-                            tracing::warn!("cast wall response queue is full or closed");
+pub async fn open_own_bridge(
+    mut options: BootstrapOptions,
+    authority_dir: &Path,
+) -> Result<Arc<PeerBridge>, HostError> {
+    let changed = options.on_change.clone();
+    let host = Arc::new(WallHost::prepare(&mut options, authority_dir).await?);
+    let bootstrap = open_bootstrap(options).await?;
+    let mut states = bootstrap.subscribe();
+    let bridge = Arc::new(PeerBridge::from_bootstrap(bootstrap));
+    let current = states.borrow_and_update().clone();
+    if let BootstrapState::Ready { peer } = current {
+        host.mount(&bridge, peer, changed).await?;
+    } else {
+        let bridge = Arc::downgrade(&bridge);
+        tokio::spawn(async move {
+            while states.changed().await.is_ok() {
+                let state = states.borrow_and_update().clone();
+                if let BootstrapState::Ready { peer } = state {
+                    if let Some(bridge) = bridge.upgrade() {
+                        if let Err(error) = host.mount(&bridge, peer, changed).await {
+                            tracing::error!(%error, "could not host own wall");
                         }
-                    }))
-                    .map_err(|error| error.to_string())?;
-                let _subscription = CastSubscription(subscription);
-                let request = |op: &str| format!("{}-{op}", Uuid::new_v4());
-                let view_id = request("view");
-                let mut view = serde_json::json!({ "op": "view", "id": view_id });
-                let response = cast_request(&context.peer, &authority, &mut rx, &mut view).await?;
-                let generation = response["board"]["generation"]
-                    .as_u64()
-                    .ok_or("wall snapshot missing generation")?;
-                let (x, y, color) = actions::paint(&context.member, &args)?;
-                let mut op = serde_json::json!({
-                    "op": "paint", "id": request("paint"), "generation": generation,
-                    "cells": [{ "x": x, "y": y, "color": color }],
-                });
-                cast_request(&context.peer, &authority, &mut rx, &mut op).await?;
-                Ok(())
-            }) as haruspex::testing::peer::ActionFuture
-        },
-    );
-    // keep the cast share action explicit while the app sharing flow is unavailable.
-    let share = Arc::new(|_context: crate::cast::ActionContext, _args| {
-        Box::pin(async { Err("needs: ACCESS-1-FINISH-2".to_owned()) })
-            as haruspex::testing::peer::ActionFuture
-    });
-    let app = actions.entry("necropolis".to_owned()).or_default();
-    app.insert("paint".to_owned(), paint);
-    app.insert("share".to_owned(), share);
-}
-
-pub async fn register_cast_peer_actions(
-    actions: &mut crate::cast::AppActions,
-    peer: &PeerCore,
-) -> Result<(), String> {
-    // bind cast actions to the host's authenticated wall peer key.
-    let authority = peer
-        .snapshot()
-        .await
-        .map_err(|error| error.to_string())?
-        .social
-        .local_peer;
-    register_cast_actions(actions, authority);
-    Ok(())
+                    }
+                    break;
+                }
+            }
+        });
+    }
+    Ok(bridge)
 }
 
 pub async fn connect_cast_member(member: &PeerCore, authority: &PeerCore) -> Result<(), String> {
@@ -608,46 +729,3 @@ pub async fn accept_seeded_friends(
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 }
-
-async fn cast_request(
-    peer: &PeerCore,
-    authority: &PeerKey,
-    rx: &mut mpsc::Receiver<AppData>,
-    body: &mut serde_json::Value,
-) -> Result<serde_json::Value, String> {
-    let id = body["id"]
-        .as_str()
-        .ok_or("wall request has no id")?
-        .to_owned();
-    // send as this cast member, never as the wall authority.
-    let sent = peer.for_app(APP).send(authority, body.take()).await;
-    if sent != AppSend::Delivered {
-        return Err(format!("wall request was not delivered: {sent:?}"));
-    }
-    tokio::time::timeout(Duration::from_secs(20), async {
-        while let Some(data) = rx.recv().await {
-            if let Some(result) = data.body["results"]
-                .as_array()
-                .and_then(|results| results.iter().find(|result| result["id"] == id))
-            {
-                if let Some(error) = result["error"].as_str() {
-                    return Err(error.to_owned());
-                }
-                return Ok(data.body);
-            }
-        }
-        Err("wall response stream closed".to_owned())
-    })
-    .await
-    .map_err(|_| "wall response timed out".to_owned())?
-}
-
-// needs: peer.as(app).setStatus
-pub trait AppStatus {
-    type Error;
-    async fn painting(&self) -> Result<(), Self::Error>;
-}
-
-#[cfg(test)]
-#[path = "authority.test.rs"]
-mod tests;

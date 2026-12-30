@@ -1,10 +1,11 @@
-import { createEffect, createMemo, createSignal, For, onMount, Show, useContext } from "solid-js";
-import { parsePeerKey, type PeerKey } from "../../../identity/foundation/index.js";
+import { createEffect, createMemo, createSignal, For, on, onMount, Show, useContext } from "solid-js";
+import type { PeerKey } from "../../../identity/foundation/index.js";
 import type { FriendAction, FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
 import { friendDetailView } from "../../../panel/view-models/friend-detail.js";
 import type { OutgoingFriendRequestView } from "../../../panel/view-models/friend-requests.js";
 import type { PeerSnapshot } from "../../../peer/api.js";
 import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
+import { parseFriendInput } from "../../../share/peer-addr.js";
 import { findApp, type AppDirectory, type AppView } from "../apps/app-directory.js";
 import { AppDetail } from "../apps/app-detail.jsx";
 import { AddFriendSheet } from "../friends/add-friend-sheet.jsx";
@@ -34,6 +35,8 @@ export function FriendsTab(props: {
   onSelectedGroupChange: (id: string | undefined) => void;
   busy: boolean;
   addFriend: (key: PeerKey, introduction: string) => Promise<boolean>;
+  openedFriend?: { id: string };
+  onOpenedFriendClose?: () => void;
   inviteSource?: JoinInviteSource;
   manage?: (personId: string, action: FriendAction, value?: string) => Promise<boolean>;
   showUnavailable?: boolean;
@@ -47,6 +50,7 @@ export function FriendsTab(props: {
   appDirectory?: AppDirectory;
   friendIdentity?: (friend: FriendView) => string | undefined;
   self?: { id: string; name: string };
+  shareUrls?: readonly string[];
   // opens (or starts) the direct conversation with a friend when chat lives in its own tab.
   startConversation?: (personId: string) => void;
   groupChatUnavailable?: boolean;
@@ -125,13 +129,14 @@ export function FriendsTab(props: {
   const onQueryChange = createMemo(() => sharedQuery() ? layout?.setQuery : undefined);
   const closeForm = () => {
     setForm(undefined);
+    if (props.openedFriend) props.onOpenedFriendClose?.();
     queueMicrotask(() => (toolsHost() ?? listHost)?.querySelector<HTMLElement>("[data-search-action] button")?.focus());
   };
   const openForm = (next: "add" | "scan" | "invite" | "share") => {
     layout?.activate?.();
+    setShowing(false);
+    setInviteTarget(undefined);
     if (layout?.wide()) {
-      setShowing(false);
-      setInviteTarget(undefined);
       props.rows?.closeThread?.();
       props.onSelectedGroupChange(undefined);
     }
@@ -140,6 +145,21 @@ export function FriendsTab(props: {
     queueMicrotask(() => (layout?.wide() ? layout.pane() : listHost?.parentElement)?.querySelector<HTMLElement>(next === "add"
       ? '[data-tour="friend-id"]' : '[data-screen-header] button')?.focus({ preventScroll: true }));
   };
+  const prefill = (id: string) => {
+    setPeerId(id);
+    setInvalid(false);
+    openForm("add");
+  };
+  createEffect(on(() => props.openedFriend, (target, previous) => {
+    if (target) {
+      setIntro("");
+      prefill(target.id);
+    } else if (previous) {
+      if (form() === "add") setForm(undefined);
+      setPeerId("");
+      setIntro("");
+    }
+  }));
   const back = () => {
     setShowing(false);
     setOpenApp(undefined);
@@ -149,9 +169,9 @@ export function FriendsTab(props: {
       ?.closest<HTMLElement>('[role="listitem"]')?.focus());
   };
   const send = async () => {
-    const key = parsePeerKey(peerId().trim());
-    setInvalid(!key.ok);
-    if (key.ok && await props.addFriend(key.peer_key, intro())) {
+    const key = parseFriendInput(peerId());
+    setInvalid(!key);
+    if (key && await props.addFriend(key, intro())) {
       setPeerId("");
       setIntro("");
       closeForm();
@@ -345,11 +365,7 @@ export function FriendsTab(props: {
     <Show when={form() === "scan"}><WorkspaceDetail>
       <Screen title={t("friends-add-scan")} onBack={closeForm}>
         <Show when={cameraSupported()} fallback={<p>{t("friends-add-scan-camera-unavailable")}</p>}>
-          <PeerIdScanner onClose={closeForm} onScan={value => {
-            setPeerId(value);
-            setInvalid(false);
-            openForm("add");
-          }} />
+          <PeerIdScanner onClose={closeForm} onScan={prefill} />
         </Show>
       </Screen>
     </WorkspaceDetail></Show>
@@ -358,7 +374,7 @@ export function FriendsTab(props: {
     </WorkspaceDetail></Show>
     <Show when={form() === "share" && props.self}>{self => <WorkspaceDetail>
       <Screen title={t("friends-share-profile")} onBack={closeForm}>
-        <ShareProfile id={self().id} />
+        <ShareProfile id={self().id} shareUrls={props.shareUrls} />
       </Screen>
     </WorkspaceDetail>}</Show>
   </>;

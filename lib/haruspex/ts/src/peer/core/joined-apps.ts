@@ -1,5 +1,6 @@
+import type { PeerKey } from "../../identity/index.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
-import type { SocialStore } from "../../social/core/contracts.js";
+import type { OpaqueSocialRecord, SocialStore } from "../../social/core/contracts.js";
 import { RecordIdSchema } from "../../social/core/primitives.js";
 import { joinedAppSchema } from "../joined-apps/schema.js";
 import { putRecord } from "./chat/records.js";
@@ -7,14 +8,26 @@ import type { CoreContext } from "./context.js";
 
 const KIND = "peer_joined_app";
 
+function readJoinedApp(row: OpaqueSocialRecord | null) {
+  if (!row || row.version !== 1 || row.deletedAt !== null) return;
+  const app = joinedAppSchema.safeParse(row.value);
+  if (app.success && `${app.data.authority}/${app.data.app}` === row.id) return app.data;
+}
+
 export async function readJoinedApps(store: SocialStore) {
   const tx = await store.begin();
   try {
-    return (await tx.listOpaque(KIND, DEFAULT_RECORD_LIMITS)).flatMap(row => {
-      if (row.version !== 1 || row.deletedAt !== null) return [];
-      const app = joinedAppSchema.safeParse(row.value);
-      return app.success && `${app.data.authority}/${app.data.app}` === row.id ? [app.data] : [];
-    });
+    return (await tx.listOpaque(KIND, DEFAULT_RECORD_LIMITS)).map(readJoinedApp).filter(app => app !== undefined);
+  } finally {
+    await tx.rollback();
+  }
+}
+
+export async function hasJoinedApp(store: SocialStore, app: string, authority: PeerKey): Promise<boolean> {
+  const id = RecordIdSchema.parse(`${authority}/${app}`);
+  const tx = await store.begin();
+  try {
+    return readJoinedApp(await tx.loadOpaque(KIND, id, DEFAULT_RECORD_LIMITS)) !== undefined;
   } finally {
     await tx.rollback();
   }

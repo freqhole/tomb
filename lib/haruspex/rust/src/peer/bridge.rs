@@ -25,6 +25,9 @@
 //!   reads are not on this bridge: they require a host-bound app principal.
 //! - `administeredResources {}` and `admin {resource, request}` use the authenticated
 //!   peer's authority binding. `request.kind` selects the typed operation.
+//! - `snapshot.localAppHosts` names app handlers attached by trusted local composition.
+//!   `local_app_call {app, body}` calls one directly as the active local peer, never over
+//!   app data. an app registration, membership or admin role does not attach a handler.
 //! - `app_send {app, to, body}` sends direct app data and answers `"delivered"`, `"unreachable"`
 //!   or `"refused"`; `app_subscribe {app}` and `app_unsubscribe {app}` turn the event
 //!   `{ type: "app.data", item: { app, from, body } }` on and off, where `from` is the
@@ -56,7 +59,7 @@
 //! - `chat_threads`, `chat_messages {thread, before?, after?, limit}` (`{ items, next? }`, newest
 //!   first), `chat_mark_read {thread, upTo}`, `chat_open {friend}`, `chat_send {thread, text, replyTo?}`,
 //!   `chat_react {thread, message, key, on}`, `chat_edit {thread, message, text}`,
-//!   `chat_remove {thread, message}` and local-only `chat_hide {thread, message}`;
+//!   `chat_remove {thread, message}`, local-only `chat_hide {thread, message}` and `chat_clear {thread}`;
 //!   `snapshot.reactions` advertises reaction support. sealed send and mutation commands answer
 //!   `unavailable` until a seal port is configured. events `chat.message` and
 //!   `chat.status` and `chat.changed` carry `{ thread, message, status? }` in `item`.
@@ -124,7 +127,7 @@
 //! // renderer: const peer = createRemotePeer(window.peerChannel);
 //! ```
 
-use std::{future::Future, pin::Pin};
+use std::{future::Future, pin::Pin, sync::Arc};
 
 mod access;
 mod admin;
@@ -170,7 +173,7 @@ const METHODS: &[(&str, Method)] = &[
     ("invites_redeem", |core, input| {
         Box::pin(access::invite(core, input, true))
     }),
-    ("snapshot", |core, _| Box::pin(snapshot(core))),
+    ("snapshot", |core, _| Box::pin(snapshot(core, None))),
     ("inbox_list", |core, input| {
         Box::pin(notifications::list(core, input))
     }),
@@ -426,6 +429,9 @@ const METHODS: &[(&str, Method)] = &[
     ("chat_hide", |core, params| {
         Box::pin(chat::hide(core, params))
     }),
+    ("chat_clear", |core, params| {
+        Box::pin(chat::clear(core, params))
+    }),
     ("app_send", |core, params| {
         Box::pin(app_data::send(core, params))
     }),
@@ -536,6 +542,7 @@ pub fn changed_event() -> Value {
 pub struct PeerBridge {
     target: Target,
     inbox_undo: notifications::UndoTokens,
+    local_apps: access::LocalApps,
 }
 
 enum Target {
@@ -615,6 +622,7 @@ impl PeerBridge {
         Self {
             target: Target::Peer(core),
             inbox_undo: Default::default(),
+            local_apps: Default::default(),
         }
     }
 
@@ -622,7 +630,18 @@ impl PeerBridge {
         Self {
             target: Target::Bootstrap(bootstrap),
             inbox_undo: Default::default(),
+            local_apps: Default::default(),
         }
+    }
+
+    /// installs a trusted local app handler for this bootstrap peer instance, not a join or
+    /// administration grant. the handler and its service are dropped on shutdown.
+    pub fn attach_local_app<F, Fut>(&self, app: &'static str, peer: &Arc<PeerCore>, call: F)
+    where
+        F: Fn(Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Value, String>> + Send + 'static,
+    {
+        self.local_apps.attach(app, peer, call);
     }
 
     /// forwards peer events; bootstrap targets follow the active peer on the current Tokio runtime.
@@ -654,6 +673,7 @@ impl PeerBridge {
 
     /// closes the active peer and its transport.
     pub async fn shutdown(&self) -> Result<(), BridgeError> {
+        self.local_apps.clear();
         match &self.target {
             Target::Peer(core) => core
                 .shutdown()
@@ -690,6 +710,8 @@ impl PeerBridge {
         params: Value,
     ) -> Result<Value, BridgeError> {
         match method {
+            "snapshot" => snapshot(core, Some(&self.local_apps)).await,
+            "local_app_call" => self.local_apps.call(core, params).await,
             "inbox_dismiss_all" => self.inbox_undo.dismiss_all(core, params).await,
             "inbox_undo" => self.inbox_undo.undo(core, params).await,
             _ => call(core, method, params).await,
@@ -823,13 +845,23 @@ fn done(result: Result<(), PeerError>) -> Result<Value, BridgeError> {
     result.map(|()| Value::Null).map_err(BridgeError::from)
 }
 
-async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
+async fn snapshot(
+    core: &PeerCore,
+    local_apps: Option<&access::LocalApps>,
+) -> Result<Value, BridgeError> {
     let snapshot = core.snapshot().await?;
     let knocks_in = admin::snapshot_knocks(core, &snapshot.knocks_in).await?;
     let social = snapshot.social;
     let mut online: Vec<_> = snapshot.online.into_iter().collect();
     online.sort_by_key(|key| key.canonical_text().ok());
     let device_snapshot = core.bridge_device_snapshot().await?;
+    let local_app_hosts = local_apps
+        .filter(|_| {
+            device_snapshot
+                .as_ref()
+                .is_some_and(|device| device.current_is_active())
+        })
+        .map_or_else(Vec::new, |apps| apps.hosts(core));
     let mut grants: Vec<_> = social
         .app_grants
         .into_iter()
@@ -859,6 +891,7 @@ async fn snapshot(core: &PeerCore) -> Result<Value, BridgeError> {
             app_grants: grants,
             joined_apps: snapshot.joined_apps,
         },
+        local_app_hosts: (!local_app_hosts.is_empty()).then_some(local_app_hosts),
         limits: snapshot.limits.effective,
         outbox: snapshot.outbox,
         inbox: snapshot.inbox,

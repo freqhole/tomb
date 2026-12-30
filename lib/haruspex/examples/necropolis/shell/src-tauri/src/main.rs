@@ -1,15 +1,19 @@
 use std::sync::Arc;
 
-use haruspex::peer::{
-    bootstrap::{open_bootstrap, BootstrapOptions},
-    changed_event, ChangeHook, PeerBridge,
-};
+use haruspex::peer::{bootstrap::BootstrapOptions, changed_event, ChangeHook, PeerBridge};
 use haruspex::testing::world::cast_seed;
 use serde_json::{json, Value};
-use tauri::{Emitter, Manager, State};
+use tauri::{Emitter, Manager, RunEvent, State};
+
+#[allow(dead_code, unused_imports)]
+#[path = "../../../wall/haruspex.rs"]
+mod wall;
 
 #[tauri::command]
-async fn haruspex_call(bridge: State<'_, PeerBridge>, request: Value) -> Result<Value, String> {
+async fn haruspex_call(
+    bridge: State<'_, Arc<PeerBridge>>,
+    request: Value,
+) -> Result<Value, String> {
     let Some(method) = request.get("method").and_then(Value::as_str) else {
         return Ok(json!({
             "ok": false,
@@ -64,24 +68,48 @@ fn main() {
                     tracing::debug!(%error, "could not emit peer change");
                 }
             });
-            let mut options = match &name {
-                Some(name) => {
-                    let mut options = BootstrapOptions::new(".");
-                    options.memory = true;
-                    options.seed = Some(cast_seed(name.clone())?);
-                    options
-                }
-                None => BootstrapOptions::new(match &data_dir {
-                    Some(dir) => dir.clone(),
-                    None => app.path().app_data_dir()?.join("necropolis"),
-                }),
+            let mut dir = match &data_dir {
+                Some(dir) => dir.clone(),
+                None => app.path().app_data_dir()?.join("necropolis"),
             };
+            let seed = if let Some(name) = &name {
+                let seed = cast_seed(name.clone())?;
+                dir = dir.join("cast-seeds").join(name);
+                Some(seed)
+            } else {
+                None
+            };
+            let mut options = BootstrapOptions::new(&dir);
+            options.memory = seed.is_some();
+            options.seed = seed;
             options.on_change = Some(on_change);
-            let bootstrap = tauri::async_runtime::block_on(open_bootstrap(options))?;
-            app.manage(PeerBridge::from_bootstrap(bootstrap));
+            let (bridge, forward) = tauri::async_runtime::block_on(async {
+                let bridge = wall::open_own_bridge(options, &dir.join("wall")).await?;
+                let handle = app.handle().clone();
+                let forward = bridge
+                    .subscribe_events(move |event| {
+                        if let Err(error) = handle.emit("haruspex_event", event) {
+                            tracing::debug!(%error, "could not emit peer event");
+                        }
+                    })?
+                    .on_drop();
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>((bridge, forward))
+            })
+            .map_err(std::io::Error::other)?;
+            app.manage(bridge);
+            app.manage(forward);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![haruspex_call])
-        .run(tauri::generate_context!())
-        .expect("failed to start necropolis");
+        .build(tauri::generate_context!())
+        .expect("failed to start necropolis")
+        .run(|app, event| {
+            if matches!(event, RunEvent::Exit) {
+                if let Some(bridge) = app.try_state::<Arc<PeerBridge>>() {
+                    if let Err(error) = tauri::async_runtime::block_on(bridge.shutdown()) {
+                        tracing::warn!(%error, "could not close the necropolis peer");
+                    }
+                }
+            }
+        });
 }

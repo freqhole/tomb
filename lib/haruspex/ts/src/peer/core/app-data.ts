@@ -1,8 +1,8 @@
 // direct app data: an app sends a small json body to the same app on another peer over the
 // authenticated connection, and its subscribers receive `{ app, from, body }`. `from` is the
 // identity the transport authenticated for the stream, never a field of the frame. the core
-// authenticates, bounds and delivers; it never decides access: an app checks effective access
-// for `from` itself. delivery is direct only: no queue and no relay, so an app decides on retry.
+// checks app admission, but the app still authorizes the operation the body names. delivery is
+// direct only: no queue and no relay, so an app decides on retry.
 //
 // the frame is the existing app-extension shape `{ "type": "<app>:data", "v": 1, "body": ... }`;
 // the app id in it is a namespace, not an identity. a frame for an app with no subscriber here

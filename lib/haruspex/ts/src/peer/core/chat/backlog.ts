@@ -9,8 +9,11 @@ import { SOCIAL_LIMIT_BOUNDS } from "../../../social/core/limits.js";
 import { UnixMillisSchema } from "../../../social/core/primitives.js";
 import type { Cancel } from "../../ports.js";
 import type { CoreContext } from "../context.js";
-import { encode, parse, type ChatContent } from "./content.js";
-import { corrupt, putRecord } from "./records.js";
+import { edit, remove, type ChatHistoryEntry } from "./apply.js";
+import { encode, parse, type ChatContent, type Reply } from "./content.js";
+import {
+  applyReaction, clearMarks, corrupt, findRecord, putMessage, putRecord, rememberQuote, replaceMessage, resolveReplies,
+} from "./records.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const CHAT_WAITING_PER_TARGET = 32;
@@ -149,14 +152,59 @@ export async function keepWaiting(tx: SocialTransaction, item: Waiting, now: num
   return evicted;
 }
 
-export async function takeReactions(tx: SocialTransaction, conversation: string, target: string, now: number): Promise<Waiting[]> {
+export async function discardTarget(tx: SocialTransaction, thread: string, target: string, now: number): Promise<void> {
+  const { live } = await load(tx, WAITING, waitingBody, CHAT_WAITING_MS, now);
+  for (const { row, body } of live) {
+    if (body.scope.conversation === thread && body.target === target) await clear(tx, row, now);
+  }
+}
+
+export async function applyMutation(tx: SocialTransaction, record: ChatHistoryEntry, sender: PeerKey,
+  content: ChatContent, now: number): Promise<boolean> {
+  const { threadId: thread, id, deleted } = record.message;
+  switch (content.kind) {
+    case "react": return !deleted && applyReaction(tx, thread, id, sender, content, now);
+    case "edit": return edit(record, sender, content);
+    case "delete": {
+      if (!remove(record, sender, content)) return false;
+      await clearMarks(tx, id, now);
+      await discardTarget(tx, thread, id, now);
+      return true;
+    }
+    default: return false;
+  }
+}
+
+export async function applyTarget(tx: SocialTransaction, item: Waiting, now: number): Promise<"waiting" | "changed" | "unchanged"> {
+  const { scope, target, content } = item;
+  const record = content.kind !== "read" && await findRecord(tx, scope.conversation, target);
+  if (!record) {
+    await keepWaiting(tx, item, now);
+    return "waiting";
+  }
+  if (!await applyMutation(tx, record, scope.sender, content, now)) return "unchanged";
+  if (content.kind !== "react" && !await replaceMessage(tx, record)) {
+    throw new Error("chat message disappeared during mutation");
+  }
+  return "changed";
+}
+
+/** reduce waiting mutations before the first write, so a prior delete never stores the original body. */
+export async function storeText(tx: SocialTransaction, record: ChatHistoryEntry, now: number, reply?: Reply) {
+  const { threadId: thread, id } = record.message;
+  if (await findRecord(tx, thread, id)) return;
   const { live } = await load(tx, WAITING, waitingBody, CHAT_WAITING_MS, now);
   const matching = live.filter(({ body }) =>
-    body.scope.conversation === conversation && body.target === target && body.content.kind === "react")
+    body.scope.conversation === thread && body.target === id && body.content.kind !== "read" && body.content.kind !== "text")
     .sort((a, b) => a.body.content.at - b.body.content.at ||
       (a.body.content.nonce < b.body.content.nonce ? -1 : a.body.content.nonce > b.body.content.nonce ? 1 : 0));
   for (const { row } of matching) await clear(tx, row, now);
-  return matching.map(({ body }) => body);
+  let mutationChanged = false;
+  for (const { body: { scope, content } } of matching) {
+    mutationChanged = await applyMutation(tx, record, scope.sender, content, now) || mutationChanged;
+  }
+  if (!record.message.deleted) await rememberQuote(tx, thread, id, reply, now);
+  if (await putMessage(tx, record)) return { mutationChanged, replies: await resolveReplies(tx, thread, id, now) };
 }
 
 /** loads both stores, which expires what is due, and answers the kept unknown content and the next expiry. */

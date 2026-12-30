@@ -234,4 +234,27 @@ mod tests {
             assert!(schema.contains(&format!("  {field}: ")), "missing {field}");
         }
     }
+
+    #[test]
+    fn chat_commands_use_the_peer_bridge_schema() {
+        let generated = outputs();
+        let (_, peer) = generated
+            .iter()
+            .find(|(path, _)| *path == "peer/codegen/schema.ts")
+            .unwrap();
+        for (name, fields) in [
+            ("Edit", &["thread", "message", "text"][..]),
+            ("MarkRead", &["thread", "upTo"]),
+            ("Message", &["thread", "message"]),
+            ("Thread", &["thread"]),
+        ] {
+            let (_, rest) = peer
+                .split_once(&format!("const BridgeChat{name}InputSchema"))
+                .unwrap();
+            let (schema, _) = rest.split_once("export type").unwrap();
+            for field in fields {
+                assert!(schema.contains(&format!("  {field}: ")), "{schema}");
+            }
+        }
+    }
 }

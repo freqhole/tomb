@@ -14,6 +14,8 @@ import type { PeerGroups } from "../../groups.js";
 import type { PeerOutbox } from "../../outbox.js";
 import type { Peer } from "../../api.js";
 import type { PeerAccess } from "../../access.js";
+import { latestVisible } from "../chat/records.js";
+import { reading } from "../chat/send.js";
 
 type InboxCommands = Pick<Peer, "respondToRequest" | "chat"> & { groups: PeerGroups; outbox: PeerOutbox; access: PeerAccess };
 const OK = { ok: true } as const;
@@ -80,6 +82,14 @@ export function createInboxService(context: () => Promise<CoreContext>, commands
   };
   const status = (ctx: CoreContext, state: InboxEntryState): InboxEntryStatus =>
     handled(state) ? { state, resolution: { how: state, at: ctx.clock.now() } } : { state };
+
+  function clearChatNotices(thread: string): boolean {
+    let changed = false;
+    for (const [id, row] of ephemeral) {
+      if (row.kind === "chat-message" && row.target.id === thread) changed = ephemeral.delete(id) || changed;
+    }
+    return changed;
+  }
 
   async function setState(id: string, state: InboxEntryState, shareOnly = false, restore = false): Promise<InboxResult> {
     if (!INBOX_STATES.includes(state)) return failure("invalid_state");
@@ -199,19 +209,13 @@ export function createInboxService(context: () => Promise<CoreContext>, commands
       return ctx.withNotificationContext(async () => {
         ctx.notificationContext = { ...viewing };
         if (viewing.focused && viewing.thread) {
-          const [message] = (await commands().chat.messages(viewing.thread).before(undefined, 1)).items;
+          const thread = viewing.thread;
+          const message = await reading(ctx.store, (tx) => latestVisible(tx, thread));
           if (message) {
-            const result = await commands().chat.markRead(viewing.thread, { at: message.sentAt, id: message.id });
+            const result = await commands().chat.markRead(thread, { at: message.sentAt, id: message.id });
             if (!result.ok) throw new Error(result.detail);
           }
-          let changed = false;
-          for (const [id, row] of ephemeral) {
-            if (row.kind === "chat-message" && row.target.id === viewing.thread) {
-              ephemeral.delete(id);
-              changed = true;
-            }
-          }
-          if (changed) ctx.options.onChange?.();
+          if (clearChatNotices(thread)) ctx.options.onChange?.();
         }
         return OK;
       });
@@ -219,7 +223,7 @@ export function createInboxService(context: () => Promise<CoreContext>, commands
   };
 
   return {
-    inbox, notifications,
+    inbox, notifications, clearChatNotices,
     setShareState: (id: string, state: InboxEntryState, restore = false) => setState(id, state, true, restore),
     subscribeEvents: (listener: (event: PeerEvent) => void) => listen(events, listener),
     async initialize(ctx: CoreContext) {
@@ -246,6 +250,7 @@ export function createInboxService(context: () => Promise<CoreContext>, commands
           // do not let a broken optional source turn every peer change into another finding.
           const rows = await read(ctx).catch(() => []);
           for (const { row } of rows.slice().reverse()) {
+            if (row.kind === "chat-message" && !ephemeral.has(row.id)) continue;
             if (seen.has(row.id)) continue;
             seen.add(row.id);
             emit({ type: "inbox.entry", entry: row });

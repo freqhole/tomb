@@ -1,14 +1,39 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildFriendShareUrl,
   buildNodeShareUrl,
   extractNodeId,
   extractNodeIdStrict,
   isValidNodeId,
+  parseFriendLink,
   parsePeerAddress,
 } from "./peer-addr.js";
 
 const NODE_ID = "ab".repeat(32);
+
+describe("friend profile links", () => {
+  it.each([
+    ["https://hello.example", "https://hello.example/"],
+    ["https://another.example/hello?existing=1#old", "https://another.example/hello/?existing=1"],
+  ])("round-trips the id through %s", (base, expected) => {
+    const id = `ed25519-v1:${NODE_ID}`;
+    const link = buildFriendShareUrl(NODE_ID.toUpperCase(), ["http://not-https.test", base])!;
+    expect(link).toBe(`${expected}#friend/${id}`);
+    expect(parseFriendLink(link)).toBe(id);
+    expect(parseFriendLink(new URL(link).hash)).toBe(id);
+  });
+
+  it("leaves absent and invalid bases and unrelated links unclassified", () => {
+    expect(buildFriendShareUrl(NODE_ID)).toBeUndefined();
+    expect(buildFriendShareUrl(NODE_ID, ["http://hello.example", "/relative", "tauri://localhost"])).toBeUndefined();
+    expect(buildFriendShareUrl("not-an-id", ["https://hello.example"])).toBeUndefined();
+    for (const input of ["#settings", "#share/invite", "#friend/not-an-id",
+      `http://hello.example/#friend/${NODE_ID}`, `#friend/${NODE_ID}/extra`]) {
+      expect(parseFriendLink(input)).toBeUndefined();
+    }
+  });
+});
 
 describe("isValidNodeId", () => {
   it("accepts a 64-hex id (either case, surrounding whitespace ok)", () => {

@@ -3,7 +3,7 @@ import { AVATAR_FEATURES } from "../../avatar/messages.js";
 import type { PeerKey } from "../../identity/index.js";
 import { GROUP_FEATURES, type GroupMessage } from "../../peer/core/groups/wire.js";
 import { decodeWire, encodeWire, RELAY_PULL_FEATURE, type WireMessage } from "../../peer/core/relay/session.js";
-import type { ProfileResponseMessage } from "../../protocol/messages.js";
+import type { KnockRequestMessage, ProfileResponseMessage } from "../../protocol/messages.js";
 import { RELAY_ITEMS_FEATURE } from "../../relay/messages.js";
 import type { Transport } from "../../transport/ports.js";
 
@@ -42,7 +42,7 @@ export function createProbe(transport: Transport) {
         dial.stream.close();
       }
     },
-    async send(to: PeerKey, kind: unknown, frames: unknown) {
+    async send(to: PeerKey, kind: unknown, frames: unknown, knock?: Pick<KnockRequestMessage, "app" | "scope" | "knockId">) {
       if (kind !== "hello" && kind !== "relay-put" && kind !== "pull" && kind !== "device-link" && kind !== "knock") {
         return { ok: false as const, error: "unknown probe message" };
       }
@@ -53,7 +53,7 @@ export function createProbe(transport: Transport) {
       const message: WireMessage = kind === "relay-put"
         ? { type: "haruspex:relay-put", v: 1, kind: "app:probe", target: to, payload: "YQ" }
         : kind === "knock" ? { type: "knock-request", v: 1, nodeId: transport.self, knockId: "fixture-knock",
-          scope: { kind: "browse" }, message: "", ext: {} }
+          scope: { kind: "browse" }, message: "", ext: {}, ...knock }
         : {
             type: "hello", v: 1, nodeId: transport.self,
             capabilities: { browse: "knock", features: {

@@ -9,7 +9,14 @@ use crate::{
     social::OrderedPage,
 };
 
-use super::{json_value, params, person, wire::chat::BridgeChatThread, BridgeError};
+use super::{
+    json_value, params, person,
+    wire::chat::{
+        BridgeChatEditInput, BridgeChatMarkReadInput, BridgeChatMessageInput, BridgeChatThread,
+        BridgeChatThreadInput,
+    },
+    BridgeError,
+};
 
 fn chat_error(error: ChatError) -> BridgeError {
     match error.limit {
@@ -54,13 +61,7 @@ pub(super) async fn messages(core: &PeerCore, value: Value) -> Result<Value, Bri
 }
 
 pub(super) async fn mark_read(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Params {
-        thread: String,
-        up_to: ChatCursor,
-    }
-    let Params { thread, up_to } = params(value)?;
+    let BridgeChatMarkReadInput { thread, up_to } = params(value)?;
     let marked = core.chat().mark_read(&thread, &up_to).await;
     marked.map(|()| Value::Null).map_err(chat_error)
 }
@@ -132,13 +133,7 @@ pub(super) async fn react(core: &PeerCore, value: Value) -> Result<Value, Bridge
 }
 
 pub(super) async fn edit(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
-    #[derive(Deserialize)]
-    struct Params {
-        thread: String,
-        message: String,
-        text: String,
-    }
-    let Params {
+    let BridgeChatEditInput {
         thread,
         message,
         text,
@@ -151,12 +146,7 @@ pub(super) async fn edit(core: &PeerCore, value: Value) -> Result<Value, BridgeE
 }
 
 pub(super) async fn remove(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
-    #[derive(Deserialize)]
-    struct Params {
-        thread: String,
-        message: String,
-    }
-    let Params { thread, message } = params(value)?;
+    let BridgeChatMessageInput { thread, message } = params(value)?;
     core.chat()
         .remove(&thread, &message)
         .await
@@ -165,14 +155,18 @@ pub(super) async fn remove(core: &PeerCore, value: Value) -> Result<Value, Bridg
 }
 
 pub(super) async fn hide(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
-    #[derive(Deserialize)]
-    struct Params {
-        thread: String,
-        message: String,
-    }
-    let Params { thread, message } = params(value)?;
+    let BridgeChatMessageInput { thread, message } = params(value)?;
     core.chat()
         .hide(&thread, &message)
+        .await
+        .map(|()| Value::Null)
+        .map_err(chat_error)
+}
+
+pub(super) async fn clear(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
+    let BridgeChatThreadInput { thread } = params(value)?;
+    core.chat()
+        .clear(&thread)
         .await
         .map(|()| Value::Null)
         .map_err(chat_error)

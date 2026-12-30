@@ -3,7 +3,7 @@
 //! `AppSend`; `AppData` is the `app.data` event item. `OrderedCursor` is registered here once for
 //! every bridge page cursor.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use zod_gen::ZodGenerator;
 use zod_gen_derive::ZodSchema;
 
@@ -48,6 +48,31 @@ impl From<ThreadSummary> for BridgeChatThread {
     }
 }
 
+#[derive(Deserialize, ZodSchema)]
+pub(crate) struct BridgeChatEditInput {
+    pub(crate) thread: String,
+    pub(crate) message: String,
+    pub(crate) text: String,
+}
+
+#[derive(Deserialize, ZodSchema)]
+pub(crate) struct BridgeChatMessageInput {
+    pub(crate) thread: String,
+    pub(crate) message: String,
+}
+
+#[derive(Deserialize, ZodSchema)]
+pub(crate) struct BridgeChatMarkReadInput {
+    pub(crate) thread: String,
+    #[serde(rename = "upTo")]
+    pub(crate) up_to: OrderedCursor,
+}
+
+#[derive(Deserialize, ZodSchema)]
+pub(crate) struct BridgeChatThreadInput {
+    pub(crate) thread: String,
+}
+
 pub(crate) fn register_types(generator: &mut ZodGenerator) {
     generator.add_schema::<AppSend>("AppSend");
     generator.add_schema::<AppData>("AppData");
@@ -62,6 +87,10 @@ pub(crate) fn register_types(generator: &mut ZodGenerator) {
     generator.add_schema::<StoredChatMessage>("StoredChatMessage");
     generator.add_schema::<BridgeChatThread>("BridgeChatThread");
     generator.add_schema::<ChatPage>("ChatPage");
+    generator.add_schema::<BridgeChatEditInput>("BridgeChatEditInput");
+    generator.add_schema::<BridgeChatMarkReadInput>("BridgeChatMarkReadInput");
+    generator.add_schema::<BridgeChatMessageInput>("BridgeChatMessageInput");
+    generator.add_schema::<BridgeChatThreadInput>("BridgeChatThreadInput");
 }
 
 #[cfg(test)]
@@ -82,13 +111,14 @@ mod tests {
             ChatMessageStatus::Pending,
             ChatMessageStatus::Sent,
             ChatMessageStatus::Delivered,
+            ChatMessageStatus::Read,
             ChatMessageStatus::Failed,
         ];
         assert_eq!(
             serde_json::to_value(statuses).unwrap(),
-            json!(["pending", "sent", "delivered", "failed"])
+            json!(["pending", "sent", "delivered", "read", "failed"])
         );
-        for status in ["pending", "sent", "delivered", "failed"] {
+        for status in ["pending", "sent", "delivered", "read", "failed"] {
             let parsed: ChatMessageStatus = serde_json::from_value(json!(status)).unwrap();
             assert_eq!(serde_json::to_value(parsed).unwrap(), json!(status));
         }

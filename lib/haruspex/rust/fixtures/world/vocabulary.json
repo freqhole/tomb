@@ -37,7 +37,13 @@
         "additionalProperties": false
       }
     },
-    "/share-wall": { "args": {} },
+    "/share-wall": {
+      "args": {
+        "type": "object",
+        "properties": { "recipient": { "type": "string" } },
+        "additionalProperties": false
+      }
+    },
     "/mode": {
       "args": {
         "type": "object",

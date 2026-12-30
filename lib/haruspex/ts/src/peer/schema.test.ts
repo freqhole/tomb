@@ -205,11 +205,18 @@ describe("snapshot schema", () => {
     expect(snapshotSchema.safeParse({ ...minimal, profile: { name: "n" } }).success).toBe(false);
   });
 
+  it("accepts an explicit local app host capability without inferring one for older bridges", async () => {
+    const { snapshotSchema } = await import("./schema.js");
+    expect(snapshotSchema.parse(minimal)).not.toHaveProperty("localAppHosts");
+    expect(snapshotSchema.parse({ ...minimal, localAppHosts: ["wall"] }).localAppHosts).toEqual(["wall"]);
+    expect(snapshotSchema.safeParse({ ...minimal, localAppHosts: true }).success).toBe(false);
+  });
+
   it("checks fields in the old order", async () => {
     const { snapshotBaseSchema } = await import("./schema.js");
     expect(Object.keys(snapshotBaseSchema.shape)).toEqual([
       "key", "deviceKey", "connection", "name", "edges", "pendingRequests", "outboundRequests", "online", "audience", "reachability",
-      "settings", "access", "limits", "outbox", "inbox", "shares", "findings", "groups", "chat", "sealStatus", "sealed", "groupAvatars",
+      "settings", "access", "localAppHosts", "limits", "outbox", "inbox", "shares", "findings", "groups", "chat", "sealStatus", "sealed", "groupAvatars",
       "appVisibility", "reactions", "deviceOps", "deviceLink", "wipe", "devices", "registeredApps",
     ]);
     const parsed = snapshotBaseSchema.safeParse({ ...minimal, name: 1, findings: 1 });

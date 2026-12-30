@@ -2,6 +2,7 @@
 // holds items for its friends in a memory relay store and keeps its outcome outbox across restarts.
 
 import type { PeerKey } from "../../identity/index.js";
+import { createMemoryKnockStore } from "../../knock/memory.js";
 import { assemblePeer, type PeerOptions } from "../../peer/assemble.js";
 import type { PeerCore } from "../../peer/core/core.js";
 import type { LocalPeer } from "../../peer/peer.js";
@@ -21,6 +22,7 @@ import { createManualClock } from "./clock.js";
 import type { PeerSetup } from "./declared.js";
 import { createLoopbackNetwork } from "./loopback.js";
 import { createProbe } from "./probe.js";
+import { createFixtureResourceHost, hasResourceSetup } from "./resource-host.js";
 import { seedBootstrap } from "../world/seed.js";
 import { world as castWorld } from "../world/world.generated.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
@@ -173,6 +175,8 @@ export function buildAddressWorld<Name extends CastAddress>(
   const failures = Object.fromEntries(names.map((name) => [name, [] as OutboxFailure[]])) as Record<Name, OutboxFailure[]>;
   const signers = new Map(names.map((name) => [name, castAddressSigner(name)]));
   const addresses = new Map<string, string>([...signers].map(([name, signer]) => [signer.key, name]));
+  const resourceHosts = new Map<Name, ReturnType<typeof createFixtureResourceHost>>();
+  const resourceScenario = names.some((name) => hasResourceSetup(setups?.[name]));
   const inferredHosted = new Map<string, string[]>();
   for (const name of names) {
     for (const [app, declaration] of Object.entries(setups?.[name]?.apps ?? {})) {
@@ -186,10 +190,19 @@ export function buildAddressWorld<Name extends CastAddress>(
     const setup = setups?.[name];
     const signer = signers.get(name)!;
     const base = countingTransport(network.transportFor(signer.key), dials[name]);
+    const options = peerOptions?.(name);
+    const knockStore = options?.knockStore ?? (resourceScenario ? createMemoryKnockStore() : undefined);
+    const transport = wrap ? wrap(base, name) : base;
+    let host: ReturnType<typeof createFixtureResourceHost> | undefined;
+    if (setup && hasResourceSetup(setup)) {
+      if (!options?.devices || !knockStore) throw new Error("resource scenarios require a device world");
+      host = createFixtureResourceHost(setup, stores[name], knockStore, clock, transport, options.devices, () => network.settle());
+      resourceHosts.set(name, host);
+    }
     return [name, assemblePeer({
       identity: { key: member.key, card: member.card },
       store: stores[name],
-      transport: wrap ? wrap(base, name) : base,
+      transport: host?.transport ?? transport,
       signer,
       clock,
       ids: createSeqIds(name),
@@ -203,7 +216,8 @@ export function buildAddressWorld<Name extends CastAddress>(
         audience: "friend", fields: [...new Set(["game", ...(disclosedApps.get(addressIdentity(name)) ?? [])])]
           .map(app => `ext:${app}` as const),
       }] },
-      ...peerOptions?.(name),
+      ...options,
+      knockStore,
       relay: {
         store: setup?.alters === "expiry" ? extendingExpiry(held[name]) : held[name],
         hostedApps: inferredHosted.get(addressIdentity(name)) ??
@@ -238,7 +252,8 @@ export function buildAddressWorld<Name extends CastAddress>(
     });
     return [name, createScenarioPeer(name, peer, dials[name], createProbe(network.transportFor(signers.get(name)!.key)),
       (key) => addresses.get(key) ?? castDirectory.nameOf(key as PeerKey) ?? key,
-      { failures: failures[name], now: () => clock.now() }, (history) => writeChatHistory(stores[name], history), chatWorld)];
+      { failures: failures[name], now: () => clock.now() }, (history) => writeChatHistory(stores[name], history), chatWorld,
+      resourceHosts.get(name))];
   })) as Record<Name, ScenarioPeer<Name>>;
   const orderedTrace: { peer: PeerKey; event: TraceEvent }[] = [];
   const trace = Object.fromEntries(names.map((name) => {
@@ -253,6 +268,12 @@ export function buildAddressWorld<Name extends CastAddress>(
     const adapter = adapters[name];
     adapters[name] = {
       ...adapter,
+      ...(resourceScenario && { async run(command, args) {
+        const result = await adapter.run(command, args);
+        // resource policy checks on the next step need the completed friend outcome.
+        if (command === "acceptRequest" && result.ok) await settleScenario(env);
+        return result;
+      } }),
       async view() {
         return {
           ...await adapter.view(),

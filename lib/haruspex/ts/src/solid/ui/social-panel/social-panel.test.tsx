@@ -2,6 +2,7 @@
 
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
+import QRCode from "qrcode";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
 import { buildWorld } from "../../../testing/peer/world.js";
@@ -37,6 +38,129 @@ const snapshot = {
   reachability: "friends",
   findings: [],
 };
+
+it("uses the same value for the profile clipboard and QR, with id fallback", async () => {
+  const peer = createRemotePeer(createLoopbackChannel(() => ({ ok: true, value: snapshot })));
+  const [shareUrls, setShareUrls] = createSignal<readonly string[]>();
+  const toDataURL = vi.spyOn(QRCode, "toDataURL").mockImplementation(async () => "data:image/png;base64,AA==");
+  const writeText = vi.fn(async () => {});
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <Workspace peer={peer} hostShareConfig={{ shareUrls: shareUrls() }} />, host);
+  try {
+    await vi.waitFor(() => host.querySelector<HTMLButtonElement>('[data-tour="panel-trigger"]')!.click());
+    Array.from(host.querySelectorAll("button")).find(button => button.textContent === "share my profile")!.click();
+    const copy = () => host.querySelector<HTMLButtonElement>(".hx-copy")!.click();
+    const enlarge = () => host.querySelector<HTMLButtonElement>(".hx-peer-key__enlarge")!.click();
+    await vi.waitFor(() => expect(host.querySelector(".hx-peer-key__enlarge")).not.toBeNull());
+    enlarge();
+    copy();
+    expect(writeText).toHaveBeenLastCalledWith(snapshot.key);
+    expect(toDataURL).toHaveBeenLastCalledWith(snapshot.key, expect.any(Object));
+    setShareUrls(["http://insecure.test"]);
+    copy();
+    expect(writeText).toHaveBeenLastCalledWith(snapshot.key);
+    setShareUrls(["https://hello.test"]);
+    const link = `https://hello.test/#friend/${snapshot.key}`;
+    await vi.waitFor(() => expect(host.querySelector(".hx-peer-key__enlarge")).not.toBeNull());
+    enlarge();
+    copy();
+    expect(writeText).toHaveBeenLastCalledWith(link);
+    expect(toDataURL).toHaveBeenLastCalledWith(link, expect.objectContaining({ width: 1024 }));
+  } finally {
+    dispose();
+    host.remove();
+    toDataURL.mockRestore();
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+it.each([true, false])("prefills opened friend links without sending (controlled route: %s)", async controlled => {
+  const oldUrl = location.href;
+  const id = cast.sluggo.key;
+  history.replaceState(null, "", `/hello#friend/${id}`);
+  const call = vi.fn(({ method }) => ({ ok: true as const, value: method === "addFriend" ? { ok: true } : snapshot }));
+  const peer = createRemotePeer(createLoopbackChannel(call));
+  const [route, setRoute] = createSignal<SocialPanelRoute>({ tab: "settings" });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <Workspace peer={peer} openFriendLinks
+    route={controlled ? route() : undefined} onRouteChange={controlled ? setRoute : undefined} />, host);
+  const field = () => host.querySelector<HTMLInputElement>('[data-tour="friend-id"]');
+  const changeHash = (hash: string) => {
+    history.replaceState(null, "", `/hello${hash}`);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  };
+  try {
+    await vi.waitFor(() => expect(field()?.value).toBe(id));
+    expect(call).not.toHaveBeenCalledWith(expect.objectContaining({ method: "addFriend" }));
+    expect(host.querySelector<HTMLButtonElement>('[data-tour="send-friend-request"]')?.disabled).toBe(true);
+    host.querySelector<HTMLButtonElement>(".hx-sheet [data-back]")!.click();
+    expect(field()).toBeNull();
+
+    for (const hash of ["#settings", "#friend/not-an-id", "#share/not-an-invite"]) {
+      changeHash(hash);
+      expect(location.hash).toBe(hash);
+      expect(field()).toBeNull();
+    }
+    changeHash(`#friend/${cast.rollo.key}`);
+    await vi.waitFor(() => expect(field()?.value).toBe(cast.rollo.key));
+    const intro = host.querySelector<HTMLTextAreaElement>('[data-tour="friend-introduction"]')!;
+    intro.value = "hello";
+    intro.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(call).not.toHaveBeenCalledWith(expect.objectContaining({ method: "addFriend" }));
+    host.querySelector<HTMLButtonElement>('[data-tour="send-friend-request"]')!.click();
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith({
+      method: "addFriend", params: { to: cast.rollo.key, introduction: "hello" },
+    }));
+    await vi.waitFor(() => expect(field()).toBeNull());
+  } finally {
+    dispose();
+    host.remove();
+    history.replaceState(null, "", oldUrl);
+  }
+});
+
+it.each([false, true])("removes a friend with also block %s and lets settings unblock them", async block => {
+  const { network, peers: { nancy, sluggo } } = buildWorld(["nancy", "sluggo"]);
+  const host = document.body.appendChild(document.createElement("div"));
+  let dispose: (() => void) | undefined;
+  const button = (text: string) => Array.from(host.querySelectorAll("button")).find(item => item.textContent === text)!;
+  const unblock = () => host.querySelector<HTMLButtonElement>('button[aria-label^="unblock"]');
+  try {
+    expect(await sluggo.addFriend(nancy.key)).toEqual({ ok: true });
+    await network.settle();
+    const request = (await nancy.snapshot()).requests.incoming[0];
+    expect(await nancy.respondToRequest(request.id, "accept")).toEqual({ ok: true });
+    await network.settle();
+    dispose = render(() => <SocialPanel peer={nancy} open chat="off" />, host);
+    const row = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLButtonElement>(".hx-people-row--friend [data-row-trigger]");
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    row.click();
+    button("remove friend").click();
+    const checkbox = host.querySelector<HTMLInputElement>(".hx-friend-detail input[type=checkbox]")!;
+    expect(checkbox.checked).toBe(false);
+    if (block) checkbox.click();
+    button("yes, remove").click();
+    await vi.waitFor(() => expect(host.querySelector(".hx-people-row--friend")).toBeNull());
+    host.querySelector<HTMLButtonElement>('[data-tour="tab-settings"]')!.click();
+    if (block) {
+      await vi.waitFor(() => expect(unblock()).not.toBeNull());
+      expect(host.querySelector('[aria-label="blocked people"]')?.textContent).toContain("sluggo");
+      unblock()!.click();
+      await vi.waitFor(() => expect(unblock()).toBeNull());
+    } else expect(unblock()).toBeNull();
+    expect((await nancy.snapshot()).blocked).toEqual([]);
+  } finally {
+    dispose?.();
+    host.remove();
+    await Promise.all([nancy.close(), sluggo.close()]);
+  }
+});
 
 it("lists two walls by authority and keeps member controls separate from app administration", async () => {
   const alice = cast.sluggo.key;

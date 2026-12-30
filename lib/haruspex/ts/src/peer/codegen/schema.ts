@@ -455,6 +455,28 @@ export const BridgeBootstrapStateSchema = z.discriminatedUnion('phase', [z.objec
 })]);
 export type BridgeBootstrapState = z.infer<typeof BridgeBootstrapStateSchema>;
 
+export const BridgeChatEditInputSchema = z.object({
+  thread: z.string(),
+  message: z.string(),
+  text: z.string()
+});
+export type BridgeChatEditInput = z.infer<typeof BridgeChatEditInputSchema>;
+
+export const BridgeChatMarkReadInputSchema = z.object({
+  thread: z.string(),
+  upTo: z.object({
+  at: z.number(),
+  id: z.string()
+})
+});
+export type BridgeChatMarkReadInput = z.infer<typeof BridgeChatMarkReadInputSchema>;
+
+export const BridgeChatMessageInputSchema = z.object({
+  thread: z.string(),
+  message: z.string()
+});
+export type BridgeChatMessageInput = z.infer<typeof BridgeChatMessageInputSchema>;
+
 export const BridgeChatThreadSchema = z.object({
   id: z.string(),
   members: z.array(z.string().min(1)),
@@ -484,7 +506,7 @@ export const BridgeChatThreadSchema = z.object({
   at: z.number(),
   scope: z.union([z.literal('everyone'), z.literal('me')])
 }).nullish(),
-  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('failed')]).nullish()
+  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed')]).nullish()
 }).nullish(),
   lastActivityAt: z.number(),
   readUpTo: z.object({
@@ -495,6 +517,11 @@ export const BridgeChatThreadSchema = z.object({
   muted: z.boolean()
 });
 export type BridgeChatThread = z.infer<typeof BridgeChatThreadSchema>;
+
+export const BridgeChatThreadInputSchema = z.object({
+  thread: z.string()
+});
+export type BridgeChatThreadInput = z.infer<typeof BridgeChatThreadInputSchema>;
 
 export const BridgeConsentPendingSchema = z.object({
   id: z.string(),
@@ -803,6 +830,7 @@ export const BridgeSnapshotSchema = z.object({
   title: z.string().nullish()
 }))
 }),
+  localAppHosts: z.array(z.string()).nullish(),
   limits: z.object({
   friends: z.number().int().nonnegative(),
   groups: z.number().int().nonnegative(),
@@ -910,7 +938,7 @@ export const BridgeSnapshotSchema = z.object({
   at: z.number(),
   scope: z.union([z.literal('everyone'), z.literal('me')])
 }).nullish(),
-  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('failed')]).nullish()
+  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed')]).nullish()
 }).nullish(),
   lastActivityAt: z.number(),
   readUpTo: z.object({
@@ -1046,7 +1074,7 @@ export const ChatEditedSchema = z.object({
 });
 export type ChatEdited = z.infer<typeof ChatEditedSchema>;
 
-export const ChatMessageStatusSchema = z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('failed')]);
+export const ChatMessageStatusSchema = z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed')]);
 export type ChatMessageStatus = z.infer<typeof ChatMessageStatusSchema>;
 
 export const ChatPageSchema = z.object({
@@ -1075,7 +1103,7 @@ export const ChatPageSchema = z.object({
   at: z.number(),
   scope: z.union([z.literal('everyone'), z.literal('me')])
 }).nullish(),
-  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('failed')]).nullish()
+  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed')]).nullish()
 })),
   next: z.object({
   at: z.number(),
@@ -1717,7 +1745,7 @@ export const StoredChatMessageSchema = z.object({
   at: z.number(),
   scope: z.union([z.literal('everyone'), z.literal('me')])
 }).nullish(),
-  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('failed')]).nullish()
+  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed')]).nullish()
 });
 export type StoredChatMessage = z.infer<typeof StoredChatMessageSchema>;
 
