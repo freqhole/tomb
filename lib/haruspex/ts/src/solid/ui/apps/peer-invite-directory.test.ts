@@ -134,19 +134,20 @@ describe("createPeerInviteDirectory", () => {
     });
     expect(admin.invites.generate).toHaveBeenLastCalledWith({ role: "viewer", uses: 1, recipient });
     expect(bound).toMatchObject({ id: boundCode, maxUses: 1, recipient });
-    await expect(root.binding.directory()?.onSendInvite?.("music-app", code, recipient))
+    expect(root.binding.directory()?.onSendInvite).toBeUndefined();
+    await expect(root.binding.sendInvite("music-app", code, recipient))
       .resolves.toMatchObject({ ok: false, reason: "invalid_share" });
-    await expect(root.binding.directory()?.onSendInvite?.("music-app", boundCode, recipient)).resolves.toEqual({ ok: true });
+    await expect(root.binding.sendInvite("music-app", boundCode, recipient)).resolves.toEqual({ ok: true });
     expect(send).toHaveBeenCalledWith(expect.objectContaining({
       appId: "music-app",
       recipients: [{ kind: "friend", peer: recipient }],
       payloadRef: { target: "app", url: expect.stringMatching(/^https:\/\/music\.example\/app\/#share\//) },
     }));
     send.mockResolvedValueOnce({ ok: false, reason: "unreachable", detail: "offline" });
-    await expect(root.binding.directory()?.onSendInvite?.("music-app", boundCode, recipient))
+    await expect(root.binding.sendInvite("music-app", boundCode, recipient))
       .resolves.toEqual({ ok: false, reason: "unreachable", detail: "offline" });
     send.mockResolvedValueOnce({ ok: true, value: { delivery: { delivered: [], deferred: [recipient], failed: [] } } as never });
-    await expect(root.binding.directory()?.onSendInvite?.("music-app", boundCode, recipient))
+    await expect(root.binding.sendInvite("music-app", boundCode, recipient))
       .resolves.toMatchObject({ ok: false, reason: "unreachable" });
 
     await root.binding.directory()?.onRevokeInvite?.("music-app", code);
@@ -259,7 +260,7 @@ describe("createPeerInviteDirectory", () => {
     getPayload.mockRejectedValueOnce(new Error("payload failed"));
     await root.binding.refresh("music");
     expect(root.binding.directory()?.apps[0]).toMatchObject({ inviteError: true, invites: [{ link: "" }] });
-    await expect(root.binding.directory()?.onSendInvite?.("music", code, "friend"))
+    await expect(root.binding.sendInvite("music", code, "friend"))
       .resolves.toMatchObject({ ok: false, reason: "invalid_share" });
     expect(peer.shares.send).not.toHaveBeenCalled();
 

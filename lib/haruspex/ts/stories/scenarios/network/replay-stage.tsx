@@ -1,6 +1,7 @@
 import { FriendList, Loading, NetworkPlayer, RequestList, useT } from "@freqhole/haruspex/solid/ui";
 import { buildScenarioWorld, cast, createScenarioStepper, settleScenario, type DeclaredScenario } from "@freqhole/haruspex/testing";
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, Show } from "solid-js";
+import { unwrap } from "solid-js/store";
 import { people } from "../../_data/cast";
 import { Pane, Stage } from "../../_stage/stage";
 import { caption } from "../../_stage/stage-steps";
@@ -30,8 +31,9 @@ export function ReplayStage(props: { scenario: DeclaredScenario; controls: Contr
   const relays = createMemo(() => new Set(Object.values(props.scenario.peers ?? {}).flatMap(setup =>
     Object.values(setup?.apps ?? {}).flatMap(app =>
       typeof app === "string" || app.relay === undefined ? [] : [app.relay]))));
+  // story args arrive as a solid store; peers clone step args into their stores, which a proxy refuses.
   const newWorld = (scenario: DeclaredScenario): ReplayWorld => {
-    const world = buildScenarioWorld(scenario);
+    const world = buildScenarioWorld(unwrap(scenario));
     try {
       return { ...world, personas: startStoryPersonas(world, props.personaModes ?? {}) };
     } catch (cause) {
@@ -44,7 +46,7 @@ export function ReplayStage(props: { scenario: DeclaredScenario; controls: Contr
   const [busy, setBusy] = createSignal(false);
   const [playing, setPlaying] = createSignal(false);
   const [error, setError] = createSignal<string>();
-  const stepper = createMemo(() => createScenarioStepper(props.scenario, world().env));
+  const stepper = createMemo(() => createScenarioStepper(unwrap(props.scenario), world().env));
   const index = createMemo(() => { revision(); return stepper().index; });
   const view = createMemo(() => {
     revision();

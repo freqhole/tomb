@@ -89,6 +89,69 @@ test("a hosted wall calls the local bridge directly and refreshes on changes", a
   assert.equal(changed, undefined);
 });
 
+test("painting asks for status consent once and sets the status only after consent and activity", async t => {
+  let now = 1_000;
+  t.mock.method(Date, "now", () => now);
+  const core = { granted: false, activity: false, status: null as string | null };
+  const asked: unknown[] = [];
+  const writes: unknown[] = [];
+  const board = packSnapshot(createBoard("black"));
+  const client = await connectWall({
+    subscribe: () => () => {},
+    async callLocalApp(_app, body) {
+      return { ok: true, value: { kind: "snapshot", board, revision: body.op === "paint" ? 1 : 0, name: "mine",
+        canPaint: true, canReset: true, canShare: true } };
+    },
+    as: () => ({
+      send: () => { throw new Error("attempted app-data self-send"); },
+      subscribe: () => { throw new Error("attempted app-data self-send"); },
+      async setStatus(status) {
+        writes.push(status);
+        if (!core.granted) return { ok: false, decision: "needs_prompt" };
+        if (!core.activity) return { ok: false, reason: "unavailable" };
+        core.status = status?.text ?? null;
+        return { ok: true };
+      },
+    }),
+    apps: {
+      async register(app) { asked.push(app.id); return { ok: true }; },
+      async request(app, scopes, reason) {
+        asked.push({ app, scopes, reason });
+        return { ok: true, value: { id: "consent-1", status: "pending" } };
+      },
+    },
+  }, { authority: "self", hosted: true }, "me");
+  t.after(() => client.close());
+  const paint = async () => {
+    now += 8_000;
+    await client.apply({ kind: "paint", x: 0, y: 0, color: "#123456", generation: 0 });
+    await new Promise(resolve => setTimeout(resolve, 10));
+  };
+  await client.apply({ kind: "view" });
+  assert.equal(writes.length, 0);
+  await paint();
+  await paint();
+  assert.deepEqual(asked, ["wall", { app: "wall", scopes: { read: [], write: [{ kind: "action", name: "status:write" }] },
+    reason: "show \"painting the wall\" as your status while you paint" }]);
+  core.granted = true;
+  await paint();
+  assert.equal(core.status, null);
+  core.activity = true;
+  await paint();
+  assert.equal(core.status, "painting the wall");
+  assert.deepEqual(writes.at(-1), { text: "painting the wall", clearAt: now + 5 * 60_000 });
+  const settled = writes.length;
+  await paint();
+  assert.equal(writes.length, settled);
+  // a revoke in settings clears the status in core; the wall does not ask again this session.
+  Object.assign(core, { granted: false, status: null });
+  now += 60_000;
+  await paint();
+  assert.equal(writes.length, settled + 1);
+  assert.equal(core.status, null);
+  assert.equal(asked.length, 2);
+});
+
 test("the bridge forwards for the next selected wall only after teardown", async t => {
   const { createServer } = await import("../../../ts/node_modules/vite/dist/node/index.js");
   const server = await createServer({

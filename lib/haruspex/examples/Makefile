@@ -54,7 +54,7 @@ check-data:
 		echo "DATA must be a non-symlink directory path" >&2; exit 2; \
 	fi
 
-tauri: check-data seal-wasm
+tauri: check-data
 	@printf 'RUST_LOG=%s\n' "$(RUST_LOG)"
 	@port="$(PORT)"; \
 	if [ -z "$$port" ]; then \
@@ -75,7 +75,7 @@ check-necropolis-name:
 necropolis: check-necropolis-name seal-wasm
 	VITE_NECROPOLIS_NAME="$(NAME)" npm --prefix necropolis/web run dev -- --port "$(NECROPOLIS_PORT)" --bypass-lock
 
-necropolis-tauri: check-necropolis-name seal-wasm
+necropolis-tauri: check-necropolis-name
 	cd necropolis/shell && cargo tauri dev -- -- $(if $(NAME),--name "$(NAME)",--data-dir "$(CURDIR)/necropolis/.data/tauri")
 
 necropolis-cli:

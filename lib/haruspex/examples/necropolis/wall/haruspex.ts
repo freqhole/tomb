@@ -1,3 +1,4 @@
+import type { AppConsent, PeerApps, ScopedPeer } from "../../../ts/src/peer/apps.js";
 import type { AppDataPeer, RemotePeer } from "../../../ts/src/peer/peer.js";
 import type { JoinInviteSource } from "../../../ts/src/solid/ui/requests/join-invite.jsx";
 import { WallClient, type WallTransport } from "./client.ts";
@@ -6,7 +7,14 @@ import { WALL, type WallTarget } from "./local.ts";
 type WallAppDataPeer = Pick<AppDataPeer, "send"> & {
   subscribe(listener: (data: { from: string; app: string; body: unknown }) => void): ReturnType<AppDataPeer["subscribe"]>;
 };
-type Peer = Pick<RemotePeer, "subscribe"> & Partial<Pick<RemotePeer, "callLocalApp">> & { as?(app: string): WallAppDataPeer };
+type StatusPeer = {
+  apps: Pick<PeerApps, "register"> & Partial<Pick<AppConsent, "request">>;
+  as(app: string): Partial<Pick<ScopedPeer, "setStatus">>;
+};
+type Peer = Pick<RemotePeer, "subscribe"> & Partial<Pick<RemotePeer, "callLocalApp">> & {
+  as?(app: string): WallAppDataPeer & Partial<Pick<ScopedPeer, "setStatus">>;
+  apps?: StatusPeer["apps"];
+};
 
 export type WallConnectResult =
   | { readonly ok: true }
@@ -20,6 +28,28 @@ export interface WallShare {
 /** the app may set the status attached to a wall peer. */
 export interface WallAppStatus {
   painting(): Promise<void>;
+}
+
+/**
+ * sets the person's "painting the wall" status through the wall's own app identity. the first
+ * paint without consent asks once per session for `status:write`; the person grants it, turns
+ * on the wall's activity and can revoke it under connected apps in settings.
+ */
+export function wallStatus(peer: StatusPeer, now = Date.now): WallAppStatus {
+  let asked = false;
+  let next = 0;
+  return {
+    async painting() {
+      if (now() < next) return;
+      const result = await peer.as(WALL).setStatus?.({ text: "painting the wall", clearAt: now() + 5 * 60_000 });
+      if (result?.ok) next = now() + 60_000;
+      if (asked || !result || !("decision" in result) || result.decision !== "needs_prompt" || !peer.apps.request) return;
+      asked = true;
+      await peer.apps.register({ id: WALL, name: "necropolis wall" });
+      await peer.apps.request(WALL, { read: [], write: [{ kind: "action", name: "status:write" }] },
+        "show \"painting the wall\" as your status while you paint");
+    },
+  };
 }
 
 export type WallPeer = Pick<RemotePeer, "addFriend"> & { access: Pick<RemotePeer["access"], "knockForApp"> };
@@ -105,7 +135,15 @@ export async function connectWall(peer: Peer, target: WallTarget, username: stri
     ? peer.callLocalApp && localTransport({ callLocalApp: peer.callLocalApp, subscribe: peer.subscribe })
     : peer.as && remoteTransport(peer.as(WALL), target.authority);
   if (!transport) throw new Error("wall connection is unavailable");
-  const client = new WallClient(transport, username);
+  const { as, apps } = peer;
+  const status = as && apps && wallStatus({ as, apps });
+  const client = new WallClient(status ? {
+    ...transport,
+    async send(body) {
+      await transport.send(body);
+      if (body.op === "paint") void status.painting().catch(() => undefined);
+    },
+  } : transport, username);
   await client.start();
   return client;
 }

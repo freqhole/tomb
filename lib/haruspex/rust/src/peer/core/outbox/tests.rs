@@ -1,8 +1,8 @@
 use std::{
     future::pending,
     sync::{
-        Arc,
         atomic::{AtomicUsize, Ordering},
+        Arc,
     },
     time::Duration,
 };
@@ -12,7 +12,7 @@ use crate::{
     friend::{FriendDirection, FriendEdge, FriendStatus},
     identity::Ed25519Signer,
     inbox::read_model::InboxListOptions,
-    peer::{Clock, GroupCreateOptions, PEER_CORE_APP, PeerOptions},
+    peer::{Clock, GroupCreateOptions, PeerOptions, PEER_CORE_APP},
     record::{Envelope, Enveloped},
     social::{
         AppGrantBody, DeltaOperation, Reachability, Scope, ScopedVerb, SenderProfile, SocialDelta,
@@ -285,11 +285,10 @@ async fn sqlite_outbox_restores_interrupted_and_offline_sends_and_failures() {
         .list(InboxListOptions::default())
         .await
         .unwrap();
-    assert!(
-        page.items
-            .iter()
-            .any(|entry| entry.id == "request-failed:failed")
-    );
+    assert!(page
+        .items
+        .iter()
+        .any(|entry| entry.id == "request-failed:failed"));
     core.shutdown().await.unwrap();
 }
 
@@ -323,7 +322,7 @@ impl super::super::chat::SealPort for ReceivingSeal {
         sealed: &super::super::chat::Ciphertext,
         _: UnixMillis,
     ) -> super::super::chat::OpenedItem {
-        use super::super::chat::{CHAT_CONTENT_TYPE, OpenedChat, OpenedItem};
+        use super::super::chat::{OpenedChat, OpenedItem, CHAT_CONTENT_TYPE};
         OpenedItem {
             chats: vec![OpenedChat {
                 sender: self.0.lock().unwrap().clone(),
@@ -449,8 +448,8 @@ async fn profile_save_does_not_wait_for_a_presence_dial() {
 #[tokio::test]
 async fn chat_hides_a_legacy_thread_and_receives_in_the_derived_thread() {
     use super::super::chat::{
-        Ciphertext, PeerChatOptions, StoredChatMessage, ThreadRecord, pair_thread,
-        write_chat_history,
+        pair_thread, write_chat_history, Ciphertext, PeerChatOptions, StoredChatMessage,
+        ThreadRecord,
     };
     use crate::social::MemorySocialStore;
     let network = LoopbackNetwork::default();
@@ -488,27 +487,24 @@ async fn chat_hides_a_legacy_thread_and_receives_in_the_derived_thread() {
     );
     let error = core.chat().send(legacy, "hello").await.unwrap_err();
     assert_eq!(error.code.as_str(), "stale_thread");
-    assert!(
-        core.inner
-            .outbox_active("chat-message")
-            .await
-            .unwrap()
-            .is_empty()
-    );
+    assert!(core
+        .inner
+        .outbox_active("chat-message")
+        .await
+        .unwrap()
+        .is_empty());
     assert!(core.chat().threads().await.unwrap().is_empty());
     let snapshot = core.snapshot().await.unwrap().chat;
     assert!(snapshot.threads.is_empty());
     assert_eq!(snapshot.unread_total, 0);
-    assert!(
-        !core
-            .inbox()
-            .list(InboxListOptions::default())
-            .await
-            .unwrap()
-            .items
-            .iter()
-            .any(|entry| entry.kind == "chat-message")
-    );
+    assert!(!core
+        .inbox()
+        .list(InboxListOptions::default())
+        .await
+        .unwrap()
+        .items
+        .iter()
+        .any(|entry| entry.kind == "chat-message"));
 
     core.chat()
         .receive(&Ciphertext::from_sealed(
@@ -688,8 +684,8 @@ async fn chat_edits_coalesce_while_unsealed_without_spending_revisions() {
 #[tokio::test]
 async fn chat_reaction_coalesces_unsealed_and_enforces_sender_cap() {
     use super::super::chat::{
-        ChatErrorCode, PeerChatOptions, StoredChatMessage, ThreadRecord, pair_thread,
-        write_chat_history,
+        pair_thread, write_chat_history, ChatErrorCode, PeerChatOptions, StoredChatMessage,
+        ThreadRecord,
     };
     use crate::{
         record::RecordLimits,
@@ -794,12 +790,10 @@ async fn chat_reaction_coalesces_unsealed_and_enforces_sender_cap() {
         .await
         .unwrap();
     assert_eq!(page.items[0].reactions.len(), 16);
-    assert!(
-        page.items[0]
-            .reactions
-            .iter()
-            .any(|reaction| reaction.key == "extra")
-    );
+    assert!(page.items[0]
+        .reactions
+        .iter()
+        .any(|reaction| reaction.key == "extra"));
     core.shutdown().await.unwrap();
 }
 

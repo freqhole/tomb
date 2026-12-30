@@ -15,7 +15,8 @@ use super::{create_on, InviteRow};
 use crate::acl::sqlite::{admit_on, direct_standing_on, identity_id_on, policy_on};
 use crate::acl::{Resource, Role};
 use crate::error::StoreError;
-use crate::identity::PeerKey;
+use crate::identity::sqlite::{add_device_on, upsert_identity_on};
+use crate::identity::{DeviceNode, Identity, PeerKey};
 use crate::invite::policy::InviteAvailability;
 use crate::knock::{KnockDecision, KnockStatus};
 
@@ -285,6 +286,8 @@ pub(crate) async fn inspect(
 }
 
 /// redeem `code` for `caller`: everything commits together or nothing does.
+/// a verified caller with no identity row is added, unnamed, with its key as
+/// the only device, in the same transaction as the grant.
 pub(crate) async fn redeem(
     pool: &SqlitePool,
     resource: &Resource,
@@ -318,9 +321,22 @@ async fn answer_on(
         Err(StoreError::NotFound) => return unavailable,
         Err(error) => return Err(error),
     }
+    // `None` is a verified caller this authority has never seen. a key with
+    // any device row (a removed device, a deleted identity) never comes back
+    // through an invite.
     let identity_id = match identity_id_on(connection, caller).await {
-        Ok(id) => id,
-        Err(StoreError::NotFound) => return unavailable,
+        Ok(id) => Some(id),
+        Err(StoreError::NotFound) => {
+            let known: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM device_nodez WHERE node_id = ?1)")
+                    .bind(&caller_text)
+                    .fetch_one(&mut *connection)
+                    .await?;
+            if known {
+                return unavailable;
+            }
+            None
+        }
         Err(error) => return Err(error),
     };
     let Some(invite) = find_on(connection, resource, code).await? else {
@@ -337,7 +353,10 @@ async fn answer_on(
     {
         return unavailable;
     }
-    let standing = direct_standing_on(connection, identity_id, resource).await?;
+    let standing = match identity_id {
+        Some(id) => direct_standing_on(connection, id, resource).await?,
+        None => None,
+    };
     if standing
         .as_ref()
         .is_some_and(|grant| grant.role == Role::Blocked || grant.removed_at.is_some())
@@ -367,6 +386,35 @@ async fn answer_on(
     if !redeem || status != AppInviteStatus::Available {
         return Ok(answer);
     }
+    let identity_id = match identity_id {
+        Some(id) => id,
+        None => {
+            let identity = upsert_identity_on(
+                connection,
+                Identity {
+                    id: Uuid::new_v4(),
+                    username: None,
+                    created_at: now,
+                    metadata: None,
+                    deleted_at: None,
+                },
+            )
+            .await?;
+            add_device_on(
+                connection,
+                DeviceNode {
+                    identity_id: identity.id,
+                    node_id: caller_text.clone(),
+                    instance_name: None,
+                    created_at: now,
+                    last_seen_at: now,
+                    deleted_at: None,
+                },
+            )
+            .await?;
+            identity.id
+        }
+    };
     let by = format!("invite:{}", invite.id);
     let consumed = sqlx::query(
         r#"

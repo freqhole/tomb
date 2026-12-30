@@ -198,7 +198,9 @@ const roles: readonly WallRole[] = ["viewer", "member", "admin"];
 const role = roles.find(role => role === query.get("wall"));
 if (role) {
   // an isolated role preview, with no peer or hosting capability.
-  render(() => <WallApp data={localWall(role)} />, root);
+  // held in a variable: the page tells wall sources apart by identity.
+  const data = localWall(role);
+  render(() => <WallApp data={data} />, root);
 } else void start().then(bootstrap => {
   render(
     () => {

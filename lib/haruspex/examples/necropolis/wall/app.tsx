@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onCleanup, Show, untrack, type JSX } f
 import { useT } from "../../../ts/src/solid/ui/i18n/context.jsx";
 import { AccentPicker } from "../../../ts/src/solid/ui/profile/accent-picker.jsx";
 import { Badge } from "../../../ts/src/solid/ui/primitives/badge/index.jsx";
+import { IconButton } from "../../../ts/src/solid/ui/primitives/icon-button/index.jsx";
 import { Tooltip } from "../../../ts/src/solid/ui/primitives/tooltip/index.jsx";
 import { BLACK, createBoard } from "./board.ts";
 import { wallActions, wallRole, type WallAppData, type WallView } from "./client.ts";
@@ -24,7 +25,8 @@ export interface WallConnection {
 
 /**
  * the necropolis page: a toolbar of wall controls with `account` at its end, and the wall
- * filling the rest of the window. without `data` the logo shows read-only beside `connection`.
+ * filling the rest of the window. without `data` the logo shows read-only, unless the connect card
+ * for `connection` shows alone.
  */
 export function WallApp(props: {
   data?: WallAppData; connection?: WallConnection; share?: WallShare; account?: JSX.Element;
@@ -90,6 +92,8 @@ export function WallApp(props: {
     if (!name || name === view()?.name) input.value = view()?.name ?? "";
     else void run(actions()!.rename(name));
   };
+  const connectCard = () =>
+    !view() && (!props.selection?.active || props.selection.active === props.connection?.wall) && props.connection;
   return <div class="necro-app">
     <header class="necro-app__toolbar">
       <div class="necro-app__title">
@@ -133,8 +137,10 @@ export function WallApp(props: {
           <AccentPicker value={color()} onChange={value => setColor(value || BLACK)} />
         </Show>
         <Show when={view()?.canReset}>
-          <button type="button" class="hx-button hx-button--secondary" onClick={() => void run(actions()!.reset("black"))}>{messages.clear}</button>
-          <button type="button" class="hx-button hx-button--secondary" onClick={() => void run(actions()!.reset("logo"))}>{messages.restore}</button>
+          <IconButton variant="secondary" icon="eraser" label={messages.clear} title={messages.clear}
+            onClick={() => void run(actions()!.reset("black"))} />
+          <IconButton variant="secondary" icon="restore" label={messages.restore} title={messages.restore}
+            onClick={() => void run(actions()!.reset("logo"))} />
         </Show>
         <Show when={view()?.canShare && props.share}>{share =>
           <button type="button" class="hx-button hx-button--secondary" onClick={event => share().open(event.currentTarget)}>{messages.share}</button>
@@ -150,12 +156,12 @@ export function WallApp(props: {
       <div class="necro-app__account">{props.account}</div>
     </header>
     <main class="necro-app__stage">
-      <Show when={!view() && (!props.selection?.active || props.selection.active === props.connection?.wall) && props.connection}>{connection =>
+      <Show when={connectCard()}>{connection =>
         <ConnectCard connection={connection()} busy={connecting() !== undefined}
           message={connected() || (connection().wall ? messages.waiting : "")}
           connect={link => void connect(connection(), link)} />}
       </Show>
-      <Show when={view()} fallback={<Wall board={preview} color={color()} />}>{current =>
+      <Show when={view()} fallback={<Show when={!connectCard()}><Wall board={preview} color={color()} /></Show>}>{current =>
         <Wall board={current().board} color={color()}
           onPaint={current().canPaint ? (x, y, paint) => void run(actions()!.paint(x, y, paint)) : undefined} />}
       </Show>

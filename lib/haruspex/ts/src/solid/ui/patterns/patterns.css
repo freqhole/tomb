@@ -52,6 +52,8 @@
   color: var(--hx-text);
 }
 [data-hx-pattern="screen"] > :not([data-screen-body]) { flex: none; }
+/* webkit resolves the percentage above to zero inside a dialog sized by its content. */
+dialog > [data-hx-pattern="screen"] { max-block-size: calc(100dvh - 4rem); }
 [data-hx-pattern="screen"] [data-screen-header] {
   display: flex;
   align-items: center;

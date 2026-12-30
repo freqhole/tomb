@@ -19,6 +19,7 @@
     { "settle": true },
     { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "decision": "accept", "role": "member" } },
     { "settle": true },
+    { "advance": "1m" },
     { "offline": "rollo" },
     { "peer": "nancy", "do": "linkDevice", "args": { "device": "nancy.phone" } },
     { "online": "nancy.phone" },

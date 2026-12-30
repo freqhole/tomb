@@ -16,6 +16,7 @@
     { "settle": true },
     { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "decision": "accept", "role": "member" } },
     { "settle": true },
+    { "advance": "1m" },
     { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "app": "garden", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "YQ" } } },
     { "peer": "nancy", "expect": { "relayReply": { "result": "refused", "reason": "bad_proof" } } },
     { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "app": "garden", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "YQ", "proof": { "write_pub": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "seq": 1, "sig": { "suite": "ed25519-v1", "value": "i_cF2b5aWlpleFnbqY0NyoZI-Zt2eQQMlT-SCRrh-axVzfvmb2B_at01CbXULoMi-FSaKh1xn4vDC_uPrGmEDA" } } } } },

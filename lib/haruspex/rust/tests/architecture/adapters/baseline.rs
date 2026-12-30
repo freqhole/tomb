@@ -42,6 +42,11 @@ pub(super) const BASELINE: &[(&str, &str, &str)] = &[
         "an app invite redeem writes its grant with the same checked writer as knock acceptance",
     ),
     (
+        "invite/sqlite/resource.rs",
+        "identity::sqlite",
+        "an app invite redeem adds a new person's identity and device with the identity adapter's writers",
+    ),
+    (
         "credential/manage.rs",
         "credential::sqlite",
         "credential management builds the concrete sqlite credential store",

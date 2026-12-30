@@ -3,7 +3,8 @@
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": {
     "nancy": { "apps": { "game": { "name": "game", "relay": "rollo" } } },
-    "sluggo": { "apps": { "game": { "name": "game", "relay": "rollo" } } }
+    "sluggo": { "apps": { "game": { "name": "game", "relay": "rollo" } } },
+    "rollo": { "resourcePolicies": { "game": { "v": 1, "knock": "friends", "memberInvites": false } } }
   },
   "steps": [
     { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
@@ -11,6 +12,10 @@
     { "settle": true },
     { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
     { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "knock", "args": { "to": "rollo", "app": "game", "scope": { "kind": "resource", "resourceId": "game" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "game", "decision": "accept", "role": "member" } },
     { "settle": true },
     { "advance": "2m" },
     { "peer": "sluggo", "do": "setProfile", "args": { "patch": { "ext": { "game": { "v": 1 } } } } },

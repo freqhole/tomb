@@ -2,6 +2,7 @@
 // holds items for its friends in a memory relay store and keeps its outcome outbox across restarts.
 
 import type { PeerKey } from "../../identity/index.js";
+import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import { createMemoryKnockStore } from "../../knock/memory.js";
 import { assemblePeer, type PeerOptions } from "../../peer/assemble.js";
 import type { PeerCore } from "../../peer/core/core.js";
@@ -194,9 +195,10 @@ export function buildAddressWorld<Name extends CastAddress>(
     const knockStore = options?.knockStore ?? (resourceScenario ? createMemoryKnockStore() : undefined);
     const transport = wrap ? wrap(base, name) : base;
     let host: ReturnType<typeof createFixtureResourceHost> | undefined;
-    if (setup && hasResourceSetup(setup)) {
-      if (!options?.devices || !knockStore) throw new Error("resource scenarios require a device world");
-      host = createFixtureResourceHost(setup, stores[name], knockStore, clock, transport, options.devices, () => network.settle());
+    if (setup && hasResourceSetup(setup) && knockStore) {
+      // a host without device options has one device: its identity key, with no history to replay.
+      const devices = options?.devices ?? { identity: member.key, ops: createMemoryDeviceOpStore() };
+      host = createFixtureResourceHost(setup, stores[name], knockStore, clock, transport, devices, () => network.settle());
       resourceHosts.set(name, host);
     }
     return [name, assemblePeer({

@@ -282,10 +282,10 @@ export function createPeerInviteDirectory(
       onCreateInvite: createInvite,
       onRevokeInvite: revokeInvite,
       onChangeInviteRole: changeInviteRole,
-      onSendInvite: sendInvite,
     };
   });
 
-  return { directory, refresh };
+  // `sendInvite` stays off the directory, which hides "send to a friend", until `peer.shares.send` delivers.
+  return { directory, refresh, sendInvite };
 }
 

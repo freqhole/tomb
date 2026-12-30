@@ -372,7 +372,7 @@ impl IdentityStore for SqliteIdentityStore {
     }
 }
 
-async fn upsert_identity_on(
+pub(crate) async fn upsert_identity_on(
     connection: &mut SqliteConnection,
     identity: Identity,
 ) -> Result<Identity, StoreError> {

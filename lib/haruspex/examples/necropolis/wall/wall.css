@@ -12,7 +12,18 @@
 .necro-app__controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-2); }
 .necro-app__controls:empty { display: none; }
 .necro-app__controls .hx-accent-picker > span:first-child { display: none; }
-.necro-app__account { position: relative; margin-inline-start: auto; }
+.necro-app__account { flex: none; position: relative; margin-inline-start: auto; }
+/* the avatar stays on the first row. on wider screens the controls take their full width first and
+   the title gets the rest; narrow ones move the controls below. */
+@media (min-width: 40.0625rem) {
+  .necro-app__toolbar { flex-wrap: nowrap; }
+  .necro-app__title { flex-basis: 0; min-inline-size: 12rem; }
+  .necro-app__controls { justify-content: flex-end; min-inline-size: 0; }
+}
+@media (max-width: 40rem) {
+  .necro-app__title { flex-basis: 0; }
+  .necro-app__controls { order: 1; flex-basis: 100%; }
+}
 /* the avatar sits at the end of the row, so its popover opens toward the start. */
 .necro-app__account .hx-social-panel-root > [id] { inset-inline-start: auto; inset-inline-end: 0; inline-size: min(var(--hx-social-panel-width), 100vw - 2 * var(--hx-space-3)); }
 .necro-app__stage { display: flex; flex: 1; flex-direction: column; gap: var(--hx-space-2); min-block-size: 0; padding: var(--hx-space-3); }

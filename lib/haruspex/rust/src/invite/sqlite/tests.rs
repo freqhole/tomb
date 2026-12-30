@@ -504,3 +504,127 @@ async fn account_link_round_trips_link_fields() {
     assert_eq!(fetched.link_for_user_id, Some(target));
     assert_eq!(fetched.link_expires_at, Some(9999));
 }
+
+/// a verified key the wall authority has never seen joins through an app
+/// invite; every other refusal still holds and nothing else writes a row.
+#[tokio::test]
+async fn app_invite_admits_a_new_person_only_on_redeem() {
+    use crate::acl::sqlite::{SqliteGrantStore, SqliteResourceHost};
+    use crate::acl::{GrantStore, ResourceHost, ResourcePolicy, RoleGrant, Subject};
+    use crate::identity::{Ed25519Signer, PeerKey};
+    use crate::invite::{AppInviteStatus, NewResourceInvite};
+
+    let store = store().await;
+    let pool = store.pool.clone();
+    let host = SqliteResourceHost::new(pool.clone());
+    let grants = SqliteGrantStore::new(pool.clone());
+    let wall = Resource::app("wall");
+    host.set_policy(&wall, &ResourcePolicy::default())
+        .await
+        .unwrap();
+    let key = |seed: u8| Ed25519Signer::from_seed(&[seed; 32]).key().clone();
+    let seed_member = |id: Uuid, key: PeerKey, role: Role| {
+        let (pool, grants, wall) = (pool.clone(), &grants, wall.clone());
+        async move {
+            seed_identity(&SqliteInviteStore::new(pool.clone()), id).await;
+            sqlx::query("INSERT INTO device_nodez (identity_id, node_id, last_seen_at) VALUES (?1, ?2, 100)")
+                .bind(id.to_string())
+                .bind(key.canonical_text().unwrap())
+                .execute(&pool)
+                .await
+                .unwrap();
+            grants
+                .grant(RoleGrant {
+                    subject: Subject::Identity { identity_id: id },
+                    resource: wall,
+                    role,
+                    granted_by: "seed".into(),
+                    granted_at: 100,
+                    expires_at: None,
+                    removed_at: None,
+                })
+                .await
+                .unwrap();
+        }
+    };
+    let admin = Uuid::new_v4();
+    seed_member(admin, key(1), Role::Admin).await;
+    seed_member(Uuid::new_v4(), key(2), Role::Blocked).await;
+    seed_member(Uuid::new_v4(), key(6), Role::Member).await;
+    sqlx::query("UPDATE device_nodez SET deleted_at = 150 WHERE node_id = ?1")
+        .bind(key(6).canonical_text().unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rows = || async {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT (SELECT COUNT(*) FROM identityz), (SELECT COUNT(*) FROM device_nodez)",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let issue = |code: &'static str, recipient: Option<&PeerKey>| {
+        let invite = NewResourceInvite {
+            grants_role: Role::Viewer,
+            expires_hours: None,
+            max_uses: 1,
+            recipient: recipient.map(|key| key.canonical_text().unwrap()),
+        };
+        let (pool, wall) = (pool.clone(), wall.clone());
+        async move {
+            resource::create(&pool, admin, &wall, &invite, &[code.to_string()], 200)
+                .await
+                .unwrap();
+        }
+    };
+    let (open, bound) = ("open-wall-invite-0001", "bound-wall-invite-0001");
+    issue(open, None).await;
+    issue(bound, Some(&key(9))).await;
+    let before = rows().await;
+
+    // preview never writes, for a new person or a blocked one.
+    for seed in [3, 2] {
+        let answer = host
+            .inspect_invite(&wall, open, &key(seed), 300)
+            .await
+            .unwrap();
+        let expected = if seed == 3 {
+            AppInviteStatus::Available
+        } else {
+            AppInviteStatus::Unavailable
+        };
+        assert_eq!(answer.status, expected);
+    }
+    assert_eq!(rows().await, before);
+
+    // a bound code refuses a different new person and leaves nothing behind;
+    // a blocked identity and a removed device still refuse.
+    for (code, seed) in [(bound, 4), (open, 2), (open, 6)] {
+        let answer = host
+            .redeem_invite(&wall, code, &key(seed), 300)
+            .await
+            .unwrap();
+        assert_eq!(answer.status, AppInviteStatus::Unavailable);
+    }
+    assert_eq!(rows().await, before);
+    assert!(matches!(
+        host.standing(&wall, &key(4)).await,
+        Err(StoreError::NotFound)
+    ));
+
+    // a new person redeems the one-use code and is a viewer afterwards.
+    let joined = host.redeem_invite(&wall, open, &key(3), 300).await.unwrap();
+    assert_eq!(
+        (joined.status, joined.role),
+        (AppInviteStatus::Joined, Some(Role::Viewer))
+    );
+    assert_eq!(rows().await, (before.0 + 1, before.1 + 1));
+    let standing = host.standing(&wall, &key(3)).await.unwrap().unwrap();
+    assert_eq!(standing.role, Role::Viewer);
+
+    // the used code refuses a second new person, who stays unknown.
+    let second = host.redeem_invite(&wall, open, &key(5), 300).await.unwrap();
+    assert_eq!(second.status, AppInviteStatus::UsedUp);
+    assert_eq!(rows().await, (before.0 + 1, before.1 + 1));
+}
