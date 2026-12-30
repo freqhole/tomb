@@ -72,4 +72,4 @@ web-sys = { version = "0.3", features = [
 tokio = { version = "1", features = ["macros", "rt", "time"] }
 
 [package.metadata.wasm-pack.profile.release]
-wasm-opt = ["--enable-nontrapping-float-to-int", "--enable-bulk-memory"]
+wasm-opt = ["-Oz", "--enable-nontrapping-float-to-int", "--enable-bulk-memory"]
