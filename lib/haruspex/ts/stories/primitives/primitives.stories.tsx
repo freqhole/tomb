@@ -282,7 +282,7 @@ export const Icons: StoryObj = {
       search: true, close: true, plus: true, head: true, "three-heads": true, more: true,
       copy: true, cog: true, bell: true, expand: true, contract: true, send: true,
       "check-all": true, reply: true, edit: true, trash: true, smile: true, question: true,
-      laptop: true, desktop: true, phone: true, tablet: true, key: true, qr: true,
+      laptop: true, desktop: true, phone: true, tablet: true, key: true, qr: true, eraser: true, restore: true,
     } satisfies Record<IconName, true>;
     const iconNames = Object.keys(icons) as IconName[];
     return <div style={{ display: "grid", "grid-template-columns": "repeat(auto-fill, minmax(7rem, 1fr))", gap: "var(--hx-space-4)" }}>
