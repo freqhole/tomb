@@ -86,6 +86,7 @@ export interface WebBootstrapOptions {
 }
 
 const MATERIAL_STORE = "bootstrap_material";
+const PERSISTENCE_REQUESTED_KEY = "haruspex.storage-persistence-requested";
 
 function appPrefix(appName: string): string {
   if (!appName.trim()) throw new Error("appName must not be empty");
@@ -174,6 +175,14 @@ function createWebStore(databaseName: string): BootstrapStore<P2PIdentity> {
     if (!storage?.persist) {
       if (typeof window !== "undefined") log.warn("storage-persistence-unavailable", "persistent storage request unavailable");
       return;
+    }
+    if (typeof window !== "undefined") {
+      try {
+        if (window.localStorage.getItem(PERSISTENCE_REQUESTED_KEY) === "1") return;
+        window.localStorage.setItem(PERSISTENCE_REQUESTED_KEY, "1");
+      } catch {
+        log.warn("storage-persistence-marker-failed", "could not remember the persistent storage request");
+      }
     }
     try {
       if (!await storage.persist()) log.warn("storage-persistence-refused", "browser refused persistent storage");

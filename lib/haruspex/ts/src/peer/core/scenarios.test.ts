@@ -19,6 +19,7 @@ const retry = "devices/unverified-duplicate-gets-no-reply.json";
 const groupDevices = "groups/group-device-authority.json";
 const backupDevices = "backup/erase-device-retracts-backup.json";
 const relayProfile = "relay/shared-app-learned-from-profile.json";
+const rustOnlyRelayScenarios = new Set(["relay/refuses-non-member.json", "relay/hold-for-nobody.json"]);
 const needsDeviceWorld = ({ cast, peers }: DeclaredScenario<CastAddress>) =>
   cast.some(name => name.includes(".") || hasResourceSetup(peers?.[name]));
 
@@ -134,7 +135,7 @@ describe("shared scenarios through the peer facade", () => {
       await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
     }
   });
-  it.each([...files("."), ...files("relay").filter(file => file !== relayProfile), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("app-data"), ...files("outbox"), ...files("chat"), ...files("backup").filter((name) => name !== backupDevices), retry])("%s", async (file) => {
+  it.each([...files("."), ...files("relay").filter(file => file !== relayProfile && !rustOnlyRelayScenarios.has(file)), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("app-data"), ...files("outbox"), ...files("chat"), ...files("backup").filter((name) => name !== backupDevices), retry])("%s", async (file) => {
     const raw = normalizeRelayFixture(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
     const scenario = Array.isArray((raw as { cast?: unknown }).cast)
       && ((raw as { cast: unknown[] }).cast).some(address => typeof address === "string" && address.includes("."))

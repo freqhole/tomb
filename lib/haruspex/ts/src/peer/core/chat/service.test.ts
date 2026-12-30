@@ -384,7 +384,7 @@ it.each(stores)("clears multiple history pages atomically and preserves local fe
       async open(body) { return { chats: [{ sender, peer: sender, contentType: CHAT_CONTENT_TYPE, body }], carry: [], taken: true }; },
     },
     carrier: { deliver: carrier },
-  }, createStore);
+  }, snapshot => snapshot.localPeer === cast.nancy.key ? createStore(snapshot) : createMemorySocialStore(snapshot));
   const untouched = pairThread(nancy.key, phil.key);
   const nonce = "00000000000000000000000000000001";
   const receive = (content: Parameters<typeof encode>[0]) => nancy.chat.receive(ciphertextFromSealed(encode(content)));

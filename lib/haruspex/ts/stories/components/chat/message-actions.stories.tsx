@@ -212,6 +212,13 @@ export const Overview: Story = {
     const cancel = within(ask).getByRole("button", { name: t("chat-cancel") });
     await waitFor(() => expect(document.activeElement).toBe(cancel));
     await userEvent.click(cancel);
+    expect(args.onDelete).not.toHaveBeenCalled();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await userEvent.click(await menuItem(canvasElement, t("chat-delete")));
+    const ownConfirm = await within(mine).findByRole("group", { name: t("chat-delete-question") });
+    await userEvent.click(within(ownConfirm).getByRole("button", { name: t("chat-delete-everyone") }));
+    expect(args.onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: "a2" }), "everyone");
+    await waitFor(() => expect(mine).toHaveAttribute("data-deleted", "true"));
 
     // a right click on someone else's message opens the menu at the pointer, with no edit; delete only removes it here.
     const box = oona.getBoundingClientRect();
@@ -242,7 +249,7 @@ const states = {
     args: { seed: groupSeenThread },
   },
   "read by everyone in a group (preview)": {
-    caption: "everyone in the group read nancy's newest message, so the row says \"read by everyone\" and no circle is muted.",
+    caption: "preview only: if every group member had read nancy's newest message, the row would say \"read by everyone\" and no circle would be muted.",
     args: { seed: groupAllSeenThread },
   },
 } satisfies Record<string, { caption: string; args: Partial<MessageActionsDemoProps> }>;

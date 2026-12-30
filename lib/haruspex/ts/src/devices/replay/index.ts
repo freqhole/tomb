@@ -4,9 +4,10 @@ import type { DeviceEntry, DeviceOp, DeviceOpStatement, DeviceSet, IdentityRef, 
 import { ReadyIds } from "../order.js";
 import { understoodDeviceOp } from "../statement.js";
 import { inspect } from "./proof.js";
-import { saw, view, type Event } from "./view.js";
+import { saw, successionAnchor, understood, view, type Event, type Preview } from "./view.js";
 
 export { hasDeviceOpProof } from "./proof.js";
+export { successionAnchor } from "./view.js";
 
 export const DEVICE_RULES = 1;
 export const MAX_DEVICE_HISTORY = 1024;
@@ -42,8 +43,20 @@ function validate(statement: DeviceOpStatement, statuses: ReturnType<typeof view
   return "would_leave_no_devices";
 }
 
-export async function deriveDeviceSet(
+export function deriveDeviceSet(
   identity: IdentityRef, ops: readonly DeviceOp[], verify: VerifySignature = verifySignature,
+): Promise<DeviceSet> {
+  return replay(identity, ops, verify);
+}
+
+export function deriveSuccessionDeviceSet(
+  identity: IdentityRef, ops: readonly DeviceOp[], preview: Preview,
+): Promise<DeviceSet> {
+  return replay(identity, ops, verifySignature, preview);
+}
+
+async function replay(
+  identity: IdentityRef, ops: readonly DeviceOp[], verify: VerifySignature, preview?: Preview,
 ): Promise<DeviceSet> {
   const size = new Set(ops.map(({ id }) => id)).size;
   if (size > MAX_DEVICE_HISTORY) throw new DeviceHistoryTooLong(identity);
@@ -63,7 +76,7 @@ export async function deriveDeviceSet(
   for (const [id, { statement, reason }] of candidates) {
     if (reason) rejected.set(id, reason);
     else if (statement!.identity !== identity) rejected.set(id, "wrong_identity");
-    else if (statement!.rules !== undefined) newer.set(id, statement!);
+    else if (statement!.rules !== undefined && !(preview && successionAnchor(statement!))) newer.set(id, statement!);
     const deps = statement?.deps ?? [];
     if (deps.some((dep) => !candidates.has(dep)) && !rejected.has(id)) rejected.set(id, "unknown_dependency");
     remaining.set(id, deps.length);
@@ -94,8 +107,10 @@ export async function deriveDeviceSet(
     const entry = { index: index++, past };
     pasts.set(id, entry);
     if (!rejected.has(id) && statement) {
-      const { statuses } = view(identity, valid.filter((event) => saw(past, event.index)));
-      const reason = validate(statement, statuses);
+      const ancestors = valid.filter((event) => saw(past, event.index));
+      const { statuses } = view(identity, ancestors, preview);
+      const reason = preview && ancestors.some((event) => successionAnchor(event.statement)?.target)
+        ? "malformed" : validate(statement, statuses);
       if (reason) rejected.set(id, reason);
       else {
         valid.push({ id, ...entry, statement });
@@ -109,8 +124,8 @@ export async function deriveDeviceSet(
       if (!count) ready.push(child);
     }
   }
-  const { statuses, standing } = view(identity, valid);
-  const understood = valid.filter((event) => understoodDeviceOp(event.statement));
+  const { statuses, standing } = view(identity, valid, preview);
+  const recognized = valid.filter((event) => understood(event.statement, preview));
   let rules = DEVICE_RULES;
   for (const { by, rules: required } of newer.values()) {
     const status = statuses.get(by)?.status;
@@ -122,7 +137,7 @@ export async function deriveDeviceSet(
   }
 
   const devices = new Map<IdentityRef, DeviceEntry>();
-  for (const { statement: { kind, key, by, at, label } } of understood) {
+  for (const { statement: { kind, key, by, at, label } } of recognized) {
     if ((kind === "genesis" || kind === "add_key") && !devices.has(key)) {
       devices.set(key, { key, ...statuses.get(key)!, label: label ?? null,
         addedBy: kind === "genesis" ? null : by, addedAt: at, removedBy: null, removedAt: null });
@@ -139,6 +154,6 @@ export async function deriveDeviceSet(
     identity, rules, retired: [...standing].some(({ statement }) => statement.kind === "identity_retired"),
     devices: [...devices.values()], heads: [...heads].sort(),
     rejected: [...rejected.keys()].sort().map((id) => ({ id, reason: rejected.get(id)! })),
-    degraded: understood.filter((event) => !standing.has(event)).map(({ id }) => id).sort(),
+    degraded: recognized.filter((event) => !standing.has(event)).map(({ id }) => id).sort(),
   };
 }

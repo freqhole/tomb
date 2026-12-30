@@ -1,8 +1,177 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { PeerKey } from "../../../ts/src/identity/index.js";
 import { applyPaint, createBoard, packSnapshot } from "./board.ts";
 import { WallClient, type WallTransport } from "./client.ts";
+import { connectWall, followWallInvite } from "./haruspex.ts";
+import { createWallSession, selectWall, wallTargets } from "./local.ts";
+
+test("only a reported local host uses the verified identity; joined walls remain selectable", () => {
+  const [self, alice, carol] = ["11", "22", "33"].map(byte => `ed25519-v1:${byte.repeat(32)}` as PeerKey);
+  const targets = (localAppHosts?: string[], authorities: PeerKey[] = []) => wallTargets({
+    self: { id: self }, localAppHosts,
+    access: {
+      joinedApps: authorities.map(authority => ({ authority, app: "wall" })),
+    },
+  });
+  for (const hosts of [undefined, [], ["chat"]]) {
+    assert.equal(selectWall(targets(hosts, [self]), self), undefined);
+    assert.deepEqual(selectWall(targets(hosts, [alice])), { authority: alice, hosted: false });
+  }
+  assert.equal(targets().length, 0);
+  assert.equal(targets([], [alice]).length, 1);
+  assert.equal(targets([], [alice, carol, alice]).length, 2);
+  assert.deepEqual(selectWall(targets(["wall"])), { authority: self, hosted: true });
+  assert.deepEqual(selectWall(targets(["wall"], [alice, carol]), carol), { authority: carol, hosted: false });
+  assert.deepEqual(selectWall(targets(["wall"], [alice]), carol), { authority: self, hosted: true });
+  assert.deepEqual(selectWall(targets([], [alice]), carol), { authority: alice, hosted: false });
+  assert.equal(selectWall(targets(), carol, alice), undefined);
+  assert.deepEqual(selectWall(targets(), alice, alice), { authority: alice, hosted: false });
+});
+
+test("an explicit viewer join selects the admitted wall over the viewer's own wall", async () => {
+  const snapshot = { self: { id: "self" }, localAppHosts: ["wall"], access: {
+    joinedApps: [] as { authority: string; app: string }[],
+  } };
+  let preferred: string | undefined;
+  const source = followWallInvite({
+    async inspect(text) {
+      if (text === "malformed") return null;
+      return {
+        resource: "wall", role: "viewer",
+        async join({ befriend }) {
+          assert.equal(befriend, false);
+          if (text === "used") return { status: "used" };
+          snapshot.access.joinedApps.push({ authority: text, app: "wall" });
+          return { status: "joined", role: "viewer" };
+        },
+      };
+    },
+  }, text => { preferred = text; });
+  const selected = () => selectWall(wallTargets(snapshot), preferred);
+  assert.equal(await source.inspect("malformed"), null);
+  assert.deepEqual(await (await source.inspect("used"))?.join({ befriend: false }), { status: "used" });
+  const viewer = await source.inspect("inviter");
+  assert.deepEqual(snapshot.access.joinedApps, []);
+  assert.equal(preferred, undefined);
+  assert.deepEqual(selected(), { authority: "self", hosted: true });
+  assert.deepEqual(await viewer?.join({ befriend: false }), { status: "joined", role: "viewer" });
+  assert.deepEqual(selected(), { authority: "inviter", hosted: false });
+});
+
+test("a hosted wall calls the local bridge directly and refreshes on changes", async t => {
+  const board = packSnapshot(createBoard("black"));
+  let changed: (() => void) | undefined;
+  let revision = 0;
+  const calls: unknown[] = [];
+  const client = await connectWall({
+    subscribe(listener) {
+      assert.equal(changed, undefined);
+      changed = listener;
+      return () => { changed = undefined; };
+    },
+    as() { throw new Error("attempted app-data self-send"); },
+    async callLocalApp(app, body) {
+      calls.push({ app, op: body.op });
+      return { ok: true, value: { kind: "snapshot", board, revision, name: "mine",
+        canPaint: true, canReset: true, canShare: true } };
+    },
+  }, { authority: "self", hosted: true }, "me");
+  t.after(() => client.close());
+  assert.equal((await client.apply({ kind: "view" })).name, "mine");
+  revision++;
+  changed?.();
+  await Promise.resolve();
+  assert.equal(client.current?.revision, 1);
+  assert.deepEqual(calls, [{ app: "wall", op: "view" }, { app: "wall", op: "view" }]);
+  client.close();
+  assert.equal(changed, undefined);
+});
+
+test("the bridge forwards for the next selected wall only after teardown", async t => {
+  const { createServer } = await import("../../../ts/node_modules/vite/dist/node/index.js");
+  const server = await createServer({
+    root: fileURLToPath(new URL("../../../ts/", import.meta.url)), configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, ws: false, watch: null },
+  });
+  t.after(() => server.close());
+  const { createRemotePeer } = await server.ssrLoadModule("/src/peer/remote.ts") as typeof import("../../../ts/src/peer/remote.js");
+  const calls: string[] = [];
+  let finish!: () => void;
+  const closing = new Promise<void>(resolve => { finish = resolve; });
+  const key = `ed25519-v1:${"01".repeat(32)}`;
+  let localAppHosts: string[] | undefined;
+  const peer = createRemotePeer({
+    async call({ method }) {
+      if (method === "snapshot") return { ok: true, value: {
+        key, deviceKey: `ed25519-v1:${"02".repeat(32)}`, name: "me", localAppHosts,
+        edges: [], online: [], pendingRequests: [], outboundRequests: [], findings: [], audience: "friends", reachability: "friends",
+      } };
+      calls.push(method);
+      if (method === "app_unsubscribe") await closing;
+      return { ok: true, value: null };
+    },
+    onEvent: () => () => {},
+  });
+  assert.deepEqual(wallTargets(await peer.snapshot()), []);
+  localAppHosts = ["wall"];
+  assert.deepEqual(wallTargets(await peer.snapshot()), [{ authority: key, hosted: true }]);
+  const first = await connectWall(peer, { authority: "first", hosted: false }, "me");
+  first.close();
+  const next = connectWall(peer, { authority: "next", hosted: false }, "me");
+  try {
+    assert.deepEqual(calls, ["app_subscribe", "app_unsubscribe"]);
+  } finally {
+    finish();
+    (await next).close();
+  }
+  assert.deepEqual(calls, ["app_subscribe", "app_unsubscribe", "app_subscribe", "app_unsubscribe"]);
+});
+
+test("switching a wall serializes subscriptions and never publishes a stale open", async () => {
+  const live = new Set<string>();
+  const published: string[] = [];
+  const open = (name: string) => {
+    assert.equal(live.size, 0);
+    live.add(name);
+    return { name, close: () => { live.delete(name); } };
+  };
+  const select = createWallSession<ReturnType<typeof open>>(client => {
+    if (client) published.push(client.name);
+  }, error => { throw error; });
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => { finish = resolve; });
+  void select(async () => {
+    const client = open("viewer");
+    await wait;
+    return client;
+  });
+  await Promise.resolve();
+  assert.deepEqual([...live], ["viewer"]);
+  const switched = select(async () => open("member"));
+  finish();
+  await switched;
+  assert.deepEqual(published, ["member"]);
+  assert.deepEqual([...live], ["member"]);
+  await select();
+  assert.equal(live.size, 0);
+});
+
+test("closing a wall cancels the request before a transport send finishes", async () => {
+  let finish!: () => void;
+  const sending = new Promise<void>(resolve => { finish = resolve; });
+  const client = new WallClient({ subscribe: async () => () => {}, send: () => sending }, "me");
+  await client.start();
+  const view = client.apply({ kind: "view" });
+  client.close();
+  try {
+    await assert.rejects(view, /wall closed/);
+  } finally {
+    finish();
+  }
+});
 
 test("clients batch optimistic paints, reject spoofed updates and resynchronize", async t => {
   let now = 100_000;

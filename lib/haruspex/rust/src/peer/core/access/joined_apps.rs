@@ -8,7 +8,7 @@ use crate::{
     social::{OpaqueSocialRecord, RecordId, SocialStore, SocialStoreError, UnixMillis},
 };
 
-use super::{PeerCore, PeerError};
+use super::super::{Context, PeerCore, PeerError};
 
 const KIND: &str = "peer_joined_app";
 const VERSION: u32 = 1;
@@ -41,7 +41,7 @@ fn decode(row: OpaqueSocialRecord) -> Option<JoinedApp> {
     (key(&app.authority, &app.app).ok()? == row.id).then_some(app)
 }
 
-pub(super) async fn list(store: &dyn SocialStore) -> Result<Vec<JoinedApp>, PeerError> {
+async fn list(store: &dyn SocialStore) -> Result<Vec<JoinedApp>, PeerError> {
     let mut tx = store.begin().await?;
     let rows = tx.list_opaque(KIND, RecordLimits::DEFAULT).await;
     tx.rollback_checked().await?;
@@ -129,8 +129,8 @@ async fn change(
     Err(PeerError::Invalid("joined app store remained busy"))
 }
 
-pub(super) async fn accept(
-    ctx: &super::Context,
+pub(in crate::peer::core) async fn accept(
+    ctx: &Context,
     authority: &PeerKey,
     app: &str,
 ) -> Result<bool, PeerError> {
@@ -174,7 +174,7 @@ mod tests {
     #[tokio::test]
     async fn joined_apps_persist_separately_and_remove_one_authority() {
         let fixture: Vec<JoinedApp> =
-            serde_json::from_str(include_str!("../../../fixtures/access/joined-apps.json"))
+            serde_json::from_str(include_str!("../../../../fixtures/access/joined-apps.json"))
                 .unwrap();
         let owner = Ed25519Signer::from_seed(&[3; 32]).key().clone();
         let pool = crate::sqlite::test_pool().await;

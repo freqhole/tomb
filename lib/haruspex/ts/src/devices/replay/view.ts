@@ -1,5 +1,28 @@
 import type { DeviceEntry, DeviceOpStatement, IdentityRef } from "../ops.js";
 import { understoodDeviceOp } from "../statement.js";
+import { parsePeerKey } from "../../identity/foundation/peer-key.js";
+
+export interface Preview {
+  readonly id: string;
+  readonly signers: readonly IdentityRef[];
+}
+
+/** recognized only by the format verifier; live replay treats both as unknown. */
+export function successionAnchor(statement: DeviceOpStatement): { id: string; target?: IdentityRef } | undefined {
+  const { kind } = statement;
+  if (kind !== "succeeded_by" && kind !== "absorbs") return;
+  const { identity, kind: _kind, key, by: _by, deps: _deps, at: _at, label, rules, succession: id, ...extra } = statement;
+  if (label !== undefined || typeof id !== "string" || id.length !== 64 || !/^[0-9a-f]{64}$/.test(id)) return;
+  if (kind === "absorbs" && rules === undefined && key !== identity && Object.keys(extra).length === 0) return { id };
+  if (kind === "succeeded_by" && rules === 2 && key === identity && Object.keys(extra).length === 1 &&
+      typeof extra.target === "string") {
+    const target = parsePeerKey(extra.target);
+    if (target.ok && target.peer_key === extra.target && target.peer_key !== identity) return { id, target: target.peer_key };
+  }
+}
+
+export const understood = (statement: DeviceOpStatement, preview?: Preview): boolean =>
+  understoodDeviceOp(statement) || (preview !== undefined && successionAnchor(statement) !== undefined);
 
 export interface Event {
   readonly id: string;
@@ -21,8 +44,8 @@ function group(map: Map<IdentityRef, Event[]>, key: IdentityRef, event: Event) {
 }
 
 /** members are valid events in causal order; standing must be recomputed for each view. */
-export function view(root: IdentityRef, members: readonly Event[]) {
-  members = members.filter((event) => understoodDeviceOp(event.statement));
+export function view(root: IdentityRef, members: readonly Event[], preview?: Preview) {
+  members = members.filter((event) => understood(event.statement, preview));
   const adds = new Map<IdentityRef, Event[]>();
   const removals = new Map<IdentityRef, Event[]>();
   const vouchers = new Map<IdentityRef, Event[]>();
@@ -36,7 +59,12 @@ export function view(root: IdentityRef, members: readonly Event[]) {
   for (const event of members) {
     const { kind, by, key } = event.statement;
     if (by !== root && !vouchers.get(by)?.some((q) => saw(event.past, q.index))) continue;
-    if (!(kind === "remove_key" && by === key) && removals.get(by)?.some((r) => concurrent(r, event))) continue;
+    const removed = (signer: IdentityRef) => removals.get(signer)?.some((r) => concurrent(r, event));
+    if (!(kind === "remove_key" && by === key) && removed(by)) continue;
+    if (preview) {
+      const anchor = successionAnchor(event.statement);
+      if (anchor?.target && anchor.id === preview.id && preview.signers.some(removed)) continue;
+    }
     standing.add(event);
     if (kind === "add_key" || kind === "restore_key") group(vouchers, key, event);
   }

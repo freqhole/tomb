@@ -60,7 +60,7 @@ export const RelayRefusesStranger = replay(stranger, root => {
 }, true);
 export const RelayCannotForge = replay(cannotForge, root => {
   expect(trace(root, "dropped", `${emittedBy("sluggo")}[data-result="friend_proof_invalid"]`)).toHaveLength(1);
-});
+}, true);
 export const SecondRelayDelivers = replay(secondRelay, root => {
   expect(trace(root, "taken", emittedBy("fritzi"))).toHaveLength(1);
   expect(trace(root, "taken", emittedBy("rollo"))).toHaveLength(0);

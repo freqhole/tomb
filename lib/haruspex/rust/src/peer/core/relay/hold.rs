@@ -1,27 +1,29 @@
 //! the relay's side: holding a put under its kind's registry row, and answering get, list,
 //! retract, purge, forget and info. a write-key kind (backup slots) is held under a signed proof
-//! and the storing identity's hub class.
+//! and the storing identity's live role on the app.
 
 use crate::{
+    acl::{store::ResourceRelayHoldFor, Resource, Role},
+    error::StoreError,
     identity::{signing::base64url_decode, verify_signature, PeerKey, Signature},
     protocol::{
-        RelayAckReason, RelayAckResult, RelayApps, RelayAppsAny, RelayClass, RelayGetBy,
-        RelayKindLimits, RelayListingEntry, RelayMessage, RelayProof, RelayPurgeScope,
-        RelayWireItem, MAX_RELAY_LIST, RELAY_ITEMS_VERSION,
+        RelayAckReason, RelayAckResult, RelayApps, RelayClass, RelayGetBy, RelayKindLimits,
+        RelayListingEntry, RelayMessage, RelayProof, RelayPurgeScope, RelayWireItem,
+        MAX_RELAY_LIST, RELAY_ITEMS_VERSION,
     },
     relay::{
         forget_proof_bytes, put_proof_bytes, relay_header_aad, relay_item_id, relay_kind,
-        retract_proof_bytes, row_policy, PurgeScope, RelayClassRule, RelayDelivery, RelayHandOver,
-        RelayHoldFor, RelayItem, RelayMode, RelayPutResult, RelayRefusal, RelayStore, RelayTarget,
-        RelayTargetForm, SlotBinding, VerifiedProof, RELAY_KINDS,
+        retract_proof_bytes, row_policy, PurgeScope, RelayDelivery, RelayItem, RelayKindRow,
+        RelayPolicy, RelayPutResult, RelayRefusal, RelayStore, RelayTarget, RelayTargetForm,
+        SlotBinding, VerifiedProof, RELAY_KINDS,
     },
     social::{SignedOriginVerifier, UnixMillis, MAX_UNIX_MILLIS},
 };
 
 use super::super::{Context, PeerError, PeerRelayOptions};
 use super::{
-    encode_base64url, event_peer, evidence, live_friend, peer_scope, read_friend_payload, refused,
-    relay_options, request_deadline,
+    encode_base64url, event_peer, evidence, read_friend_payload, refused, relay_options,
+    request_deadline,
 };
 
 /// the most a `relay-limits` number may carry.
@@ -40,28 +42,43 @@ fn friend_kind(kind: &str) -> bool {
     matches!(kind, "haruspex:friend-request" | "haruspex:friend-outcome")
 }
 
-/// the class a write-key kind is held under for `from`: the hook's name, else `friend` on a
-/// friend relay; `Ok(None)` on a hub that cannot name anyone's class (the row's caps alone).
-// assumption (CHAT): a class the hook names but the table lacks, or a hub hook that knows no
-// class for `from` (`unknown`), holds nothing, refused `quota_bytes`.
-fn storing_class<'a>(
-    options: &'a PeerRelayOptions,
+async fn app_role(
+    ctx: &Context,
     from: &PeerKey,
-) -> Result<Option<(String, &'a RelayClassRule)>, RelayAckReason> {
-    let hub = &options.hub;
-    let name = hub
-        .classify
-        .as_ref()
-        .and_then(|classify| classify(from))
-        .or_else(|| (hub.policy.mode == RelayMode::Friend).then(|| "friend".to_owned()));
-    match name {
-        Some(name) => match hub.policy.class(&name) {
-            Some(rule) => Ok(Some((name, rule))),
-            None => Err(RelayAckReason::QuotaBytes),
-        },
-        None if hub.classify.is_some() => Err(RelayAckReason::QuotaBytes),
-        None => Ok(None),
+    app: &str,
+    now: UnixMillis,
+) -> Result<Result<Role, RelayAckReason>, PeerError> {
+    let Some(host) = &ctx.options.resource_host else {
+        return Ok(Err(RelayAckReason::AppNotAllowed));
+    };
+    let resource = Resource::app(app);
+    let policy = match host.policy(&resource).await {
+        Ok(policy) => policy,
+        Err(StoreError::NotFound) => return Ok(Err(RelayAckReason::AppNotAllowed)),
+        Err(error) => return Err(error.into()),
+    };
+    policy.validate()?;
+    if policy.relay.unwrap_or_default().hold_for == ResourceRelayHoldFor::Nobody {
+        return Ok(Err(RelayAckReason::PolicyOff));
     }
+    Ok(host
+        .live_role(&resource, from, now.get().div_euclid(1000))
+        .await?
+        .filter(|role| *role >= Role::Viewer)
+        .ok_or(RelayAckReason::NotAMember))
+}
+
+fn kind_policy(options: &PeerRelayOptions, row: &RelayKindRow, role: Option<Role>) -> RelayPolicy {
+    let caps = if friend_kind(row.kind) {
+        options.policy.clone()
+    } else {
+        row_policy(&options.policy, row)
+    };
+    let Some(role) = role else { return caps };
+    options
+        .hub
+        .policy
+        .role_policy(caps, role, row.hand_over.requires_write_key())
 }
 
 /// checks a write-key put's signature against the bound key, or the one it names at the first
@@ -139,7 +156,7 @@ async fn retract_slot(
 }
 
 /// holds a put in the contract's refusal order: kind, suite, target form, size, ttl, the handing
-/// peer and its class, the write-key proof and floor, then the per-kind and store caps. `None`:
+/// peer and its app role, the write-key proof and floor, then the per-kind and store caps. `None`:
 /// drop the stream (a forged friend statement).
 pub(in crate::peer::core) async fn hold(
     ctx: &Context,
@@ -154,8 +171,8 @@ pub(in crate::peer::core) async fn hold(
         suite,
         ttl_ms,
         slot,
+        app,
         proof,
-        ..
     } = put
     else {
         return Ok(None);
@@ -201,7 +218,6 @@ pub(in crate::peer::core) async fn hold(
     let now = ctx.options.clock.now();
     let friend = friend_kind(&kind);
     let mut author = from.clone();
-    let holding = options.policy.clone();
     let mut expires_at = after(
         now,
         ttl_ms
@@ -225,37 +241,19 @@ pub(in crate::peer::core) async fn hold(
             return Ok(None);
         };
         author = event_peer(&item.binding.event).clone();
-        expires_at =
-            request_deadline(&item.binding.event).unwrap_or_else(|| after(now, holding.max_ttl_ms));
+        expires_at = request_deadline(&item.binding.event)
+            .unwrap_or_else(|| after(now, options.policy.max_ttl_ms));
     }
-    if holding.hold_for == RelayHoldFor::Nobody {
-        return Ok(refuse(RelayAckReason::PolicyOff));
-    }
-    let write_key = row.hand_over == RelayHandOver::WriteKeyOnHub;
-    // a hub holds a write-key kind for anyone; every other kind is held for live friends.
-    if !write_key || options.hub.policy.mode == RelayMode::Friend {
-        let sender = ctx.read(peer_scope(ctx, [from])).await?;
-        if !live_friend(&sender, from) {
-            return Ok(refuse(RelayAckReason::NotAFriend));
-        }
-    }
-    let policy = if friend {
-        holding
-    } else if write_key {
-        match storing_class(options, from) {
-            Ok(class) => {
-                options
-                    .hub
-                    .policy
-                    .class_policy(&holding, row, class.map(|(_, rule)| rule))
-            }
-            Err(reason) => return Ok(refuse(reason)),
-        }
-    } else {
-        row_policy(&holding, row)
+    let Some(app) = app.filter(|app| options.hosted_apps().contains(app)) else {
+        return Ok(refuse(RelayAckReason::AppNotAllowed));
     };
+    let role = match app_role(ctx, from, &app, now).await? {
+        Ok(role) => role,
+        Err(reason) => return Ok(refuse(reason)),
+    };
+    let policy = kind_policy(options, row, Some(role));
     let mut verified = None;
-    if write_key {
+    if row.hand_over.requires_write_key() {
         let Some(proof) = &proof else {
             return Ok(refuse(RelayAckReason::BadProof));
         };
@@ -508,48 +506,24 @@ pub(in crate::peer::core) async fn serve(
             removed: forget(ctx, store, &device, &sig).await?,
         },
         RelayMessage::Info { .. } => {
-            let holding = options.policy.clone();
-            let friend = holding.hold_for == RelayHoldFor::Friends
-                && live_friend(&ctx.read(peer_scope(ctx, [from])).await?, from);
-            let on_hub = options.hub.policy.mode == RelayMode::Hub;
-            let class = storing_class(options, from);
+            let apps = options.hosted_apps();
+            let mut best = None;
+            for app in apps {
+                if let Ok(role) = app_role(ctx, from, app, now).await? {
+                    best = best.max(Some(role));
+                }
+            }
             RelayMessage::Limits {
                 v: 2,
-                class: if on_hub {
-                    RelayClass::Hub
-                } else {
-                    RelayClass::Friend
-                },
+                class: RelayClass::Hub,
                 relay_version: RELAY_ITEMS_VERSION,
-                apps: options
-                    .hosted_apps
-                    .as_ref()
-                    .map_or(RelayApps::Any(RelayAppsAny::Any), |apps| {
-                        RelayApps::Only(apps.clone())
-                    }),
+                apps: RelayApps::Only(apps.to_vec()),
                 kinds: RELAY_KINDS
                     .iter()
                     .map(|row| {
-                        let write_key = row.hand_over == RelayHandOver::WriteKeyOnHub;
-                        let (allowed, policy) = if friend_kind(row.kind) {
-                            (friend, holding.clone())
-                        } else if write_key {
-                            let policy = class.as_ref().ok().map(|class| {
-                                options.hub.policy.class_policy(
-                                    &holding,
-                                    row,
-                                    class.as_ref().map(|(_, rule)| *rule),
-                                )
-                            });
-                            let allowed = holding.hold_for == RelayHoldFor::Friends
-                                && policy.is_some()
-                                && (on_hub || friend);
-                            (allowed, policy.unwrap_or_else(|| row_policy(&holding, row)))
-                        } else {
-                            (friend, row_policy(&holding, row))
-                        };
+                        let policy = kind_policy(options, row, best);
                         let limits = RelayKindLimits {
-                            allowed,
+                            allowed: best.is_some(),
                             suites: row.suites.iter().map(|suite| (*suite).to_owned()).collect(),
                             max_payload_bytes: policy
                                 .max_payload_bytes
@@ -562,14 +536,7 @@ pub(in crate::peer::core) async fn serve(
                         (row.kind.to_owned(), limits)
                     })
                     .collect(),
-                // assumption (CHAT): the asker hears its class only when the hook named it; a
-                // friend relay's default `friend` is no news about the asker.
-                asker_class: options
-                    .hub
-                    .classify
-                    .as_ref()
-                    .and(class.ok().flatten())
-                    .map(|(name, _)| name),
+                asker_class: best.map(|role| role.as_str().to_owned()),
             }
         }
         _ => return Ok(None),
@@ -578,53 +545,169 @@ pub(in crate::peer::core) async fn serve(
 }
 
 #[cfg(test)]
+#[cfg(feature = "test-utils")]
 mod tests {
-    use std::sync::Arc;
+    use std::{
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        time::Duration,
+    };
 
     use super::*;
-    use crate::relay::{MemoryRelayStore, RelayHub, RelayHubPolicy};
+    use crate::{
+        acl::{
+            store::ResourceRelayPolicy, AdmissionReceipt, ResourceHost, ResourcePolicy, RoleGrant,
+            Subject,
+        },
+        identity::Ed25519Signer,
+        peer::{PeerCore, PeerOptions},
+        relay::MemoryRelayStore,
+        social::{MemorySocialStore, SenderProfile},
+        testing::peer::{
+            build_peer_world, parse_scenario, LoopbackNetwork, ManualClock, ScenarioStepper, SeqIds,
+        },
+    };
 
-    fn options(mode: RelayMode, classify: Option<&'static str>) -> PeerRelayOptions {
-        let mut options = PeerRelayOptions::new(Arc::new(MemoryRelayStore::default()));
-        options.hub = RelayHub {
-            policy: RelayHubPolicy {
-                mode,
-                ..RelayHubPolicy::default()
-            },
-            classify: classify.map(|name| -> crate::relay::RelayClassify {
-                Arc::new(move |_: &PeerKey| (name != "none").then(|| name.to_owned()))
-            }),
-        };
-        options
+    #[derive(Default)]
+    struct Host(AtomicBool);
+
+    #[async_trait::async_trait]
+    impl ResourceHost for Host {
+        async fn policy(&self, _: &Resource) -> Result<ResourcePolicy, StoreError> {
+            let mut policy = ResourcePolicy::default();
+            if self.0.load(Ordering::Relaxed) {
+                policy.relay = Some(ResourceRelayPolicy {
+                    hold_for: ResourceRelayHoldFor::Nobody,
+                });
+            }
+            Ok(policy)
+        }
+
+        async fn standing(
+            &self,
+            resource: &Resource,
+            _: &PeerKey,
+        ) -> Result<Option<RoleGrant>, StoreError> {
+            Ok(Some(RoleGrant {
+                subject: Subject::Identity {
+                    identity_id: uuid::Uuid::nil(),
+                },
+                resource: resource.clone(),
+                role: Role::Member,
+                granted_by: "test".into(),
+                granted_at: 0,
+                expires_at: None,
+                removed_at: None,
+            }))
+        }
+
+        async fn admit(
+            &self,
+            _: &Resource,
+            _: &PeerKey,
+            _: Role,
+            _: Option<i64>,
+            _: AdmissionReceipt,
+        ) -> Result<RoleGrant, StoreError> {
+            unreachable!()
+        }
     }
 
-    #[test]
-    fn a_class_applies_only_when_the_relay_can_name_it() {
-        let from = PeerKey::parse(&format!("ed25519-v1:{}", "ab".repeat(32))).unwrap();
-        let named = |mode, classify| {
-            storing_class(&options(mode, classify), &from)
-                .map(|class| class.map(|(name, rule)| (name, rule.max_bytes)))
+    async fn scenario(input: &str) {
+        let scenario = parse_scenario(input).unwrap();
+        let world = build_peer_world(&scenario).await.unwrap();
+        let mut stepper = ScenarioStepper::new(&scenario, &world);
+        for (index, raw) in scenario.steps.iter().enumerate() {
+            let step = tokio::time::timeout(Duration::from_secs(5), stepper.next())
+                .await
+                .unwrap_or_else(|_| panic!("{} timed out at step {index}: {raw:?}", scenario.name))
+                .unwrap()
+                .unwrap();
+            assert!(step.ok, "{} failed: {step:?}", scenario.name);
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_non_member() {
+        scenario(include_str!(
+            "../../../../fixtures/scenarios/relay/refuses-non-member.json"
+        ))
+        .await;
+    }
+
+    #[tokio::test]
+    async fn hold_for_nobody() {
+        scenario(include_str!(
+            "../../../../fixtures/scenarios/relay/hold-for-nobody.json"
+        ))
+        .await;
+    }
+
+    #[tokio::test]
+    async fn turning_hold_off_keeps_previous_items_deliverable() {
+        let network = LoopbackNetwork::default();
+        let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+        let key = signer.key().clone();
+        let sender = Ed25519Signer::from_seed(&[2; 32]);
+        let target = Ed25519Signer::from_seed(&[3; 32]);
+        let host = Arc::new(Host::default());
+        let mut options = PeerOptions::new(
+            SenderProfile {
+                name: "relay".into(),
+                bio: None,
+                avatar: None,
+                accent: None,
+            },
+            Arc::new(MemorySocialStore::new(key.clone()).unwrap()),
+            Arc::new(network.transport_for(key)),
+            signer,
+            Arc::new(ManualClock::default()),
+            Arc::new(SeqIds::new("test")),
+        );
+        options.resource_host = Some(host.clone());
+        let mut relay = PeerRelayOptions::new(Arc::new(MemoryRelayStore::default()));
+        relay.hosted_apps = Some(vec!["garden".into()]);
+        options.relay = Some(relay);
+        let peer = PeerCore::open(options).unwrap();
+        let put = |payload: &str| RelayMessage::Put {
+            v: 2,
+            kind: "haruspex:mls".into(),
+            target: target.key().canonical_text().unwrap(),
+            payload: payload.into(),
+            suite: Some("mls-1".into()),
+            ttl_ms: None,
+            slot: None,
+            app: Some("garden".into()),
+            proof: None,
         };
-        assert_eq!(
-            named(RelayMode::Friend, None),
-            Ok(Some(("friend".to_owned(), Some(250_000_000))))
-        );
-        assert_eq!(named(RelayMode::Hub, None), Ok(None));
-        assert_eq!(
-            named(RelayMode::Hub, Some("visitor")),
-            Ok(Some(("visitor".to_owned(), Some(25_000_000))))
-        );
-        assert_eq!(
-            named(RelayMode::Hub, Some("admin")),
-            Ok(Some(("admin".to_owned(), None)))
-        );
-        assert_eq!(
-            named(RelayMode::Hub, Some("none")),
-            Err(RelayAckReason::QuotaBytes)
-        );
-        assert_eq!(
-            named(RelayMode::Hub, Some("unknown")),
-            Err(RelayAckReason::QuotaBytes)
-        );
+        let Some(RelayMessage::Ack {
+            id,
+            result: RelayAckResult::Stored,
+            ..
+        }) = hold(&peer.inner, sender.key(), put("YQ")).await.unwrap()
+        else {
+            panic!("expected initial put to be stored");
+        };
+
+        host.0.store(true, Ordering::Relaxed);
+        assert!(matches!(
+            hold(&peer.inner, sender.key(), put("Yg")).await.unwrap(),
+            Some(RelayMessage::Ack {
+                reason: Some(RelayAckReason::PolicyOff),
+                ..
+            })
+        ));
+        let get = RelayMessage::Get {
+            v: 2,
+            by: RelayGetBy::Id {
+                ids: vec![id.clone()],
+            },
+        };
+        assert!(matches!(
+            serve(&peer.inner, target.key(), target.key(), get).await.unwrap(),
+            Some(RelayMessage::Items { items, .. }) if items.len() == 1 && items[0].id == id
+        ));
     }
 }

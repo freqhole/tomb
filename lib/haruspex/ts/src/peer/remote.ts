@@ -48,6 +48,8 @@ export type RemotePeer = Pick<Peer,
     readonly apps: Peer["apps"] & AppConsent;
     readonly settings: Peer["settings"] & { update(patch: Omit<SettingsPatch, "knocks"> & { knocks?: "friends" | "off" }): Promise<PeerResult> };
     snapshot(): Promise<PeerSnapshot & { readonly outbox: OutboxCounts; readonly inbox: InboxCounts; readonly shares: ShareCounts }>;
+    /** call an attached app directly as the bridge's active local identity. */
+    callLocalApp(app: string, body: Record<string, unknown>): Promise<BridgeReply>;
     /** direct app data for `app`; scoped reads are not on the bridge. */
     /** host-bound app identity; consent is checked for this id and the root peer stays host-only. */
     as(app: string): AppDataPeer & { setStatus(status: ProfileStatus | null): Promise<ScopedResult> };
@@ -141,6 +143,21 @@ function remoteLink(channel: Channel, initial: unknown): PeerDeviceLink {
 
 export function createRemotePeer(channel: Channel): RemotePeer {
   const { access, consent, setStatus } = createRemoteAccess(channel);
+  const forwarding = new Map<unknown, Promise<void>>();
+  const appData = createRemoteAppData({
+    onEvent: listener => channel.onEvent(listener),
+    call(request) {
+      if (request.method === "app_send") return channel.call(request);
+      // a delayed unsubscribe must not turn off forwarding for the next selected wall.
+      const app = request.params.app;
+      const pending = forwarding.get(app);
+      const reply = pending ? pending.then(() => channel.call(request)) : channel.call(request);
+      const done = reply.then(() => {}, () => {});
+      forwarding.set(app, done);
+      void done.then(() => { if (forwarding.get(app) === done) forwarding.delete(app); });
+      return reply;
+    },
+  });
   let supportsProfiles: boolean | undefined;
   let supportsOutbox = false;
   let supportsAppVisibility: boolean | undefined;
@@ -322,6 +339,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       return {
         ...snapshot,
         ...(wire.access === undefined ? {} : { access: wire.access }),
+        ...(wire.localAppHosts == null ? {} : { localAppHosts: wire.localAppHosts }),
         outbox: wire.outbox ?? { pending: 0, failed: 0 },
         inbox: wire.inbox ?? { unread: 0, actionable: 0, byKind: {} },
         shares: wire.shares ?? { total: 0, unread: 0 },
@@ -332,6 +350,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         if (event.type === "changed") listener();
       });
     },
+    callLocalApp: (app, body) => channel.call({ method: "local_app_call", params: { app, body } }),
     addFriend: (to, introduction) => command("addFriend", { to, introduction }),
     invites: createRemoteInvites(channel),
     respondToRequest: (requestId, action) => command("respondToRequest", { requestId, action }),
@@ -366,7 +385,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     setReachability: (reachability) => command("setReachability", { reachability }),
     chat: createRemoteChat(channel, limitReached),
     as: (app) => ({
-      ...createRemoteAppData(channel)(app),
+      ...appData(app),
       setStatus: (status) => setStatus(app, status),
     }),
     setPresenceAudience: (audience) => command("setPresenceAudience", { audience }),

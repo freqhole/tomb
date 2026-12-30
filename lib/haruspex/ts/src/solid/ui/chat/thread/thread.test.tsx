@@ -4,7 +4,11 @@ import { batch, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultUiTranslator } from "../../../../i18n/index.js";
+import { CHAT_CONTENT_TYPE, type ChatEvent, type ChatThreadView, type PeerChat, type StoredChatMessage } from "../../../../peer/chat.js";
+import { cast } from "../../../../testing/peer/cast.js";
+import { buildWorld } from "../../../../testing/peer/world.js";
 import { stubListLayout, type ListLayout } from "../../list/test-layout.js";
+import { PeerChatThread } from "../peer-chat.jsx";
 import { ChatMessageList } from "./message-list.jsx";
 import { ChatThread } from "./thread.jsx";
 import type { ChatMessage, ChatMessageDay, ChatMessageStatus } from "../types.js";
@@ -338,6 +342,84 @@ describe("chat message actions", () => {
     expect(handlers.onDelete).toHaveBeenLastCalledWith(groups[0].messages[1], "me");
   });
 
+  it("uses the peer facade for reply, edit and both deletion scopes", async () => {
+    const base = buildWorld(["nancy"]).peers.nancy;
+    try {
+      const sluggo = { id: cast.sluggo.key, name: "sluggo", initials: "S", tone: "violet" as const, description: "" };
+      const snapshot = await base.snapshot();
+      const thread: ChatThreadView = { id: "thread", members: [sluggo], createdAt: at(0), lastActivityAt: at(1), unread: 0, muted: false };
+      const theirs: StoredChatMessage = { id: "theirs", text: "question", author: sluggo.id, threadId: thread.id, sentAt: at(0), contentType: CHAT_CONTENT_TYPE };
+      let mine: StoredChatMessage = { ...theirs, id: "mine", text: "original", author: base.key, sentAt: at(1) };
+      let incoming = theirs;
+      const edit = vi.fn<PeerChat["edit"]>().mockRejectedValueOnce(new Error("private failure"))
+        .mockImplementation(async (_thread, _message, text) => {
+          mine = { ...mine, text, edited: { at: at(2), count: 1 } };
+          return { ok: true };
+        });
+      const remove = vi.fn<PeerChat["remove"]>(async () => {
+        mine = { ...mine, text: "", edited: undefined, deleted: { at: at(3), scope: "everyone" } };
+        return { ok: true };
+      });
+      const hide = vi.fn<PeerChat["hide"]>(async () => {
+        incoming = { ...theirs, text: "", deleted: { at: at(4), scope: "me" } };
+        return { ok: true };
+      });
+      let reply: StoredChatMessage[] = [];
+      const send = vi.fn<PeerChat["send"]>(async (threadId, { text, replyTo }) => {
+        reply = [{ ...mine, id: "reply", threadId, text, sentAt: at(2), reply: { to: replyTo!, state: "held" } }];
+        return { ok: true, value: "reply" };
+      });
+      const peer = { ...base, chat: {
+        ...base.chat, edit, remove, hide, send,
+        messages: () => ({ before: async () => ({ items: [...reply, mine, incoming] }), after: async () => ({ items: [] }) }),
+        markRead: async () => ({ ok: true as const }),
+      } };
+      const { host } = mount(() => <PeerChatThread peer={peer} thread={thread} snapshot={{
+        ...snapshot, friends: { groups: [{ id: "friends", heading: "", friends: [{ person: sluggo, presence: "online" }] }] },
+        chat: { ...snapshot.chat, sealStatus: "ready", sealed: [{ peer: sluggo.id, state: "ready", devices: [], suite: "test", classicalOnly: false }] },
+      }}>{(body, composer) => <>{body}{composer}</>}</PeerChatThread>);
+      const row = (id: string) => host.querySelector<HTMLElement>(`[data-message-id="${id}"]`)!;
+      const choose = async (id: string, label: string) => {
+        await vi.waitFor(() => expect(row(id)).not.toBeNull());
+        rightClick(row(id));
+        await settle();
+        select(Array.from(document.querySelectorAll('[role="menuitem"]')).find(item => item.textContent?.trim() === label)!);
+      };
+      const field = host.querySelector("textarea")!;
+      const submit = (text: string) => {
+        field.value = text;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        field.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      };
+      await choose("theirs", "reply");
+      submit("answer");
+      await vi.waitFor(() => expect(field.value).toBe(""));
+      expect(send).toHaveBeenCalledExactlyOnceWith(thread.id, { text: "answer", replyTo: "theirs" });
+      await vi.waitFor(() => expect(row("reply")?.querySelector("button.hx-chat-quote")?.textContent).toContain("question"));
+
+      await choose("mine", "edit");
+      submit("replacement");
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("could not apply the change"));
+      expect(field.value).toBe("replacement");
+      expect(host.querySelector('[data-kind="edit"]')).not.toBeNull();
+      submit("replacement");
+      await vi.waitFor(() => expect(row("mine").querySelector(".hx-chat-messages__edited")).not.toBeNull());
+      expect(edit).toHaveBeenLastCalledWith(thread.id, "mine", "replacement");
+
+      await choose("mine", "delete");
+      row("mine").querySelectorAll<HTMLButtonElement>(".hx-chat-messages__confirm button")[1].click();
+      await vi.waitFor(() => expect(row("mine").dataset.deleted).toBe("true"));
+      expect(remove).toHaveBeenCalledExactlyOnceWith(thread.id, "mine");
+
+      await choose("theirs", "delete");
+      row("theirs").querySelectorAll<HTMLButtonElement>(".hx-chat-messages__confirm button")[1].click();
+      await vi.waitFor(() => expect(row("theirs")).toBeNull());
+      expect(hide).toHaveBeenCalledExactlyOnceWith(thread.id, "theirs");
+    } finally {
+      await base.close();
+    }
+  });
+
   it("opens the menu on a touch hold over a reaction chip without toggling the reaction", async () => {
     const onReact = vi.fn();
     const onUnreact = vi.fn();
@@ -393,6 +475,63 @@ describe("chat message actions", () => {
     expect(line[0].querySelector(".hx-chat-messages__held")).not.toBeNull();
     setGroups(day([{ ...held, heldBy: undefined, deliveredTo: [{ id: "irma", name: "irma" }] }]));
     expect(host.querySelector(".hx-chat-messages__held")).toBeNull();
+  });
+
+  it("projects live relay, delivered and direct read states without claiming a group read", async () => {
+    const base = buildWorld(["nancy"]).peers.nancy;
+    try {
+      const sluggo = { id: cast.sluggo.key, name: "sluggo", initials: "S", tone: "violet" as const, description: "" };
+      const [thread, setThread] = createSignal<ChatThreadView>({
+        id: "thread", members: [sluggo], createdAt: at(0), lastActivityAt: at(2), unread: 0, muted: false,
+      });
+      const snapshot = await base.snapshot();
+      await base.apps.register({ id: "relay", name: "record club" });
+      const sent = (id: string, minute: number): StoredChatMessage => ({
+        id, threadId: "thread", contentType: CHAT_CONTENT_TYPE, author: cast.nancy.key, sentAt: at(minute), text: id, status: "sent",
+      });
+      let latest: StoredChatMessage = { ...sent("b", 2), heldBy: ["relay"] };
+      let notify!: (event: ChatEvent) => void;
+      const peer = {
+        ...base,
+        chat: {
+          ...base.chat,
+          messages: () => ({ before: async () => ({ items: [latest, sent("a", 1)] }), after: async () => ({ items: [] }) }),
+          markRead: async () => ({ ok: true as const }),
+          subscribe: (listener: (event: ChatEvent) => void) => { notify = listener; return () => {}; },
+        },
+      };
+      const { host } = mount(() => <PeerChatThread peer={peer} thread={thread()} snapshot={snapshot}>{body => body}</PeerChatThread>);
+      const status = () => host.querySelector<HTMLElement>('[data-message-id="b"] [data-status]')?.dataset.status;
+      const held = () => host.querySelector('[data-receipt="held"] [role="img"]')?.getAttribute("aria-label");
+      await vi.waitFor(() => expect(held()).toBe(defaultUiTranslator("chat-held-by", { name: "record club" })));
+      expect(status()).toBe("sent");
+
+      const change = (message: StoredChatMessage) => {
+        latest = message;
+        notify({ type: "chat.changed", thread: thread().id, message: latest.id });
+      };
+      change({ ...sent("b", 2), status: "delivered" });
+      await vi.waitFor(() => expect(status()).toBe("delivered"));
+      expect(held()).toBeUndefined();
+      expect(host.querySelector('[data-receipt="read"]')).toBeNull();
+
+      // a newer read cursor beats a stale held acknowledgement in the history page.
+      change({ ...sent("b", 2), heldBy: ["relay"] });
+      const readBy = { [sluggo.id]: { id: "b", at: at(2) } };
+      setThread({ ...thread(), readBy });
+      await vi.waitFor(() => expect(host.querySelector('[data-message-id="b"] [data-receipt="read"]')?.textContent)
+        .toContain(defaultUiTranslator("chat-read-by", { name: sluggo.name })));
+      expect(status()).toBe("delivered");
+      expect(held()).toBeUndefined();
+      expect(host.querySelectorAll('[data-receipt="read"]')).toHaveLength(1);
+
+      change({ ...sent("b", 2), status: "read" });
+      setThread({ ...thread(), members: [sluggo, { ...sluggo, id: cast.irma.key, name: "irma" }], readBy });
+      await vi.waitFor(() => expect(status()).toBe("delivered"));
+      expect(host.querySelector('[data-receipt="read"]')).toBeNull();
+    } finally {
+      await base.close();
+    }
   });
 
   it("jumps from a loaded quote to the quoted message, and shows missing quotes as text", async () => {

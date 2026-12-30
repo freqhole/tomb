@@ -4,7 +4,7 @@
   "peers": {
     "nancy": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
     "sluggo": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
-    "rollo": { "alters": "expiry" }
+    "rollo": { "alters": "expiry", "resourcePolicies": { "garden": { "v": 1, "knock": "friends", "memberInvites": false } } }
   },
   "steps": [
     { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
@@ -12,6 +12,10 @@
     { "settle": true },
     { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
     { "peer": "rollo", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "knock", "args": { "to": "rollo", "app": "garden", "scope": { "kind": "resource", "resourceId": "garden" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "decision": "accept", "role": "member" } },
     { "settle": true },
     { "offline": "sluggo" },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },

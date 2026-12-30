@@ -8,7 +8,7 @@ use super::ops::{
 mod proof;
 mod view;
 
-use view::{saw, view, Event, Past, Statuses};
+use view::{saw, understood, view, Event, Past, Preview, Statuses};
 
 pub const DEVICE_RULES: u16 = 1;
 pub(super) const MAX_DEVICE_HISTORY: usize = 1024;
@@ -50,6 +50,25 @@ pub fn derive_device_set(
     identity: &IdentityRef,
     ops: &[DeviceOp],
 ) -> Result<DeviceSet, DeviceOpError> {
+    replay(identity, ops, None)
+}
+
+impl DeviceOp {
+    pub(crate) fn succession_view(
+        identity: &IdentityRef,
+        ops: &[Self],
+        id: &str,
+        signers: &[IdentityRef],
+    ) -> Result<DeviceSet, DeviceOpError> {
+        replay(identity, ops, Some((id, signers)))
+    }
+}
+
+fn replay(
+    identity: &IdentityRef,
+    ops: &[DeviceOp],
+    preview: Preview<'_>,
+) -> Result<DeviceSet, DeviceOpError> {
     if ops.iter().map(|op| &op.id).collect::<HashSet<_>>().len() > MAX_DEVICE_HISTORY {
         return Err(DeviceOpError::DeviceHistoryTooLong {
             identity: identity.clone(),
@@ -81,7 +100,8 @@ pub fn derive_device_set(
         } else if let Some(op) = statement {
             if &op.identity != identity {
                 rejected.insert(id, OpRejection::WrongIdentity);
-            } else if op.rules.is_some() {
+            } else if op.rules.is_some() && !(preview.is_some() && op.succession_anchor().is_some())
+            {
                 newer.insert(id, op);
             }
         }
@@ -131,13 +151,20 @@ pub fn derive_device_set(
         let index = pasts.len();
         pasts.insert(id, (index, past));
         if let Some(statement) = statement.filter(|_| !rejected.contains_key(id)) {
-            let (statuses, _) = view(
-                identity,
-                valid
-                    .iter()
-                    .filter(|event: &&Event<'_>| saw(&past, event.index)),
-            );
-            match validate(statement, &statuses) {
+            let ancestors = valid
+                .iter()
+                .filter(|event: &&Event<'_>| saw(&past, event.index));
+            let (statuses, _) = view(identity, ancestors.clone(), preview);
+            let result = if preview.is_some()
+                && ancestors
+                    .clone()
+                    .any(|event| matches!(event.statement.succession_anchor(), Some((_, Some(_)))))
+            {
+                Err(OpRejection::Malformed)
+            } else {
+                validate(statement, &statuses)
+            };
+            match result {
                 Ok(()) => {
                     valid.push(Event {
                         id,
@@ -164,7 +191,7 @@ pub fn derive_device_set(
             }
         }
     }
-    let (statuses, standing) = view(identity, valid.iter());
+    let (statuses, standing) = view(identity, valid.iter(), preview);
     if let Some(rules) = newer
         .values()
         .filter(|op| {
@@ -192,7 +219,10 @@ pub fn derive_device_set(
     let mut positions = HashMap::new();
     let mut degraded = BTreeSet::new();
     let mut retired = false;
-    for event in valid.iter().filter(|event| event.statement.understood()) {
+    for event in valid
+        .iter()
+        .filter(|event| understood(event.statement, preview))
+    {
         let DeviceOpStatement {
             kind,
             key,

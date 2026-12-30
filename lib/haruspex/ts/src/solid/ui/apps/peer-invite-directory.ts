@@ -1,8 +1,11 @@
-import { createEffect, createMemo, createSignal, type Accessor } from "solid-js";
-import type { AdminInvite, AdminRequest, AdminResource, PeerAdmin } from "../../../peer/admin.js";
+import { createEffect, createMemo, createResource, createSignal, type Accessor } from "solid-js";
+import type { AdminInvite, AdminMember, AdminRequest, AdminResource, GrantableAdminRole, PeerAdmin } from "../../../peer/admin.js";
 import type { LocalPeer } from "../../../peer/api.js";
 import type { PeerShares } from "../../../peer/shares.js";
+import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import { FREQHOLE_ROLE_HIERARCHY } from "../../../permissions/role-table.js";
 import { inviteForms, type InviteSharePayload } from "../../../share/codec.js";
+import { accentToneFor } from "../../../state/accent-color.js";
 import { withAdminRequestTrust } from "./app-knock-trust.js";
 import type { AppDirectory, AppInviteDraft, AppInviteStatus, AppInviteView, AppView } from "./app-directory.js";
 
@@ -70,22 +73,117 @@ function resource(appId: string): AdminResource {
   return { kind: "app", id: appId };
 }
 
+/** a person for an app account or requester, with a tone that stays put for the same id. */
+export function appAccountPerson(id: string, username: string): PersonView {
+  const name = username.trim() || id.slice(0, 12);
+  return {
+    id,
+    name,
+    initials: name.split(/\s+/).slice(0, 2).map(word => [...word][0] ?? "").join("").toUpperCase(),
+    tone: accentToneFor(id),
+    description: "",
+  };
+}
+
+const grantableRole = (role: string): role is GrantableAdminRole => role === "admin" || inviteRole(role);
+
+async function listMembers(admin: PeerAdmin): Promise<AdminMember[]> {
+  const members: AdminMember[] = [];
+  const limit = 50;
+  for (let offset = 0; ; offset += limit) {
+    const page = await admin.members.list({ limit, offset });
+    members.push(...page);
+    if (page.length < limit) return members;
+  }
+}
+
+/** only the peer's authenticated local app authorities contribute admin rows. */
+export function createPeerAppDirectory(
+  peer: Pick<LocalPeer, "admin" | "administeredResources" | "apps">,
+  revision: Accessor<number | false>,
+): AppDirectory {
+  const [errors, setErrors] = createSignal<Readonly<Record<string, string | undefined>>>({});
+  const [loaded, { refetch }] = createResource(revision, async () => {
+    const resources = await peer.administeredResources().catch(() => []);
+    const hosted = resources.filter(resource => resource.kind === "app");
+    if (!hosted.length) return [];
+    const registrations = await peer.apps.list().catch(() => undefined);
+    const results = await Promise.allSettled(hosted.map(async resource => {
+      const admin = await peer.admin(resource);
+      const [members, requests] = await Promise.all([listMembers(admin), admin.requests.list()]);
+      const registration = registrations?.ok ? registrations.value.find(app => app.id === resource.id) : undefined;
+      const app: AppView = {
+        ...registration,
+        id: resource.id,
+        name: registration?.name ?? resource.id,
+        access: "admin",
+        roles: FREQHOLE_ROLE_HIERARCHY,
+        members: members.filter(member => member.status === "active").map(({ id, name, role }) => ({
+          person: appAccountPerson(id, name), role,
+        })),
+        knocks: requests.filter(request => request.status === "pending").map(request => ({
+          id: request.id,
+          person: appAccountPerson(request.trust?.requesterIdentity ?? request.nodeId ?? request.id, request.name),
+          ...(request.message.trim() ? { message: request.message } : {}),
+          receivedAt: request.createdAt,
+        })),
+      };
+      return withAdminRequestTrust({ apps: [app] }, app.id, requests).apps;
+    }));
+    return results.flatMap(result => result.status === "fulfilled" ? result.value : []);
+  });
+
+  const enabled = createMemo(() => revision() !== false);
+  const apps = () => enabled() ? loaded.latest ?? [] : [];
+  async function run(appId: string, command: (admin: PeerAdmin) => Promise<void>) {
+    if (!apps().some(app => app.id === appId)) return;
+    let error: string | undefined;
+    try {
+      await command(await peer.admin(resource(appId)));
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    }
+    setErrors(current => ({ ...current, [appId]: error }));
+    await refetch();
+  }
+
+  return {
+    get apps() { return apps().map(app => ({ ...app, error: errors()[app.id] })); },
+    onKnockDecision(appId, requestId, decision, role = "viewer") {
+      if (decision === "approve") {
+        if (grantableRole(role)) void run(appId, admin => admin.requests.decide(requestId, { kind: "accept", role }));
+      } else {
+        void run(appId, admin => admin.requests.decide(requestId, { kind: decision === "decline" ? "deny" : "ignore" }));
+      }
+    },
+    onMemberRole(appId, id, role) {
+      if (role === "blocked" || grantableRole(role)) void run(appId, admin => admin.members.changeRole(id, role));
+    },
+    onRemoveMember: (appId, id) => void run(appId, admin => admin.members.remove(id)),
+  };
+}
+
 /** binds app invite UI actions to the selected app's authority, never the panel's hosting app. */
 export function createPeerInviteDirectory(
   source: Accessor<AppDirectory | undefined>,
   peer: InvitePeer,
   hostShareConfig: Accessor<ShareConfig | undefined> = () => undefined,
+  readRequestTrust: Accessor<boolean> = () => true,
 ) {
   const [data, setData] = createSignal<Readonly<Record<string, InviteData>>>({});
   const revisions = new Map<string, number>();
+  const administeredApp = (id: string) => source()?.apps.find(app => app.id === id && app.access === "admin");
   const refresh = async (appId: string) => {
-    const app = source()?.apps.find(entry => entry.id === appId);
-    if (!app || app.access !== "admin") return;
+    const app = administeredApp(appId);
+    if (!app) return;
+    const fetchTrust = readRequestTrust();
     const revision = (revisions.get(appId) ?? 0) + 1;
     revisions.set(appId, revision);
     try {
       const admin = await peer.admin(resource(appId));
-      const [inviteResult, requestResult] = await Promise.allSettled([admin.invites.list(), admin.requests.list()]);
+      const [inviteResult, requestResult] = await Promise.allSettled([
+        admin.invites.list(), fetchTrust ? admin.requests.list() : Promise.resolve([]),
+      ]);
       if (inviteResult.status === "rejected") throw inviteResult.reason;
       const requests = requestResult.status === "fulfilled" ? requestResult.value : [];
       const views = await Promise.all(inviteResult.value.filter(invite => inviteRole(invite.role))
@@ -108,6 +206,7 @@ export function createPeerInviteDirectory(
 
   const createInvite = async (appId: string, draft: AppInviteDraft): Promise<AppInviteView | undefined> => {
     if (!inviteRole(draft.role)) throw new Error("this app's invite role is unavailable");
+    if (!administeredApp(appId)) return undefined;
     const admin = await peer.admin(resource(appId));
     const uses = draft.maxUses ?? (draft.recipient === undefined ? 0 : 1);
     const expiresHours = draft.expiresInHours ?? (draft.expiresInDays === undefined ? undefined : draft.expiresInDays * 24);
@@ -119,7 +218,7 @@ export function createPeerInviteDirectory(
     });
     if (!code) return undefined;
     const payload = await admin.invites.payload(code);
-    const app = source()?.apps.find(entry => entry.id === appId);
+    const app = administeredApp(appId);
     if (!app) return undefined;
     const view: AppInviteView = {
       id: code,
@@ -136,18 +235,20 @@ export function createPeerInviteDirectory(
   };
 
   const revokeInvite = async (appId: string, inviteId: string) => {
+    if (!administeredApp(appId)) return;
     await (await peer.admin(resource(appId))).invites.revoke(inviteId);
     await refresh(appId);
   };
 
   const changeInviteRole = async (appId: string, inviteId: string, role: string) => {
     if (!inviteRole(role)) throw new Error("this app's invite role is unavailable");
+    if (!administeredApp(appId)) return;
     await (await peer.admin(resource(appId))).invites.changeRole(inviteId, role);
     await refresh(appId);
   };
 
   const sendInvite: NonNullable<AppDirectory["onSendInvite"]> = async (appId, inviteId, friendId) => {
-    const app = directory()?.apps.find(entry => entry.id === appId);
+    const app = administeredApp(appId);
     const invite = data()[appId]?.invites.find(row => row.id === inviteId);
     if (!app || !invite || invite.status !== "open" || !invite.link || invite.recipient !== friendId) {
       return { ok: false, reason: "invalid_share", detail: "recipient-bound invite unavailable" };
@@ -170,9 +271,10 @@ export function createPeerInviteDirectory(
     if (!base) return undefined;
     const rows = data();
     const apps = base.apps.map(app => {
-      const loaded = rows[app.id];
+      const loaded = app.access === "admin" ? rows[app.id] : undefined;
       const withInvites = loaded ? { ...app, invites: loaded.invites, inviteError: loaded.failed } : app;
-      return loaded ? withAdminRequestTrust({ ...base, apps: [withInvites] }, app.id, loaded.requests).apps[0] ?? withInvites : withInvites;
+      return loaded && readRequestTrust()
+        ? withAdminRequestTrust({ apps: [withInvites] }, app.id, loaded.requests).apps[0] ?? withInvites : withInvites;
     });
     return {
       ...base,

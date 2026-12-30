@@ -10,7 +10,6 @@ mod devices;
 mod frame;
 pub(crate) mod groups;
 mod inbound;
-mod joined_apps;
 mod limits;
 mod notifications;
 mod outbound;
@@ -79,6 +78,7 @@ use super::{
     Cancel, Clock, DialError, IdSource, Transport, TransportStatus,
 };
 
+pub use access::joined_apps::JoinedApp;
 pub use access::{
     AppData, AppDataListener, AppExtensions, AppSend, ConsentAccess, ConsentRequest, ConsentScopes,
     InviteInput, InviteResult, KnockAnswer, KnockAnswerOptions, KnockError, KnockErrorCode,
@@ -118,7 +118,6 @@ pub use devices::sync::{DevicePlatform, PeerSyncOptions};
 pub(super) use devices::BridgeDeviceSnapshot;
 pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};
 pub use groups::{GroupCreateOptions, GroupError, GroupErrorCode, PeerGroupsSnapshot};
-pub use joined_apps::JoinedApp;
 pub use notifications::{InboxUndo, PeerInbox, PeerNotifications};
 pub use profile::{AvatarView, PeerProfile, ProfilePatch, ProfileUpdateError};
 pub use reachability::version::VersionNotice;
@@ -201,7 +200,8 @@ pub struct PeerRelayOptions {
     pub store: Arc<dyn RelayStore>,
     pub policy: RelayPolicy,
     pub hub: crate::relay::RelayHub,
-    /// app ids this relay advertises, or `None` for the existing unrestricted reply.
+    /// app ids this host relays for; `None` and an empty list both disable holding for others.
+    /// each app's live role and holding policy come from `PeerOptions::resource_host`.
     pub hosted_apps: Option<Vec<String>>,
 }
 
@@ -213,6 +213,10 @@ impl PeerRelayOptions {
             hub: crate::relay::RelayHub::default(),
             hosted_apps: None,
         }
+    }
+
+    pub(super) fn hosted_apps(&self) -> &[String] {
+        self.hosted_apps.as_deref().unwrap_or_default()
     }
 }
 

@@ -23,6 +23,8 @@ describe("thread logic", () => {
     const sluggo = { id: "sluggo", name: "sluggo", accent: "pink" as const };
     const placed = placeReadReceipts([theirs("a", [nancy, sluggo]), own("b", [nancy]), theirs("c")]);
     expect(Object.fromEntries(placed)).toEqual({ a: [sluggo], b: [nancy] });
+    expect(Object.fromEntries(placeReadReceipts([own("a", [sluggo]), own("b", [sluggo]), own("c")])))
+      .toEqual({ b: [sluggo] });
   });
 
   it("shows delivery only under the newest own message that is not deleted", () => {

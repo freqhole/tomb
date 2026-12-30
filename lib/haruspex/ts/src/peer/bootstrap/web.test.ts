@@ -53,6 +53,29 @@ it.each([true, false])("requests persistent browser storage and reports refusal 
   }
 });
 
+it("remembers the first persistence request across web bootstraps on the same origin", async () => {
+  const stored = new Map<string, string>();
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => { stored.set(key, value); },
+    },
+  });
+  const persist = vi.fn(async () => false);
+  vi.stubGlobal("navigator", { storage: { persist } });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  const middenFactory = (seed?: Uint8Array) => fakeNode(seed!);
+  try {
+    expect(await openWebBootstrap({ storage: "memory", middenFactory }).open()).toEqual({ ok: true });
+    expect(persist).not.toHaveBeenCalled();
+    expect(await openWebBootstrap({ appName: "first-web-app", middenFactory }).open()).toEqual({ ok: true });
+    expect(await openWebBootstrap({ appName: "other-web-app", middenFactory }).open()).toEqual({ ok: true });
+    expect(persist).toHaveBeenCalledOnce();
+  } finally {
+    warn.mockRestore();
+  }
+});
+
 it("keeps a second tab from opening the node and reuses the identity on reload", async () => {
   const held = new Set<string>();
   const request = async (name: string, options: LockOptions | ((lock: Lock) => unknown), callback?: (lock: Lock | null) => unknown) => {

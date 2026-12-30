@@ -225,8 +225,7 @@ export class WallClient implements WallAppData {
       timer = setTimeout(() => reject(new Error("wall response timed out")), 25_000);
     });
     try {
-      await this.transport.send({ ...body, id });
-      await response;
+      await Promise.all([this.transport.send({ ...body, id }), response]);
     } finally {
       clearTimeout(timer!);
       this.pending.delete(id);

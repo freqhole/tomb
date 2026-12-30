@@ -5,7 +5,11 @@ const meta = {
   title: "Components/Chat/Conversation header",
   component: ChatConversationHeader,
   tags: ["autodocs"],
-  parameters: { castFrame: "sluggo", haruspex: { flow: "F6" } },
+  parameters: {
+    castFrame: "sluggo",
+    docs: { description: { component: "the name and presence header. the live thread menu and inline clear confirmation are exercised in Scenarios/Chat/Conversation." } },
+    haruspex: { flow: "F6" },
+  },
   args: { name: "sluggo", presence: "online" },
 } satisfies Meta<typeof ChatConversationHeader>;
 

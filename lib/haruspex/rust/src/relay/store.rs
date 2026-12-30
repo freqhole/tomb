@@ -149,7 +149,7 @@ pub enum RelayPutResult {
     Refused { reason: RelayRefusal },
 }
 
-/// who may hand this peer items to hold.
+/// legacy snapshot policy value; app-relay admission uses the resource policy instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize, ZodSchema)]
 #[non_exhaustive]
 pub enum RelayHoldFor {
@@ -160,12 +160,13 @@ pub enum RelayHoldFor {
     Nobody,
 }
 
-/// local policy, owned by the user or the app; none of these are protocol constants.
+/// local host caps; none of these are protocol constants.
 /// change a field on [`RelayPolicy::default`] to adjust one cap.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, serde::Serialize, ZodSchema)]
 #[serde(default)]
 #[non_exhaustive]
 pub struct RelayPolicy {
+    /// kept in the existing schema; does not grant or deny app-relay admission.
     #[serde(rename = "holdFor")]
     pub hold_for: RelayHoldFor,
     #[serde(rename = "maxItems")]
@@ -210,7 +211,7 @@ impl Default for RelayPolicy {
 }
 
 /// the store enforces the numeric caps, expiry and slot rules; whether the handing peer may
-/// hand items over at all (`NotAFriend`, `PolicyOff`) and whether a proof's signature checks
+/// hand items over at all and whether a proof's signature checks
 /// are the caller's checks. every item is keyed by `(target, id)`.
 #[async_trait]
 pub trait RelayStore: Send + Sync {

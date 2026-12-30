@@ -213,6 +213,8 @@ export interface PeerSnapshot {
   readonly shares?: ShareCounts;
   /** present on local peers and bridges that expose access. */
   readonly access?: PeerAccessSnapshot;
+  /** apps attached to the active identity by the local host; absent when not reported. */
+  readonly localAppHosts?: readonly string[];
   /** blocked people, most recently blocked first. */
   readonly blocked: readonly PersonView[];
   /** who may see this peer online; changes take effect at the next heartbeat. */

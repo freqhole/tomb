@@ -120,6 +120,45 @@ impl From<DeviceOpStatement> for StatementFields {
 }
 
 impl DeviceOpStatement {
+    /// recognize anchors only for the format verifier; live replay treats them as unknown.
+    pub(crate) fn succession_anchor(&self) -> Option<(&str, Option<&str>)> {
+        let kind = self.unknown_kind.as_deref()?;
+        if !matches!(kind, "succeeded_by" | "absorbs") {
+            return None;
+        }
+        if self.label.is_some() {
+            return None;
+        }
+        let id = self.extensions.get("succession")?.as_str()?;
+        if id.len() != 64
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return None;
+        }
+        match kind {
+            "succeeded_by"
+                if self.rules == Some(2)
+                    && self.key == self.identity
+                    && self.extensions.len() == 2 =>
+            {
+                let text = self.extensions.get("target")?.as_str()?;
+                let target = PeerKey::parse(text).ok()?;
+                (self.identity != target && target.canonical_text().as_deref() == Ok(text))
+                    .then_some((id, Some(text)))
+            }
+            "absorbs"
+                if self.rules.is_none()
+                    && self.key != self.identity
+                    && self.extensions.len() == 1 =>
+            {
+                Some((id, None))
+            }
+            _ => None,
+        }
+    }
+
     /// false when a newer kind or field is present: the op is kept but never stands.
     pub(crate) fn understood(&self) -> bool {
         self.kind != DeviceOpKind::Unknown && self.extensions.is_empty()

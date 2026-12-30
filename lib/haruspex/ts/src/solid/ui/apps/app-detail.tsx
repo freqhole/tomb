@@ -53,7 +53,7 @@ export function AppDetail(props: AppDetailProps) {
   const [icon, setIcon] = createSignal<string | null>();
   const [iconError, setIconError] = createSignal(false);
   const [query, setQuery] = createSignal("");
-  const [removeTarget, setRemoveTarget] = createSignal<string>();
+  const [memberAction, setMemberAction] = createSignal<{ appId: string; memberId: string; kind: "remove" | "block" }>();
   const [knockRelay, setKnockRelay] = createSignal(true);
   // an app relays only while it offers a relay and holds for its members.
   const relaying = () => Boolean(props.app.relay?.provides && props.app.relay.holdsForMembers !== false);
@@ -272,42 +272,59 @@ export function AppDetail(props: AppDetailProps) {
           <SearchField label={t("apps-members-search")} value={query()} onValueChange={setQuery} />
           <ul class="hx-app-detail__list" aria-label={t("apps-members")}>
             <For each={members()} fallback={<li class="hx-app-detail__empty">{t("apps-members-no-match")}</li>}>{member => {
-              const self = () => member.person.id === props.selfId;
+              const memberId = createUniqueId();
+              const editable = () => member.role !== "root" && member.person.id !== props.selfId;
               const friend = () => profiles?.friend(member.person.id);
-              const remove = (): MenuAction | undefined => !self() && props.actions?.onRemoveMember ? {
-                id: "remove", label: t("apps-remove-member", { name: member.person.name }), danger: true, icon: "close",
-                onSelect: () => setRemoveTarget(member.person.id),
-              } : undefined;
-              const roleSelect = () => !self() && props.actions?.onMemberRole;
+              const remove = () => editable() && props.actions?.onRemoveMember;
+              const roleSelect = () => editable() && props.actions?.onMemberRole;
+              const block = () => member.role !== "blocked" && props.app.roles?.blocked !== undefined && roleSelect();
+              const pending = () => {
+                const action = memberAction();
+                return action?.appId === props.app.id && action.memberId === member.person.id ? action.kind : undefined;
+              };
+              const start = (kind: "remove" | "block") => setMemberAction({ appId: props.app.id, memberId: member.person.id, kind });
+              const end = () => setMemberAction(undefined);
+              const blockLabel = () => t("requests-action-block");
+              const blockedLabel = () => t("requests-status-blocked");
               return <li class="hx-app-detail__member" data-member={member.person.id}>
                 {/* a plain row: no profile flyout on hover or click; the controls are the point here. */}
                 <Row class="hx-people-row" disabled
                   leading={<HxPresentationCard card={friend()?.person ?? member.person} avatarOnly presence={friend()?.presence} class="hx-people-row__avatar" />}
-                  title={<strong class="hx-people-row__name">{member.person.name}</strong>}
-                  subtitle={roleSelect() ? undefined : roleLabel(t, member.role)}
+                  title={<strong class="hx-people-row__name" id={`${memberId}-name`}>{member.person.name}</strong>}
+                  subtitle={roleSelect() ? undefined : member.role === "blocked" ? blockedLabel() : roleLabel(t, member.role === "root" ? "admin" : member.role)}
                   trailing={<Show when={roleSelect() || remove()}>
                     <div class="hx-app-detail__member-controls">
                       {/* the role saves as soon as it changes. */}
                       <Show when={roleSelect()}>{change => (
                         <select class="hx-app-detail__role" aria-label={t("apps-member-role", { name: member.person.name })}
                           onChange={event => change()(props.app.id, member.person.id, event.currentTarget.value)}>
+                          <Show when={member.role === "blocked"}><option value="blocked" disabled selected>{blockedLabel()}</option></Show>
                           <For each={memberRoles(props.app.roles)}>{role => <option value={role} selected={role === member.role}>{roleLabel(t, role)}</option>}</For>
                         </select>
                       )}</Show>
-                      <Show when={remove()}>{action => (
-                        <IconButton icon="close" class="hx-app-detail__remove" label={action().label} onClick={() => action().onSelect()} />
-                      )}</Show>
+                      <Show when={block()}>
+                        <Button variant="ghost" id={`${memberId}-block`} aria-describedby={`${memberId}-name`} onClick={() => start("block")}>{blockLabel()}</Button>
+                      </Show>
+                      <Show when={remove()}>
+                        <IconButton icon="close" class="hx-app-detail__remove" label={t("apps-remove-member", { name: member.person.name })}
+                          onClick={() => start("remove")} />
+                      </Show>
                     </div>
                   </Show>}
                   actions={{ primary: () => undefined }} />
-                <Show when={removeTarget() === member.person.id}>
+                <Show when={pending() === "remove" && remove()}>{remove => (
                   <ConfirmRemoval name={member.person.name} detail={t("apps-remove-member-detail")}
-                    onCancel={() => setRemoveTarget(undefined)}
-                    onConfirm={() => {
-                      setRemoveTarget(undefined);
-                      props.actions?.onRemoveMember?.(props.app.id, member.person.id);
-                    }} />
-                </Show>
+                    onCancel={end} onConfirm={() => { remove()(props.app.id, member.person.id); end(); }} />
+                )}</Show>
+                <Show when={pending() === "block" && block()}>{change => (
+                  <section class="hx-flow-notice" aria-labelledby={`${memberId}-block ${memberId}-name`}>
+                    <p>{t("apps-remove-member-detail")}</p>
+                    <div class="hx-actions">
+                      <Button variant="secondary" onClick={end}>{t("apps-edit-cancel")}</Button>
+                      <Button variant="danger" onClick={() => { change()(props.app.id, member.person.id, "blocked"); end(); }}>{blockLabel()}</Button>
+                    </div>
+                  </section>
+                )}</Show>
               </li>;
             }}</For>
           </ul>

@@ -1,49 +1,36 @@
-//! a relay's hub policy (plan 3.14): whether it answers as a friend relay or a hub, the floor
-//! between two replacements of one backup slot, and the class table a write-key kind is held
-//! under. policy data only, applied when the relay can name the storing identity's class; the
-//! class itself comes from the app's [`RelayClassify`] hook, never from anything the hub learns
-//! on the wire.
-
-use std::sync::Arc;
+//! store caps for a hosted app: fixed limits per live ACL role and a host slot replacement floor.
 
 use serde::Deserialize;
 
 use super::kinds::RelayKindRow;
 use super::store::RelayPolicy;
-use crate::identity::PeerKey;
+use crate::acl::Role;
 
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 const MB: u64 = 1000 * 1000;
 
-/// names the class of a storing identity; `None`: the hub does not know it.
-pub type RelayClassify = Arc<dyn Fn(&PeerKey) -> Option<String> + Send + Sync>;
-
-/// what `relay-limits` names this relay as.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum RelayMode {
-    /// holds only for live friends, every one of them under the `friend` class.
-    #[default]
-    Friend,
-    /// holds write-key kinds for anyone, under the class its hook names.
-    Hub,
+fn role_limits(role: Role) -> (Option<u64>, u64) {
+    match role {
+        Role::Root | Role::Admin => (None, 365 * DAY_MS),
+        Role::Member => (Some(250 * MB), 365 * DAY_MS),
+        Role::Viewer => (Some(25 * MB), 30 * DAY_MS),
+        Role::Blocked => (Some(0), 0),
+    }
 }
 
-/// one class row: how many payload bytes one identity may have held, and how long an item it
-/// stores lives without a newer put.
+// the existing write-key store vectors exercise legacy cap inputs independently of admission.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[non_exhaustive]
-pub struct RelayClassRule {
-    pub name: String,
-    /// `None`: no byte cap.
-    pub max_bytes: Option<u64>,
-    pub retention_ms: u64,
+pub(crate) struct RelayClassRule {
+    name: String,
+    max_bytes: Option<u64>,
+    retention_ms: u64,
 }
 
+#[cfg(test)]
 impl RelayClassRule {
-    pub fn new(name: &str, max_bytes: Option<u64>, retention_ms: u64) -> Self {
+    fn new(name: &str, max_bytes: Option<u64>, retention_ms: u64) -> Self {
         Self {
             name: name.to_owned(),
             max_bytes,
@@ -57,21 +44,17 @@ impl RelayClassRule {
 #[serde(rename_all = "camelCase", default)]
 #[non_exhaustive]
 pub struct RelayHubPolicy {
-    pub mode: RelayMode,
     /// the least time between two accepted puts to one bound slot.
     pub slot_floor_ms: u64,
-    /// a class missing here (`unknown` among them) holds nothing.
-    pub classes: Vec<RelayClassRule>,
+    #[cfg(test)]
+    classes: Vec<RelayClassRule>,
 }
 
 impl Default for RelayHubPolicy {
-    // assumption (CHAT): the owner's class defaults (admin unlimited for a year, member 250 MB
-    // for a year, visitor 25 MB for 30 days, a friend relay 250 MB for 3 months, unknown none)
-    // override the plan card's numbers; the floor is the plan's 10 minutes.
     fn default() -> Self {
         Self {
-            mode: RelayMode::Friend,
             slot_floor_ms: 10 * 60 * 1000,
+            #[cfg(test)]
             classes: vec![
                 RelayClassRule::new("admin", None, 365 * DAY_MS),
                 RelayClassRule::new("member", Some(250 * MB), 365 * DAY_MS),
@@ -83,14 +66,34 @@ impl Default for RelayHubPolicy {
 }
 
 impl RelayHubPolicy {
-    pub fn class(&self, name: &str) -> Option<&RelayClassRule> {
+    pub(crate) fn role_policy(
+        &self,
+        mut policy: RelayPolicy,
+        role: Role,
+        write_key: bool,
+    ) -> RelayPolicy {
+        let (max_bytes, retention_ms) = role_limits(role);
+        policy.max_bytes_per_peer = match (policy.max_bytes_per_peer, max_bytes) {
+            (Some(host), Some(role)) => Some(host.min(role)),
+            (host, role) => host.or(role),
+        };
+        policy.max_ttl_ms = policy.max_ttl_ms.min(retention_ms);
+        if write_key {
+            policy.slot_floor_ms = Some(self.slot_floor_ms.max(policy.slot_floor_ms.unwrap_or(0)));
+        }
+        policy
+    }
+
+    #[cfg(test)]
+    pub(crate) fn class(&self, name: &str) -> Option<&RelayClassRule> {
         self.classes.iter().find(|class| class.name == name)
     }
 
     /// the store policy a write-key kind is held under: the class's bytes over everything that
     /// identity handed over and its retention as the longest life when a class applies, the
     /// row's caps alone when none does, and the floor either way.
-    pub fn class_policy(
+    #[cfg(test)]
+    pub(crate) fn class_policy(
         &self,
         policy: &RelayPolicy,
         row: &RelayKindRow,
@@ -108,23 +111,10 @@ impl RelayHubPolicy {
     }
 }
 
-/// a relay's hub policy and the hook naming a storing identity's class.
-#[derive(Clone, Default)]
+/// host controls for a relay hub; app policy and role lookups live on the resource authority.
+#[derive(Clone, Debug, Default)]
 pub struct RelayHub {
     pub policy: RelayHubPolicy,
-    /// `None`: the relay cannot name anyone's class. a friend relay then holds every friend
-    /// under `friend`, and a hub holds under the kind's row only.
-    pub classify: Option<RelayClassify>,
-}
-
-impl std::fmt::Debug for RelayHub {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("RelayHub")
-            .field("policy", &self.policy)
-            .field("classify", &self.classify.is_some())
-            .finish()
-    }
 }
 
 /// the store policy for a kind held under its registry row alone.

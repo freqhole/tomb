@@ -64,6 +64,7 @@ pub enum RelayMessage {
         ttl_ms: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slot: Option<String>,
+        /// required by an app relay for admission; absent values are decoded for refusal.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -191,10 +192,11 @@ pub enum RelayAckReason {
     SlotConflict,
     AppNotAllowed,
     TargetNotAllowed,
+    NotAMember,
 }
 
 impl RelayAckReason {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::NotAFriend,
         Self::PolicyOff,
         Self::TooLarge,
@@ -211,6 +213,7 @@ impl RelayAckReason {
         Self::SlotConflict,
         Self::AppNotAllowed,
         Self::TargetNotAllowed,
+        Self::NotAMember,
     ];
 }
 

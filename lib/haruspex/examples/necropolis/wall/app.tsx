@@ -1,4 +1,5 @@
-import { createEffect, createSignal, onCleanup, Show, untrack, type JSX } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, Show, untrack, type JSX } from "solid-js";
+import { useT } from "../../../ts/src/solid/ui/i18n/context.jsx";
 import { AccentPicker } from "../../../ts/src/solid/ui/profile/accent-picker.jsx";
 import { Badge } from "../../../ts/src/solid/ui/primitives/badge/index.jsx";
 import { Tooltip } from "../../../ts/src/solid/ui/primitives/tooltip/index.jsx";
@@ -16,6 +17,7 @@ export interface WallConnection {
   /** connect to `castLink` without asking; true until this identity has tried once. */
   auto?: boolean;
   connect(link: string): Promise<WallConnectResult>;
+  joinInvite(): void;
   /** forget the wall and close its client; the connect card returns. */
   disconnect(): void;
 }
@@ -24,14 +26,32 @@ export interface WallConnection {
  * the necropolis page: a toolbar of wall controls with `account` at its end, and the wall
  * filling the rest of the window. without `data` the logo shows read-only beside `connection`.
  */
-export function WallApp(props: { data?: WallAppData; connection?: WallConnection; share?: WallShare; account?: JSX.Element }) {
+export function WallApp(props: {
+  data?: WallAppData; connection?: WallConnection; share?: WallShare; account?: JSX.Element;
+  selection?: {
+    active?: string;
+    failed: boolean;
+    walls: readonly { authority: string; name: string }[];
+    select(authority: string): void;
+    retry(): void;
+  };
+}) {
   const [view, setView] = createSignal<WallView>();
   const [color, setColor] = createSignal(BLACK);
   const [status, setStatus] = createSignal("");
   const preview = createBoard("logo", 0, crypto.getRandomValues(new Uint32Array(1))[0]);
   const live = () => props.data;
-  const report = (error: unknown) => setStatus(error instanceof Error ? error.message : String(error));
-  const run = (op: Promise<WallView>) => op.then(setView, report);
+  const unavailable = () => !view() && (props.selection?.failed || !!status());
+  let binding = 0;
+  const run = (op: Promise<WallView>) => {
+    const data = live();
+    const current = binding;
+    const active = () => binding === current && live() === data;
+    return op.then(
+      next => { if (active()) setView(next); },
+      error => { if (active()) setStatus(error instanceof Error ? error.message : String(error)); },
+    );
+  };
   const actions = () => {
     const data = live();
     return data && wallActions(data, () => view()!);
@@ -39,8 +59,14 @@ export function WallApp(props: { data?: WallAppData; connection?: WallConnection
 
   createEffect(() => {
     const data = live();
-    if (!data) return setView(undefined);
-    onCleanup(data.subscribe(setView));
+    setView(undefined);
+    setStatus("");
+    if (!data) return;
+    const current = ++binding;
+    const stop = data.subscribe(next => {
+      if (binding === current && live() === data) setView(next);
+    });
+    onCleanup(() => { binding++; stop(); });
     void run(data.apply({ kind: "view" }));
   });
   createEffect(() => { const notice = view()?.notice; if (notice) setStatus(notice); });
@@ -48,11 +74,11 @@ export function WallApp(props: { data?: WallAppData; connection?: WallConnection
   const [connecting, setConnecting] = createSignal<string>();
   const [connected, setConnected] = createSignal("");
   const connect = async (connection: WallConnection, link: string) => {
-    setConnecting(link === connection.castLink ? messages.connectingCast : messages.connecting);
+    setConnecting(messages.connectingCast);
     const result = await connection.connect(link).catch((error: unknown) =>
       ({ ok: false, reason: "knock", detail: String(error) }) as const);
     setConnecting(undefined);
-    setConnected(result.ok ? messages.waiting : messages.connectFailed[result.reason](result.detail ?? ""));
+    setConnected(result.ok ? "" : messages.connectFailed[result.reason](result.detail ?? ""));
   };
   createEffect(() => {
     const connection = props.connection;
@@ -67,6 +93,19 @@ export function WallApp(props: { data?: WallAppData; connection?: WallConnection
   return <div class="necro-app">
     <header class="necro-app__toolbar">
       <div class="necro-app__title">
+        <Show when={props.selection && props.selection.walls.length > 1 ? props.selection : undefined}>{selection =>
+          <select class="hx-button hx-button--secondary" aria-label={messages.chooseWall}
+            onChange={event => selection().select(event.currentTarget.value)}>
+            <Show when={!selection().walls.some(wall => wall.authority === selection().active)}>
+              <option disabled selected>{messages.waitingHeading}</option>
+            </Show>
+            <For each={selection().walls}>{wall =>
+              <option value={wall.authority} selected={wall.authority === selection().active}>
+                {wall.authority === selection().active ? view()?.name || wall.name : wall.name}
+              </option>
+            }</For>
+          </select>
+        }</Show>
         <Show when={view()} fallback={<h1 class="necro-app__name">{messages.appName}</h1>}>{current => <>
           <Show when={current().canReset} fallback={<h1 class="necro-app__name">{current().name}</h1>}>
             <h1 class="necro-app__heading">{current().name}</h1>
@@ -84,6 +123,12 @@ export function WallApp(props: { data?: WallAppData; connection?: WallConnection
         <Show when={connecting()}>{label => <p class="necro-app__progress" role="status">{label()}</p>}</Show>
       </div>
       <div class="necro-app__controls">
+        <Show when={props.selection?.active && unavailable()}>
+          <button type="button" class="hx-button hx-button--secondary" onClick={() => {
+            setStatus("");
+            props.selection?.retry();
+          }}>{messages.retryWall}</button>
+        </Show>
         <Show when={view()?.canPaint}>
           <AccentPicker value={color()} onChange={value => setColor(value || BLACK)} />
         </Show>
@@ -91,14 +136,11 @@ export function WallApp(props: { data?: WallAppData; connection?: WallConnection
           <button type="button" class="hx-button hx-button--secondary" onClick={() => void run(actions()!.reset("black"))}>{messages.clear}</button>
           <button type="button" class="hx-button hx-button--secondary" onClick={() => void run(actions()!.reset("logo"))}>{messages.restore}</button>
         </Show>
-        <Show when={view()?.canShare}>
-          <button type="button" class="hx-button hx-button--secondary" onClick={event => {
-            if (props.share) props.share.open(event.currentTarget);
-            else setStatus(messages.shareUnavailable);
-          }}>{messages.share}</button>
-        </Show>
+        <Show when={view()?.canShare && props.share}>{share =>
+          <button type="button" class="hx-button hx-button--secondary" onClick={event => share().open(event.currentTarget)}>{messages.share}</button>
+        }</Show>
         <Show when={props.connection?.wall ? props.connection : undefined}>{connection =>
-          <button type="button" class="hx-button hx-button--secondary" onClick={() => {
+          <button type="button" class="hx-button hx-button--secondary" disabled={connecting() !== undefined} onClick={() => {
             connection().disconnect();
             setConnected("");
             setStatus("");
@@ -108,7 +150,7 @@ export function WallApp(props: { data?: WallAppData; connection?: WallConnection
       <div class="necro-app__account">{props.account}</div>
     </header>
     <main class="necro-app__stage">
-      <Show when={!view() && props.connection}>{connection =>
+      <Show when={!view() && (!props.selection?.active || props.selection.active === props.connection?.wall) && props.connection}>{connection =>
         <ConnectCard connection={connection()} busy={connecting() !== undefined}
           message={connected() || (connection().wall ? messages.waiting : "")}
           connect={link => void connect(connection(), link)} />}
@@ -117,12 +159,15 @@ export function WallApp(props: { data?: WallAppData; connection?: WallConnection
         <Wall board={current().board} color={color()}
           onPaint={current().canPaint ? (x, y, paint) => void run(actions()!.paint(x, y, paint)) : undefined} />}
       </Show>
-      <p class="necro-app__status" role="status">{status()}</p>
+      <p class="necro-app__status" role="status">
+        {props.selection?.active && !view() ? unavailable() ? messages.offlineWall : messages.openingWall : status()}
+      </p>
     </main>
   </div>;
 }
 
 function ConnectCard(props: { connection: WallConnection; busy: boolean; message: string; connect(link: string): void }) {
+  const t = useT();
   return <section class="necro-app__connect" aria-labelledby="necro-connect-heading">
     <h2 id="necro-connect-heading" class="necro-app__connect-heading">
       {props.connection.wall ? messages.waitingHeading : messages.connectHeading}
@@ -132,15 +177,9 @@ function ConnectCard(props: { connection: WallConnection; busy: boolean; message
         {messages.connectCast}
       </button>}
     </Show>
-    <form class="necro-app__connect-form" onSubmit={event => {
-      event.preventDefault();
-      const input = event.currentTarget.elements.namedItem("link") as HTMLInputElement;
-      if (input.value.trim()) props.connect(input.value);
-    }}>
-      <input name="link" class="necro-app__link" aria-label={messages.linkLabel} placeholder={messages.linkPlaceholder}
-        autocomplete="off" spellcheck={false} />
-      <button type="submit" class="hx-button hx-button--secondary" disabled={props.busy}>{messages.connect}</button>
-    </form>
+    <button type="button" class="hx-button hx-button--secondary" disabled={props.busy} onClick={() => props.connection.joinInvite()}>
+      {t("invite-join-title")}
+    </button>
     <p class="necro-app__connect-status" aria-live="polite">{props.message}</p>
   </section>;
 }

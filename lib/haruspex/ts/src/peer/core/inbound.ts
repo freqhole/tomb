@@ -391,12 +391,12 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         const hasProof = candidate?.type === "haruspex:device-ops" ||
           (candidate !== undefined && "authority" in candidate && (candidate.authority?.length ?? 0) > 0);
         const message = candidate ?? decodeWire(frame);
-        const relayAppInfoPeer = resolved?.kind === "unknown" ||
-          (!ctx.devices && liveEdge(await ctx.readSender(from), from)?.status !== "blocked");
-        const relayAppInfoHello = !sibling && ctx.reachability === "friends" && relayAppInfoPeer &&
-          openingHello && message?.type === "hello" &&
+        const wantsRelayInfo = openingHello && message?.type === "hello" &&
           message.capabilities.features?.[RELAY_APP_INFO_FEATURE] === 1 &&
           (message.capabilities.features?.[RELAY_ITEMS_FEATURE] ?? 0) >= 2;
+        const relayAppInfoPeer = resolved?.kind === "unknown" ||
+          (!ctx.devices && liveEdge(await ctx.readSender(from), from)?.status !== "blocked");
+        const relayAppInfoHello = wantsRelayInfo && !sibling && ctx.reachability === "friends" && relayAppInfoPeer;
         const relayInfoRequest = relayAppInfo && message?.type === "haruspex:relay-info";
         const admission = sibling ? { silent: true, quiet: true }
           : relayAppInfoHello || relayInfoRequest ? { silent: true, quiet: true }
@@ -438,12 +438,12 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           const answer = await hello(ctx, "hello-ok", device);
           if (ctx.reachability === "nobody") return;
           await stream.send(encodeWire(answer));
-          if (!relayAppInfoHello && agrees(ctx, features)) ctx.track(ctx.relay.refreshAppsForRelay(from));
+          if (!wantsRelayInfo && agreed) ctx.track(ctx.relay.refreshAppsForRelay(from));
           if (avatarAgreed) ctx.track(ctx.avatars.observe(device, message));
           if (sealedAgreed && (!admission.silent || sibling)) ctx.sealed?.startSync(sibling ? ctx.key : from);
           if (!admission.silent) ctx.track(observeProfileRevision(ctx, device, message.capabilities.profileRevision));
-          // a one-sided profile greeting must not advance pending friend-request retries.
-          if (!sibling && (message.capabilities.profileRevision === undefined ||
+          // discovery greetings must not trigger delivery or advance friend-request retries.
+          if (!sibling && !wantsRelayInfo && (message.capabilities.profileRevision === undefined ||
               answer.capabilities.profileRevision !== undefined)) arrived = from;
           if (!sibling && agreed && features?.[RELAY_PULL_FEATURE] === 1) {
             if (await refuses(ctx, from, RELAY_PULL_FEATURE, stream, admission.quiet)) return;
@@ -487,7 +487,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           if (admission.silent && !(relayAppInfo && message.type === "haruspex:relay-info")) continue;
           const reply = await serve(ctx, from, device, message);
           if (reply !== undefined) await stream.send(encodeWire(reply));
-          arrived = from;
+          if (message.type !== "haruspex:relay-info") arrived = from;
         }
       } catch (error) {
         if (quiet) {

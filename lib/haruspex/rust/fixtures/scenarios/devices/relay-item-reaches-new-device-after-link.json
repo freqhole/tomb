@@ -4,7 +4,8 @@
   "peers": {
     "nancy": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
     "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false, "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
-    "sluggo.phone": { "identity": "sluggo", "device": "phone", "apps": { "garden": { "name": "garden", "relay": "rollo" } } }
+    "sluggo.phone": { "identity": "sluggo", "device": "phone", "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "rollo": { "resourcePolicies": { "garden": { "v": 1, "knock": "friends", "memberInvites": false } } }
   },
   "steps": [
     { "offline": "nancy.phone" },
@@ -13,6 +14,10 @@
     { "settle": true },
     { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
     { "peer": "rollo", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo.phone", "do": "knock", "args": { "to": "rollo", "app": "garden", "scope": { "kind": "resource", "resourceId": "garden" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "decision": "accept", "role": "member" } },
     { "settle": true },
     { "offline": "rollo" },
     { "peer": "nancy", "do": "linkDevice", "args": { "device": "nancy.phone" } },

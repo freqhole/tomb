@@ -22,17 +22,23 @@ fn concurrent(a: &Event<'_>, b: &Event<'_>) -> bool {
 }
 
 pub(super) type Statuses<'a> = HashMap<&'a PeerKey, (DeviceStatus, Option<DeviceSuspensionReason>)>;
+pub(super) type Preview<'a> = Option<(&'a str, &'a [PeerKey])>;
+
+pub(super) fn understood(statement: &DeviceOpStatement, preview: Preview<'_>) -> bool {
+    statement.understood() || preview.is_some() && statement.succession_anchor().is_some()
+}
 
 /// members are valid events in causal order; standing must be recomputed for each view.
 pub(super) fn view<'a>(
     root: &PeerKey,
     members: impl Iterator<Item = &'a Event<'a>> + Clone,
+    preview: Preview<'_>,
 ) -> (Statuses<'a>, HashSet<usize>) {
     use DeviceOpKind::*;
     use DeviceStatus::*;
     use DeviceSuspensionReason::*;
 
-    let members = members.filter(|event| event.statement.understood());
+    let members = members.filter(|event| understood(event.statement, preview));
     let mut adds = HashMap::<_, Vec<_>>::new();
     let mut removals = HashMap::<_, Vec<_>>::new();
     for event in members.clone() {
@@ -56,10 +62,16 @@ pub(super) fn view<'a>(
         {
             continue;
         }
-        if !(*kind == RemoveKey && by == key)
-            && removals
-                .get(by)
+        let removed = |signer: &PeerKey| {
+            removals
+                .get(signer)
                 .is_some_and(|hits| hits.iter().any(|r| concurrent(r, event)))
+        };
+        if (!(*kind == RemoveKey && by == key) && removed(by))
+            || preview.is_some_and(|(id, signers)| {
+                matches!(event.statement.succession_anchor(), Some((found, Some(_))) if found == id)
+                    && signers.iter().any(removed)
+            })
         {
             continue;
         }

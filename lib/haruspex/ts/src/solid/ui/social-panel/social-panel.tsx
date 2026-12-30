@@ -10,7 +10,7 @@ import { parsePeerKey } from "../../../identity/foundation/index.js";
 import { useT } from "../i18n/context.jsx";
 import { findApp } from "../apps/app-directory.js";
 import type { AppView } from "../apps/app-directory.js";
-import { createPeerInviteDirectory } from "../apps/peer-invite-directory.js";
+import { createPeerAppDirectory, createPeerInviteDirectory } from "../apps/peer-invite-directory.js";
 import { createMemberAppDirectory } from "../apps/member-app-directory.js";
 import type { SecurityDevicesSectionProps } from "../devices/security-devices.jsx";
 import { InboxList } from "../inbox/inbox-list.jsx";
@@ -299,8 +299,12 @@ function ConnectedPanel(props: SocialPanelProps & {
     const friends = createMemo(() => new Map(view.snapshot.friends.groups
       .flatMap(group => group.friends.map(friend => [friend.person.id, friend] as const))));
     const invitePeer = "admin" in peer && "shares" in peer ? peer as LocalPeer | RemotePeer : undefined;
-    const inviteBinding = invitePeer ? createPeerInviteDirectory(() => props.appDirectory, invitePeer, () => props.hostShareConfig) : undefined;
-    const appDirectory = createMemo(() => inviteBinding?.directory() ?? props.appDirectory);
+    const localApps = invitePeer && "administeredResources" in invitePeer
+      ? createPeerAppDirectory(invitePeer, () => props.appDirectory ? false : revision()) : undefined;
+    const source = () => props.appDirectory ?? localApps;
+    const inviteBinding = invitePeer
+      ? createPeerInviteDirectory(source, invitePeer, () => props.hostShareConfig, () => !!props.appDirectory) : undefined;
+    const appDirectory = createMemo(() => inviteBinding?.directory() ?? source());
     const memberApps = createMemberAppDirectory(() => view.snapshot.access,
       "access" in peer ? peer : { apps: peer.apps },
       id => friends().get(id)?.person.name, run);

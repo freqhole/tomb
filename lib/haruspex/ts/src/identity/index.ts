@@ -21,6 +21,7 @@ export { createIdbPeerTrustStore, createPeerTrustSchema } from "./idb-peer-trust
 
 export * from "./foundation/index.js";
 export { UnavailableStrongAuthorizer } from "./strong-authorizer.js";
+export * from "./succession.js";
 
 export type { Signature, SignatureSuite, Signer, VerifySignature } from "./signing.js";
 export { ed25519Signer } from "./ed25519.js";

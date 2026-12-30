@@ -3,7 +3,9 @@
   "cast": ["nancy", "sluggo", "rollo", "fritzi"],
   "peers": {
     "nancy": { "disclosedApps": ["garden", "books"], "apps": { "garden": { "name": "garden", "relay": "rollo" }, "books": { "name": "books", "relay": "fritzi" } } },
-    "sluggo": { "disclosedApps": ["garden", "books"], "apps": { "garden": { "name": "garden", "relay": "rollo" }, "books": { "name": "books", "relay": "fritzi" } } }
+    "sluggo": { "disclosedApps": ["garden", "books"], "apps": { "garden": { "name": "garden", "relay": "rollo" }, "books": { "name": "books", "relay": "fritzi" } } },
+    "rollo": { "resourcePolicies": { "garden": { "v": 1, "knock": "friends", "memberInvites": false } } },
+    "fritzi": { "resourcePolicies": { "books": { "v": 1, "knock": "friends", "memberInvites": false } } }
   },
   "steps": [
     { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
@@ -15,6 +17,14 @@
     { "peer": "nancy", "do": "acceptRequest", "args": { "from": "fritzi" } },
     { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "rollo" } },
     { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "knock", "args": { "to": "rollo", "app": "garden", "scope": { "kind": "resource", "resourceId": "garden" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "knock", "args": { "to": "fritzi", "app": "books", "scope": { "kind": "resource", "resourceId": "books" } } },
+    { "settle": true },
+    { "peer": "fritzi", "do": "answerKnock", "args": { "app": "books", "decision": "accept", "role": "member" } },
     { "settle": true },
     { "offline": "sluggo" },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },

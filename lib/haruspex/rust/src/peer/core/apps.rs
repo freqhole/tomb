@@ -127,7 +127,7 @@ impl Context {
             })
             .await
             .map_err(|_| super::PeerError::Invalid("app registration failed"))?;
-        if super::joined_apps::accept(self, authority, app).await? || registered {
+        if super::access::joined_apps::accept(self, authority, app).await? || registered {
             self.changed();
         }
         if let Some(ctx) = self.weak.upgrade() {

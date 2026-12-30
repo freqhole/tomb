@@ -6,6 +6,9 @@ key and social state persist in IndexedDB; friend requests, profile details, pre
 and your copyable peer key are the ready-made haruspex panel. chat and file delivery are not
 part of this example.
 
+the first visit requests browser protection against storage eviction. the browser decides whether
+to prompt or grant it; if refused, the app still uses IndexedDB and does not ask again on reload.
+
 run `make pwa` for a persistent first-run app. to start fresh again, clear this site's data in
 your browser settings.
 

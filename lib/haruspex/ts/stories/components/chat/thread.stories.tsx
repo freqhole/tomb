@@ -245,7 +245,7 @@ const states = {
     },
   },
   "group delivery states": {
-    caption: "one line under the last message: the arrow and app icons for the relays holding it for offline members, muted circles for members who have it, filled circles for members who read it.",
+    caption: "group receipt preview only: one line could show app icons for relays, muted circles for delivery, and filled circles for readers. live group chat does not send read receipts.",
     args: { conversationId: "record-club-delivery", groups: mixedDeliveryThread },
   },
   reactions: {

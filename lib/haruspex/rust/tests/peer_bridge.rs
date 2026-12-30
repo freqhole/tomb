@@ -223,7 +223,7 @@ async fn empty_access_and_app_snapshots_still_signal_bridge_support() {
 
     assert_eq!(
         value["access"],
-        json!({"knocksIn": [], "knocksOut": [], "consent": [], "appGrants": []}),
+        json!({"knocksIn": [], "knocksOut": [], "consent": [], "appGrants": [], "joinedApps": []}),
     );
     assert_eq!(value["registeredApps"], json!([]));
     assert_eq!(value["deviceOps"], false);

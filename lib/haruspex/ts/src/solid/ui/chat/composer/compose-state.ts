@@ -7,10 +7,9 @@ export type ChatComposerContext = { kind: "reply"; quote: ChatReplyQuote } | { k
 export interface ChatComposeOptions {
   draft: Accessor<string>;
   setDraft(draft: string): void;
-  // a new message, or a reply when replyTo is set. needs: peer.sendMessage (chat.send with replyTo)
-  onSend(text: string, replyTo?: string): void;
-  // needs: peer.sendMessage (chat.edit)
-  onEdit(message: ChatMessage, text: string): void;
+  // return false when the action was refused and the composer should keep its draft.
+  onSend(text: string, replyTo?: string): boolean | void | Promise<boolean | void>;
+  onEdit(message: ChatMessage, text: string): boolean | void | Promise<boolean | void>;
 }
 
 // headless reply and edit state for one composer. a send clears the draft; editing borrows the draft and gives the old one back after.
@@ -45,14 +44,19 @@ export function createChatCompose(options: ChatComposeOptions) {
     },
     submit(text: string) {
       const current = target();
-      if (current?.kind === "edit") {
-        if (text.trim() && text !== current.message.text) options.onEdit(current.message, text);
-        options.setDraft(saved);
-      } else {
-        options.onSend(text, current?.message.id);
-        options.setDraft("");
-      }
-      setTarget(undefined);
+      const draft = options.draft();
+      const finish = (accepted: boolean | void) => {
+        if (accepted === false || target() !== current) return;
+        options.setDraft(current?.kind === "edit" ? saved : "");
+        setTarget(undefined);
+      };
+      const result = current?.kind === "edit"
+        ? text.trim() && text !== current.message.text ? options.onEdit(current.message, text) : undefined
+        : options.onSend(text, current?.message.id);
+      if (typeof result === "object") return result.then(accepted => {
+        if (options.draft() === draft) finish(accepted);
+      });
+      finish(result);
     },
   };
 }

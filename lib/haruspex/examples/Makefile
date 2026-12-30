@@ -19,7 +19,7 @@ help:
 	@printf '%s\n' \
 		'hello haruspex examples:' \
 		'  make install                 install the two frontend dependency sets' \
-		'  make smoke                   run the opt-in networked example smoke test' \
+		'  make smoke                   run the opt-in Rust bridge and networked smoke tests' \
 		'  make pwa [PORT=5173]         start hello-pwa (use another port for a second identity)' \
 		'  make tauri [NAME=default] [DATA=dir] [PORT=5174]  start hello-tauri' \
 		'  make cli [CLI_COMMAND=whoami]         run one hello-cli command' \
@@ -41,6 +41,8 @@ seal-wasm:
 	cd ../ts && npm run build:seal-wasm
 
 smoke:
+	npm --prefix ../ts run test:live-invite-bridge
+	npm --prefix ../ts run test:cross-runtime-smoke
 	npm --prefix ../ts run test:example-smoke
 
 pwa: seal-wasm

@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, waitFor, within } from "storybook/test";
+import { settleScenario } from "@freqhole/haruspex/testing";
 import { nancyAvatar } from "../../_data/cast";
 import { withPreviewWidth } from "../../_support/preview-width";
 import { autoplay } from "../../_support/autoplay";
@@ -19,7 +20,8 @@ type Story = StoryObj<typeof meta>;
 
 export const LocalProfile: Story = {
   tags: ["!dev", "long-play"],
-  render: () => <WelcomePanel />,
+  loaders: [() => ({ demo: {} })],
+  render: (_, { loaded }) => <WelcomePanel onReady={world => { loaded.demo.world = world; }} />,
   play: autoplay(async context => {
     const canvas = within(context.canvasElement);
     const t = storyTranslator(context.globals.locale);
@@ -189,6 +191,10 @@ export const LocalProfile: Story = {
     await waitFor(() => expect(sent.closest("[data-message-id]")?.querySelector('[data-status="delivered"]')).not.toBeNull());
     await context.userEvent.type(message, "/help{Enter}");
     await expect(await panel.findByText(/^okay i understand: \/help, \/mode, /, sentMessage, { timeout: 5000 })).toBeVisible();
+    // the sealed messages and receipts have their usual ingress budget.
+    const world = context.loaded.demo.world as Awaited<ReturnType<typeof createWelcomeDemoWorld>>;
+    world.clock.advance(60_000);
+    await settleScenario(world.env);
     await context.userEvent.type(message, "/mode noreply{Enter}");
     await expect(await panel.findByText("okay i switched to noreply.", sentMessage, { timeout: 5000 })).toBeVisible();
     await context.userEvent.click(trigger);

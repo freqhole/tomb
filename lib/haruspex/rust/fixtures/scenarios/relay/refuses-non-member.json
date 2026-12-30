@@ -1,0 +1,37 @@
+{
+  "name": "refuses-non-member",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "peers": {
+    "rollo": {
+      "hostedRelayApps": ["garden", "books", "unregistered"],
+      "resourcePolicies": {
+        "garden": {"v": 1, "knock": "anyone", "memberInvites": false},
+        "books": {"v": 1, "knock": "anyone", "memberInvites": false},
+        "foreign": {"v": 1, "knock": "anyone", "memberInvites": false}
+      },
+      "blockedResources": {"garden": ["sluggo"]}
+    }
+  },
+  "steps": [
+    {"peer":"rollo","do":"addFriend","args":{"to":"nancy"}},
+    {"settle":true},
+    {"peer":"nancy","do":"acceptRequest","args":{"from":"rollo"}},
+    {"settle":true},
+    {"peer":"nancy","do":"knock","args":{"to":"rollo","app":"books","scope":{"kind":"resource","resourceId":"books"}}},
+    {"settle":true},
+    {"peer":"rollo","do":"answerKnock","args":{"app":"books","decision":"accept","role":"viewer"}},
+    {"settle":true},
+    {"peer":"nancy","do":"probeRelay","args":{"to":"rollo","target":"sluggo","message":{"type":"haruspex:relay-put","v":2,"kind":"haruspex:mls","suite":"mls-1","payload":"YQ"}}},
+    {"peer":"nancy","expect":{"relayReply":{"result":"refused","reason":"app_not_allowed"}}},
+    {"peer":"nancy","do":"probeRelay","args":{"to":"rollo","target":"sluggo","message":{"type":"haruspex:relay-put","v":2,"kind":"haruspex:mls","suite":"mls-1","payload":"YQ","app":"foreign"}}},
+    {"peer":"nancy","expect":{"relayReply":{"result":"refused","reason":"app_not_allowed"}}},
+    {"peer":"nancy","do":"probeRelay","args":{"to":"rollo","target":"sluggo","message":{"type":"haruspex:relay-put","v":2,"kind":"haruspex:mls","suite":"mls-1","payload":"YQ","app":"unregistered"}}},
+    {"peer":"nancy","expect":{"relayReply":{"result":"refused","reason":"app_not_allowed"}}},
+    {"peer":"nancy","do":"probeRelay","args":{"to":"rollo","target":"sluggo","message":{"type":"haruspex:relay-put","v":2,"kind":"haruspex:mls","suite":"mls-1","payload":"YQ","app":"garden"}}},
+    {"peer":"nancy","expect":{"relayReply":{"result":"refused","reason":"not_a_member"}}},
+    {"peer":"sluggo","do":"probeRelay","args":{"to":"rollo","target":"nancy","message":{"type":"haruspex:relay-put","v":2,"kind":"haruspex:mls","suite":"mls-1","payload":"YQ","app":"garden"}}},
+    {"peer":"sluggo","expect":{"relayReply":{"result":"refused","reason":"not_a_member"}}},
+    {"peer":"nancy","do":"probeRelay","args":{"to":"rollo","target":"sluggo","message":{"type":"haruspex:relay-put","v":2,"kind":"haruspex:mls","suite":"mls-1","payload":"YQ","app":"books"}}},
+    {"peer":"nancy","expect":{"relayReply":{"result":"stored"}}}
+  ]
+}

@@ -30,14 +30,21 @@ pub enum RelayTargetForm {
     Locator,
 }
 
-/// who may hand a relay items of a kind.
+/// whether an app role suffices or an additional write-key proof is required.
+/// the existing registry names are retained for the shared codec.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum RelayHandOver {
     Friends,
-    /// a hub-class relay takes any peer with a valid write-key proof; a friend relay its friends.
+    /// the authenticated app member must also prove control of the slot's write key.
     WriteKeyOnHub,
+}
+
+impl RelayHandOver {
+    pub(crate) fn requires_write_key(self) -> bool {
+        self == Self::WriteKeyOnHub
+    }
 }
 
 /// default caps for one kind; `None` leaves only the relay-wide caps.

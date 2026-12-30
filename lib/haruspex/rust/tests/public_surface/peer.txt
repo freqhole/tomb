@@ -91,6 +91,7 @@ use IrohAddressBook
 use IrohPeer
 use IrohTransport
 use IrohTransportRuntime
+use JoinedApp
 use KnockAnswer
 use KnockAnswerOptions
 use KnockAudience

@@ -3,6 +3,7 @@
 mod app_data;
 mod consent;
 mod invites;
+pub(super) mod joined_apps;
 mod knocks;
 
 pub use consent::{

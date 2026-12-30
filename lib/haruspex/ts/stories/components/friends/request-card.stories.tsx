@@ -3,8 +3,6 @@ import { buildScenarioWorld, expectScenarioPasses, parseScenario, runScenario } 
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, within } from "storybook/test";
 import requestApps from "../../../../rust/fixtures/scenarios/peer-finish/friend-request-apps-direct-only.json?raw";
-// eslint-disable-next-line no-restricted-imports -- seed the live test store without crossing source/dist identity types.
-import { createSocialInboxStore } from "../../../src/inbox/index.js";
 import { people } from "../../_data/cast";
 import { storyTranslator } from "../../_support/pseudo";
 import { statesStory } from "../../_support/states";
@@ -51,16 +49,6 @@ export const LiveSharedAppHints: Story = {
     const scenario = parseScenario(JSON.parse(requestApps));
     const world = buildScenarioWorld(scenario);
     try {
-      for (const name of scenario.cast) {
-        const registry = createSocialInboxStore(world.stores[name]);
-        for (const [app, displayName] of Object.entries(scenario.peers?.[name]?.apps ?? {})) {
-          const name = typeof displayName === "string" ? displayName : displayName.name;
-          const result = await registry.registerApp({
-            app, name, kinds: [], version: 1,
-          });
-          if (!result.ok) throw new Error(`could not register ${app}: ${result.error.kind}`);
-        }
-      }
       expectScenarioPasses(await runScenario(scenario, world.env));
       return { requests: (await world.peers.sluggo.snapshot()).requests.incoming };
     } finally {

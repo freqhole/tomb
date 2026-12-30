@@ -2,6 +2,7 @@
 
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
+import { FREQHOLE_ROLE_HIERARCHY } from "../../../permissions/role-table.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
 import { AppDetail, type AppDetailActions, type AppDetailProps } from "./app-detail.jsx";
 import { AppInviteSheet } from "./app-invite-sheet.jsx";
@@ -44,6 +45,32 @@ it("lets an admin decide pending requests and hides admin sections from members"
   cleanup?.();
   const member = mount({ id: "skein", name: "skein", access: "member", knocks: [knock] }, { onKnockDecision });
   expect(button(member, "apps-knock-decline")).toBeUndefined();
+});
+
+it("requires confirmation before blocking an app member and hides the action from non-admins", () => {
+  const onMemberRole = vi.fn();
+  const app: AppView = {
+    id: "music", name: "music", access: "admin", roles: FREQHOLE_ROLE_HIERARCHY,
+    members: [
+      { person: { id: "sluggo", name: "sluggo", initials: "S", tone: "pink", description: "" }, role: "member" },
+      { person: { id: "root", name: "agnes", initials: "A", tone: "pink", description: "" }, role: "root" },
+    ],
+  };
+  const host = mount(app, { onMemberRole });
+  Array.from(host.querySelectorAll("[data-accordion-title]")).find(title => title.textContent === "apps-members")!.closest("button")!.click();
+  const block = button(host, "requests-action-block")!;
+  block.click();
+  expect(onMemberRole).not.toHaveBeenCalled();
+  button(host, "apps-edit-cancel")!.click();
+  expect(host.querySelector(".hx-flow-notice")).toBeNull();
+  block.click();
+  button(host.querySelector<HTMLElement>(".hx-flow-notice")!, "requests-action-block")!.click();
+  expect(onMemberRole).toHaveBeenCalledExactlyOnceWith("music", "sluggo", "blocked");
+  expect(button(host.querySelector<HTMLElement>('[data-member="root"]')!, "requests-action-block")).toBeUndefined();
+
+  cleanup?.();
+  const viewer = mount({ ...app, access: "member" }, { onMemberRole });
+  expect(button(viewer, "requests-action-block")).toBeUndefined();
 });
 
 it("shows authority trust on the app page without guessing that an identity is new", () => {

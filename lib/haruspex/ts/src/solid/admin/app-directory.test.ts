@@ -1,8 +1,17 @@
-import { createRoot } from "solid-js";
+// @vitest-environment jsdom
+
+import { createComponent, createRoot, createSignal } from "solid-js";
+import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import type { AdminDispatch } from "../../admin/dispatch.js";
 import type { KnockRow } from "../../admin/knocks.js";
 import type { KnockStore, KnockTransport } from "../../knock/types.js";
+import { createRemotePeer, type BridgeRequest } from "../../peer/remote.js";
+import { cast } from "../../testing/peer/cast.js";
+import { createLoopbackChannel } from "../../testing/peer/bridge-channel.js";
+import { createPeerAppDirectory, createPeerInviteDirectory } from "../ui/apps/peer-invite-directory.js";
+import { navigate } from "../ui/social-panel/route.js";
+import { SocialPanel } from "../ui/social-panel/social-panel.jsx";
 import { createAppHostDirectory, type AppHost } from "./app-directory.js";
 
 const knock: KnockRow = {
@@ -42,7 +51,7 @@ function fakeApp() {
 
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
-describe("createAppHostDirectory", () => {
+describe("app directories", () => {
   it("shows an administered app from its admin commands and acts through them", async () => {
     const app = fakeApp();
     const hosts: AppHost[] = [{ id: "freqhole", name: "placeholder", admin: app.dispatch }];
@@ -72,6 +81,158 @@ describe("createAppHostDirectory", () => {
     expect(directory.apps[0]?.knocks).toEqual([]);
     expect(directory.apps[0]?.name).toBe("freqhole two");
     expect(directory.canClearIcon).toBe(false);
+  });
+
+  function peerHost() {
+    const resource = { kind: "app", id: "wall" };
+    let hosting = true;
+    let requests = ["approve", "deny", "ignore"].map(id => ({
+      id, name: id, message: `please let me ${id}`, status: "pending", createdAt: 42,
+      nodeId: cast.sluggo.key,
+      trust: { requesterIdentity: cast.rollo.key, newIdentity: false, friend: true, otherApps: [] },
+    }));
+    let members = [
+      { id: "root", name: "nancy", role: "root", status: "active" },
+      { id: "admin", name: "agnes", role: "admin", status: "active" },
+      { id: "member", name: "rollo", role: "member", status: "active" },
+    ];
+    const ok = (value: unknown) => ({ ok: true as const, value });
+    const fail = (code: string, message = code) => ({ ok: false as const, error: { code, message } });
+    const call = vi.fn(({ method, params }: BridgeRequest) => {
+      switch (method) {
+        case "snapshot": return ok({
+          key: cast.nancy.key, name: "nancy", edges: [], pendingRequests: [], outboundRequests: [], online: [],
+          connection: "online", audience: "friends", reachability: "friends", findings: [],
+          ...(hosting ? { localAppHosts: ["wall"] } : {}),
+        });
+      case "notifications_set_context": return ok({});
+        case "administeredResources": return ok(hosting ? [resource, { kind: "hub", id: "hub" }, { kind: "app", id: "refused" }] : []);
+        case "listApps": return ok(ok([
+          { id: "wall", name: "necropolis wall", relayUse: "use" },
+          { id: "registered", name: "registered only", relayUse: "use" },
+        ]));
+        case "admin": {
+          if (!hosting || (params?.resource as typeof resource)?.id !== resource.id) return fail("not_admin");
+          const request = params?.request as { kind: string; id?: string; role?: string; proof?: unknown; options?: { offset: number } };
+          switch (request.kind) {
+            case "list_invites": return ok([]);
+            case "open": return ok(null);
+            case "list_members": return ok(request.options?.offset ? [] : members);
+            case "list_requests": return ok(requests);
+            case "decide": requests = requests.filter(row => row.id !== request.id); return ok(null);
+            case "change_role":
+            case "remove":
+              if (request.id === "root") return fail("root_protected", "root is structural");
+              if (members.find(member => member.id === request.id)?.role === "admin" &&
+                members.filter(member => member.role === "admin").length === 1) {
+                return fail("last_admin", "cannot remove or demote the last active admin");
+              }
+              if (request.kind === "remove") members = members.filter(member => member.id !== request.id);
+              else members = members.map(member => member.id === request.id ? { ...member, role: request.role! } : member);
+              return ok(null);
+          }
+        }
+      }
+      return fail("unknown_method");
+    });
+    const channel = createLoopbackChannel(call);
+    return {
+      peer: createRemotePeer(channel),
+      call,
+      request: (request: unknown) => ({ method: "admin", params: { resource, request } }),
+      loseAuthority: () => { hosting = false; channel.emit({ type: "changed" }); },
+    };
+  }
+
+  describe("peer-backed app administration", () => {
+    it("dispatches only to an authorized app, refreshes requests and members, and leaves proof to the authority", async () => {
+      const { peer, call, request, loseAuthority } = peerHost();
+      const root = createRoot(dispose => {
+        const [revision, revise] = createSignal(0);
+        const directory = createPeerAppDirectory(peer, revision);
+        const binding = createPeerInviteDirectory(() => directory, peer, undefined, () => false);
+        return { ...binding, dispose, refreshSource: () => revise(value => value + 1) };
+      });
+      try {
+        const { directory, refresh } = root;
+        await vi.waitFor(() => expect(directory()?.apps.map(app => app.id)).toEqual(["wall"]));
+        await refresh("wall");
+        expect(call.mock.calls.filter(([frame]) => frame.method === "admin" &&
+          (frame.params?.request as { kind: string }).kind === "list_requests")).toHaveLength(1);
+        const actions = directory()!;
+        expect(actions.apps[0]?.knocks?.[0]).toMatchObject({ person: { id: cast.rollo.key }, trust: { friend: true }, receivedAt: 42 });
+        await expect(actions.onCreateInvite?.("wall", { role: "admin" })).rejects.toThrow();
+        await expect(actions.onCreateInvite?.("registered", { role: "member" })).resolves.toBeUndefined();
+        actions.onMemberRole?.("registered", "member", "admin");
+        actions.onKnockDecision?.("wall", "approve", "approve", "member");
+        actions.onKnockDecision?.("wall", "deny", "decline");
+        actions.onKnockDecision?.("wall", "ignore", "ignore");
+        await vi.waitFor(() => expect(directory()?.apps[0]?.knocks).toEqual([]));
+        for (const [id, decision] of [["approve", { kind: "accept", role: "member" }], ["deny", { kind: "deny" }], ["ignore", { kind: "ignore" }]]) {
+          expect(call).toHaveBeenCalledWith(request({ kind: "decide", id, decision }));
+        }
+        expect(call.mock.calls.filter(([frame]) => frame.method === "admin").every(([frame]) =>
+          ["wall", "refused"].includes((frame.params?.resource as { id: string }).id))).toBe(true);
+        expect(call).not.toHaveBeenCalledWith(request(expect.objectContaining({ kind: "generate_invites" })));
+
+        actions.onRemoveMember?.("wall", "root");
+        await vi.waitFor(() => expect(directory()?.apps[0]?.error).toBe("root is structural"));
+        actions.onMemberRole?.("wall", "admin", "viewer");
+        await vi.waitFor(() => expect(directory()?.apps[0]?.error).toBe("cannot remove or demote the last active admin"));
+        const memberRole = () => directory()?.apps[0]?.members?.find(member => member.person.id === "member")?.role;
+        actions.onMemberRole?.("wall", "member", "admin");
+        await vi.waitFor(() => expect(memberRole()).toBe("admin"));
+        expect(call).toHaveBeenCalledWith(request({ kind: "change_role", id: "member", role: "admin" }));
+        actions.onMemberRole?.("wall", "member", "blocked");
+        await vi.waitFor(() => expect(memberRole()).toBe("blocked"));
+        actions.onRemoveMember?.("wall", "member");
+        await vi.waitFor(() => expect(directory()?.apps[0]?.members).toHaveLength(2));
+        expect(directory()?.apps[0]?.error).toBeUndefined();
+        loseAuthority();
+        root.refreshSource();
+        await vi.waitFor(() => expect(directory()?.apps).toEqual([]));
+      } finally {
+        root.dispose();
+      }
+    });
+
+    it("binds the existing panel without a supplied directory and hides admin UI after authority is lost", async () => {
+      const { peer, call, request, loseAuthority } = peerHost();
+      const host = document.body.appendChild(document.createElement("div"));
+      const dispose = render(() => createComponent(SocialPanel, {
+        peer, open: true, expandable: false, chat: "off", route: navigate({ kind: "admin-event", id: "wall" }),
+      }), host);
+      const detail = () => host.querySelector(".hx-app-detail");
+      try {
+        await vi.waitFor(() => expect(detail()?.textContent).toContain("necropolis wall"));
+        expect(detail()?.textContent).toContain("your friend");
+        expect(detail()?.querySelector(".hx-app-detail__new-invite")).not.toBeNull();
+        Array.from(detail()!.querySelectorAll("button")).find(button => button.textContent === "decline")!.click();
+        await vi.waitFor(() => expect(call).toHaveBeenCalledWith(request({ kind: "decide", id: expect.any(String), decision: { kind: "deny" } })));
+
+        Array.from(detail()!.querySelectorAll("[data-accordion-title]")).find(title => title.textContent === "members")!.closest("button")!.click();
+        const row = (id: string) => detail()!.querySelector<HTMLElement>(`[data-member="${id}"]`)!;
+        const blockButton = (id: string) => Array.from(row(id).querySelectorAll("button")).find(button => button.textContent === "block");
+        const block = (id: string) => {
+          blockButton(id)!.click();
+          row(id).querySelector<HTMLButtonElement>('.hx-flow-notice button[data-variant="danger"]')!.click();
+        };
+        expect(blockButton("root")).toBeUndefined();
+        block("admin");
+        await vi.waitFor(() => expect(detail()?.querySelector('[role="alert"]')?.textContent).toBe("cannot remove or demote the last active admin"));
+        expect(row("admin").querySelector("select")?.value).toBe("admin");
+        block("member");
+        await vi.waitFor(() => expect(row("member").querySelector("select")?.selectedOptions[0]?.textContent).toBe("blocked"));
+        expect(call).toHaveBeenCalledWith(request({ kind: "change_role", id: "member", role: "blocked" }));
+        expect(blockButton("member")).toBeUndefined();
+        expect(detail()?.querySelector('[role="alert"]')).toBeNull();
+        loseAuthority();
+        await vi.waitFor(() => expect(detail()).toBeNull());
+      } finally {
+        dispose();
+        host.remove();
+      }
+    });
   });
 
   it("hides an ignored request without answering it and shows a failed command's error", async () => {

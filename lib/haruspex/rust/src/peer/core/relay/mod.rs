@@ -18,8 +18,8 @@ use crate::{
     social::{
         decision_ids_for, Caller, FriendOutcome, FriendOutcomeProfile, FriendRequestOutcomeEvent,
         IncomingFriendRequest, Introduction, OriginProofError, RelayDelivery, RelayEvent,
-        RelayOriginBinding, RequestId, RequestSource, SocialError, SocialScope, SocialSnapshot,
-        UnixMillis, MAX_UNIX_MILLIS,
+        RelayOriginBinding, RequestId, RequestSource, SocialError, SocialScope, UnixMillis,
+        MAX_UNIX_MILLIS,
     },
 };
 
@@ -290,17 +290,6 @@ fn refused(reason: RelayRefusal) -> RelayAckReason {
         RelayRefusal::SlotConflict => RelayAckReason::SlotConflict,
         RelayRefusal::RateLimited => RelayAckReason::RateLimited,
     }
-}
-
-fn live_friend(snapshot: &SocialSnapshot, peer: &PeerKey) -> bool {
-    snapshot.edges.iter().any(|edge| {
-        edge.deleted_at.is_none()
-            && edge.peer_key.as_ref() == Some(peer)
-            && matches!(
-                edge.status,
-                crate::friend::FriendStatus::Accepted | crate::friend::FriendStatus::Allowed
-            )
-    })
 }
 
 fn peer_scope<'a>(ctx: &Context, peers: impl IntoIterator<Item = &'a PeerKey>) -> SocialScope {

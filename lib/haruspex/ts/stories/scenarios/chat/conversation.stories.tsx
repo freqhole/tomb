@@ -1,7 +1,9 @@
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { Workspace, useT } from "@freqhole/haruspex/solid/ui";
-import { buildWorld, cast, settleScenario } from "@freqhole/haruspex/testing";
+import { buildWorld, cast, castWorld, settleScenario, type SeededWorld } from "@freqhole/haruspex/testing";
+import { createManagedSeal, createMemorySealStore, type ManagedSeal } from "@freqhole/haruspex/seal";
+import { sha256 } from "@noble/hashes/sha256.js";
 import { onCleanup } from "solid-js";
 import { people } from "../../_data/cast";
 import { autoplay } from "../../_support/autoplay";
@@ -35,6 +37,96 @@ const meta = {
 export default meta;
 
 const TYPED = "see you at six";
+
+async function loadClearConversation() {
+  const names = ["nancy", "rollo"] as const;
+  const seals = new Map<string, ManagedSeal>();
+  let world: SeededWorld | undefined;
+  const close = async () => {
+    try {
+      await Promise.all(Object.values(world?.peers ?? {}).map(peer => peer.close()));
+    } finally {
+      for (const seal of seals.values()) seal.free();
+    }
+  };
+  try {
+    for (const name of names) seals.set(name, await createManagedSeal({
+      store: createMemorySealStore(), me: { seed: sha256(`haruspex-cast:${name}`), identity: cast[name].key },
+    }));
+    const active = world = await buildWorld(names, { peerOptions: name => ({ chat: { seal: seals.get(name)! } }) });
+    const { nancy, rollo } = active.peers;
+    const thread = await rollo.chat.open(cast.nancy.key);
+    if (!thread.ok) throw new Error("could not open conversation");
+    const incoming = async (text: string) => {
+      active.clock.advance(10 * 60_000);
+      if (!(await rollo.chat.send(thread.value, { text })).ok) throw new Error("could not send chat");
+      await settleScenario(active.env);
+    };
+    const clear = fn(nancy.chat.clear).mockResolvedValueOnce({ ok: false, reason: "failed", detail: "" });
+    return { peer: { ...nancy, chat: { ...nancy.chat, clear } }, close, clear, incoming };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+export const ClearConversation: StoryObj<typeof meta> = {
+  name: "clear locally, then receive a new message",
+  parameters: { haruspex: { edgeToEdge: true } },
+  loaders: [loadClearConversation],
+  render: (_args, { loaded }) => {
+    const { peer, close } = loaded as Awaited<ReturnType<typeof loadClearConversation>>;
+    onCleanup(() => { void close().catch(error => console.error("could not close conversation peers", error)); });
+    return <div style={{ height: "100dvh" }}>
+      <Workspace peer={peer} notificationFocused={false} />
+    </div>;
+  },
+  play: autoplay(async ({ canvasElement, globals, loaded, userEvent }) => {
+    const t = storyTranslator(globals.locale);
+    const { clear, incoming } = loaded as Awaited<ReturnType<typeof loadClearConversation>>;
+    const previous = castWorld.chats.find(chat => chat.id === "chat-nancy-rollo")!.messages.at(-1)!.text;
+    const row = () => Array.from(canvasElement.querySelectorAll(".hx-people-row--friend"))
+      .find(element => element.querySelector("[data-row-title] strong")?.textContent === people.rollo.name);
+    const badge = () => row()?.querySelector(".hx-chat-inline__badge") ?? null;
+    await waitFor(() => expect(badge()).not.toBeNull());
+    // the virtual sidebar can replace the row while the seeded peers finish connecting.
+    row()?.querySelector<HTMLButtonElement>("[data-row-trigger]")?.click();
+    const view = await waitFor(() => {
+      const view = canvasElement.querySelector<HTMLElement>(".hx-chat-inline");
+      if (!view) throw new Error("friend view missing");
+      return view;
+    }, { onTimeout: error => error });
+    const chat = within(view);
+    await chat.findByText(previous);
+    const ask = async () => {
+      await userEvent.click(chat.getByRole("button", { name: t("devices-row-actions", { name: people.rollo.name }) }));
+      await userEvent.click(await within(canvasElement.ownerDocument.body).findByRole("menuitem", { name: t("chat-clear") }));
+      return within(await chat.findByRole("region", { name: t("chat-clear-question") }));
+    };
+    const cancel = (await ask()).getByRole("button", { name: t("chat-cancel") });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    await userEvent.click(cancel);
+    expect(clear).not.toHaveBeenCalled();
+    expect(chat.getByText(previous)).toBeVisible();
+    expect(badge()).not.toBeNull();
+
+    const prompt = await ask();
+    await userEvent.click(prompt.getByRole("button", { name: t("chat-clear") }));
+    await waitFor(() => expect(chat.getByRole("alert")).toHaveTextContent(t("chat-clear-failed")));
+    expect(chat.getByText(previous)).toBeVisible();
+    expect(badge()).not.toBeNull();
+
+    await userEvent.click(prompt.getByRole("button", { name: t("chat-clear") }));
+    await chat.findByText(t("chat-no-messages"));
+    await waitFor(() => expect(badge()).toBeNull());
+    expect(chat.queryByRole("alert")).toBeNull();
+    expect(view).toBeVisible();
+
+    await incoming("the shop is open again");
+    expect(await chat.findByText("the shop is open again")).toBeVisible();
+    expect(chat.queryByText(previous)).toBeNull();
+  }),
+};
 
 export const Viewport: StoryObj<typeof meta> = {
   parameters: { haruspex: { edgeToEdge: true } },

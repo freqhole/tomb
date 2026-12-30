@@ -72,6 +72,30 @@ function transactionComplete(tx: IDBTransaction): Promise<void> {
   });
 }
 
+function orderedRows(store: IDBObjectStore, query: IDBKeyRange, count: number, direction: "next" | "prev"): Promise<unknown[]> {
+  const bulk = store as IDBObjectStore & {
+    getAllRecords?(options: { query: IDBKeyRange; count: number; direction: "next" | "prev" }): IDBRequest<{ value: unknown }[]>;
+  };
+  if (typeof bulk.getAllRecords === "function") {
+    return request(bulk.getAllRecords({ query, count, direction })).then(rows => rows.map(row => row.value));
+  }
+  return new Promise((resolve, reject) => {
+    const found: unknown[] = [];
+    const cursor = store.openCursor(query, direction);
+    cursor.onerror = () => reject(cursor.error ?? new Error("IndexedDB cursor failed"));
+    cursor.onsuccess = () => {
+      const row = cursor.result;
+      if (row === null) {
+        resolve(found);
+        return;
+      }
+      found.push(row.value);
+      if (found.length === count) resolve(found);
+      else row.continue();
+    };
+  });
+}
+
 /** isolated IndexedDB-backed social snapshot adapter. */
 export function createIndexedDbSocialStore(
   databaseName: string,
@@ -142,6 +166,7 @@ export function createIndexedDbSocialStore(
         readonly entry: OrderedEntry;
         readonly inserted: boolean;
       }>();
+      const orderedPageReads = new Map<string, OrderedEntry>();
       let closed = false;
       let finalized = false;
 
@@ -271,12 +296,15 @@ export function createIndexedDbSocialStore(
             orderedWrites.set(key, { ...pending, entry: clone({ ...pending.entry, value: parsed.value }) });
             return true;
           }
-          const tx = db.transaction(ORDERED_STORE, "readonly");
-          const row = await request(tx.objectStore(ORDERED_STORE).index(ORDERED_ID_INDEX)
-            .get([ownerKey, orderedKind, orderedStream, parsed.id]));
-          await transactionComplete(tx);
-          if (row === undefined) return false;
-          const previous = parseOrderedEntry(storedEntry(row));
+          let previous = orderedPageReads.get(key);
+          if (previous === undefined) {
+            const tx = db.transaction(ORDERED_STORE, "readonly");
+            const row = await request(tx.objectStore(ORDERED_STORE).index(ORDERED_ID_INDEX)
+              .get([ownerKey, orderedKind, orderedStream, parsed.id]));
+            await transactionComplete(tx);
+            if (row === undefined) return false;
+            previous = parseOrderedEntry(storedEntry(row));
+          }
           orderedWrites.set(key, {
             kind: orderedKind, stream: orderedStream, entry: clone({ ...previous, value: parsed.value }), inserted: false,
           });
@@ -299,28 +327,19 @@ export function createIndexedDbSocialStore(
               ? IDBKeyRange.bound(prefix, [...prefix, parsed.before.at, parsed.before.id], false, true)
               : IDBKeyRange.bound(prefix, [...prefix, []]);
           const tx = db.transaction(ORDERED_STORE, "readonly");
-          const rows = await new Promise<unknown[]>((resolve, reject) => {
-            const found: unknown[] = [];
-            const cursor = tx.objectStore(ORDERED_STORE)
-              .openCursor(range, parsed.after !== undefined ? "next" : "prev");
-            cursor.onerror = () => reject(cursor.error ?? new Error("IndexedDB cursor failed"));
-            cursor.onsuccess = () => {
-              const row = cursor.result;
-              if (row === null || found.length >= parsed.limit) {
-                resolve(found);
-                return;
-              }
-              found.push(row.value);
-              row.continue();
-            };
-          });
+          const rows = await orderedRows(tx.objectStore(ORDERED_STORE), range, parsed.limit,
+            parsed.after !== undefined ? "next" : "prev");
           await transactionComplete(tx);
           const pending = [...orderedWrites.values()]
             .filter((write) => write.inserted && write.kind === orderedKind && write.stream === orderedStream)
             .map((write) => write.entry);
+          // a following replacement can reuse this page's cursor; commit checks the owner version.
+          orderedPageReads.clear();
           const stored = rows.map((row) => {
             const entry = parseOrderedEntry(storedEntry(row));
-            return orderedWrites.get(JSON.stringify([orderedKind, orderedStream, entry.id]))?.entry ?? entry;
+            const key = JSON.stringify([orderedKind, orderedStream, entry.id]);
+            orderedPageReads.set(key, entry);
+            return orderedWrites.get(key)?.entry ?? entry;
           });
           return selectOrderedPage([...stored, ...pending], parsed).map(clone);
         },

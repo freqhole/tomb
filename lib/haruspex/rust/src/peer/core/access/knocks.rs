@@ -30,7 +30,8 @@ enum Exchange {
     Outcome(KnockStatus),
 }
 
-#[cfg(all(test, feature = "test-utils"))]
+#[cfg(test)]
+#[cfg(feature = "test-utils")]
 mod tests {
     use super::*;
     use crate::{

@@ -21,13 +21,31 @@ pub enum ResourceKnockPolicy {
     Off,
 }
 
-/// authority-local, versioned admission settings for one resource.
+/// who may hand this resource's relay new items.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceRelayHoldFor {
+    #[default]
+    Members,
+    Nobody,
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+#[non_exhaustive]
+pub struct ResourceRelayPolicy {
+    pub hold_for: ResourceRelayHoldFor,
+}
+
+/// authority-local, versioned admission and relay settings for one resource.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResourcePolicy {
     pub v: u8,
     pub knock: ResourceKnockPolicy,
     pub member_invites: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<ResourceRelayPolicy>,
 }
 
 impl Default for ResourcePolicy {
@@ -36,6 +54,7 @@ impl Default for ResourcePolicy {
             v: 1,
             knock: ResourceKnockPolicy::Friends,
             member_invites: false,
+            relay: None,
         }
     }
 }
@@ -266,6 +285,26 @@ pub trait ResourceHost: Send + Sync {
         resource: &Resource,
         identity: &crate::identity::PeerKey,
     ) -> Result<Option<RoleGrant>, StoreError>;
+
+    /// the live identity role on this exact resource, with no ancestor or friend fallback.
+    async fn live_role(
+        &self,
+        resource: &Resource,
+        identity: &crate::identity::PeerKey,
+        now: i64,
+    ) -> Result<Option<Role>, StoreError> {
+        match self.standing(resource, identity).await {
+            Ok(standing) => Ok(standing
+                .filter(|grant| {
+                    grant.role >= Role::Viewer
+                        && grant.removed_at.is_none()
+                        && grant.expires_at.is_none_or(|expires| expires > now)
+                })
+                .map(|grant| grant.role)),
+            Err(StoreError::NotFound) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
 
     /// atomically writes the app grant and finalizes its inbound knock receipt.
     async fn admit(

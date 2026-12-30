@@ -9,11 +9,13 @@ import { adminUserOps, type AdminUserSummary } from "../../admin/users.js";
 import { sendKnock } from "../../knock/requester.js";
 import type { KnockScope, KnockStore, KnockTransport } from "../../knock/types.js";
 import type { PersonView } from "../../panel/view-models/add-friend.js";
-import { accentToneFor } from "../../state/accent-color.js";
 import { imageSchema, serverInfoSchema } from "./schema.js";
 import type {
   AppAccess, AppDetailsPatch, AppDirectory, AppKnockDecision, AppKnockView, AppMemberView, AppRole, AppView,
 } from "../ui/apps/app-directory.js";
+import { appAccountPerson } from "../ui/apps/peer-invite-directory.js";
+
+export { appAccountPerson };
 
 /** one app the panel can show, and how to reach it. */
 export interface AppHost {
@@ -69,18 +71,6 @@ interface AppState {
   error?: string;
 }
 
-/** a person for an app account or requester, with a tone that stays put for the same id. */
-export function appAccountPerson(id: string, username: string): PersonView {
-  const name = username.trim() || id.slice(0, 12);
-  return {
-    id,
-    name,
-    initials: name.split(/\s+/).slice(0, 2).map(word => [...word][0] ?? "").join("").toUpperCase(),
-    tone: accentToneFor(id),
-    description: "",
-  };
-}
-
 /** the mime type of base64 image bytes, from their first few characters. */
 function imageDataUrl(data: string): string {
   const mime = data.startsWith("iVBOR") ? "image/png"
@@ -90,9 +80,6 @@ function imageDataUrl(data: string): string {
     : "image/webp";
   return `data:${mime};base64,${data}`;
 }
-
-// root administers the app like any admin; every other role keeps the name the app gave it.
-const appRole = (role: string): AppRole => role === "root" ? "admin" : role;
 
 /** binds `AppDirectory` to app hosts; call it inside a component or root. */
 export function createAppHostDirectory(options: AppHostDirectoryOptions): AppHostDirectory {
@@ -147,7 +134,7 @@ export function createAppHostDirectory(options: AppHostDirectoryOptions): AppHos
       const members = live.map((user): AppMemberView => {
         const id = user.haruspex_user_id ?? user.id;
         userIds.set(id, user.id);
-        return { person: person(appId, { id, username: user.username }), role: appRole(user.role) };
+        return { person: person(appId, { id, username: user.username }), role: user.role === "root" ? "admin" : user.role };
       });
       const knocks = rows.filter(row => row.status === "pending").map(row => ({
         id: row.id,

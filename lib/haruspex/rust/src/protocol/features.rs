@@ -15,6 +15,7 @@ pub const GROUPS_VERSION: u32 = 2;
 /// seal manager, not by [`haruspex_features`].
 pub const SEAL_TICKETS_FEATURE: &str = "seal-tickets";
 pub const SEAL_TICKETS_VERSION: u32 = 1;
+pub const IDENTITY_SUCCESSION_FEATURE: &str = "identity-succession";
 
 pub fn haruspex_features() -> Features {
     Features::from([

@@ -3,7 +3,8 @@
   "cast": ["nancy", "nancy.phone", "sluggo", "rollo"],
   "peers": {
     "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
-    "nancy.phone": { "identity": "nancy", "device": "phone" }
+    "nancy.phone": { "identity": "nancy", "device": "phone" },
+    "rollo": { "resourcePolicies": { "garden": { "v": 1, "knock": "friends", "memberInvites": false } } }
   },
   "steps": [
     { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
@@ -12,17 +13,21 @@
     { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
     { "peer": "rollo", "do": "acceptRequest", "args": { "from": "sluggo" } },
     { "settle": true },
+    { "peer": "sluggo", "do": "knock", "args": { "to": "rollo", "app": "garden", "scope": { "kind": "resource", "resourceId": "garden" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "decision": "accept", "role": "member" } },
+    { "settle": true },
     { "advance": "1m" },
-    { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "target": "nancy", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:app", "suite": "hpke-1", "payload": "YQ" } } },
+    { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "target": "nancy", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:app", "suite": "hpke-1", "app": "garden", "payload": "YQ" } } },
     { "peer": "sluggo", "expect": { "relayReply": { "result": "stored" } } },
-    { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "target": "nancy.phone", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:app", "suite": "hpke-1", "payload": "Yg" } } },
+    { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "target": "nancy.phone", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:app", "suite": "hpke-1", "app": "garden", "payload": "Yg" } } },
     { "peer": "sluggo", "expect": { "relayReply": { "result": "stored" } } },
     { "peer": "rollo", "expect": { "relayHeldFor": ["nancy", "nancy.phone"] } },
     { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-forget", "v": 2, "device": "ed25519-v1:63a3db5bd4b91654f9290114ebf2225bcc2c6984d98c4c2e3772d0f8620abd71", "sig": { "suite": "ed25519-v1", "value": "UvKv_yC14FtWLk5CG98d9CM8QqAh5J7KcTj_Q-jAtugvR9qmui21HP2xUiAoxkp3BI0KlQVS9nqPWtPM0hI7Bw" } } } },
     { "peer": "sluggo", "expect": { "relayReply": { "type": "haruspex:relay-removed", "removed": 0 } } },
     { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-forget", "v": 2, "device": "ed25519-v1:63a3db5bd4b91654f9290114ebf2225bcc2c6984d98c4c2e3772d0f8620abd71", "sig": { "suite": "ed25519-v1", "value": "gMqWWMlZKUAv1QoORpnZURheZzY2qUOYnJ2pJIhr6upt_R6ulK2xlH5rTTOmFcdADwFIArL2fFX545Da4lkMAw" } } } },
     { "peer": "sluggo", "expect": { "relayReply": { "type": "haruspex:relay-removed", "removed": 0 } } },
-    { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-forget", "v": 2, "device": "ed25519-v1:63a3db5bd4b91654f9290114ebf2225bcc2c6984d98c4c2e3772d0f8620abd71" }, "thenTarget": "nancy.phone", "then": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:app", "suite": "hpke-1", "payload": "ZA" } } },
+    { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-forget", "v": 2, "device": "ed25519-v1:63a3db5bd4b91654f9290114ebf2225bcc2c6984d98c4c2e3772d0f8620abd71" }, "thenTarget": "nancy.phone", "then": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:app", "suite": "hpke-1", "app": "garden", "payload": "ZA" } } },
     { "peer": "sluggo", "expect": { "relayReply": { "result": "stored" } } },
     { "peer": "rollo", "expect": { "relayHeldFor": ["nancy", "nancy.phone"] } },
     { "peer": "nancy", "do": "eraseDevice", "args": { "report": {
@@ -31,9 +36,9 @@
     } } },
     { "settle": true },
     { "peer": "rollo", "expect": { "relayHeldFor": ["nancy.phone"] } },
-    { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "target": "nancy", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:app", "suite": "hpke-1", "payload": "Yw" } } },
+    { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "target": "nancy", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:app", "suite": "hpke-1", "app": "garden", "payload": "Yw" } } },
     { "peer": "sluggo", "expect": { "relayReply": { "result": "refused", "reason": "target_not_allowed" } } },
-    { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "target": "nancy.phone", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:app", "suite": "hpke-1", "payload": "Yw" } } },
+    { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "target": "nancy.phone", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:app", "suite": "hpke-1", "app": "garden", "payload": "Yw" } } },
     { "peer": "sluggo", "expect": { "relayReply": { "result": "stored" } } }
   ]
 }

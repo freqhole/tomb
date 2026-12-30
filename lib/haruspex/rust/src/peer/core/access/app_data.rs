@@ -213,7 +213,7 @@ enum HostedAdmission {
 
 impl Context {
     async fn joined_with(&self, app: &str, authority: &PeerKey) -> Result<bool, PeerError> {
-        super::super::joined_apps::contains(self.options.store.as_ref(), authority, app).await
+        super::joined_apps::contains(self.options.store.as_ref(), authority, app).await
     }
 
     async fn hosted_app_admission(

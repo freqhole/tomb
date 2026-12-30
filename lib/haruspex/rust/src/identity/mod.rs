@@ -20,6 +20,7 @@ pub mod lookup;
 pub mod signing;
 pub mod sqlite;
 pub mod store;
+pub mod succession;
 
 mod strong_authorizer;
 

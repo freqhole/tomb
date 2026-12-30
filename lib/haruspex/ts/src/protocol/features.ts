@@ -41,6 +41,7 @@ export const INBOX_VERSION = 1;
 /** the seal tickets direct exchange; advertised with its handler, not by this constant alone. */
 export const SEAL_TICKETS_FEATURE = "seal-tickets";
 export const SEAL_TICKETS_VERSION = 1;
+export const IDENTITY_SUCCESSION_FEATURE = "identity-succession";
 
 /** the features this haruspex build advertises in hello and hello-ok `capabilities.features`. */
 export const HARUSPEX_FEATURES: FeatureMap = { relay: 1 };

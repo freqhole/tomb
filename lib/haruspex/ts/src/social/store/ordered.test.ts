@@ -109,6 +109,7 @@ describe.each(adapters)("ordered entries (%s)", (_, open) => {
     const store = await seeded();
     const stale = await store.begin();
     const winner = await store.begin();
+    await stale.pageOrdered("chat_message", "t1", { limit: 10 });
     expect(await stale.replaceOrdered("chat_message", "t1", "a", "stale")).toBe(true);
     expect(await winner.replaceOrdered("chat_message", "t1", "a", "winner")).toBe(true);
     await winner.commit();

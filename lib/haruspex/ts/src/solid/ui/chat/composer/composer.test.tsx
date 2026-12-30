@@ -198,4 +198,21 @@ describe("chat composer reply and edit", () => {
       dispose();
     }
   });
+
+  it("keeps a rejected edit and restores the old draft only after a successful retry", async () => {
+    const [draft, setDraft] = createSignal("unsent message");
+    const onEdit = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const compose = createChatCompose({ draft, setDraft, onSend: vi.fn(), onEdit });
+    compose.edit(message("b", "original"));
+    setDraft("replacement");
+
+    await compose.submit(draft());
+    expect(compose.context()).toEqual({ kind: "edit" });
+    expect(draft()).toBe("replacement");
+
+    await compose.submit(draft());
+    expect(onEdit).toHaveBeenLastCalledWith(message("b", "original"), "replacement");
+    expect(compose.context()).toBeUndefined();
+    expect(draft()).toBe("unsent message");
+  });
 });

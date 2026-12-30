@@ -98,14 +98,17 @@ function WelcomeDemo(props: { world: Awaited<ReturnType<typeof createWelcomeDemo
 }
 
 /** the welcome sample in the popover panel, or in the responsive workspace when `workspace` is set. */
-export function WelcomePanel(props: { workspace?: boolean }) {
+export function WelcomePanel(props: { workspace?: boolean; onReady?: (world: Awaited<ReturnType<typeof createWelcomeDemoWorld>>) => void }) {
   const [world, setWorld] = createSignal<Awaited<ReturnType<typeof createWelcomeDemoWorld>>>();
   const [error, setError] = createSignal<string>();
   let disposed = false;
   onMount(() => {
     void createWelcomeDemoWorld().then(async current => {
       if (disposed) await current.close();
-      else setWorld(current);
+      else {
+        setWorld(current);
+        props.onReady?.(current);
+      }
     }).catch(cause => {
       console.error("could not prepare welcome sample", cause);
       if (!disposed) setError(cause instanceof Error ? cause.message : String(cause));

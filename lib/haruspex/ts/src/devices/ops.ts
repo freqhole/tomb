@@ -5,7 +5,7 @@
 // stored as truth: it is derived from the operations by a pure function, so two replicas that
 // hold the same operations always agree, whatever order they arrived in.
 
-import type { PeerKey } from "../identity/index.js";
+import type { PeerKey } from "../identity/foundation/types.js";
 import type { Signature, VerifySignature } from "../identity/signing.js";
 import type { UnixMillis } from "../social/core/primitives.js";
 

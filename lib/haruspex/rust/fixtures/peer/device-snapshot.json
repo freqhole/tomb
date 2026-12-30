@@ -1,5 +1,5 @@
 {
-  "access": { "appGrants": [], "consent": [], "knocksIn": [], "knocksOut": [] },
+  "access": { "appGrants": [], "consent": [], "joinedApps": [], "knocksIn": [], "knocksOut": [] },
   "appVisibility": true,
   "audience": "friends",
   "avatars": {},
