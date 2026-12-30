@@ -13,7 +13,8 @@ use AppSend
 use AvatarView
 use BackupDatasetUsage
 use BackupEnabled
-use BackupExportError
+use BackupExportSummary
+use BackupFile
 use BackupHubUsage
 use BackupReason
 use BackupRestored
@@ -61,6 +62,8 @@ use EraseOutcome
 use EraseRecipient
 use EraseReport
 use EraseRetract
+use ExportAvatar
+use FriendHostedApp
 use GroupCreateOptions
 use GroupError
 use GroupErrorCode
@@ -104,6 +107,7 @@ use LinkHostOptions
 use LinkHostResult
 use LinkOfferOptions
 use LinkRequestHook
+use LinkedHostedApp
 use ManagedSeal
 use NewDeviceLink
 use Notification
@@ -184,6 +188,10 @@ use ShareDraft
 use ShareFailure
 use ShareFilter
 use StatusHandler
+use StorageKind
+use StorageKindUsage
+use StorageReport
+use StorageReportError
 use StoredChatMessage
 use Stream
 use StreamHandler

@@ -44,21 +44,22 @@ pub use core::{
     AppError, AppExtensions, AppRegistration, AvatarView, ChangeHook, ConsentAccess,
     ConsentRequest, ConsentScopes, DeviceChangeRefusal, DeviceLinkApproval, DeviceLinkError,
     DevicePlatform, EraseNotice, EraseOutcome, EraseRecipient, EraseReport, EraseRetract,
-    GroupCreateOptions, GroupError, GroupErrorCode, InviteInput, InviteResult, KnockAnswer,
-    KnockAnswerOptions, KnockAudience, KnockError, KnockErrorCode, LinkBundleImport, LinkHost,
-    LinkHostError, LinkHostOptions, LinkHostResult, LinkOfferOptions, LinkRequestHook,
-    NewDeviceLink, PeerAccess, PeerApps, PeerConsent, PeerCore, PeerDeviceLink, PeerDeviceOptions,
-    PeerError, PeerFinding, PeerGroupsSnapshot, PeerInvites, PeerLimits, PeerOptions, PeerProfile,
-    PeerRelayOptions, PeerSettings, PeerSigner, PeerSnapshot, PeerSyncOptions, ProfilePatch,
-    ProfileUpdateError, RequestsAnswer, ScopedError, ScopedPeer, SettingLock, SettingLocks,
-    SettingName, SettingsPatch, VersionNotice, WipePort, ERASE_WINDOW_MS, PEER_CORE_APP,
+    FriendHostedApp, GroupCreateOptions, GroupError, GroupErrorCode, InviteInput, InviteResult,
+    KnockAnswer, KnockAnswerOptions, KnockAudience, KnockError, KnockErrorCode, LinkBundleImport,
+    LinkHost, LinkHostError, LinkHostOptions, LinkHostResult, LinkOfferOptions, LinkRequestHook,
+    LinkedHostedApp, NewDeviceLink, PeerAccess, PeerApps, PeerConsent, PeerCore, PeerDeviceLink,
+    PeerDeviceOptions, PeerError, PeerFinding, PeerGroupsSnapshot, PeerInvites, PeerLimits,
+    PeerOptions, PeerProfile, PeerRelayOptions, PeerSettings, PeerSigner, PeerSnapshot,
+    PeerSyncOptions, ProfilePatch, ProfileUpdateError, RequestsAnswer, ScopedError, ScopedPeer,
+    SettingLock, SettingLocks, SettingName, SettingsPatch, VersionNotice, WipePort,
+    ERASE_WINDOW_MS, PEER_CORE_APP,
 };
 #[cfg(feature = "backup")]
 pub use core::{
-    BackupDatasetUsage, BackupEnabled, BackupHubUsage, BackupReason, BackupRestored, BackupState,
-    BackupStatus, BackupUsage, PeerBackup, PeerBackupError, PrfUnavailable,
+    BackupDatasetUsage, BackupEnabled, BackupExportSummary, BackupFile, BackupHubUsage,
+    BackupReason, BackupRestored, BackupState, BackupStatus, BackupUsage, ExportAvatar, PeerBackup,
+    PeerBackupError, PrfUnavailable,
 };
-pub use core::{BackupExportError, JoinedApp, PreparedItem, RelayUse};
 pub use core::{
     CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatDeleteScope, ChatDeletion, ChatEdited,
     ChatError, ChatErrorCode, ChatEvent, ChatListener, ChatMessageStatus, ChatPage, ChatReaction,
@@ -73,7 +74,9 @@ pub use core::{
     OutboxPage, OutboxStatus, PeerOutbox,
 };
 pub use core::{InboxUndo, PeerInbox, PeerNotifications};
+pub use core::{JoinedApp, PreparedItem, RelayUse};
 pub use core::{PeerShares, ShareCounts, ShareDraft, ShareFailure, ShareFilter};
+pub use core::{StorageKind, StorageKindUsage, StorageReport, StorageReportError};
 pub use ids::RandomIds;
 #[cfg(feature = "iroh")]
 pub use iroh_transport::{

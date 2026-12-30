@@ -106,6 +106,34 @@ function makePeer() {
   };
 }
 
+it("gates admission commands and never echoes a failed invite", async () => {
+  const { peer } = makePeer();
+  const code = "synthetic-invite-secret";
+  const redeem = vi.fn(async () => { throw new Error(code); });
+  const knockForApp = vi.fn(async () => ({ ok: true as const, value: "request" }));
+  const bot = start({
+    ...peer,
+    invites: { redeem },
+    access: { knockForApp },
+  }, persona({ chat: {
+    behavior: "noReply", commands: { scope: "owner", enabled: ["/redeem-invite", "/ask-access"] },
+  } }), createManualClock(), createSeqIds("admission"), { owner: cast.sluggo.key });
+  const args = `${cast.fritzi.key} wall`;
+  try {
+    expect(await bot.runCommand(cast.nancy.key, `/redeem-invite ${args} ${code}`)).toContain("won't run");
+    expect(await bot.runCommand(cast.nancy.key, `/ask-access ${args}`)).toContain("won't run");
+    expect(redeem).not.toHaveBeenCalled();
+    expect(knockForApp).not.toHaveBeenCalled();
+    expect(await bot.runCommand(cast.sluggo.key, `/redeem-invite ${args} ${code}`))
+      .toBe("okay i couldn't redeem that invite.");
+    expect(redeem).toHaveBeenCalledWith({ authority: cast.fritzi.key, resource: "wall", code });
+    expect(await bot.runCommand(cast.sluggo.key, `/ask-access ${args}`)).toBe("okay i asked for app access.");
+    expect(knockForApp).toHaveBeenCalledWith("wall", cast.fritzi.key, { kind: "resource", resourceId: "wall" });
+  } finally {
+    await bot.close();
+  }
+});
+
 const persona = (value: unknown) => personaSchema.parse(value);
 
 it("runs app-use actions through injected app handlers on the clock", async () => {

@@ -12,7 +12,7 @@ export type StorageReport = {
   kinds: readonly {
     kind: "profile" | "chat" | "apps" | "relay" | "backup" | "cache";
     bytes: number;
-    chunks: readonly {
+    chunks?: readonly {
       id: string;
       kind: "cached-avatars" | "old-chat" | "backup-bundle" | "held-items" | "caches";
       bytes: number;
@@ -20,9 +20,10 @@ export type StorageReport = {
   }[];
 };
 
+/** without `onDelete` this is a read-only report and no chunk offers deletion. */
 export function StorageSettings(props: {
   report: StorageReport;
-  onDelete: (id: string) => Promise<number>; // needs: peer.storage
+  onDelete?: (id: string) => Promise<number>;
 }) {
   const t = useT();
   const id = createUniqueId();
@@ -41,11 +42,12 @@ export function StorageSettings(props: {
     queueMicrotask(() => { if (previous) triggers.get(previous)?.focus(); });
   };
   const remove = async (id: string) => {
-    if (busy()) return;
+    const onDelete = props.onDelete;
+    if (busy() || !onDelete) return;
     setBusy(true);
     setFailed(false);
     try {
-      setFreed(await props.onDelete(id));
+      setFreed(await onDelete(id));
       triggers.delete(id);
       setConfirmId(undefined);
       queueMicrotask(() => status?.focus());
@@ -67,6 +69,7 @@ export function StorageSettings(props: {
         </div>
       </Show>
     </div>
+    <p class="hx-storage__detail">{t("storage-stored-data-note")}</p>
     <Show when={freed() !== undefined}><p ref={element => (status = element)} tabindex="-1" role="status" class="hx-storage__notice">{t("storage-freed", { size: size(freed()!) })}</p></Show>
     <Show when={failed()}><p role="alert" class="hx-storage__notice">{t("storage-delete-failed")}</p></Show>
     <h3 id={`${id}-breakdown`}>{t("storage-breakdown")}</h3>
@@ -76,7 +79,7 @@ export function StorageSettings(props: {
           <strong>{t(`storage-kind-${entry.kind}`)}</strong>
           <span>{size(entry.bytes)}</span>
         </div>
-        <For each={entry.chunks}>{chunk => <div class="hx-storage__chunk">
+        <For each={props.onDelete ? entry.chunks : undefined}>{chunk => <div class="hx-storage__chunk">
           <div class="hx-storage__chunk-copy">
             <Show when={entry.kind !== "backup" || chunk.kind !== "backup-bundle"}>
               <span>{t(`storage-chunk-${chunk.kind}`)}</span>

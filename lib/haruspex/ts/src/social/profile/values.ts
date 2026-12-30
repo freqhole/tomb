@@ -1,6 +1,7 @@
 export const PROFILE_DISPLAY_NAME_MAX_CHARS = 64;
-export const PROFILE_BIO_MAX_CHARS = 500;
-export const PROFILE_BIO_MAX_LINES = 8;
+export const PROFILE_BIO_MAX_CHARS = 2_000;
+// the default policy cannot impose a tighter line limit than the scalar cap.
+export const PROFILE_BIO_MAX_LINES = PROFILE_BIO_MAX_CHARS;
 export const PROFILE_AVATAR_MAX_BYTES = 1_474_560;
 export const PROFILE_STATUS_MAX_CHARS = 80;
 /** the most code points one status emoji grapheme may carry (a long zwj family sequence fits). */
@@ -75,8 +76,6 @@ export function validateBio(value: unknown): ProfileRulesResult<string> {
   const normalized = trimProfileText(value);
   if (Array.from(normalized).length > PROFILE_BIO_MAX_CHARS)
     return { ok: false, error: "bio_too_long" };
-  if (normalized.split("\n").length > PROFILE_BIO_MAX_LINES)
-    return { ok: false, error: "bio_too_many_lines" };
   return { ok: true, value: normalized };
 }
 

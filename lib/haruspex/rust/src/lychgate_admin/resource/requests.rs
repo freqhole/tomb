@@ -13,6 +13,7 @@ use crate::{
     identity::PeerKey,
     knock::{KnockDecision, KnockRecord, StrongAssertion},
     peer::{KnockAnswer, KnockErrorCode},
+    social::ContactProfile,
 };
 
 use super::{
@@ -32,6 +33,8 @@ pub struct AdminRequest {
     pub node_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trust: Option<AdminRequestTrust>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<ContactProfile>,
 }
 
 #[derive(Debug, Clone, Serialize, ZodSchema)]
@@ -70,6 +73,13 @@ pub enum AdminRequestDecision {
     Accept { role: Role, expires_at: Option<i64> },
     Deny,
     Ignore,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[non_exhaustive]
+pub enum AdminRequestExpiry {
+    #[serde(rename = "absolute")]
+    Absolute,
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
@@ -130,6 +140,16 @@ async fn list(
 }
 
 impl PeerAdmin<'_> {
+    /// read the live capability of the authorized app, not a grant or an
+    /// assurance that a particular role or deadline can be approved.
+    pub async fn request_expiry(&self) -> Result<AdminRequestExpiry, AdminError> {
+        let (session, _) = self.authorize().await?;
+        if self.resource.kind != AdminResourceKind::App {
+            return Err(AdminError::NotImplemented);
+        }
+        session.request_expiry()
+    }
+
     pub async fn list_requests(
         &self,
         include_resolved: bool,
@@ -139,15 +159,22 @@ impl PeerAdmin<'_> {
             .await?
             .into_iter()
             .map(|(row, trust)| {
+                let profile = row.requester_profile();
                 let row = KnockRequest::from(row);
                 AdminRequest {
                     id: row.id,
-                    name: row.username,
+                    name: profile
+                        .as_ref()
+                        .map(|card| &card.name)
+                        .filter(|name| !name.is_empty())
+                        .cloned()
+                        .unwrap_or(row.username),
                     message: row.message,
                     status: row.status,
                     created_at: row.created_at.saturating_mul(1000),
                     node_id: row.node_id,
                     trust,
+                    profile,
                 }
             })
             .collect())

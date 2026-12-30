@@ -5,6 +5,7 @@ import type { PeerAccess } from "./access.js";
 import type { LocalPeer } from "./api.js";
 import type { AppConsent } from "./apps.js";
 import type { ProfileStatus } from "../social/profile/profile.js";
+import { validRequestIntro } from "../social/request/wire.js";
 import type { ScopedResult } from "./apps.js";
 import type { Channel } from "./ports.js";
 import {
@@ -41,11 +42,12 @@ export function createRemoteAccess(channel: Channel): {
     const result = await call("app_set_status", { app, status }, scopedStatus);
     return "detail" in result ? { ok: false, reason: "failed" } : result;
   }
+  const invalidKnock = () => Promise.resolve({ ok: false as const, reason: "refused" as const, detail: "invalid knock" });
   function knockForApp(app: string, to: string, scope: Parameters<PeerAccess["knockForApp"]>[2], message?: string) {
     const key = parsePeerKey(to);
     if (!key.ok || !app || [...app].length > 256 || scope.kind !== "resource" || scope.resourceId !== app ||
-        !WireKnockScopeSchema.safeParse(scope).success || (message !== undefined && [...message].length > 280)) {
-      return Promise.resolve({ ok: false as const, reason: "refused" as const, detail: "invalid knock" });
+        !WireKnockScopeSchema.safeParse(scope).success || (message !== undefined && !validRequestIntro(message))) {
+      return invalidKnock();
     }
     return call("access_knock", {
       app, to: key.peer_key, scope, ...(message === undefined ? {} : { message }),
@@ -53,11 +55,13 @@ export function createRemoteAccess(channel: Channel): {
   }
   return {
     access: {
-      knock: (to, scope, message) => call("access_knock", { to, scope, ...(message === undefined ? {} : { message }) },
-        knockSent, true),
+      knock: (to, scope, message) => message === undefined || validRequestIntro(message)
+        ? call("access_knock", { to, scope, ...(message === undefined ? {} : { message }) }, knockSent, true)
+        : invalidKnock(),
       knockForApp,
       respondToKnock: (id, decision, options) => call("access_answer", { id, decision, ...(options === undefined ? {} : { options }) },
         knockDone, true),
+      leaveApp: (authority, app) => call("access_leave_app", { authority, app }, bridgeDone),
       removeJoinedApp: (authority, app) => call("access_remove_joined_app", { authority, app }, bridgeDone),
     },
     consent: {

@@ -4,7 +4,7 @@ import { BackupRecovery } from "../devices/backup-recovery.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { Button } from "../primitives/index.js";
 import { Loading } from "../primitives/loading/index.js";
-import { StorageDatasetSizes, StorageUsageBar, type StorageUsage } from "../relays/storage-usage.jsx";
+import { formatStorageBytes, StorageDatasetSizes, StorageUsageBar, type StorageUsage } from "../relays/storage-usage.jsx";
 
 type ReasonKey<Code extends string> = Code extends `backup_${infer Rest}` ? ReasonKey<Rest>
   : Code extends `${infer Start}_${infer End}` ? `${Start}-${ReasonKey<End>}` : Code;
@@ -62,6 +62,15 @@ export function BackupSettings(props: {
     const result = status();
     return result?.ok ? result.value : undefined;
   };
+  const [reportedUsage] = createResource(() => !props.usage && current()?.hub ? current() : undefined, async ({ hub }) => {
+    try {
+      const result = await props.backup.usage();
+      return result.ok ? result.value.hubs.find(entry => entry.hub === hub) : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  const usage = () => props.usage ?? (current()?.hub && !reportedUsage.loading ? reportedUsage() : undefined);
   const title = () => {
     const state = current()?.state;
     if (state === "no_hub") return t("backup-state-no-hub");
@@ -82,7 +91,7 @@ export function BackupSettings(props: {
         <p>{t("backup-preview-not-applied")}</p>
         <Button variant="ghost" onClick={() => setPreview(undefined)}>{t("backup-preview-close")}</Button>
       </>}</Match>
-      <Match when={showDatasets() && props.usage}>{usage => <>
+      <Match when={showDatasets() && usage()}>{usage => <>
         <h3>{t("backup-datasets-title")}</h3>
         <StorageDatasetSizes datasets={usage().datasets} />
         <Button variant="ghost" onClick={() => setShowDatasets(false)}>{t("backup-datasets-back")}</Button>
@@ -92,8 +101,9 @@ export function BackupSettings(props: {
         <p role="status">{title()}</p>
         <Show when={value().hub}>{hub => <>
           <p>{t("backup-hub", { name: props.hubName?.(hub()) ?? hub() })}</p>
-          <Show when={props.usage} fallback={<p>{t("backup-usage-unavailable")}</p>}>{usage => <>
-            <StorageUsageBar used={usage().used} allowed={usage().allowed} />
+          <Show when={usage()} fallback={<Show when={!reportedUsage.loading}><p>{t("backup-usage-unavailable")}</p></Show>}>{usage => <>
+            <StorageUsageBar used={usage().used} allowed={usage().allowed}
+              label={usage().allowed === undefined ? formatStorageBytes(usage().used, t) : undefined} />
             <Button variant="ghost" onClick={() => setShowDatasets(true)}>{t("backup-datasets-open")}</Button>
           </>}</Show>
         </>}</Show>

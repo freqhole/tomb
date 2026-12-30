@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{verify_signature, PeerKey, Signature};
-use crate::devices::{device_op_id, proves_op, DeviceOp, DeviceSet, DeviceStatus, IdentityRef};
+use crate::devices::{
+    device_op_id, proves_op, DeviceOp, DeviceSet, DeviceStatus, IdentityRef, OpRejection,
+};
 use crate::social::UnixMillis;
 
 pub const IDENTITY_SUCCESSION_ENABLED: bool = false;
@@ -148,12 +150,17 @@ fn contains_active(set: &DeviceSet, key: &PeerKey) -> bool {
             .any(|dev| &dev.key == key && dev.status == DeviceStatus::Active)
 }
 
+fn rejection(set: &DeviceSet, op: &DeviceOp) -> Option<OpRejection> {
+    set.rejected
+        .binary_search_by(|other| other.id.cmp(&op.id))
+        .ok()
+        .map(|index| set.rejected[index].reason)
+}
+
 fn valid_ops<'a>(set: &'a DeviceSet, ops: &'a [&DeviceOp]) -> impl Iterator<Item = &'a DeviceOp> {
-    ops.iter().copied().filter(|op| {
-        set.rejected
-            .binary_search_by(|other| other.id.cmp(&op.id))
-            .is_err()
-    })
+    ops.iter()
+        .copied()
+        .filter(|op| rejection(set, op).is_none())
 }
 
 fn anchors<'a>(set: &'a DeviceSet, ops: &'a [&DeviceOp]) -> impl Iterator<Item = &'a DeviceOp> {
@@ -269,15 +276,27 @@ pub fn verify_succession(
     }) {
         return FrontierBehind;
     }
-    if source_anchor
-        && anchors(&target, &target_proved).any(|op| {
+    if !source_anchor
+        || !anchors(&target, &target_proved).any(|op| {
             op.statement.succession_anchor() == Some((id, None))
                 && op.statement.key == statement.source
         })
     {
-        Accepted
-    } else {
         NotFinalized
+    } else if target.retired {
+        SignerNotActive
+    } else if [(&source, &source_proved), (&target, &target_proved)]
+        .into_iter()
+        .any(|(set, ops)| {
+            ops.iter().any(|op| {
+                matches!(op.statement.succession_anchor(), Some((_, Some(_))))
+                    && rejection(set, op) == Some(OpRejection::UnknownDependency)
+            })
+        })
+    {
+        FrontierBehind
+    } else {
+        Accepted
     }
 }
 
@@ -293,7 +312,9 @@ fn proved_ops<'a>(identity: &IdentityRef, ops: &'a [DeviceOp]) -> Vec<&'a Device
 mod tests {
     use super::*;
     use crate::devices::{
-        create_genesis, derive_device_set, device_op_statement_bytes, DeviceOpError, DEVICE_RULES,
+        create_add_key, create_genesis, create_remove_key, derive_device_set,
+        device_op_statement_bytes, DeviceOpError, DeviceOpKind, DeviceOpStatement, NewDevice,
+        DEVICE_RULES,
     };
     use crate::protocol::features::{haruspex_features, IDENTITY_SUCCESSION_FEATURE};
     use crate::testing::conformance::devices::Fixture;
@@ -425,12 +446,46 @@ mod tests {
                 accepted: None,
             },
         );
+        let e = devices.signer("e");
+        let identity = e.key();
+        let deps = vec![ops["in:single"].id.clone()];
+        let at = UnixMillis::new(2).unwrap();
+        let statement = DeviceOpStatement::key_change(
+            identity,
+            identity,
+            identity,
+            deps.clone(),
+            at,
+            DeviceOpKind::IdentityRetired,
+        );
+        let bytes = statement.bytes_for_signing().unwrap();
+        ops.insert(
+            "retire_target".into(),
+            DeviceOp {
+                id: device_op_id(&bytes),
+                statement,
+                signature: e.sign(&bytes),
+                accepted: None,
+            },
+        );
+        let b = devices.signer("b");
+        let add = create_add_key(identity, &e, NewDevice::Signer(&b), deps, at, None).unwrap();
+        let remove = create_remove_key(
+            identity,
+            &b,
+            identity,
+            vec![add.id.clone()],
+            UnixMillis::new(3).unwrap(),
+        )
+        .unwrap();
+        ops.insert("rotate_add".into(), add);
+        ops.insert("rotate_remove".into(), remove);
         let rows = fixture["vectors"].as_array().unwrap();
         assert_eq!(
             rows.iter()
                 .filter_map(|row| row["n"].as_u64())
                 .collect::<std::collections::BTreeSet<_>>(),
-            (1..=16).collect()
+            (1..=18).collect()
         );
         for (index, row) in rows.iter().enumerate() {
             let label = format!("vector {} ({index})", row["n"]);

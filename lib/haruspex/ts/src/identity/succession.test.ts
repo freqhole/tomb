@@ -4,7 +4,9 @@ import { beforeAll, expect, it } from "vitest";
 import type { DeviceOp, DeviceOpStatement, IdentityRef } from "../devices/ops.js";
 import { DEVICE_RULES, DeviceRulesTooNew, deriveDeviceSet } from "../devices/replay/index.js";
 import { DeviceOpWireSchema } from "../devices/schema.js";
-import { createGenesis, deviceOpId, deviceOpStatementBytes } from "../devices/statement.js";
+import {
+  createAddKey, createGenesis, createIdentityRetired, createRemoveKey, deviceOpId, deviceOpStatementBytes,
+} from "../devices/statement.js";
 import { HARUSPEX_FEATURES, IDENTITY_SUCCESSION_FEATURE } from "../protocol/features.js";
 import { UnixMillisSchema } from "../social/core/primitives.js";
 import { ed25519Signer } from "./ed25519.js";
@@ -91,6 +93,14 @@ beforeAll(async () => {
   const child = { id: deviceOpId(bytes), statement, signature: await signer("a").sign(bytes) };
   expect(child.id).toBe(fixture.terminal_child);
   ops.set("terminal_child", child);
+  const e = signer("e");
+  const b = signer("b");
+  const deps = [id("in:single")];
+  const at = UnixMillisSchema.parse(2);
+  ops.set("retire_target", await createIdentityRetired(e.key, e, deps, at));
+  const add = await createAddKey(e.key, e, b, deps, at);
+  ops.set("rotate_add", add);
+  ops.set("rotate_remove", await createRemoveKey(e.key, b, e.key, [add.id], UnixMillisSchema.parse(3)));
 });
 
 it.each(fixture.vectors)("vector $n: $proof → $expected", async row => {

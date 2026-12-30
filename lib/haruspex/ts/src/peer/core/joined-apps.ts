@@ -2,11 +2,9 @@ import type { PeerKey } from "../../identity/index.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type { OpaqueSocialRecord, SocialStore } from "../../social/core/contracts.js";
 import { RecordIdSchema } from "../../social/core/primitives.js";
-import { joinedAppSchema } from "../joined-apps/schema.js";
+import { joinedAppSchema, JOINED_APP_KIND as KIND } from "../joined-apps/schema.js";
 import { putRecord } from "./chat/records.js";
 import type { CoreContext } from "./context.js";
-
-const KIND = "peer_joined_app";
 
 function readJoinedApp(row: OpaqueSocialRecord | null) {
   if (!row || row.version !== 1 || row.deletedAt !== null) return;
@@ -33,7 +31,10 @@ export async function hasJoinedApp(store: SocialStore, app: string, authority: P
   }
 }
 
-export async function writeJoinedApp(ctx: Pick<CoreContext, "store" | "clock">, authority: string, app: string, join: boolean) {
+export async function writeJoinedApp(
+  ctx: Pick<CoreContext, "store" | "clock"> & Partial<Pick<CoreContext, "sync" | "syncStore" | "track">>,
+  authority: string, app: string, join: boolean,
+) {
   const joined = joinedAppSchema.parse({ authority, app, joined_at: ctx.clock.now() });
   const id = RecordIdSchema.parse(`${joined.authority}/${app}`);
   const tx = await ctx.store.begin();
@@ -42,9 +43,11 @@ export async function writeJoinedApp(ctx: Pick<CoreContext, "store" | "clock">, 
     const previous = await tx.loadOpaque(KIND, id, DEFAULT_RECORD_LIMITS);
     if (previous && previous.version !== 1) throw new Error("unsupported joined app record version");
     if ((previous?.deletedAt === null) === join) return false;
-    await putRecord(tx, KIND, id, join ? joined : null, previous ?? undefined, joined.joined_at, !join);
+    const row = await putRecord(tx, KIND, id, join ? joined : null, previous ?? undefined, joined.joined_at, !join);
+    const stamp = ctx.sync && await ctx.syncStore?.stampJoinedApp(tx, row, previous);
     committing = true;
     await tx.commit();
+    if (ctx.sync && stamp) ctx.track?.(ctx.sync.push([stamp]));
     return true;
   } finally {
     if (!committing) await tx.rollback();

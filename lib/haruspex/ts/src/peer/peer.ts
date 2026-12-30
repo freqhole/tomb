@@ -12,6 +12,7 @@ export type {
   PeerAccessSnapshot, PeerSettingsApi, PeerSnapshot, PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability,
   SocialLimitCounts, SocialLimits,
 } from "./api.js";
+export type { PeerStorage, StorageKind, StorageReport } from "./api.js";
 export type { AppRegistration, AppResult, PeerApps } from "./apps.js";
 export type { AppConsent, ScopedPeer, ScopedResult } from "./apps.js";
 export type { AppData, AppDataListener, AppDataPeer, AppSend, AppSubscription } from "./apps.js";
@@ -21,7 +22,7 @@ export type { PeerInvites, InviteInput, InviteResult } from "./invites.js";
 export { PeerAdminError } from "./admin.js";
 export type {
   AdminFailureReason, AdminInvite, AdminInviteOptions, AdminInvitePayload, AdminMember, AdminMemberListOptions, AdminRequest, AdminRequestDecision,
-  AdminRequestFilter, AdminRequestOutcome, AdminRequestTrust, AdminResource, GrantableAdminRole, LocalAdminAuthority,
+  AdminRequestExpiry, AdminRequestFilter, AdminRequestOutcome, AdminRequestTrust, AdminResource, GrantableAdminRole, LocalAdminAuthority,
   LocalAdminSession, PeerAdmin,
 } from "./admin.js";
 export type { KnocksAnswer } from "./core/settings/rules.js";

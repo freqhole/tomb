@@ -16,13 +16,15 @@ use crate::{
     knock::{KnockDecision, KnockDirection, KnockRecord, KnockStatus},
     peer::{
         admin::{
-            AdminInvite, AdminInviteOptions, AdminInvitePayload, AdminRequest, AdminRequestTrust,
+            AdminInvite, AdminInviteOptions, AdminInvitePayload, AdminRequest, AdminRequestExpiry,
+            AdminRequestTrust,
         },
-        AppRegistration, ConsentRequest, JoinedApp, KnockErrorCode,
+        AppRegistration, ConsentRequest, JoinedApp, KnockErrorCode, LinkedHostedApp, StorageKind,
+        StorageKindUsage, StorageReport,
     },
     protocol::kinds::knock::WireKnockScope,
     record::Enveloped,
-    social::AppGrantBody,
+    social::{AppGrantBody, ContactProfile},
 };
 
 /// `{ok: true, value}`.
@@ -95,6 +97,8 @@ pub(crate) struct BridgeKnockRecord {
     app: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) trust: Option<AdminRequestTrust>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) profile: Option<ContactProfile>,
 }
 
 impl From<&KnockRecord> for BridgeKnockRecord {
@@ -119,6 +123,7 @@ impl From<&KnockRecord> for BridgeKnockRecord {
                 None
             },
             trust: None,
+            profile: None,
         }
     }
 }
@@ -211,13 +216,18 @@ pub(crate) fn register_types(generator: &mut ZodGenerator) {
     generator.add_schema::<BridgeConsentPending>("BridgeConsentPending");
     generator.add_schema::<BridgeAccess>("BridgeAccess");
     generator.add_schema::<JoinedApp>("JoinedApp");
+    generator.add_schema::<LinkedHostedApp>("LinkedHostedApp");
     generator.add_schema::<BridgeRegisteredApp>("BridgeRegisteredApp");
     generator.add_schema::<AppRegistration>("AppRegistration");
     generator.add_schema::<AdminInvite>("AdminInvite");
     generator.add_schema::<AdminInviteOptions>("AdminInviteOptions");
     generator.add_schema::<AdminInvitePayload>("AdminInvitePayload");
     generator.add_schema::<AdminRequest>("AdminRequest");
+    generator.add_schema::<AdminRequestExpiry>("AdminRequestExpiry");
     generator.add_schema::<AdminRequestTrust>("AdminRequestTrust");
+    generator.add_schema::<StorageKind>("StorageKind");
+    generator.add_schema::<StorageKindUsage>("StorageKindUsage");
+    generator.add_schema::<StorageReport>("StorageReport");
     notifications::register_types(generator);
     backup::register_types(generator);
     chat::register_types(generator);

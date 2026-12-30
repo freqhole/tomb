@@ -26,9 +26,9 @@ it("accepts shared and legacy policy shapes through generated schemas", () => {
   expect(SocialPolicyRecordSchema.safeParse({
     ...wire, id: "policy", rev: 1, updated_at: 0, deleted_at: null, v: 1, ext: {}, extra: {},
   }).success).toBe(true);
-  expect(ProfileRulesSchema.safeParse({ bio_max_chars: 501 }).success).toBe(false);
+  expect(ProfileRulesSchema.safeParse({ bio_max_chars: 2001 }).success).toBe(false);
   expect(SocialPolicyBodySchema.safeParse({
-    app_bounds: { profile_rules: { bio_max_lines: 9 } },
+    app_bounds: { profile_rules: { bio_max_lines: 2001 } },
   }).success).toBe(false);
 });
 

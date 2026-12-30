@@ -465,6 +465,8 @@ export const world = {
             "/online",
             "/paint",
             "/share-wall",
+            "/redeem-invite",
+            "/ask-access",
             "/mode",
             "/help",
             "/reset",
@@ -543,6 +545,8 @@ export const world = {
             "/approve",
             "/decline",
             "/send-request",
+            "/redeem-invite",
+            "/ask-access",
             "/state",
             "/cast"
           ]
@@ -569,6 +573,7 @@ export const world = {
             "/approve",
             "/decline",
             "/send-request",
+            "/redeem-invite",
             "/state",
             "/cast"
           ]
@@ -594,6 +599,8 @@ export const personaCommandNames = [
   "/online",
   "/paint",
   "/share-wall",
+  "/redeem-invite",
+  "/ask-access",
   "/mode",
   "/help",
   "/reset",

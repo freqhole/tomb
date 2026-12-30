@@ -430,6 +430,8 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
       }
       throw new Refused(reached ? failure : { code: "hub_unreachable" });
     }),
+    // TODO: the TS core has no file export yet; it fails closed until it reaches parity.
+    exportFile: async () => backupFailure({ code: "failed" }, "backup file export is not available in this runtime"),
   };
 
   return {

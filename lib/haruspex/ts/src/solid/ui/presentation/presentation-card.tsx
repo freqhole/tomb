@@ -1,18 +1,15 @@
-import { createMemo, createSignal, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, createUniqueId, Show, type JSX } from "solid-js";
 import { Dynamic } from "solid-js/web";
 import type { PersonView, PresentationCard } from "../../../panel/view-models/add-friend.js";
 import { statusLine } from "../../../panel/view-models/status.js";
 import type { ContactProfile } from "../../../social/profile/contact-profile.js";
-import {
-  PROFILE_BIO_MAX_CHARS,
-  PROFILE_BIO_MAX_LINES,
-  PROFILE_DISPLAY_NAME_MAX_CHARS,
-} from "../../../social/profile/values.js";
+import { PROFILE_DISPLAY_NAME_MAX_CHARS } from "../../../social/profile/values.js";
 import { joinClasses } from "../join-classes.js";
 import { avatarColor } from "../people/avatar-accent.js";
 import { avatarPicture } from "../people/avatar-picture.js";
 import { memberInitial } from "../people/member-avatar-stack.jsx";
 import { useDateFormatter, useNow, useT } from "../i18n/context.jsx";
+import { Button } from "../primitives/index.js";
 import { AvatarWithStatus, type AvatarPresence } from "./avatar-with-status.jsx";
 
 function boundedText(value: string | null | undefined, maxChars: number, maxLines: number): string {
@@ -22,6 +19,27 @@ function boundedText(value: string | null | undefined, maxChars: number, maxLine
   return lines.length > maxLines || chars.length > maxChars
     ? `${chars.slice(0, maxChars - 1).join("").trimEnd()}…`
     : text;
+}
+
+export const bioPreview = (text: string) => boundedText(text, 240, 3);
+
+export function HxCardBio(props: { text: string; class?: string }) {
+  const t = useT();
+  const id = createUniqueId();
+  const [expanded, setExpanded] = createSignal(false);
+  const preview = createMemo(() => bioPreview(props.text));
+  const long = () => preview() !== props.text;
+  return <>
+    <span id={id} class={joinClasses("hx-person__bio", props.class)} data-bio-disclosure={long() ? "" : undefined}>
+      {expanded() ? props.text : preview()}
+    </span>
+    <Show when={long()}>
+      <Button variant="ghost" class="hx-person__bio-toggle" aria-expanded={expanded()} aria-controls={id}
+        onClick={() => setExpanded(value => !value)}>
+        {t(expanded() ? "presentation-bio-less" : "presentation-bio-more")}
+      </Button>
+    </Show>
+  </>;
 }
 
 /** shortens a long id for display; the full id stays in labels and copy actions. */
@@ -82,7 +100,7 @@ export function HxPresentationCard(props: {
 }) {
   const [failedPicture, setFailedPicture] = createSignal<string>();
   const name = createMemo(() => boundedText(props.card.name, PROFILE_DISPLAY_NAME_MAX_CHARS, 1));
-  const bio = createMemo(() => props.summary === false ? "" : boundedText(statusLineText(props.card) ?? props.card.bio ?? props.card.description, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES));
+  const bio = createMemo(() => props.summary === false ? "" : statusLineText(props.card) ?? props.card.bio ?? props.card.description);
   const picture = createMemo(() => avatarPicture(props.card));
   const shownPicture = () => picture() !== failedPicture() && picture();
   const color = () => avatarColor(props.card);
@@ -110,7 +128,7 @@ export function HxPresentationCard(props: {
             {props.nameSuffix}
           </Dynamic>
         </Show>
-        <Show when={bio()}><span class={joinClasses("hx-person__bio", props.classes?.bio ?? props.classes?.description)}>{bio()}</span></Show>
+        <Show when={bio()}>{text => <HxCardBio text={text()} class={props.classes?.bio ?? props.classes?.description} />}</Show>
         {props.children}
       </Dynamic></Show>
     </Dynamic>

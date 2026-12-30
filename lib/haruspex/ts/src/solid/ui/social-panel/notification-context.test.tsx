@@ -14,17 +14,19 @@ import { WorkspaceLayout } from "./workspace-layout.jsx";
 
 describe("notification viewing context", () => {
   it("reports focus, visibility and thread changes without retaining a closed thread", async () => {
-    let focused = true;
-    vi.spyOn(document, "hasFocus").mockImplementation(() => focused);
+    let visibility: DocumentVisibilityState = "visible";
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
     const setContext = vi.fn();
     const [thread, setThread] = createSignal<string | undefined>("one");
+    const [hostFocused, setHostFocused] = createSignal<boolean>();
     let dispose = () => {};
     createRoot(stop => {
       dispose = stop;
       useNotificationContext({
         list: vi.fn(), subscribe: vi.fn(), markRead: vi.fn(), markAllRead: vi.fn(),
         policy: vi.fn(), setPolicy: vi.fn(), setContext,
-      }, thread);
+      }, thread, hostFocused);
     });
     try {
       await vi.waitFor(() => expect(setContext).toHaveBeenLastCalledWith({ focused: true, thread: "one" }));
@@ -34,10 +36,16 @@ describe("notification viewing context", () => {
       expect(setContext).toHaveBeenLastCalledWith({ focused: false, thread: "two" });
       window.dispatchEvent(new Event("focus"));
       expect(setContext).toHaveBeenLastCalledWith({ focused: true, thread: "two" });
-      focused = false;
+      setHostFocused(true);
+      visibility = "hidden";
       document.dispatchEvent(new Event("visibilitychange"));
       expect(setContext).toHaveBeenLastCalledWith({ focused: false, thread: "two" });
       setThread(undefined);
+      expect(setContext).toHaveBeenLastCalledWith({ focused: false, thread: undefined });
+      visibility = "visible";
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(setContext).toHaveBeenLastCalledWith({ focused: true, thread: undefined });
+      setHostFocused(false);
       expect(setContext).toHaveBeenLastCalledWith({ focused: false, thread: undefined });
       dispose();
       expect(setContext).toHaveBeenLastCalledWith({ focused: false });

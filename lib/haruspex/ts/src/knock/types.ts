@@ -9,6 +9,8 @@
 // the app) is always an injected policy callback - this package only
 // tracks the knock record's lifecycle, never those side effects.
 
+import type { ContactProfile } from "../social/profile/contact-profile.js";
+
 /** who initiated the knock: a peer knocking on us, or us knocking on a peer. */
 export type KnockDirection = "inbound" | "outbound";
 
@@ -43,6 +45,8 @@ export interface KnockRecord {
   nodeId: string;
   /** authority-local projection; never populated by a knock sender. */
   trust?: import("../peer/codegen/schema.js").AdminRequestTrust;
+  /** the admitted app requester's contact card, not identity proof. */
+  profile?: ContactProfile;
   direction: KnockDirection;
   scope: KnockScope;
   message: string;

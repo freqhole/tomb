@@ -3,6 +3,7 @@ import { BackButton } from "../primitives/back-button/index.jsx";
 import { Icon } from "../primitives/icon/index.jsx";
 import { Tooltip } from "../primitives/tooltip/index.jsx";
 import type { AddFriendViewModel } from "../../../panel/view-models/add-friend.js";
+import { REQUEST_INTRO_MAX_CHARS, validRequestIntro } from "../../../social/request/wire.js";
 import { PersonRow } from "../people/person-row.jsx";
 import { StatusBadge } from "../people/status-badge.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
@@ -48,6 +49,8 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
   const locked = () => pending() || known();
   const canScan = () => cameraSupported() && !props.hideScanner && !!props.onPeerIdChange && !locked();
   const idField = createUniqueId();
+  const introInvalid = () => !pending() && !validRequestIntro(props.model.introduction);
+  const canSend = () => !pending() && props.onSend && props.model.peerId.trim() && props.model.introduction.trim() && !introInvalid();
   createEffect(() => {
     if (pending()) setScanning(false);
   });
@@ -87,7 +90,7 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
       }>
         <form class={`hx-sheet__content ${props.classes?.content ?? ""}`} onSubmit={event => {
           event.preventDefault();
-          if (!pending() && props.onSend && props.model.peerId.trim() && props.model.introduction.trim()) props.onSend();
+          if (canSend()) props.onSend?.();
         }}>
           <Show when={props.model.person}>{person => <PersonRow person={person()} class={`hx-sheet__person ${props.classes?.profile ?? ""}`} />}</Show>
           <div class="hx-label">
@@ -108,8 +111,12 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
           </Show>
           <label class="hx-label">
             {t("friends-add-introduction")}
-            <textarea data-tour="friend-introduction" value={props.model.introduction} onInput={event => !pending() && props.onIntroductionChange?.(event.currentTarget.value)} placeholder={props.model.person?.name ? t("friends-add-introduction-placeholder-named", { name: props.model.person.name }) : t("friends-add-introduction-placeholder")} readOnly={pending()} disabled={!pending() && !props.onIntroductionChange} />
+            <textarea data-tour="friend-introduction" value={props.model.introduction} onInput={event => !pending() && props.onIntroductionChange?.(event.currentTarget.value)} placeholder={props.model.person?.name ? t("friends-add-introduction-placeholder-named", { name: props.model.person.name }) : t("friends-add-introduction-placeholder")} readOnly={pending()} disabled={!pending() && !props.onIntroductionChange}
+              aria-invalid={introInvalid() || undefined} aria-describedby={introInvalid() ? `${idField}-intro-error` : undefined} />
           </label>
+          <Show when={introInvalid()}>
+            <p role="alert" id={`${idField}-intro-error`}>{t("request-intro-too-long", { count: REQUEST_INTRO_MAX_CHARS })}</p>
+          </Show>
           <Show when={props.model.status || props.model.detail}>
             <div class={`hx-sheet__status ${props.classes?.status ?? ""}`} role="status">
               <Show when={props.model.status}><StatusBadge text={props.model.status} /></Show>
@@ -117,7 +124,7 @@ export function AddFriendSheet(props: AddFriendSheetProps) {
             </div>
           </Show>
           <div class={`hx-sheet__send ${props.classes?.actions ?? ""}`}>
-            <button type="submit" data-tour="send-friend-request" class="hx-button hx-button--primary" disabled={pending() || !props.onSend || !props.model.peerId.trim() || !props.model.introduction.trim()}>{t("friends-add-send")}</button>
+            <button type="submit" data-tour="send-friend-request" class="hx-button hx-button--primary" disabled={!canSend()}>{t("friends-add-send")}</button>
           </div>
         </form>
       </Show>

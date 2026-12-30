@@ -42,7 +42,7 @@ pub(super) async fn send(core: &PeerCore, input: Value) -> Result<Value, BridgeE
     let Input { draft } =
         serde_json::from_value(input).map_err(|error| BridgeError::new("invalid_share", error))?;
     match core.shares().send(draft).await {
-        Ok(never) => match never {},
+        Ok(output) => json_value(output),
         Err(ShareFailure::LimitReached(limit)) => Err(BridgeError::limit_reached(limit)),
         Err(error) => Err(BridgeError::new(error.code(), error)),
     }

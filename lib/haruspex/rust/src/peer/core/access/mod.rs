@@ -1,10 +1,13 @@
-//! authenticated friend knock handling, local app consent over host ports, and direct app data.
+//! authenticated friend knock handling, local app consent over host ports, direct app data and
+//! direct admin exchanges.
 
+mod admin;
 mod app_data;
 mod consent;
 mod invites;
 pub(super) mod joined_apps;
 mod knocks;
+mod leave;
 
 pub use consent::{
     AppExtensions, ConsentAccess, ConsentRequest, ConsentScopes, PeerConsent, ScopedError,
@@ -21,3 +24,11 @@ pub use app_data::{
     APP_DATA_SUBSCRIBERS_PER_APP,
 };
 pub(super) use consent::ConsentState;
+
+struct CloseStream<'a>(&'a dyn crate::peer::Stream);
+
+impl Drop for CloseStream<'_> {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}

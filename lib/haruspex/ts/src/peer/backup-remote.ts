@@ -4,11 +4,12 @@ import type {
   BackupReasonCode, BackupResult, PeerBackup,
 } from "./backup.js";
 import type { Channel } from "./ports.js";
-import { backupEnabledSchema, backupRestoredSchema, backupStatusSchema, backupUsageSchema } from "./schema.js";
+import { backupEnabledSchema, backupFileSchema, backupRestoredSchema, backupStatusSchema, backupUsageSchema } from "./schema.js";
 
 const reasonCode = z.enum([
   "prf_unavailable", "backup_not_found", "bundle_invalid", "authorizer_not_registered", "rules_too_new",
-  "hub_unreachable", "recovery_code_invalid", "bundle_too_large", "no_hub", "failed",
+  "hub_unreachable", "recovery_code_invalid", "bundle_too_large", "no_hub", "device_not_active",
+  "snapshot_changed", "failed",
 ]);
 
 function failure<T>(reason: BackupReasonCode, detail: string): BackupResult<T> {
@@ -42,5 +43,6 @@ export function createRemoteBackup(channel: Channel): PeerBackup {
     rotate: () => call("backup_rotate", {}, backupEnabledSchema),
     restore: (code) => call("backup_restore", { code }, backupRestoredSchema),
     usage: () => call("backup_usage", {}, backupUsageSchema),
+    exportFile: (scope) => call("backup_export_file", { scope }, backupFileSchema),
   };
 }

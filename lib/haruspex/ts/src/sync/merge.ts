@@ -1,9 +1,11 @@
+import { JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
 import { SOCIAL_LIMIT_BOUNDS } from "../social/core/limits.js";
 import { MAX_TAG_CLOCKS } from "../social/friend/labels.js";
 import { MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER, parseHlc } from "./hlc.js";
 
 export const SYNC_KINDS = [
   "friend_edge", "pending_request", "outbound_request", "own_profile", "peer_settings", "device_activity", "chat_read", "chat_mute", "ignored_identity", "inbox_entry_state",
+  JOINED_APP_KIND,
 ] as const;
 export type SyncKind = typeof SYNC_KINDS[number];
 
@@ -56,6 +58,10 @@ export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, n
   if (ahead > MAX_CLOCK_SKEW_MS) return { action: "ignore", ahead };
   if (!local) return { action: "take", record: remote };
   const held = local.record;
+  if (remote.kind === JOINED_APP_KIND) {
+    // the opaque CAS revision is device-local, not part of the write's ordering.
+    return incoming.hlc > held.hlc ? { action: "take", record: remote } : { action: "keep" };
+  }
   const rev = Math.max(held.rev, incoming.rev);
   // an expiry advances the HLC, but must not erase a more recent ignore from a sibling.
   if (remote.kind === "ignored_identity" && incoming.updated_at !== held.updated_at) {

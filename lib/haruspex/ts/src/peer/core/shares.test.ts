@@ -1,13 +1,25 @@
+import "fake-indexeddb/auto";
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
-import type { InboxItemDelivery } from "../../inbox/model.js";
+import { base64url, fromBase64url } from "../../identity/foundation/base64url.js";
+import { inboxDeterministicId, type InboxItemDelivery } from "../../inbox/model.js";
 import type { InboxListSource } from "../../inbox/read-model/contracts.js";
 import { createSocialInboxStore } from "../../inbox/social-store.js";
+import { INBOX_ITEM_KIND } from "../../protocol/client/relay.js";
+import type { FeatureMap } from "../../protocol/features.js";
+import { canonicalJson } from "../../record/canonical.js";
+import { RELAY_ITEMS_FEATURE } from "../../relay/messages.js";
+import type { SocialSnapshot } from "../../social/core/contracts.js";
 import { RecordIdSchema, UnixMillisSchema } from "../../social/core/primitives.js";
+import { createIndexedDbSocialStore } from "../../social/store/idb.js";
+import { createLoopbackChannel } from "../../testing/peer/bridge-channel.js";
 import { settleScenario } from "../../testing/peer/scenario.js";
 import { buildAddressWorld } from "../../testing/peer/world.js";
 import type { LocalPeer } from "../api.js";
+import { createRemoteNotifications } from "../notifications-remote.js";
 import type { ShareDraft } from "../shares.js";
+import { peerCoreSnapshot } from "./ids.js";
+import { decodeWire, encodeWire, type WireMessage } from "./relay/session.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../../../../rust/fixtures/peer/shares.json", import.meta.url), "utf8")) as {
   draft: Omit<ShareDraft, "recipients">;
@@ -83,7 +95,7 @@ it("receives an authenticated local delivery once, notifies through the inbox, a
   } finally { await Promise.all(Object.values(peers).map(peer => peer.close())); }
 });
 
-it("deduplicates owned group recipients, enforces fan-out, and never queues or sends without a wire contract", async () => {
+it("deduplicates owned group recipients, enforces fan-out, and does not queue offline shares", async () => {
   const dial = vi.fn();
   const { peers, env, network } = buildAddressWorld(["nancy", "sluggo", "rollo"], (transport, name) =>
     name !== "nancy" ? transport : { ...transport, dial: (...args) => { dial(...args); return transport.dial(...args); } },
@@ -104,10 +116,10 @@ it("deduplicates owned group recipients, enforces fan-out, and never queues or s
     const send = (recipients: ShareDraft["recipients"]) => nancy.shares.send({ ...fixture.draft, recipients });
     dial.mockClear();
     expect(await send([{ kind: "friend", peer: ` ${sluggo.key.split(":")[1].toUpperCase()} ` }]))
-      .toMatchObject({ ok: false, reason: fixture.send.noWire });
+      .toMatchObject({ ok: true, value: { recipientCount: 1, delivery: { delivered: [sluggo.key] } } });
     expect(await send([{ kind: "friend", peer: "invalid" }])).toMatchObject({ ok: false, reason: "invalid_share" });
-    expect(await send([group, friend(sluggo)])).toMatchObject({ ok: false, reason: fixture.send.noWire });
-    expect(dial).not.toHaveBeenCalled();
+    expect(await send([group, friend(sluggo)]))
+      .toMatchObject({ ok: true, value: { recipientCount: 1, delivery: { delivered: [sluggo.key] } } });
     expect(await sluggo.shares.send({ ...fixture.draft, recipients: [group] }))
       .toMatchObject({ ok: false, reason: fixture.send.groupUnavailable });
     expect(await send([friend(rollo)])).toMatchObject({ ok: false, reason: fixture.send.stranger });
@@ -118,8 +130,206 @@ it("deduplicates owned group recipients, enforces fan-out, and never queues or s
     network.setOnline(sluggo.key, false);
     dial.mockClear();
     expect(await send([friend(sluggo)])).toMatchObject({ ok: false, reason: fixture.send.noWire });
-    expect(dial).not.toHaveBeenCalled();
+    expect(dial).toHaveBeenCalledWith(sluggo.key);
     expect((await nancy.outbox.list({ kind: "share" })).items).toEqual([]);
-    expect((await sluggo.snapshot()).shares).toEqual({ total: 0, unread: 0 });
+    expect((await sluggo.snapshot()).shares).toEqual({ total: 2, unread: 2 });
   } finally { await Promise.all(Object.values(peers).map(peer => peer.close())); }
 });
+
+it("acknowledges only an exact durable share or its immutable retry on an inbox-only stream", async () => {
+  const openStore = (snapshot: SocialSnapshot) => createIndexedDbSocialStore(`direct-share-${snapshot.localPeer}`, snapshot);
+  let finishCommit = () => {};
+  const allowCommit = new Promise<void>(resolve => { finishCommit = resolve; });
+  const beforeCommit = vi.fn();
+  const { peers, env, clock, network } = buildAddressWorld(
+    ["nancy", "sluggo", "rollo"], undefined, undefined, undefined, undefined, snapshot => {
+      const store = openStore(snapshot);
+      return { async begin() {
+        const tx = await store.begin();
+        let insert = false;
+        return {
+          ...tx,
+          async compareExchangeOpaque(...args) {
+            insert ||= args[0] === "inbox_item" && args[2] === null;
+            return tx.compareExchangeOpaque(...args);
+          },
+          async commit() {
+            if (insert) { beforeCommit(); await allowCommit; }
+            return tx.commit();
+          },
+        };
+      } };
+    },
+  );
+  const { nancy, sluggo, rollo } = peers;
+  const wire = network.tap();
+  try {
+    await befriend(sluggo, nancy, () => settleScenario(env));
+    const unsolicited = await network.transportFor(nancy.key).dial(sluggo.key);
+    if (!unsolicited.ok) throw new Error("could not open unsolicited inbound stream");
+    try {
+      const frame = encodeWire({ type: "haruspex:relay-taken", v: 1, ids: ["unsolicited"] });
+      for (let i = 0; i < 21; i++) await unsolicited.stream.send(frame);
+    } finally {
+      unsolicited.stream.close();
+    }
+    await settleScenario(env);
+    expect((await sluggo.snapshot()).findings).toContainEqual(expect.objectContaining({
+      code: "reachability_dropped", detail: expect.stringContaining('"unclassified":'),
+    }));
+    wire.length = 0;
+    const now = clock.now();
+    const expiresAt = UnixMillisSchema.parse(now + fixture.receive.ttlMs);
+    const draft: ShareDraft = { ...fixture.draft, expiresAt, recipients: [{ kind: "friend", peer: nancy.key }] };
+    const channel = createLoopbackChannel(async ({ method, params }) => {
+      expect(method).toBe("shares_send");
+      const result = await sluggo.shares.send(params.draft as ShareDraft);
+      if (!result.ok) throw new Error(result.detail);
+      return result;
+    });
+    const { shares } = createRemoteNotifications(channel, () => undefined);
+    const sending = shares.send(draft);
+    await vi.waitFor(() => expect(beforeCommit).toHaveBeenCalledOnce());
+    expect(wire.map(decodeWire)).not.toContainEqual(expect.objectContaining({ type: "haruspex:relay-taken" }));
+    finishCommit();
+    const sent = await sending;
+    if (!sent.ok) throw new Error(sent.detail);
+    const { itemId } = sent.value;
+    expect(sent.value).toEqual({ itemId, expiresAt, recipientCount: 1,
+      delivery: { delivered: [nancy.key], deferred: [], failed: [] } });
+    expect(wire.map(decodeWire)).toEqual([
+      { type: "hello", v: 1, nodeId: sluggo.key, capabilities: { browse: "knock", features: { inbox: 1 } } },
+      expect.objectContaining({ type: "hello-ok", v: 1, nodeId: nancy.key }),
+      expect.objectContaining({ type: "haruspex:relay-items", v: 1 }),
+      { type: "haruspex:relay-taken", v: 1, ids: [itemId] },
+    ]);
+    const request = decodeWire(wire[2]);
+    if (request?.type !== "haruspex:relay-items") throw new Error("missing inbox item");
+    const [item] = request.items;
+    const bytes = fromBase64url(item.payload)!;
+    const data = JSON.parse(new TextDecoder().decode(bytes));
+    const expected = { source_item_id: data.source_item_id, kind: "share", app: draft.appId, from: sluggo.key,
+      to: [nancy.key], summary: { ...draft.summary, subtitle: null, thumbnail: null, message: null },
+      offer: null, open: [draft.payloadRef], actions: ["dismiss", "open"], expires_at: expiresAt, ext: {}, extra: {} };
+    expect(bytes).toEqual(canonicalJson(expected));
+    expect(inboxDeterministicId(sluggo.key, "share", data.source_item_id)).toEqual({ ok: true, value: itemId });
+    expect(item).toEqual({ id: itemId, kind: INBOX_ITEM_KIND, payload: base64url(bytes) });
+    const reopened = createSocialInboxStore(openStore(peerCoreSnapshot(nancy.key)));
+    expect(await reopened.get(itemId)).toEqual({ ok: true, value: {
+      id: itemId, rev: 1, updated_at: now, deleted_at: null, v: 1, state: "new",
+      kind: "share", app: draft.appId, from: sluggo.key, to: [nancy.key], summary: draft.summary,
+      open: [draft.payloadRef], actions: expected.actions, expiresAt, ext: {}, extra: {}, unknownFields: {},
+    } });
+
+    async function replay(peer: LocalPeer, id: string, payload: string, features: FeatureMap = { inbox: 1 }) {
+      const dial = await network.transportFor(peer.key).dial(nancy.key);
+      if (!dial.ok) throw new Error("could not dial nancy");
+      const { stream } = dial;
+      const frames = stream.frames()[Symbol.asyncIterator]();
+      async function next() {
+        const reply = await frames.next();
+        return reply.done ? undefined : decodeWire(reply.value);
+      }
+      try {
+        await stream.send(encodeWire({ type: "hello", v: 1, nodeId: peer.key, capabilities: { browse: "knock", features } }));
+        expect(await next()).toMatchObject({ type: "hello-ok", nodeId: nancy.key });
+        await stream.send(encodeWire({ type: "haruspex:relay-items", v: 1, items: [{ ...item, id, payload }] }));
+        return await next();
+      } finally { stream.close(); }
+    }
+
+    expect(await nancy.shares.markRead(`item:${itemId}`)).toEqual({ ok: true });
+    expect(await reopened.setState(itemId, 1, "seen", now)).toMatchObject({ ok: true });
+    const read = await reopened.get(itemId);
+    expect(read).toMatchObject({ ok: true, value: { state: "seen", rev: 2 } });
+    expect(await replay(sluggo, itemId, item.payload)).toEqual({ type: "haruspex:relay-taken", v: 1, ids: [itemId] });
+    expect(await replay(sluggo, itemId, base64url(canonicalJson({ ...expected, summary: { title: "changed" } }))))
+      .toMatchObject({ type: "error", v: 1, code: "invalid_share" });
+    expect(await replay(sluggo, itemId, base64url(canonicalJson({ ...expected, to: [rollo.key] }))))
+      .toMatchObject({ type: "error", v: 1, code: "invalid_share" });
+    expect(await replay(sluggo, "misstated-id", item.payload)).toMatchObject({ type: "error", code: "invalid_share" });
+    expect(await replay(sluggo, itemId, base64url(canonicalJson({ ...expected, expires_at: now }))))
+      .toMatchObject({ type: "error", v: 1, code: "expired" });
+    const strangerId = inboxDeterministicId(rollo.key, "share", data.source_item_id);
+    if (!strangerId.ok) throw new Error("invalid test id");
+    expect(await replay(rollo, strangerId.value, base64url(canonicalJson({ ...expected, from: rollo.key }))))
+      .toMatchObject({ type: "error", v: 1, code: "not_a_friend" });
+    expect(await reopened.get(itemId)).toEqual(read);
+    expect(await rows(nancy.shares.list())).toMatchObject([{ id: `item:${itemId}`, state: "read" }]);
+    const discarded = { ...expected, source_item_id: RecordIdSchema.parse("discarded") };
+    const discardedId = inboxDeterministicId(sluggo.key, "share", discarded.source_item_id);
+    if (!discardedId.ok) throw new Error("invalid test id");
+    expect(await replay(sluggo, discardedId.value, base64url(canonicalJson(discarded)), { inbox: 1, [RELAY_ITEMS_FEATURE]: 1 }))
+      .toEqual({ type: "haruspex:relay-taken", v: 1, ids: [discardedId.value] });
+    expect(await reopened.get(discardedId.value)).toEqual({ ok: true, value: null });
+  } finally {
+    finishCommit();
+    await Promise.all(Object.values(peers).map(peer => peer.close()));
+  }
+});
+
+it.each(["unsupported", "wrong identity", "missing", "wrong id", "extra id", "wrong version", "custody", "refused", "failed"] as const)(
+  "does not report delivery for a %s response",
+  async (mode) => {
+    const { peers, env, network, clock } = buildAddressWorld(["nancy", "sluggo"]);
+    const { nancy, sluggo } = peers;
+    const observed: WireMessage[] = [];
+    let stop = () => {};
+    try {
+      await befriend(sluggo, nancy, () => settleScenario(env));
+      await nancy.close();
+      const wire = network.tap();
+      wire.length = 0;
+      stop = network.transportFor(nancy.key).onStream(async (_device, stream) => {
+        const frames = stream.frames()[Symbol.asyncIterator]();
+        async function next() {
+          const frame = await frames.next();
+          const message = frame.done ? undefined : decodeWire(frame.value);
+          if (message) observed.push(message);
+          return message;
+        }
+        try {
+          const hello = await next();
+          if (hello?.type !== "hello" || hello.capabilities.features?.inbox === undefined ||
+              Object.keys(hello.capabilities.features).length !== 1) return;
+          await stream.send(encodeWire({ type: "hello-ok", v: 1,
+            nodeId: mode === "wrong identity" ? sluggo.key : nancy.key,
+            capabilities: { browse: "knock", features: mode === "unsupported" ? {} : { inbox: 1 } } }));
+          const request = await next();
+          if (request?.type !== "haruspex:relay-items") return;
+          const [{ id }] = request.items;
+          if (mode === "missing") {
+            await next();
+            return;
+          }
+          const reply: WireMessage = mode === "custody"
+            ? { type: "haruspex:relay-ack", v: 1, id, result: "stored" }
+            : mode === "refused" || mode === "failed"
+              ? { type: "error", v: 1, code: mode === "refused" ? "not_a_friend" : "failed", message: "peer-provided text" }
+              : { type: "haruspex:relay-taken", v: mode === "wrong version" ? 2 : 1,
+                ids: mode === "wrong id" ? ["wrong"] : mode === "extra id" ? [id, "extra"] : [id] };
+          await stream.send(encodeWire(reply));
+        } finally { stream.close(); }
+      });
+      const send = sluggo.shares.send({ ...fixture.draft, recipients: [{ kind: "friend", peer: nancy.key }] });
+      if (mode === "missing") {
+        await vi.waitFor(() => expect(observed.some(message => message.type === "haruspex:relay-items")).toBe(true));
+        clock.advance(30_000);
+      }
+      expect(await send).toMatchObject(mode === "refused" ? { ok: false, reason: "not_a_friend", detail: "shares require active friends" }
+        : mode === "failed" ? { ok: false, reason: "failed", detail: "could not prepare or receive share" }
+          : { ok: false, reason: "unreachable" });
+      expect(observed.some(message => message.type === "hello" &&
+        Object.keys(message.capabilities.features ?? {}).join() === "inbox")).toBe(true);
+      expect(observed.some(message => message.type === "haruspex:relay-items"))
+        .toBe(mode !== "unsupported" && mode !== "wrong identity");
+      const frames = wire.map(decodeWire);
+      if (mode === "custody") expect(frames).toContainEqual(expect.objectContaining({ type: "haruspex:relay-ack", result: "stored" }));
+      expect(frames.some(message => message?.type === "haruspex:relay-put")).toBe(false);
+      expect((await sluggo.outbox.list({ kind: "share" })).items).toEqual([]);
+    } finally {
+      stop();
+      await Promise.all(Object.values(peers).map(peer => peer.close()));
+    }
+  },
+);

@@ -125,7 +125,7 @@ fn packed_snapshot_keeps_full_rgb_and_fits_in_one_frame() {
     assert_eq!(&bytes[..3], &[1, 0x23, 0xab]);
     assert!(bytes[3..].iter().all(|byte| *byte == 0));
     assert!(
-        json!({"type": "wall:data", "v": 1, "body": packed})
+        json!({"type": "necropolis:data", "v": 1, "body": packed})
             .to_string()
             .len()
             < 64 * 1024

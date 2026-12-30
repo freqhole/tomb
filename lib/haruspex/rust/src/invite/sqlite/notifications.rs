@@ -7,6 +7,7 @@ use crate::{
     error::StoreError,
     identity::PeerKey,
     invite::InviteJoinNotification,
+    social::ContactProfile,
 };
 
 const RETENTION_SECONDS: i64 = 30 * 86_400;
@@ -18,6 +19,7 @@ pub(super) async fn record_on(
     redeemer: &str,
     role: Role,
     now: i64,
+    profile: Option<&ContactProfile>,
 ) -> Result<(), StoreError> {
     let recipients: Vec<String> = sqlx::query_scalar(
         "SELECT g.subject_id FROM role_grantz g JOIN identityz i ON i.id = g.subject_id
@@ -34,8 +36,8 @@ pub(super) async fn record_on(
         return Ok(());
     }
     sqlx::query(
-        "INSERT INTO invite_join_notificationz (id, app, redeemer, role, created_at, recipients)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT INTO invite_join_notificationz (id, app, redeemer, role, created_at, recipients, profile)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )
     .bind(uuid::Uuid::new_v4().to_string())
     .bind(&resource.id)
@@ -43,6 +45,12 @@ pub(super) async fn record_on(
     .bind(role.as_str())
     .bind(now)
     .bind(serde_json::to_string(&recipients)?)
+    .bind(
+        profile
+            .and_then(ContactProfile::for_request)
+            .map(|card| serde_json::to_string(&card))
+            .transpose()?,
+    )
     .execute(&mut *connection)
     .await?;
     sqlx::query(
@@ -64,6 +72,7 @@ struct Row {
     name: String,
     role: String,
     created_at: i64,
+    profile: Option<String>,
 }
 
 pub(super) async fn list_on(
@@ -73,7 +82,7 @@ pub(super) async fn list_on(
 ) -> Result<Vec<InviteJoinNotification>, StoreError> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT n.id, n.app, n.redeemer, COALESCE(i.username, n.redeemer) AS name,
-                n.role, n.created_at
+                n.role, n.created_at, n.profile
          FROM invite_join_notificationz n
          LEFT JOIN device_nodez d ON d.node_id = n.redeemer
          LEFT JOIN identityz i ON i.id = d.identity_id
@@ -96,12 +105,19 @@ pub(super) async fn list_on(
     .await?;
     rows.into_iter()
         .map(|row| {
+            let profile = row
+                .profile
+                .as_deref()
+                .and_then(|value| serde_json::from_str(value).ok())
+                .as_ref()
+                .and_then(ContactProfile::from_request);
             Ok(InviteJoinNotification {
                 id: row.id,
                 app: row.app,
                 redeemer: PeerKey::parse(&row.redeemer)
                     .map_err(|_| StoreError::Conflict("invalid notification identity".into()))?,
                 name: row.name,
+                profile,
                 role: Role::parse(&row.role)
                     .ok_or_else(|| StoreError::Conflict("invalid notification role".into()))?,
                 created_at: row.created_at,

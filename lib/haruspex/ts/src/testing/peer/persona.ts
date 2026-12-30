@@ -27,6 +27,8 @@ export interface PersonaStartOptions {
   readonly replyAfterMs?: number;
 }
 type PersonaPeer = Pick<LocalPeer, "key" | "subscribe" | "respondToRequest" | "addFriend"> & {
+  readonly invites?: Pick<LocalPeer["invites"], "redeem">;
+  readonly access?: Pick<LocalPeer["access"], "knockForApp">;
   snapshot(): Promise<{ readonly requests: {
     readonly incoming: readonly { readonly id: string; readonly status: string; readonly person: { readonly id: string; readonly name: string } }[];
     readonly outgoing: readonly { readonly status: string }[];
@@ -345,6 +347,25 @@ export function start(
         if (!action) return commandReply("sharing is not available yet.");
         await action({});
         confirmation = "i shared the wall.";
+        break;
+      }
+      case "/redeem-invite":
+      case "/ask-access": {
+        const [host, app, code] = parts;
+        const redeem = commandName === "/redeem-invite";
+        if (parts.length !== (redeem ? 3 : 2)) return commandReply(`i couldn't use ${name}.`);
+        const authority = parsePeerKey(host);
+        if (!authority.ok) return commandReply(redeem ? "i couldn't use that invite." : "i couldn't find that app host.");
+        if (redeem) {
+          // never echo an invite or pass an error containing its input to the host.
+          const result = await peer.invites?.redeem({ authority: authority.peer_key, resource: app, code })
+            .catch(() => undefined);
+          confirmation = result?.status === "joined" ? "i joined the app." : "i couldn't redeem that invite.";
+        } else {
+          const result = await peer.access?.knockForApp(app, authority.peer_key, { kind: "resource", resourceId: app })
+            .catch(() => undefined);
+          confirmation = result?.ok ? "i asked for app access." : "i couldn't ask for app access.";
+        }
         break;
       }
       case "/who": {

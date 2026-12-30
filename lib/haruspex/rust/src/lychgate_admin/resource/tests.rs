@@ -42,6 +42,9 @@ impl LocalAdminSession for Lease<'_> {
     fn identity(&self) -> &PeerKey {
         &self.identity
     }
+    fn resource_kind(&self) -> AdminResourceKind {
+        self.host.resource.kind
+    }
     fn account_id(&self) -> Uuid {
         self.account
     }
@@ -59,6 +62,14 @@ impl LocalAdminSession for Lease<'_> {
     }
     fn accounts(&self) -> &dyn ManagedAccountStore {
         &self.host.accounts
+    }
+    async fn member(&self, id: Uuid) -> Result<Option<crate::account::Account>, AdminError> {
+        use crate::account::AccountStore;
+        self.host
+            .accounts
+            .get(id)
+            .await
+            .map_err(|_| AdminError::Failed)
     }
     fn invites(&self) -> &dyn ManagedInviteStore {
         &self.host.invites
@@ -315,6 +326,25 @@ async fn admin_bridge_app_authority() {
     let outsider = PeerBridge::new(make_peer("sluggo"));
     let call =
         |resource: &AdminResource, request| json!({ "resource": resource, "request": request });
+    let expiry = |resource| call(resource, json!({"kind": "request_expiry"}));
+    assert_eq!(
+        agnes_admin.request_expiry().await,
+        Ok(AdminRequestExpiry::Absolute)
+    );
+    assert_eq!(
+        bridge.call("admin", expiry(&resource)).await.unwrap(),
+        json!("absolute")
+    );
+    let wrong = AdminResource {
+        kind: AdminResourceKind::App,
+        id: outside.id.clone(),
+    };
+    for (peer, app) in [(&outsider, &resource), (&bridge, &wrong)] {
+        assert_eq!(
+            peer.call("admin", expiry(app)).await.unwrap_err().code,
+            "not_admin"
+        );
+    }
     assert_eq!(
         bridge
             .call("administeredResources", json!({}))
@@ -414,8 +444,15 @@ async fn admin_bridge_app_authority() {
                 }))).await.unwrap_err().code,
                 "invalid_options"
             );
+            assert_eq!(
+                bridge.call("admin", call(&resource, json!({
+                    "kind": "decide", "id": id, "decision": {"kind": "accept", "role": "admin", "expiresAt": requests["app"]["expiresAt"]}
+                }))).await.unwrap_err().code,
+                "invalid_options"
+            );
+            let expires_at = requests["app"]["expiresAt"].as_i64().unwrap() + 321;
             bridge.call("admin", call(&resource, json!({
-                "kind": "decide", "id": id, "decision": {"kind": "accept", "role": "viewer", "expiresAt": requests["app"]["expiresAt"]}
+                "kind": "decide", "id": id, "decision": {"kind": "accept", "role": "viewer", "expiresAt": expires_at}
             }))).await.unwrap();
         }
     }
@@ -480,20 +517,16 @@ async fn admin_bridge_app_authority() {
         Arc::new(SqliteGrantStore::new(pool.clone())),
         Arc::new(SqliteGroupStore::new(pool)),
     );
-    assert_eq!(
-        evaluator
-            .effective_role(fritzi, &app, &[], 3, None)
-            .await
-            .unwrap(),
-        Some(Role::Viewer)
-    );
-    assert_eq!(
-        evaluator
-            .effective_role(fritzi, &app, &[], 4, None)
-            .await
-            .unwrap(),
-        None
-    );
+    for (ms, role) in [(3999, Some(Role::Viewer)), (4000, None)] {
+        clock.advance_to(UnixMillis::new(ms).unwrap());
+        assert_eq!(
+            evaluator
+                .effective_role(fritzi, &app, &[], clock.now().get().div_euclid(1000), None)
+                .await
+                .unwrap(),
+            role
+        );
+    }
 
     let a = crate::api::wire_id(people["agnes"].1);
     let n = crate::api::wire_id(people["nancy"].1);
@@ -610,6 +643,20 @@ async fn admin_bridge_app_authority() {
             .unwrap_err()
             .code,
         "not_admin"
+    );
+}
+
+#[tokio::test]
+async fn admin_request_expiry_is_unavailable_on_an_unsupported_app() {
+    let mut scenario = fixture(include_str!(
+        "../../../fixtures/scenarios/admin/member-authority.json"
+    ));
+    scenario["resource"] = scenario["appResource"].clone();
+    let world = World::new(&scenario).await;
+    let admin = world.admin("agnes").await;
+    assert_eq!(
+        admin.request_expiry().await,
+        Err(AdminError::NotImplemented)
     );
 }
 

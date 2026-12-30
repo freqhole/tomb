@@ -53,6 +53,7 @@ export function InboxTab(props: {
         label: t("groups-invitations"),
         entries: props.snapshot.groups.invites.map(invitation => ({
           id: invitation.id,
+          at: invitation.receivedAt,
           text: [invitation.group.name, invitation.group.owner.name].join(" "),
           render: () => <GroupInvitations invitations={[invitation]} groups={groups} />,
         })),
@@ -76,8 +77,11 @@ export function InboxTab(props: {
           at: knockTime(knock),
           text: [knock.person.name, app.name, knock.message].filter(Boolean).join(" "),
           app: app.name,
-          render: () => <AppKnockCard app={app.name} knock={knock} roles={[...memberRoles(app.roles)].reverse()} lifetime={props.apps?.canSetLifetime}
-            onDecision={props.apps?.onKnockDecision && ((...decision) => props.apps?.onKnockDecision?.(app.id, knock.id, ...decision))} />,
+          render: () => {
+            const actions = () => props.apps?.requestActionsFor ? props.apps.requestActionsFor(app.id) : props.apps;
+            return <AppKnockCard app={app.name} knock={knock} roles={[...memberRoles(app.roles)].reverse()} lifetime={actions()?.canSetLifetime}
+              onDecision={actions()?.onKnockDecision && ((...decision) => actions()?.onKnockDecision?.(app.id, knock.id, ...decision))} />;
+          },
         }))),
       }] : [],
       ...props.consent && props.snapshot.access?.consent.length ? [{

@@ -5,11 +5,12 @@
 import { blake3 } from "@noble/hashes/blake3.js";
 import { DEFAULT_RECORD_LIMITS, measureJson } from "../../../record/extra.js";
 import type { PeerKey } from "../../../identity/index.js";
+import { CHAT_EDIT_MAX, CHAT_EXT_MAX } from "../../chat.js";
+
+export { CHAT_EDIT_MAX };
 
 export const CHAT_CONTENT_MAX = 32 * 1024;
 export const CHAT_QUOTE_MAX = 140;
-export const CHAT_EDIT_MAX = 10;
-export const CHAT_EXT_MAX = 2 * 1024;
 export const CHAT_REACTIONS_PER_SENDER = 16;
 export const CHAT_REGISTERS_PER_SENDER = 32;
 const CHAT_REACTION_KEY_MAX = 64;

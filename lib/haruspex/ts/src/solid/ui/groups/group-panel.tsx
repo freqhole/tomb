@@ -4,7 +4,7 @@ import { accentFromHex, accentToHex } from "../../../state/accent-color.js";
 import type { FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
 import type { GroupResult, PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
 import type { PeerSnapshot } from "../../../peer/api.js";
-import { parsePeerKey } from "../../../identity/index.js";
+import { parsePeerKey } from "../../../identity/foundation/index.js";
 import { CreateGroupSheet, GroupAvatarPicker } from "./create-group-sheet.jsx";
 import type { PanelGroup } from "./group-row.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";

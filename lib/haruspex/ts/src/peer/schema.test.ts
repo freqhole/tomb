@@ -217,7 +217,7 @@ describe("snapshot schema", () => {
     expect(Object.keys(snapshotBaseSchema.shape)).toEqual([
       "key", "deviceKey", "connection", "name", "edges", "pendingRequests", "outboundRequests", "online", "audience", "reachability",
       "settings", "access", "localAppHosts", "limits", "outbox", "inbox", "shares", "findings", "groups", "chat", "sealStatus", "sealed", "groupAvatars",
-      "appVisibility", "reactions", "deviceOps", "deviceLink", "wipe", "devices", "registeredApps",
+      "appVisibility", "reactions", "deviceOps", "deviceLink", "wipe", "devices", "registeredApps", "friendHostedApps",
     ]);
     const parsed = snapshotBaseSchema.safeParse({ ...minimal, name: 1, findings: 1 });
     expect(parsed.success ? [] : parsed.error.issues.map((issue) => issue.path.join("."))).toEqual(["name", "findings"]);

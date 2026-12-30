@@ -2,7 +2,7 @@ import type { PeerSnapshot } from "../../../ts/src/peer/peer.js";
 import { applyPaint, createBoard, resetBoard } from "./board.ts";
 import type { WallAppData, WallRole, WallView } from "./client.ts";
 
-export const WALL = "wall";
+export const WALL = "necropolis";
 export type WallTarget = { readonly authority: string; readonly hosted: boolean };
 
 export function wallTargets(snapshot: Pick<PeerSnapshot, "localAppHosts"> & {

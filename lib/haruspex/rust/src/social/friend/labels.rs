@@ -5,8 +5,8 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::super::profile::fields::{validate_bio, validate_display_name};
-use super::super::{ContactProfile, PendingRequest, MAX_TAGS_PER_FRIEND, MAX_UNIX_MILLIS};
+use super::super::profile::fields::validate_display_name;
+use super::super::{ContactProfile, PendingRequest, MAX_TAGS_PER_FRIEND};
 
 pub const ALIAS_MAX_CHARS: usize = 64;
 pub const TAG_MAX_CHARS: usize = 32;
@@ -83,31 +83,5 @@ pub(crate) fn pending_card(pending: &PendingRequest) -> Option<ContactProfile> {
 
 /// a card that meets the profile bounds, or `None` (an invalid card is ignored, never partly kept).
 pub(crate) fn normalize_contact_card(input: &ContactCardInput) -> Option<ContactProfile> {
-    let name = validate_display_name(&input.name).ok()?;
-    if name.is_empty() {
-        return None;
-    }
-    let bio = match input.bio.as_deref() {
-        None => None,
-        Some(bio) => {
-            let checked = validate_bio(bio).ok()?;
-            (!checked.is_empty()).then_some(checked)
-        }
-    };
-    if input
-        .accent
-        .is_some_and(|accent| !(-MAX_UNIX_MILLIS..=MAX_UNIX_MILLIS).contains(&accent))
-    {
-        return None;
-    }
-    Some(ContactProfile {
-        name,
-        bio,
-        avatar: input
-            .avatar
-            .as_deref()
-            .filter(|value| super::super::is_avatar_reference(value))
-            .map(str::to_ascii_lowercase),
-        accent: input.accent,
-    })
+    input.normalized().filter(|card| !card.name.is_empty())
 }

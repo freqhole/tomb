@@ -17,9 +17,10 @@ use tokio::{
 
 use crate::{
     identity::PeerKey,
+    knock::KnockScope,
     peer::{
-        bootstrap::BootstrapError, Cancel, ChatEvent, Clock, IdSource, PeerCore, PeerEvent,
-        ProfilePatch, StoredChatMessage,
+        bootstrap::BootstrapError, Cancel, ChatEvent, Clock, IdSource, InviteInput, InviteResult,
+        PeerCore, PeerEvent, ProfilePatch, StoredChatMessage,
     },
     social::{FriendRequestStatus, OrderedPage, RequestId, UnixMillis},
     testing::world::{
@@ -951,11 +952,47 @@ impl Runtime {
                     let Some(director) = &self.options.director else {
                         return Ok(self.reply("sharing is not available yet."));
                     };
-                    director(author.clone(), "wall".into(), text.to_owned())
+                    director(author.clone(), "necropolis".into(), text.to_owned())
                         .await?
                         .unwrap_or_else(|| "sharing is not available yet.".into())
                 }
             }
+            "/redeem-invite" | "/ask-access" => match (name, args.as_slice()) {
+                ("/redeem-invite", [authority, app, code]) => {
+                    let Ok(authority) = PeerKey::parse(authority) else {
+                        return Ok(self.reply("i couldn't use that invite."));
+                    };
+                    match self
+                        .peer
+                        .invites()
+                        .redeem(InviteInput::new(authority, (*app).into(), (*code).into()))
+                        .await
+                    {
+                        Ok(InviteResult::Joined { .. }) => "i joined the app.",
+                        _ => "i couldn't redeem that invite.",
+                    }
+                }
+                ("/ask-access", [authority, app]) => {
+                    let Ok(authority) = PeerKey::parse(authority) else {
+                        return Ok(self.reply("i couldn't find that app host."));
+                    };
+                    let scope = KnockScope::Resource {
+                        resource_id: (*app).into(),
+                        requested_role: None,
+                    };
+                    match self
+                        .peer
+                        .access()
+                        .knock_for_app(app, &authority, scope, String::new())
+                        .await
+                    {
+                        Ok(_) => "i asked for app access.",
+                        Err(_) => "i couldn't ask for app access.",
+                    }
+                }
+                _ => return Ok(self.reply(&format!("i couldn't use {name}."))),
+            }
+            .into(),
             "/who" if args.is_empty() => {
                 let roster = self
                     .options

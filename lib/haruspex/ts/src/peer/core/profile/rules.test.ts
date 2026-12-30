@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { avatarHash } from "../../../avatar/value.js";
 import { defaultSocialPolicy } from "../../../social/policy/defaults.js";
 import { EXTRA_MAX_BYTES } from "../../../record/extra.js";
+import { readRequestProfile } from "../../../social/profile/contact-profile.js";
 import { ProfileRules, type ProfileAudienceFacts, type ProfilePolicy } from "../../../social/profile/profile.js";
 import { checkPatch, disclosedFields, profileResponse, type OwnProfile } from "./rules.js";
 
@@ -17,12 +18,29 @@ const own: OwnProfile = {
   status: { text: "at the studio", emoji: "\u{1F3A8}", clearAt: 1_700_000_060_000 },
 };
 
+it("bounds the original request card at 8,400 compact UTF-8 bytes before trimming", () => {
+  const card = {
+    name: "😀".repeat(64), bio: "😀".repeat(2_000), avatar: avatarHash(picture), accent: -Number.MAX_SAFE_INTEGER,
+  };
+  expect(new TextEncoder().encode(JSON.stringify(card)).length).toBe(8_386);
+  expect(readRequestProfile({ ...card, name: `${card.name}${" ".repeat(14)}` })).toEqual(card);
+  expect(readRequestProfile({ ...card, name: `${card.name}${" ".repeat(15)}` })).toBeUndefined();
+});
+
+it("keeps only valid contact data and content-addressed picture references", () => {
+  expect(readRequestProfile({ name: "", avatar: picture, bio: " only this " }))
+    .toEqual({ name: "", avatar: null, bio: "only this", accent: null });
+  expect(readRequestProfile({ name: "", avatar: picture })).toBeUndefined();
+  expect(readRequestProfile({ name: "nancy", avatar: `blake3:${"AB".repeat(32)}` })?.avatar)
+    .toBe(`blake3:${"ab".repeat(32)}`);
+  expect(readRequestProfile({ name: "nancy", identity: "an untrusted claim" })).toBeUndefined();
+});
+
 describe("checkPatch", () => {
   it.each([
     [{ name: "n".repeat(65) }, "display_name_too_long"],
     [{ name: "a\u0000b" }, "display_name_forbidden_character"],
-    [{ bio: "b".repeat(501) }, "bio_too_long"],
-    [{ bio: "a\nb\nc\nd\ne\nf\ng\nh\ni" }, "bio_too_many_lines"],
+    [{ bio: "𝄞".repeat(2_001) }, "bio_too_long"],
     [{ bio: "a\u202eb" }, "bio_forbidden_character"],
     [{ avatar: `data:image/png;base64,${"A".repeat(1_474_560)}` }, "avatar_too_large"],
     [{ avatar: "not a picture" }, "avatar_invalid"],
@@ -53,6 +71,8 @@ describe("checkPatch", () => {
   it("applies the tighter app rules", () => {
     expect(checkPatch({ name: "nancy ritz" }, {}, rules.intersect(new ProfileRules(4)))).toEqual(
       { ok: false, error: "display_name_too_long" });
+    expect(checkPatch({ bio: "a\nb" }, {}, rules.intersect(new ProfileRules(64, 20, 1)))).toEqual(
+      { ok: false, error: "bio_too_many_lines" });
   });
 
   it("normalizes text, takes a picture by its data and clears with null", () => {

@@ -211,7 +211,6 @@ it("reviews an invite hash on an already set-up host without redeeming it", asyn
   const fragment = shareFragment({ kind: "invite", nodeId: "a".repeat(64), resourceId: "wall", title: "wall", code });
   const call = vi.fn((request: BridgeRequest): BridgeReply => {
     if (request.method === "bootstrap_state") return { ok: true, value: { phase: "ready", capabilities: { connectExisting: true, restore: false } } };
-    if (request.method === "invites_inspect") return { ok: true, value: { status: "available", role: "viewer", bound: false } };
     if (request.method === "bootstrap_cancel") return { ok: true, value: null };
     throw new Error(`unexpected call: ${request.method}`);
   });
@@ -225,9 +224,7 @@ it("reviews an invite hash on an already set-up host without redeeming it", asyn
     await vi.waitFor(() => expect(host.textContent?.replace(/[\u2068\u2069]/g, "")).toContain("join wall"));
     expect(location.hash).toBe("");
     expect(location.search).toBe("?existing=1");
-    expect(call).toHaveBeenCalledWith({ method: "invites_inspect", params: {
-      authority: `ed25519-v1:${"a".repeat(64)}`, resource: "wall", code,
-    } });
+    expect(call).not.toHaveBeenCalledWith(expect.objectContaining({ method: "invites_inspect" }));
     expect(call).not.toHaveBeenCalledWith(expect.objectContaining({ method: "invites_redeem" }));
   } finally {
     dispose();

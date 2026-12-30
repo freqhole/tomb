@@ -1,3 +1,4 @@
+import { MAX_FRIEND_AUTHORITY } from "../../devices/schema.js";
 import { logger } from "../../log.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import type { Stream } from "../../transport/ports.js";
@@ -5,9 +6,15 @@ import { parseInviteInput, parseInviteResult, type InviteInput, type InviteResul
 import { acceptAppAccess } from "./app-access.js";
 import type { CoreContext } from "./context.js";
 import { dialIdentity } from "./devices/dial.js";
+import { requestProfile } from "./profile/index.js";
 import { decodeWire, encodeWire } from "./relay/session.js";
 
 const log = logger("peer.invites");
+
+export async function appRequestProof(ctx: CoreContext) {
+  const ops = (await ctx.devices?.ownHistory())?.ops;
+  return ops?.length && ops.length <= MAX_FRIEND_AUTHORITY ? ops : undefined;
+}
 
 export async function exchangeInvite(ctx: CoreContext, input: InviteInput, op: "inspect" | "redeem"): Promise<InviteResult> {
   const { authority, resource, code } = parseInviteInput(input);
@@ -20,6 +27,15 @@ export async function exchangeInvite(ctx: CoreContext, input: InviteInput, op: "
   let stream: Stream | undefined;
   let expired = false;
   let cancel = () => {};
+  let unsubscribe: (() => void) | undefined;
+  const { transport } = ctx.options;
+  // a lazily started transport says "connecting" until its node is up, and a dial before then fails at once.
+  const started = transport.status?.() === "connecting"
+    ? new Promise<void>((resolve) => {
+      unsubscribe = transport.subscribeStatus?.((status) => { if (status !== "connecting") resolve(); });
+      if (!unsubscribe) resolve();
+    })
+    : undefined;
   const timeout = new Promise<InviteResult>((resolve) => {
     cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + 5_000), () => {
       expired = true;
@@ -29,6 +45,8 @@ export async function exchangeInvite(ctx: CoreContext, input: InviteInput, op: "
   });
   const requestId = ctx.ids.next("invite");
   async function direct(): Promise<InviteResult> {
+    await started;
+    if (expired) return { status: "unreachable" };
     const opened = await dialIdentity(ctx, authority);
     if (!opened) return { status: "unreachable" };
     stream = opened.stream;
@@ -36,9 +54,13 @@ export async function exchangeInvite(ctx: CoreContext, input: InviteInput, op: "
       stream.close();
       return { status: "unreachable" };
     }
-    await ctx.deviceExchange?.announce(authority, opened.device, stream);
+    if (op === "redeem") await ctx.deviceExchange?.announce(authority, opened.device, stream);
     if (!reachable()) return { status: "unreachable" };
-    await stream.send(encodeWire({ type: "invite-request", v: 1, requestId, op, resourceId: resource, code }));
+    await stream.send(encodeWire({
+      type: "invite-request", v: 1, requestId, op, resourceId: resource, code,
+      authority: op === "redeem" ? await appRequestProof(ctx) : undefined,
+      ext: op === "redeem" ? await requestProfile(ctx, authority) : undefined,
+    }));
     for await (const frame of stream.frames()) {
       if (expired || !reachable() || !ctx.inboundBudget.allow(opened.device)) break;
       const reply = decodeWire(frame);
@@ -56,6 +78,7 @@ export async function exchangeInvite(ctx: CoreContext, input: InviteInput, op: "
     throw new Error("invite exchange failed");
   } finally {
     cancel();
+    unsubscribe?.();
     stream?.close();
   }
   if (op === "redeem" && answer.status === "joined") await acceptAppAccess(ctx, resource, authority);

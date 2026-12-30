@@ -11,14 +11,15 @@ import { shellErrors } from "./shell.js";
 export function HelloTauriUi(props: { peer: Peer | RemotePeer; hostShareConfig?: WorkspaceProps["hostShareConfig"] }) {
   const [error, setError] = createSignal<string>();
   const [route, setRoute] = createSignal<SocialPanelRoute>({ tab: "friends" });
-  const [focused, setFocused] = createSignal(false);
+  const [focused, setFocused] = createSignal<boolean>();
+  const window = getCurrentWindow();
   const targets = new Map<number, SocialPanelTarget>();
   let id = 0;
   const show = notificationSink((title, body, target) => {
     void (async () => {
-      if (await getCurrentWindow().isFocused()) return;
+      if (await window.isFocused()) return;
       const allowed = await isPermissionGranted() || await requestPermission() === "granted";
-      if (!allowed) return;
+      if (!allowed || await window.isFocused()) return;
       id = id % 2_147_483_647 + 1;
       targets.set(id, target);
       if (targets.size > 100) targets.delete(targets.keys().next().value!);
@@ -28,12 +29,13 @@ export function HelloTauriUi(props: { peer: Peer | RemotePeer; hostShareConfig?:
   onMount(() => {
     let disposed = false;
     let stopFocus: (() => void) | undefined;
-    void getCurrentWindow().onFocusChanged(event => setFocused(event.payload)).then(stop => {
+    void window.onFocusChanged(event => setFocused(event.payload)).then(stop => {
       if (disposed) stop();
       else {
         stopFocus = stop;
-        void getCurrentWindow().isFocused().then(setFocused)
-          .catch(cause => setError(String(cause)));
+        void window.isFocused().then(initial => {
+          if (!disposed) setFocused(current => current ?? initial);
+        }).catch(cause => setError(String(cause)));
       }
     }).catch(cause => setError(String(cause)));
     void invoke<string | null>("startup_error")
@@ -42,7 +44,7 @@ export function HelloTauriUi(props: { peer: Peer | RemotePeer; hostShareConfig?:
     const updateName = () => {
       void props.peer
         .snapshot()
-        .then((snapshot) => getCurrentWindow().setTitle(snapshot.self.name))
+        .then((snapshot) => window.setTitle(snapshot.self.name))
         .catch((cause) => setError(cause instanceof Error ? cause.message : String(cause)));
     };
     updateName();
@@ -55,7 +57,6 @@ export function HelloTauriUi(props: { peer: Peer | RemotePeer; hostShareConfig?:
       targets.delete(event.notification.id);
       if (target) setRoute(navigate(target));
       void (async () => {
-        const window = getCurrentWindow();
         await window.unminimize();
         await window.show();
         await window.setFocus();

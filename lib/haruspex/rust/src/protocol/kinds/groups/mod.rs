@@ -5,15 +5,14 @@ use serde_json::Value;
 use zod_gen::{zod_object, ZodGenerator, ZodSchema};
 
 use crate::identity::signing::{MAX_SIGNATURE_VALUE_BYTES, MAX_SUITE_BYTES};
-use crate::social::{
-    is_avatar_reference, UnixMillis, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES,
-    PROFILE_DISPLAY_NAME_MAX_CHARS,
-};
+use crate::social::{is_avatar_reference, UnixMillis, PROFILE_DISPLAY_NAME_MAX_CHARS};
 
 use super::super::{KindEntry, RegisteredKind};
 
 const V1: u8 = 1;
 const MAX_ID_CHARS: usize = 128;
+const MAX_DESCRIPTION_CHARS: usize = 500;
+const MAX_DESCRIPTION_LINES: usize = 8;
 
 macro_rules! group_frame {
     (
@@ -107,8 +106,8 @@ impl GroupCard {
         !self.name.is_empty()
             && self.name.chars().count() <= PROFILE_DISPLAY_NAME_MAX_CHARS
             && self.description.as_ref().is_none_or(|text| {
-                text.chars().count() <= PROFILE_BIO_MAX_CHARS
-                    && text.split('\n').count() <= PROFILE_BIO_MAX_LINES
+                text.chars().count() <= MAX_DESCRIPTION_CHARS
+                    && text.split('\n').count() <= MAX_DESCRIPTION_LINES
             })
             && self
                 .accent
@@ -120,8 +119,8 @@ impl GroupCard {
 impl ZodSchema for GroupCard {
     fn zod_schema() -> String {
         let description = format!(
-            "{}.refine((text) => text.split('\\n').length <= {PROFILE_BIO_MAX_LINES}).optional()",
-            bounded_text_schema("", PROFILE_BIO_MAX_CHARS)
+            "{}.refine((text) => text.split('\\n').length <= {MAX_DESCRIPTION_LINES}).optional()",
+            bounded_text_schema("", MAX_DESCRIPTION_CHARS)
         );
         format!(
             "{}.strict()",

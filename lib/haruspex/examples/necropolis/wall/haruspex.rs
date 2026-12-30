@@ -46,7 +46,7 @@ pub use authority::{Error, Operation, Paint, View};
 pub use board::Board;
 pub use board::{BoardError, Image};
 
-pub(crate) const APP: &str = "wall";
+pub(crate) const APP: &str = "necropolis";
 type HostError = Box<dyn std::error::Error + Send + Sync>;
 
 pub fn resource() -> Resource {
@@ -79,9 +79,7 @@ fn action(name: &str, verb: Verb, min: Role, default: Role, group_assignable: bo
 
 pub async fn register(peer: &PeerCore) -> Result<(), AppError> {
     // register display metadata without granting either app or personal access.
-    peer.apps()
-        .register(AppRegistration::new(APP, "necropolis wall"))
-        .await
+    peer.apps().register(AppRegistration::new(APP, APP)).await
 }
 
 pub fn admin_resource() -> AdminResource {
@@ -91,7 +89,7 @@ pub fn admin_resource() -> AdminResource {
     }
 }
 
-struct WallKnockEvents;
+pub(crate) struct WallKnockEvents;
 
 impl KnockEvents for WallKnockEvents {
     fn created(&self, _: &KnockRequest) {}

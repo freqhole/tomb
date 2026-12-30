@@ -7,8 +7,9 @@ use async_trait::async_trait;
 
 use super::super::core::contract::{
     apply_tombstone, compare_exchange_opaque, list_opaque, load_opaque, rate_windows_map,
-    snapshot_from, upsert, DeltaOperation, OpaqueSocialRecord, RecordMap, SocialDelta, SocialScope,
-    SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
+    record_json, snapshot_from, upsert, DeltaOperation, OpaqueSocialRecord, RecordMap, SocialDelta,
+    SocialScope, SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
+    STORED_DECISION_CLAIMS, STORED_RATE_WINDOWS,
 };
 use super::super::core::ordered::{
     check_entry, check_name, check_page, select_ordered_page, OrderedEntry, OrderedPage,
@@ -208,6 +209,35 @@ impl SocialTransaction for MemoryTransaction {
             .unwrap_or_default())
     }
 
+    /// counts the JSON text the SQLite adapter would persist for the same rows.
+    async fn stored_bytes(&mut self) -> Result<Option<BTreeMap<String, u64>>, SocialStoreError> {
+        let mut bytes = BTreeMap::<String, u64>::new();
+        let mut add =
+            |kind: &str, len: usize| *bytes.entry(kind.to_owned()).or_default() += len as u64;
+        for ((kind, _), record) in &self.records {
+            add(kind, record_json(record)?.len());
+        }
+        for ((kind, _), entries) in &self.ordered {
+            for entry in entries.values() {
+                add(kind, json_len(&entry.value)?);
+            }
+        }
+        for window in self.rate_windows.values() {
+            add(STORED_RATE_WINDOWS, json_len(window)?);
+        }
+        for state in self.claims.values() {
+            let decision = match state {
+                DecisionClaimState::Pending { decision } => decision,
+                DecisionClaimState::Finalized { result } => &result.decision,
+            };
+            add(
+                STORED_DECISION_CLAIMS,
+                json_len(decision)? + json_len(state)?,
+            );
+        }
+        Ok(Some(bytes))
+    }
+
     async fn apply(&mut self, delta: SocialDelta) -> Result<(), SocialStoreError> {
         if delta.claim.is_some() {
             return Err(SocialStoreError::Unavailable {
@@ -393,6 +423,14 @@ impl SocialTransaction for MemoryTransaction {
     }
 
     async fn rollback(self: Box<Self>) {}
+}
+
+fn json_len(value: &impl serde::Serialize) -> Result<usize, SocialStoreError> {
+    serde_json::to_string(value)
+        .map(|json| json.len())
+        .map_err(|error| SocialStoreError::Unavailable {
+            operation: format!("measure memory social rows: {error}"),
+        })
 }
 
 #[cfg(test)]

@@ -19,6 +19,7 @@ import {
   claimlessDecision,
   claimReference,
   derivedId,
+  invalidRecord,
   nextRevision,
   sendEffect,
 } from "../core/decide-shared.js";
@@ -28,7 +29,7 @@ import type { UnixMillis } from "../core/primitives.js";
 import { RecordIdSchema, UnixMillisSchema } from "../core/primitives.js";
 import { pendingRequestFromWire, type PendingRequest } from "../core/model.js";
 import type { ContactProfile } from "../profile/contact-profile.js";
-import { friendOutcomeBody, requestApps, REQUEST_APPS_KEY, type SenderProfile } from "./wire.js";
+import { friendOutcomeBody, requestApps, REQUEST_APPS_KEY, validRequestIntro, type SenderProfile } from "./wire.js";
 
 export {
   decideBlockPeer,
@@ -78,6 +79,9 @@ export function decideIncomingFriendRequest(
   }
   if (!sourceAllowed(event.source, policy)) {
     return { ok: true, value: claimedDecision(claimRef, now, "drop_request_mode", policy) };
+  }
+  if (event.source === "direct" && event.introduction.message != null && !validRequestIntro(event.introduction.message)) {
+    return invalidRecord("introduction.message", "invalid request introduction");
   }
 
   const outbound = snapshot.outboundRequests.find((request) =>

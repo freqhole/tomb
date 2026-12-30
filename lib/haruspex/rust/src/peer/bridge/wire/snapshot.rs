@@ -24,10 +24,10 @@ use crate::{
     identity::{PeerKey, Signature},
     inbox::read_model::InboxCounts,
     peer::{
-        core::BridgeDeviceSnapshot, AvatarView, EraseReport, EraseRetract, KnockAudience,
-        OutboxCounts, OutboxItem, OutboxPage, OutboxStatus, PeerFinding, PeerGroupsSnapshot,
-        PeerProfile, PeerSettings, RelayUse, SealStatus, SealedThread, SettingLock, SettingName,
-        ShareCounts, TransportStatus, VersionNotice,
+        core::BridgeDeviceSnapshot, AvatarView, EraseReport, EraseRetract, FriendHostedApp,
+        KnockAudience, OutboxCounts, OutboxItem, OutboxPage, OutboxStatus, PeerFinding,
+        PeerGroupsSnapshot, PeerProfile, PeerSettings, RelayUse, SealStatus, SealedThread,
+        SettingLock, SettingName, ShareCounts, TransportStatus, VersionNotice,
     },
     social::{
         LimitReached, OutboundRequest, PendingRequest, PresenceAudience, ProfileStatus,
@@ -88,6 +88,8 @@ pub(crate) struct BridgeSnapshot {
     pub(crate) avatars: PeerMap<AvatarView>,
     #[serde(rename = "friendProfileExt")]
     pub(crate) friend_profile_ext: FriendProfileExt,
+    #[serde(rename = "friendHostedApps", skip_serializing_if = "Option::is_none")]
+    pub(crate) friend_hosted_apps: Option<PeerMap<Vec<FriendHostedApp>>>,
     #[serde(rename = "friendStatus")]
     pub(crate) friend_status: PeerMap<ProfileStatus>,
     #[serde(rename = "versionNotices")]
@@ -473,13 +475,15 @@ mod tests {
                     K::RemoveKey,
                     K::RestoreKey,
                     K::IdentityRetired,
+                    K::RenameKey,
                 ]),
                 json!([
                     "genesis",
                     "add_key",
                     "remove_key",
                     "restore_key",
-                    "identity_retired"
+                    "identity_retired",
+                    "rename_key"
                 ]),
             ),
             (

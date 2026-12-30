@@ -7,6 +7,7 @@ import { expectScenarioPasses, parseScenario, runScenario } from "../../testing/
 import type { CastName } from "../../testing/peer/types.js";
 import { buildWorld } from "../../testing/peer/world.js";
 import type { TraceEvent } from "../trace.js";
+import { scopeFor } from "./ids.js";
 
 const { nancy, sluggo, rollo } = cast;
 type World = ReturnType<typeof buildWorld>;
@@ -76,9 +77,21 @@ it("traces transport reasons for direct and relay dials", async () => {
 it.each([["accept", "friend-accept"], ["decline", "friend-reject"]] as const)(
   "traces a direct signed request and %s without its payload", async (action, what) => {
     const w = world(["nancy", "sluggo"]);
-    await w.peers.nancy.addFriend(sluggo.key, "private introduction");
+    const intro = action === "accept" ? ` ${"𝄞\"\\\n".repeat(249)}𝄞𝄞 ` : "\u0000".repeat(1_000);
+    const bio = `${"𝄞\n".repeat(999)}𝄞𝄞`;
+    expect(await w.peers.nancy.profile.update({ bio: ` ${bio} ` })).toEqual({ ok: true });
+    expect(await w.peers.nancy.addFriend(sluggo.key, `${intro}𝄞`)).toMatchObject({ ok: false });
+    expect(await w.peers.nancy.addFriend(sluggo.key, intro)).toEqual({ ok: true });
     await w.network.settle();
-    const [{ id }] = (await w.peers.sluggo.snapshot()).requests.incoming;
+    const [{ id, introduction }] = (await w.peers.sluggo.snapshot()).requests.incoming;
+    expect(introduction).toBe(intro);
+    const tx = await w.stores.sluggo.begin();
+    try {
+      const { pendingRequests } = await tx.load(scopeFor(sluggo.key, [nancy.key]));
+      expect(pendingRequests[0]?.from.card?.bio).toBe(bio);
+    } finally {
+      await tx.rollback();
+    }
     expect(events(w, "nancy", "sent")).toEqual([
       { kind: "sent", at: w.clock.now(), to: sluggo.key, item: id, what: "friend-request" },
     ]);

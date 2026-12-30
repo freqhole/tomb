@@ -4,6 +4,8 @@
 
 pub(super) mod erase;
 pub(in crate::peer) mod link;
+#[cfg(test)]
+mod rename_tests;
 pub(super) mod sync;
 
 use std::{collections::VecDeque, sync::Arc};
@@ -130,14 +132,27 @@ impl PeerCore {
     }
 
     pub async fn remove_device(&self, device: &PeerKey) -> Result<(), PeerError> {
-        self.change_device(device, DeviceOpKind::RemoveKey).await
+        self.change_device(device, DeviceOpKind::RemoveKey, None)
+            .await
     }
 
     pub async fn restore_device(&self, device: &PeerKey) -> Result<(), PeerError> {
-        self.change_device(device, DeviceOpKind::RestoreKey).await
+        self.change_device(device, DeviceOpKind::RestoreKey, None)
+            .await
     }
 
-    async fn change_device(&self, device: &PeerKey, kind: DeviceOpKind) -> Result<(), PeerError> {
+    /// signs a new label for an active device of this identity; siblings learn it through device sync.
+    pub async fn rename_device(&self, device: &PeerKey, label: &str) -> Result<(), PeerError> {
+        self.change_device(device, DeviceOpKind::RenameKey, Some(label))
+            .await
+    }
+
+    async fn change_device(
+        &self,
+        device: &PeerKey,
+        kind: DeviceOpKind,
+        label: Option<&str>,
+    ) -> Result<(), PeerError> {
         let ctx = &self.inner;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
@@ -156,15 +171,24 @@ impl PeerCore {
             }
             Err(error) => return Err(error.into()),
         };
-        let target = status(&set, device);
-        if set.retired
-            || status(&set, signer.key()) != Some(DeviceStatus::Active)
-            || !(target == Some(DeviceStatus::Suspended)
-                || kind == DeviceOpKind::RemoveKey && target == Some(DeviceStatus::Active))
-        {
+        let target = set.devices.iter().find(|entry| &entry.key == device);
+        let allowed = matches!(
+            (kind, target.map(|entry| entry.status)),
+            (
+                DeviceOpKind::RemoveKey | DeviceOpKind::RenameKey,
+                Some(DeviceStatus::Active)
+            ) | (
+                DeviceOpKind::RemoveKey | DeviceOpKind::RestoreKey,
+                Some(DeviceStatus::Suspended)
+            )
+        );
+        if set.retired || status(&set, signer.key()) != Some(DeviceStatus::Active) || !allowed {
             return Err(DeviceChangeRefusal::NotActive.into());
         }
-        let statement = DeviceOpStatement::key_change(
+        if label.is_some() && target.and_then(|entry| entry.label.as_deref()) == label {
+            return Ok(());
+        }
+        let mut statement = DeviceOpStatement::key_change(
             ctx.key(),
             signer.key(),
             device,
@@ -172,6 +196,7 @@ impl PeerCore {
             ctx.options.clock.now(),
             kind,
         );
+        statement.label = label.map(str::to_owned);
         let bytes = statement.bytes_for_signing()?;
         held.push(DeviceOp {
             id: device_op_id(&bytes),
@@ -221,6 +246,21 @@ fn replay(identity: &PeerKey, ops: &[DeviceOp]) -> Result<DeviceSet, PeerError> 
 }
 
 impl Context {
+    pub(super) async fn may_dial_admin(&self, target: &PeerKey) -> Result<bool, PeerError> {
+        let own = self.options.signer.key();
+        Ok(self.device_set(self.key()).await?.map_or_else(
+            || own == self.key(),
+            |set| {
+                !set.retired
+                    && status(&set, own) == Some(DeviceStatus::Active)
+                    && !matches!(
+                        status(&set, target),
+                        Some(DeviceStatus::Removed | DeviceStatus::Suspended)
+                    )
+            },
+        ))
+    }
+
     pub(super) async fn registered_identity_for_device(
         &self,
         device: &PeerKey,

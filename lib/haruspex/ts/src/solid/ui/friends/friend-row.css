@@ -6,7 +6,7 @@
 .hx-friend-row__card .hx-person__title { display: flex; align-items: baseline; gap: var(--hx-space-1); min-inline-size: 0; white-space: nowrap; }
 .hx-friend-row__card .hx-person__name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hx-friend-row__alias { overflow: hidden; color: var(--hx-text-muted); text-overflow: ellipsis; white-space: nowrap; }
-.hx-friend-row__card .hx-person__bio { display: block; overflow: hidden; color: var(--hx-text-muted); font-size: var(--hx-type-small); text-overflow: ellipsis; white-space: nowrap; }
+.hx-friend-row__card .hx-person__bio:not([data-bio-disclosure]) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hx-friend-row__chips { display: flex; flex: none; align-items: center; gap: var(--hx-space-1); max-inline-size: 45%; overflow: hidden; }
 .hx-friend-row__chip, .hx-friend-row__more { display: none; max-inline-size: 7rem; padding: 0 var(--hx-inset-sm); overflow: hidden; border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-full); color: var(--hx-text-muted); font-size: var(--hx-type-small); line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .hx-friend-row__chip[data-kind="group"] { border-style: dashed; }

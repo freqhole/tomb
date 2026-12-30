@@ -118,23 +118,41 @@ pub enum DeliveryStatus {
     Deferred,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum InboxDeliveryError {
     InvalidItem,
     TooLarge,
     UnsupportedFeature,
     TransportUnavailable,
     Serialization,
+    Expired,
+    NotAFriend,
+    ReceiveFailed,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct DeliveryReport {
     pub delivered: Vec<PeerKey>,
     pub deferred: Vec<PeerKey>,
+    #[serde(serialize_with = "serialize_failures")]
     pub failed: Vec<(PeerKey, InboxDeliveryError)>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+fn serialize_failures<S: serde::Serializer>(
+    entries: &[(PeerKey, InboxDeliveryError)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(serde::Serialize)]
+    struct Failure<'a> {
+        peer: &'a PeerKey,
+        error: &'a InboxDeliveryError,
+    }
+    serializer.collect_seq(entries.iter().map(|(peer, error)| Failure { peer, error }))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SendShareOutput {
     pub item_id: String,
     pub recipient_count: u32,

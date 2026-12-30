@@ -1,28 +1,45 @@
 import { createMemo, createResource, type Accessor } from "solid-js";
-import type { LocalPeer, PeerAccessSnapshot, PeerApps, PeerResult } from "../../../peer/peer.js";
+import type { LocalPeer, PeerApps, PeerResult, PeerSnapshot } from "../../../peer/peer.js";
 import { logger } from "../../../log.js";
 import { parsePeerKey } from "../../../identity/foundation/index.js";
 import type { AppDirectory, AppView } from "./app-directory.js";
 
 const log = logger("solid.apps.membership");
-const rowId = (authority: string, app: string) => `member:${authority}/${app}`;
+const memberPrefix = "member:";
+export const memberAppRowId = (authority: string, app: string) => `${memberPrefix}${authority}/${app}`;
+export function isMemberAppRowId(id: string): boolean {
+  const separator = id.indexOf("/", memberPrefix.length);
+  return id.startsWith(memberPrefix) && separator > 0 && parsePeerKey(id.slice(memberPrefix.length, separator)).ok;
+}
 
 export function createMemberAppDirectory(
-  access: Accessor<PeerAccessSnapshot | undefined>,
+  snapshot: Accessor<Pick<PeerSnapshot, "access" | "friendHostedApps">>,
   peer: { apps?: PeerApps; access?: LocalPeer["access"] },
   nameOf: (authority: string) => string | undefined,
   run: (command: () => Promise<PeerResult>) => Promise<boolean>,
-): AppDirectory {
+) {
+  const access = () => snapshot().access;
+  const hosted = createMemo(() => {
+    const rows = new Map<string, { app: string; authority: string; title: string }>();
+    for (const [authority, apps] of Object.entries(snapshot().friendHostedApps ?? {})) {
+      const key = parsePeerKey(authority);
+      if (!key.ok || !nameOf(key.peer_key)) continue;
+      for (const { id: app, name: title } of apps) {
+        rows.set(memberAppRowId(key.peer_key, app), { app, authority: key.peer_key, title });
+      }
+    }
+    return rows;
+  });
   const entries = createMemo(() => {
     const rows = new Map<string, { app: string; authority: string; title?: string; access: "member" | "pending" }>();
     for (const knock of access()?.knocksOut ?? []) {
       const app = knock.metadata?.app;
       if (knock.status !== "pending" || typeof app !== "string" || knock.scope.kind !== "resource" || knock.scope.resourceId !== app) continue;
       const key = parsePeerKey(knock.nodeId);
-      if (key.ok) rows.set(rowId(key.peer_key, app), { app, authority: key.peer_key, access: "pending" });
+      if (key.ok) rows.set(memberAppRowId(key.peer_key, app), { app, authority: key.peer_key, access: "pending" });
     }
     for (const joined of access()?.joinedApps ?? []) {
-      rows.set(rowId(joined.authority, joined.app), { ...joined, access: "member" });
+      rows.set(memberAppRowId(joined.authority, joined.app), { ...joined, access: "member" });
     }
     return rows;
   });
@@ -38,21 +55,37 @@ export function createMemberAppDirectory(
       }
     },
   );
-  const apps = createMemo(() => Array.from(entries(), ([id, membership]): AppView => {
+  const apps = createMemo(() => new Map(Array.from(entries(), ([id, membership]): [string, AppView] => {
     const registration = registrations.latest?.find(app => app.id === membership.app && app.relay?.key === membership.authority);
-    return {
+    return [id, {
       ...registration,
       id,
-      name: membership.title ?? registration?.name ?? membership.app,
+      name: membership.title ?? hosted().get(id)?.title ?? registration?.name ?? membership.app,
       authority: nameOf(membership.authority) ?? membership.authority,
       access: membership.access,
-    };
-  }));
+    }];
+  })));
   return {
-    get apps() { return apps(); },
+    get apps() { return [...apps().values()]; },
+    hostedBy(authority: string) {
+      return Array.from(hosted()).flatMap(([id, row]): AppView[] => row.authority === authority
+        ? [apps().get(id) ?? { id, name: row.title, authority: nameOf(authority) ?? authority, access: "none" }] : []);
+    },
+    get onKnock(): AppDirectory["onKnock"] {
+      const requester = peer.access;
+      if (!requester || !access()) return undefined;
+      return (id, { message }) => {
+        const row = hosted().get(id);
+        if (!row || entries().has(id)) return;
+        void run(async () => {
+          const result = await requester.knockForApp(row.app, row.authority, { kind: "resource", resourceId: row.app }, message);
+          return result.ok ? result : { ok: false, reason: "failed", detail: result.detail };
+        });
+      };
+    },
     onRelayUse(id, use) {
       const row = entries().get(id);
-      if (!row || !peer.apps || !apps().some(app => app.id === id && app.relay)) return;
+      if (!row || !peer.apps || !apps().get(id)?.relay) return;
       void run(async () => {
         const result = await peer.apps!.setRelayUse(row.app, use);
         return result.ok ? result : { ok: false, reason: "failed", detail: result.detail };
@@ -65,5 +98,5 @@ export function createMemberAppDirectory(
         return row?.access === "member" && run(() => peer.access!.removeJoinedApp(row.authority, row.app));
       };
     },
-  };
+  } satisfies AppDirectory & { hostedBy(authority: string): AppView[] };
 }

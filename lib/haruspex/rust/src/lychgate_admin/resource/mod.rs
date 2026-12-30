@@ -24,8 +24,8 @@ mod requests;
 pub use invites::{AdminInvite, AdminInviteOptions, AdminInvitePayload, AdminInviterCard};
 pub use members::{AdminMember, AdminMemberEdit, AdminMemberListOptions, AdminMemberStatus};
 pub use requests::{
-    AdminRequest, AdminRequestDecision, AdminRequestFilter, AdminRequestOutcome, AdminRequestTrust,
-    AdminSharedApp,
+    AdminRequest, AdminRequestDecision, AdminRequestExpiry, AdminRequestFilter,
+    AdminRequestOutcome, AdminRequestTrust, AdminSharedApp,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,11 +151,21 @@ pub trait LocalAdminSession: Send + Sync {
         .map_err(account_error)?;
         Ok(())
     }
+    /// removes only this authenticated session's own direct app grant.
+    /// implementations must recheck the live binding and protected roles at commit.
+    async fn leave_app(&self, _now: i64) -> Result<(), AdminError> {
+        Err(AdminError::NotImplemented)
+    }
     fn resource_host(&self) -> Option<&dyn crate::acl::ResourceHost> {
         None
     }
     fn knocks(&self) -> KnockApi<'_, dyn AdminKnockStore + '_>;
     fn invites(&self) -> &dyn ManagedInviteStore;
+    /// opt in only if this exact app's admin knock approvals accept an absolute
+    /// expiry and the host enforces it on the resulting grant.
+    fn request_expiry(&self) -> Result<AdminRequestExpiry, AdminError> {
+        Err(AdminError::NotImplemented)
+    }
     /// live direct memberships on other apps administered by this session's actor.
     /// `None` means the host cannot establish the requester's membership.
     async fn shared_apps(

@@ -12,8 +12,9 @@ use iroh::endpoint::presets;
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey};
 
 use crate::{
+    acl::sqlite::SqliteGrantStore,
     friend::FriendStatus,
-    identity::{foundation::KeyScheme, Ed25519Signer, PeerKey},
+    identity::{foundation::KeyScheme, sqlite::SqliteIdentityStore, Ed25519Signer, PeerKey},
     peer::{
         load_or_create_key, DialErrorKind, IrohAddressBook, IrohTransport, PeerBridge, PeerCore,
         PeerOptions, Transport, PEER_CORE_APP,
@@ -24,8 +25,12 @@ use crate::{
         AppGrantBody, DeltaOperation, MemorySocialStore, Reachability, RequestId, Scope,
         ScopedVerb, SenderProfile, SocialDelta, SocialPolicy, SocialRecord, SocialStore, Verb,
     },
+    sqlite::admin::SqliteAdminAuthority,
     testing::peer::{ManualClock, SeqIds},
 };
+
+#[path = "iroh_transport_tests/linked_hosted_apps.rs"]
+mod linked_hosted_apps;
 
 #[derive(Default)]
 struct TestAddressBook(HashMap<PeerKey, EndpointAddr>);
@@ -735,6 +740,119 @@ async fn wait_for_friend(core: &PeerCore, peer: &PeerKey) {
     })
     .await
     .expect("friend request should complete");
+}
+
+#[tokio::test]
+async fn signed_unknown_device_redeems_over_local_iroh() {
+    use crate::{
+        acl::{sqlite::SqliteResourceHost, Resource, ResourceHost, ResourcePolicy, Role},
+        devices::{create_genesis, MemoryDeviceOpStore},
+        invite::{sqlite::SqliteInviteStore, InviteCode, InviteCodeType, InviteStore},
+        peer::{InviteInput, InviteResult, PeerDeviceOptions},
+    };
+
+    let nancy = Arc::new(Ed25519Signer::from_seed(&[45; 32]));
+    let guest = Arc::new(Ed25519Signer::from_seed(&[46; 32]));
+    let authority = nancy.key().clone();
+    let requester = guest.key().clone();
+    let host_endpoint = endpoint(&[45; 32]).await;
+    let mut book = TestAddressBook::default();
+    book.0
+        .insert(authority.clone(), direct_addr(&host_endpoint));
+    let pool = crate::sqlite::test_pool().await;
+    let host_store = Arc::new(SqliteResourceHost::new(pool.clone()));
+    let app = Resource::app("wall");
+    host_store
+        .set_policy(&app, &ResourcePolicy::default())
+        .await
+        .unwrap();
+    let code = "local_iroh_invite".to_owned();
+    SqliteInviteStore::new(pool)
+        .create_invite(InviteCode {
+            id: uuid::Uuid::new_v4(),
+            code: code.clone(),
+            code_type: InviteCodeType::AppMembership,
+            grants_role: Role::Member,
+            link_for_user_id: None,
+            link_expires_at: None,
+            created_at: 0,
+            used_at: None,
+            used_by: None,
+            is_active: true,
+            max_uses: 1,
+            use_count: 0,
+            resource: Some(app.clone()),
+            recipient: None,
+        })
+        .await
+        .unwrap();
+
+    let open = |signer: Arc<Ed25519Signer>, transport, name: &'static str| async move {
+        let key = signer.key().clone();
+        let devices = PeerDeviceOptions::new(key.clone(), Arc::new(MemoryDeviceOpStore::default()));
+        devices
+            .ops
+            .put(&key, &[create_genesis(&signer).unwrap()])
+            .await
+            .unwrap();
+        let mut options = PeerOptions::new(
+            SenderProfile {
+                name: name.into(),
+                bio: None,
+                avatar: None,
+                accent: None,
+            },
+            Arc::new(MemorySocialStore::new(key).unwrap()),
+            Arc::new(transport),
+            signer,
+            Arc::new(crate::peer::SystemClock::new()),
+            Arc::new(SeqIds::new(name)),
+        );
+        options.devices = Some(devices);
+        options
+    };
+    let mut host = open(
+        nancy,
+        IrohTransport::new(host_endpoint, authority.clone(), None).unwrap(),
+        "nancy",
+    )
+    .await;
+    host.resource_host = Some(host_store.clone());
+    let host = PeerCore::open(host).unwrap();
+    let client = PeerCore::open(
+        open(
+            guest,
+            IrohTransport::new(
+                endpoint(&[46; 32]).await,
+                requester.clone(),
+                Some(Arc::new(book)),
+            )
+            .unwrap(),
+            "guest",
+        )
+        .await,
+    )
+    .unwrap();
+    assert_eq!(
+        client
+            .invites()
+            .redeem(InviteInput::new(authority.clone(), app.id.clone(), code))
+            .await
+            .unwrap(),
+        InviteResult::Joined { role: Role::Member },
+    );
+    assert_eq!(
+        host_store.live_role(&app, &requester, 1).await.unwrap(),
+        Some(Role::Member)
+    );
+    let joined = client.joined_apps().await.unwrap();
+    assert_eq!(joined.len(), 1);
+    assert_eq!(
+        (&joined[0].authority, &joined[0].app),
+        (&authority, &app.id)
+    );
+    client.shutdown().await.unwrap();
+    host.shutdown().await.unwrap();
 }
 
 #[tokio::test]

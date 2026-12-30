@@ -5,7 +5,7 @@ import { DEFAULT_DEVICE_LIMITS } from "../devices/store.js";
 import { buildDeviceWorld } from "../testing/peer/device-world.js";
 import { cast, castAddressSigner, castSigner } from "../testing/peer/cast.js";
 import type { DeclaredScenario } from "../testing/peer/declared.js";
-import { expectScenarioPasses, runScenario } from "../testing/peer/scenario.js";
+import { expectScenarioPasses, runScenario, settleScenario } from "../testing/peer/scenario.js";
 import type { CastAddress } from "../testing/peer/types.js";
 import { buildAddressWorld, buildWorld } from "../testing/peer/world.js";
 
@@ -140,11 +140,40 @@ it("refuses unconfigured device commands through the facade", async () => {
     for (const result of await Promise.all([peer.devices.openLinkOffer(), peer.devices.linkNewDevice("")])) {
       expect(result).toEqual({ ok: false, reason: "not_implemented", capability: "deviceLink" });
     }
-    for (const result of await Promise.all([peer.devices.removeDevice(nancy), peer.devices.restoreDevice(nancy)])) {
+    for (const result of await Promise.all([
+      peer.devices.removeDevice(nancy), peer.devices.restoreDevice(nancy), peer.devices.renameDevice(nancy, "home"),
+    ])) {
       expect(result).toEqual({ ok: false, reason: "not_implemented", capability: "deviceOps" });
     }
   } finally {
     await peer.close();
+  }
+});
+
+it("signs a rename that siblings learn, skips the current label and refuses bad labels and inactive targets", async () => {
+  const world = await buildDeviceWorld({ ...threeDevices, name: "rename", steps: [] });
+  const { nancy: owner, "nancy.phone": sibling } = world.peers;
+  const storedOps = async () => (await world.adapters.nancy?.view())?.deviceSets?.nancy?.storedOps;
+  const label = async (peer: typeof owner, key: string) =>
+    (await peer.snapshot()).devices.entries.find((entry) => entry.key === key)?.label;
+  try {
+    for (const bad of ["", "x".repeat(65)]) {
+      await expect(owner.devices.renameDevice(phone, bad)).resolves.toMatchObject({ ok: false, reason: "refused" });
+    }
+    expect(await storedOps()).toBe(3);
+    await expect(owner.devices.renameDevice(phone, " studio ")).resolves.toEqual({ ok: true });
+    await expect(owner.devices.renameDevice(phone, " studio ")).resolves.toEqual({ ok: true });
+    expect(await storedOps()).toBe(4);
+    expect(await label(owner, phone)).toBe(" studio ");
+    await settleScenario(world.env);
+    await vi.waitFor(async () => expect(await label(sibling, phone)).toBe(" studio "));
+    await expect(sibling.devices.renameDevice(nancy, "home")).resolves.toEqual({ ok: true });
+    await settleScenario(world.env);
+    await vi.waitFor(async () => expect(await label(owner, nancy)).toBe("home"));
+    await expect(owner.devices.removeDevice(tablet)).resolves.toEqual({ ok: true });
+    await expect(owner.devices.renameDevice(tablet, "desk")).resolves.toMatchObject({ ok: false, reason: "not_active" });
+  } finally {
+    await Promise.all(Object.values(world.peers).map((peer) => peer.close()));
   }
 });
 

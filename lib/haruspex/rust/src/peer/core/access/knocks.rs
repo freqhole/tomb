@@ -4,16 +4,18 @@ use uuid::Uuid;
 
 use crate::{
     acl::{Resource, ResourceKnockPolicy, Role},
+    devices::DeviceOp,
     error::StoreError,
     friend::FriendStatus,
     identity::PeerKey,
+    inbox::InboxStore,
     knock::{KnockDecision, KnockDirection, KnockRecord, KnockScope, KnockStatus, KnockStore},
     peer::Stream,
     protocol::{
         decode_requester_knock_outcome_v1, encode_requester_knock_outcome_v1,
         kinds::knock::WireKnockScope, CoreMessage, FriendzMessage,
     },
-    social::{Reachability, UnixMillis},
+    social::{valid_request_intro, ContactProfile, Reachability, UnixMillis, REQUEST_PROFILE_KEY},
 };
 
 use super::super::{
@@ -23,7 +25,6 @@ use super::super::{
 const MAX_PENDING: usize = 256;
 const MAX_PER_FRIEND: usize = 8;
 const MAX_PENDING_PER_APP: usize = 32;
-const MAX_MESSAGE: usize = 280;
 
 enum Exchange {
     Ack,
@@ -187,7 +188,7 @@ pub struct KnockAnswerOptions {
     pub expires_at: Option<i64>,
 }
 
-pub struct PeerAccess<'a>(&'a Context);
+pub struct PeerAccess<'a>(pub(in crate::peer::core) &'a Context);
 
 impl PeerAccess<'_> {
     pub(crate) async fn admin_request_identity(
@@ -232,17 +233,12 @@ impl PeerAccess<'_> {
         Ok(Some((identity, has_edge, friend)))
     }
 
-    pub(crate) async fn admin_invite_metadata(
+    pub(crate) async fn admin_invite_payload(
         &self,
         id: &str,
-    ) -> Result<
-        (String, Vec<PeerKey>, crate::peer::admin::AdminInviterCard),
-        crate::peer::admin::AdminError,
-    > {
-        use crate::{
-            inbox::InboxStore,
-            peer::admin::{AdminError, AdminInviterCard},
-        };
+        code: String,
+    ) -> Result<crate::peer::admin::AdminInvitePayload, crate::peer::admin::AdminError> {
+        use crate::peer::admin::{AdminError, AdminInvitePayload, AdminInviterCard};
         let app = self
             .0
             .inbox()
@@ -250,21 +246,24 @@ impl PeerAccess<'_> {
             .await
             .map_err(|_| AdminError::Failed)?;
         let profile = self.0.own_profile().await.map_err(|_| AdminError::Failed)?;
-        let (title, hints) = match app {
+        let (title, relay_hints) = match app {
             Some(app) => (
                 app.name,
                 app.relay.into_iter().map(|relay| relay.key).collect(),
             ),
             None => (id.to_owned(), Vec::new()),
         };
-        Ok((
+        Ok(AdminInvitePayload::Invite {
+            node_id: self.0.options.signer.key().clone(),
+            resource_id: id.to_owned(),
+            code,
             title,
-            hints,
-            AdminInviterCard {
+            relay_hints,
+            inviter: AdminInviterCard {
                 name: profile.card.name,
                 key: self.0.key().clone(),
             },
-        ))
+        })
     }
 }
 
@@ -307,7 +306,7 @@ impl PeerAccess<'_> {
         ctx.ensure_hydrated().await?;
         if to == ctx.key()
             || !valid_scope(&scope)
-            || message.chars().count() > MAX_MESSAGE
+            || !valid_request_intro(&message)
             || app.is_some_and(|app| {
                 app.is_empty()
                     || app.chars().count() > 256
@@ -660,6 +659,8 @@ impl Context {
         from: &PeerKey,
         app: &str,
         is_friend: bool,
+        device: &PeerKey,
+        proof: Option<&[DeviceOp]>,
     ) -> Result<Option<PeerKey>, PeerError> {
         if app.is_empty()
             || app.chars().count() > 256
@@ -681,14 +682,27 @@ impl Context {
             Err(error) => return Err(error.into()),
         };
         policy.validate()?;
-        if policy.knock == ResourceKnockPolicy::Off {
+        if policy.knock == ResourceKnockPolicy::Off
+            || self
+                .inbox()
+                .get_app(app)
+                .await
+                .map_err(|_| PeerError::Invalid("app registry unavailable"))?
+                .is_some_and(|entry| !entry.is_discoverable())
+        {
             return Ok(None);
         }
-        let Some(identity) = self.app_request_identity(from, is_friend).await? else {
+        let Some(identity) = self
+            .app_request_identity(from, is_friend, device, proof)
+            .await?
+        else {
             return Ok(None);
         };
-        let is_friend = is_friend
-            && (self.options.devices.is_some() || self.friend_standing(&identity).await?.1);
+        let is_friend = if proof.is_some() || self.options.devices.is_none() {
+            self.friend_standing(&identity).await?.1
+        } else {
+            is_friend
+        };
         if (policy.knock == ResourceKnockPolicy::Friends && !is_friend)
             || (is_friend && !self.knock_admitted(&identity, true).await?)
         {
@@ -696,6 +710,7 @@ impl Context {
         }
         let standing = match host.standing(&resource, &identity).await {
             Ok(standing) => standing,
+            Err(StoreError::NotFound) if proof.is_some() => None,
             Err(StoreError::NotFound) => return Ok(None),
             Err(error) => return Err(error.into()),
         };
@@ -792,6 +807,7 @@ impl Context {
         &self,
         from: &PeerKey,
         is_friend: bool,
+        device: &PeerKey,
         message: CoreMessage,
         stream: &dyn Stream,
     ) -> Result<bool, PeerError> {
@@ -799,13 +815,27 @@ impl Context {
             return Ok(false);
         };
         let _knocks = self.knock_lock.lock().await;
+        let proof = match &message {
+            CoreMessage::KnockRequest {
+                app: Some(_),
+                authority,
+                ..
+            } => authority.as_deref(),
+            CoreMessage::KnockRequest {
+                authority: Some(_), ..
+            } => return Ok(false),
+            _ => None,
+        };
         let app_identity = match &message {
             CoreMessage::KnockRequest {
                 v: 1,
                 app: Some(app),
                 scope: WireKnockScope::Resource { resource_id, .. },
                 ..
-            } if app == resource_id => self.resource_knock_identity(from, app, is_friend).await?,
+            } if app == resource_id => {
+                self.resource_knock_identity(from, app, is_friend, device, proof)
+                    .await?
+            }
             CoreMessage::KnockOutcome { app: Some(_), .. } => {
                 if !self.app_peer_allowed(from).await? {
                     return Ok(false);
@@ -836,6 +866,8 @@ impl Context {
                 scope,
                 message,
                 app,
+                authority,
+                ext,
                 ..
             } => {
                 let scope = scope.to_store();
@@ -843,13 +875,14 @@ impl Context {
                 if text(app_identity.as_ref().unwrap_or(from))? != node_id
                     || knock_id.is_empty()
                     || knock_id.encode_utf16().count() > 256
-                    || message.chars().count() > MAX_MESSAGE
+                    || !valid_request_intro(&message)
                     || !valid_scope(&scope)
                 {
                     return Ok(false);
                 }
                 let id = inbound_id(&node_id, &knock_id);
                 let existing = store.get_knock(id).await?;
+                let app_identity_text = app_identity.as_ref().map(text).transpose()?;
                 if let Some(row) = &existing {
                     if row.direction != KnockDirection::Inbound
                         || row.node_id != node_id
@@ -865,7 +898,6 @@ impl Context {
                         return Ok(false);
                     }
                 } else {
-                    let app_identity_text = app_identity.as_ref().map(text).transpose()?;
                     if let Some(app) = app.as_deref() {
                         let identity = app_identity_text
                             .as_deref()
@@ -901,7 +933,44 @@ impl Context {
                             return Ok(false);
                         }
                     }
-                    let now = self.options.clock.now().get() / 1000;
+                }
+                let now = self.options.clock.now().get() / 1000;
+                if let (Some(app), Some(identity)) = (app.as_deref(), app_identity.as_ref()) {
+                    let _directory = self.directory.gate.lock().await;
+                    let Some(verified) = self
+                        .verified_app_request(identity, device, is_friend, authority.as_deref())
+                        .await?
+                    else {
+                        return Ok(false);
+                    };
+                    let host = self
+                        .options
+                        .resource_host
+                        .as_deref()
+                        .expect("checked above");
+                    if (authority.is_some() || device != identity)
+                        && !host
+                            .register_app_requester(&Resource::app(app), identity, device, now)
+                            .await?
+                    {
+                        return Ok(false);
+                    }
+                    self.keep_app_request_proof(identity, &verified).await?;
+                }
+                if existing.is_none() {
+                    let mut metadata = json!({
+                        "peerWireId": knock_id,
+                        "app": app.clone(),
+                        "identity": app_identity_text,
+                    });
+                    if let Some(card) = ext
+                        .as_ref()
+                        .filter(|_| app_identity.is_some())
+                        .and_then(|ext| ext.get_raw(REQUEST_PROFILE_KEY))
+                        .and_then(ContactProfile::from_request)
+                    {
+                        metadata[REQUEST_PROFILE_KEY] = serde_json::to_value(card)?;
+                    }
                     let inserted = store
                         .merge_knock(KnockRecord {
                             id,
@@ -914,11 +983,7 @@ impl Context {
                             processed_at: None,
                             processed_by: None,
                             decisions: Vec::new(),
-                            metadata: Some(json!({
-                                "peerWireId": knock_id,
-                                "app": app.clone(),
-                                "identity": app_identity_text,
-                            })),
+                            metadata: Some(metadata),
                         })
                         .await;
                     match inserted {
@@ -1088,7 +1153,9 @@ impl Context {
                 let request = CoreMessage::KnockRequest {
                     v: 1, knock_id: request_id.clone(), node_id: text(self.key())?, username: None,
                     message: row.message.clone(), scope: WireKnockScope::from_store(row.scope.clone()),
-                    app: app.map(str::to_owned), ext: None,
+                    app: app.map(str::to_owned),
+                    ext: if app.is_some() { self.request_profile(to).await? } else { None },
+                    authority: if app.is_some() { self.app_request_proof().await? } else { None },
                 };
                 stream.send(frame::encode(&FriendzMessage::Core(request))?).await?;
                 let to_text = text(to)?;

@@ -1,5 +1,5 @@
-// backup scenario commands: `enableBackup`, `disableBackup`, `rotateBackup`, `restoreBackup` and
-// `backupUsage`.
+// backup scenario commands: `enableBackup`, `disableBackup`, `rotateBackup`, `restoreBackup`,
+// `backupUsage` and `exportBackup`.
 // the recovery code an enable shows once is kept by cast name, so another peer can restore with
 // `codeFrom`; the view reports the status and the last restore. the twin of rust's
 // `testing/peer/world/backup.rs`.
@@ -9,7 +9,7 @@ import type { LocalPeer } from "../../../peer/api.js";
 import type { BackupResult } from "../../../peer/backup.js";
 import { isRefusal, matchRefusal, type Outcome } from "../refusal.js";
 
-const commands = ["enableBackup", "disableBackup", "rotateBackup", "restoreBackup", "backupUsage"] as const;
+const commands = ["enableBackup", "disableBackup", "rotateBackup", "restoreBackup", "backupUsage", "exportBackup"] as const;
 type BackupScenarioCommand = typeof commands[number];
 
 export function isBackupCommand(command: string): command is BackupScenarioCommand {
@@ -44,6 +44,12 @@ export function createBackupScenario(
       }
       case "disableBackup":
         return check(await peer.backup.disable(), args.refused);
+      case "exportBackup": {
+        if (args.scope !== undefined && args.scope !== "small" && args.scope !== "full") {
+          return { ok: false, error: "exportBackup scope is small or full" };
+        }
+        return check(await peer.backup.exportFile(args.scope ?? "small"), args.refused);
+      }
       case "restoreBackup": {
         let code: string;
         if (typeof args.code === "string") code = args.code;

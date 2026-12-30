@@ -1,12 +1,12 @@
 import { render } from "solid-js/web";
 import { batch, createEffect, createMemo, createResource, createSignal, on, onCleanup, Show, type Accessor, type Setter } from "solid-js";
-import { MiddenNode, MiddenNodeOptions } from "@freqhole/midden";
 import { parsePeerKey } from "../../../../ts/src/identity/index.ts";
-import { createRemoteBootstrap, openWebBootstrap, type Peer, type PeerSnapshot, type RemotePeer } from "../../../../ts/src/peer/peer.ts";
+import type { Peer, PeerSnapshot, RemotePeer } from "../../../../ts/src/peer/peer.ts";
+import { createRemoteBootstrap } from "../../../../ts/src/peer/bootstrap/remote.js";
 import { createJoinInviteSource, FirstRunFlow, JoinInvite, SocialPanel, useT, type JoinInviteSource } from "../../../../ts/src/solid/ui/index.ts";
 import { AppInviteSheet } from "../../../../ts/src/solid/ui/apps/app-invite-sheet.jsx";
 import { createPeerAppDirectory, createPeerInviteDirectory } from "../../../../ts/src/solid/ui/apps/peer-invite-directory.js";
-import { castSeed, createHttpChannel } from "../../../../ts/src/testing/index.ts";
+import { createHttpChannel } from "../../../../ts/src/testing/peer/bridge-channel.js";
 import { WallApp, type WallConnection } from "../../wall/app.tsx";
 import {
   canJoinWall, connectWall, followWallInvite, requestWall,
@@ -15,6 +15,7 @@ import { castWallLink, wallInviteAuthority } from "../../wall/link.ts";
 import type { WallClient, WallRole } from "../../wall/client.ts";
 import { createWallSession, localWall, selectWall, wallTargets, WALL } from "../../wall/local.ts";
 import { messages } from "../../wall/messages.ts";
+import { startPeer } from "./bootstrap-web.ts";
 import "@freqhole/haruspex/theme.css";
 
 const root = document.getElementById("root");
@@ -32,19 +33,7 @@ const shareConfig = location.protocol === "https:" && !query.has("bridge")
 async function start() {
   const bridge = query.get("bridge");
   if (bridge) return createRemoteBootstrap(createHttpChannel(bridge, query.get("token") ?? ""));
-  const { shellChannel } = await import("../../shell/bridge.js");
-  if (shellChannel) return createRemoteBootstrap(shellChannel);
-
-  return openWebBootstrap({
-    ...(seed ? { seed: castSeed(seed), storage: "memory" as const } : { appName: "necropolis" }),
-    policy: { reachability: "friends", presence: "friends" },
-    async middenFactory(secretKey) {
-      const options = new MiddenNodeOptions();
-      if (secretKey) options.secret_key = secretKey;
-      options.extra_alpns = ["haruspex/1"];
-      return MiddenNode.create_with_options(options);
-    },
-  });
+  return startPeer(seed);
 }
 
 function Necropolis(props: {

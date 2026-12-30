@@ -26,6 +26,21 @@ pub(crate) fn ensure_supported(record: &SocialRecord) -> Result<(), SocialStoreE
     })
 }
 
+/// the exact `record_json` text an adapter persists for a record.
+pub(crate) fn record_json(record: &SocialRecord) -> Result<String, SocialStoreError> {
+    let corrupt = |reason: String| SocialStoreError::CorruptRecord {
+        record_id: record.id().to_owned(),
+        reason,
+    };
+    match record {
+        SocialRecord::Unknown { .. } => OpaqueSocialRecord::from_social_record(record)
+            .ok_or_else(|| corrupt("invalid opaque social record".to_owned()))?
+            .to_wire_json()
+            .map_err(|error| corrupt(error.to_string())),
+        _ => serde_json::to_string(record).map_err(|error| corrupt(error.to_string())),
+    }
+}
+
 fn opaque_kind(kind: &str) -> Result<String, SocialStoreError> {
     if kind.is_empty() || !matches!(SocialRecordKind::parse(kind), SocialRecordKind::Unknown(_)) {
         return Err(SocialStoreError::CorruptRecord {

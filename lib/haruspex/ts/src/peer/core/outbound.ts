@@ -39,7 +39,7 @@ export type CoreCommand =
   | { kind: "setReachability"; reachability: Reachability }
   | { kind: "updateSettings"; patch: SettingsPatch }
   | { kind: "updateProfile"; patch: ProfilePatch }
-  | { kind: "removeDevice" | "restoreDevice"; key: PeerKey };
+  | { kind: "removeDevice" | "restoreDevice" | "renameDevice"; key: PeerKey; label?: string };
 
 const refused = (detail: string): CommandResult => ({ ok: false, reason: "refused", detail });
 
@@ -251,9 +251,10 @@ export async function runCommand(
     case "block": return blockPeer(ctx, command.peer);
     case "unblock": return unblockPeer(ctx, command.peer);
     case "removeDevice":
-    case "restoreDevice": {
+    case "restoreDevice":
+    case "renameDevice": {
       if (!ctx.devices) return refused("device operations are not configured");
-      const result = await ctx.devices.changeOwn(command.kind, command.key, ctx.options.signer);
+      const result = await ctx.devices.changeOwn(command.kind, command.key, ctx.options.signer, command.label);
       if (result.ok) ctx.options.onChange?.();
       return result;
     }

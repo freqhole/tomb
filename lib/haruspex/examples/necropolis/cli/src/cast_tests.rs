@@ -2,7 +2,10 @@ use std::process::Command;
 
 use haruspex::{
     friend::FriendStatus,
-    peer::{IdSource, PeerBridge, SealedState},
+    peer::{
+        admin::{AdminInviteOptions, AdminRequestDecision},
+        IdSource, PeerBridge, SealedState,
+    },
     social::{FriendRequestStatus, OrderedPage},
     testing::peer::{cast_key, CastName},
 };
@@ -44,7 +47,7 @@ async fn own_wall_bridge_attaches_after_bootstrap_and_dispatches_directly() -> R
     .await?;
     drop(host);
     let bridge = crate::wall::open_own_bridge(options, &authority_dir).await?;
-    let direct = |body| json!({ "app": "wall", "body": body });
+    let direct = |body| json!({ "app": "necropolis", "body": body });
     assert!(bridge
         .call("local_app_call", direct(json!({"op": "view"})))
         .await
@@ -55,19 +58,24 @@ async fn own_wall_bridge_attaches_after_bootstrap_and_dispatches_directly() -> R
     let snapshot = timeout(Duration::from_secs(10), async {
         loop {
             let snapshot = bridge.snapshot().await?;
-            if snapshot["localAppHosts"] == json!(["wall"]) {
+            if snapshot["localAppHosts"] == json!(["necropolis"]) {
                 break Ok::<_, Error>(snapshot);
             }
             sleep(Duration::from_millis(20)).await;
         }
     })
     .await??;
+    assert!(snapshot["registeredApps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|app| app["app"] == "necropolis" && app["name"] == "necropolis"));
     let own = &snapshot["key"];
     assert_eq!(
         bridge
             .call(
                 "app_send",
-                json!({"app":"wall","to":own,"body":{"op":"view"}})
+                json!({"app":"necropolis","to":own,"body":{"op":"view"}})
             )
             .await?,
         "refused"
@@ -75,7 +83,7 @@ async fn own_wall_bridge_attaches_after_bootstrap_and_dispatches_directly() -> R
     assert!(bridge
         .call(
             "local_app_call",
-            json!({"app":"wall","body":{"op":"view"},"to":own}),
+            json!({"app":"necropolis","body":{"op":"view"},"to":own}),
         )
         .await
         .is_err());
@@ -97,7 +105,7 @@ async fn own_wall_bridge_attaches_after_bootstrap_and_dispatches_directly() -> R
         )
         .await?;
     assert_eq!(updated["board"]["generation"], 1);
-    let admin = |request| json!({"resource":{"kind":"app","id":"wall"},"request":request});
+    let admin = |request| json!({"resource":{"kind":"app","id":"necropolis"},"request":request});
     let members = bridge
         .call("admin", admin(json!({"kind":"list_members"})))
         .await?;
@@ -156,12 +164,14 @@ async fn own_wall_bridge_attaches_after_bootstrap_and_dispatches_directly() -> R
             let _ = events.send(event);
         })?
         .on_drop();
-    visitor.call("app_subscribe", json!({"app":"wall"})).await?;
+    visitor
+        .call("app_subscribe", json!({"app":"necropolis"}))
+        .await?;
     assert_eq!(
         visitor
             .call(
                 "app_send",
-                json!({"app":"wall","to":own,"body":{"op":"view"}}),
+                json!({"app":"necropolis","to":own,"body":{"op":"view"}}),
             )
             .await?,
         "delivered"
@@ -242,14 +252,17 @@ async fn cast_wall_invite_from_owner_admits_a_non_owner_bridge_client() -> Resul
         .ok_or("missing invite payload")?;
     let payload: Value = serde_json::from_str(&format!("{{{payload}"))?;
     assert_eq!(payload["nodeId"], wall_key.canonical_text()?);
-    assert_eq!(payload["resourceId"], "wall");
+    assert_eq!(payload["resourceId"], "necropolis");
     let service = apps.wall.clone().start_live(apps.wall_peer.clone())?;
 
     // the same request/event bridge a browser uses, but exercised headless over real iroh.
     let visitor = PeerBridge::new(Arc::try_unwrap(guest).map_err(|_| "guest still shared")?);
     assert!(visitor.snapshot().await?.get("localAppHosts").is_none());
     assert!(visitor
-        .call("local_app_call", json!({"app":"wall","body":{"op":"view"}}))
+        .call(
+            "local_app_call",
+            json!({"app":"necropolis","body":{"op":"view"}}),
+        )
         .await
         .is_err());
     assert_eq!(
@@ -262,8 +275,11 @@ async fn cast_wall_invite_from_owner_admits_a_non_owner_bridge_client() -> Resul
             let _ = events.send(event);
         })?
         .on_drop();
-    visitor.call("app_subscribe", json!({"app":"wall"})).await?;
-    let view = json!({"app":"wall","to":payload["nodeId"],"body":{"op":"view","id":"guest-view"}});
+    visitor
+        .call("app_subscribe", json!({"app":"necropolis"}))
+        .await?;
+    let view =
+        json!({"app":"necropolis","to":payload["nodeId"],"body":{"op":"view","id":"guest-view"}});
     visitor.call("app_send", view.clone()).await?;
     assert!(timeout(Duration::from_millis(600), received.recv())
         .await
@@ -422,7 +438,7 @@ async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<()
                     })
                 });
                 let actions = AppActions::from([(
-                    "wall".into(),
+                    "necropolis".into(),
                     BTreeMap::from([("paint".into(), handler)]),
                 )]);
                 let bound = bind_actions(
@@ -432,7 +448,7 @@ async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<()
                         peer: original.clone(),
                     },
                 );
-                bound["wall"]["paint"](BTreeMap::new()).await?;
+                bound["necropolis"]["paint"](BTreeMap::new()).await?;
                 member.control(Control::Pause).await?;
                 assert_eq!(
                     original.snapshot().await?.connection,
@@ -447,13 +463,20 @@ async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<()
             lines.push(line);
         }
         let wall = wait_online(&apps.wall_peer).await?;
-        let wall_line = describe_link("wall", &wall)?.line;
-        let (_, rest) = wall_line.split_once("\tnode id: ").unwrap();
+        let Link {
+            line: wall_line,
+            json,
+        } = describe_link(APP, &wall)?;
+        let manifest = cast_manifest(Vec::new(), json);
+        let (name, rest) = wall_line.split_once("\tnode id: ").unwrap();
+        assert_eq!(name, "necropolis");
         let (node, link) = rest.split_once("\tfriend link: ").unwrap();
         assert!(nodes.insert(node.to_owned()), "wall shares a cast node id");
         assert_eq!(PeerKey::parse(link)?, wall.social.local_peer);
+        assert_eq!(manifest["apps"]["necropolis"]["link"], link);
+        assert!(manifest["apps"].get("wall").is_none());
         assert!(cast.join("apps/wall/iroh-secret-key").is_file());
-        assert!(!people.contains_key("wall"));
+        assert!(!people.contains_key("necropolis"));
         lines.push(wall_line);
         for mut member in hosted {
             let (stop, stopping) = watch::channel(());
@@ -484,6 +507,9 @@ async fn real_unlisted_peer_steers_nancy_in_any_mode() -> Result<(), Error> {
 #[tokio::test]
 async fn real_iroh_owner_routes_approve_all_to_fritzi() -> Result<(), Error> {
     let root = Scratch::new();
+    let apps = CastApps::open(&root.0).await?;
+    let wall_key = wait_online(&apps.wall_peer).await?.social.local_peer;
+    let wall_text = wall_key.canonical_text()?;
     let mut options = BootstrapOptions::new(root.0.join("owner"));
     options.memory = true;
     let owner = open_bootstrap(options).await?;
@@ -540,6 +566,7 @@ async fn real_iroh_owner_routes_approve_all_to_fritzi() -> Result<(), Error> {
     )?;
     let nancy_peer = nancy.peer.as_ref().unwrap().clone();
     let fritzi_peer = fritzi.peer.as_ref().unwrap().clone();
+    let nancy_command = nancy.engine.as_ref().unwrap().command_handle();
     let (stop, stopping) = watch::channel(());
     let nancy_host = tokio::spawn(async move { nancy.run(stopping).await });
     let fritzi_stopping = stop.subscribe();
@@ -623,6 +650,108 @@ async fn real_iroh_owner_routes_approve_all_to_fritzi() -> Result<(), Error> {
             })
             .await
             .map_err(|_| "fritzi did not approve the request routed by nancy")??;
+
+            let admin = apps.wall_peer.admin(crate::wall::admin_resource()).await?;
+            let before = admin.list_members(Default::default()).await?;
+            let codes = admin
+                .generate_invites(
+                    AdminInviteOptions {
+                        role: Role::Viewer,
+                        count: Some(1),
+                        word_count: None,
+                        expires_hours: Some(1),
+                        uses: Some(1),
+                        recipient: None,
+                    },
+                    None,
+                )
+                .await?;
+            let code = codes.first().ok_or("missing unbound invite")?;
+            let reply = nancy_command
+                .run_command(
+                    owner_key.clone(),
+                    format!("/redeem-invite {wall_text} {APP} {code}"),
+                )
+                .await?;
+            assert!(
+                reply.ends_with("i joined the app.") && !reply.contains(code),
+                "cast redemption failed"
+            );
+            assert_eq!(
+                admin.list_members(Default::default()).await?.len(),
+                before.len() + 1
+            );
+            assert!(admin.list_requests(false).await?.is_empty());
+            assert!(!apps
+                .wall_peer
+                .snapshot()
+                .await?
+                .social
+                .edges
+                .iter()
+                .any(|edge| edge.peer_key.as_ref() == Some(&nancy_key)));
+            assert_eq!(
+                apps.wall_peer
+                    .for_app(APP)
+                    .send(&nancy_key, json!("joined"))
+                    .await,
+                AppSend::Delivered
+            );
+
+            let authority = apps.wall_peer.clone();
+            let allowed = tokio::sync::Mutex::new([fritzi_key.clone()].into());
+            let accept = tokio::spawn(async move {
+                crate::wall::accept_seeded_friends(&authority, &allowed).await
+            });
+            let connected = crate::wall::connect_cast_member(&fritzi_peer, &apps.wall_peer).await;
+            accept.abort();
+            let _ = accept.await;
+            connected?;
+            assert!(fritzi_peer.joined_apps().await?.is_empty());
+            assert_eq!(
+                apps.wall_peer
+                    .for_app(APP)
+                    .send(&fritzi_key, json!("before approval"))
+                    .await,
+                AppSend::Refused
+            );
+            peer.chat()
+                .send(
+                    &thread,
+                    &format!("/cast fritzi ask-access {wall_text} {APP}"),
+                )
+                .await?;
+            wait_for_reply(
+                &peer,
+                &thread,
+                &nancy_key,
+                "fritzi says: hi there! i asked for app access.",
+            )
+            .await?;
+            let request = admin
+                .list_requests(false)
+                .await?
+                .pop()
+                .ok_or("missing app access request")?;
+            assert_eq!(request.node_id, fritzi_key.canonical_text()?);
+            assert!(fritzi_peer.joined_apps().await?.is_empty());
+            admin
+                .decide_request(
+                    &request.id,
+                    AdminRequestDecision::Accept {
+                        role: Role::Member,
+                        expires_at: None,
+                    },
+                    None,
+                )
+                .await?;
+            assert_eq!(
+                apps.wall_peer
+                    .for_app(APP)
+                    .send(&fritzi_key, json!("after approval"))
+                    .await,
+                AppSend::Delivered
+            );
             Ok::<_, Error>(())
         }
         .await;
@@ -631,6 +760,7 @@ async fn real_iroh_owner_routes_approve_all_to_fritzi() -> Result<(), Error> {
     let nancy_result = nancy_host.await?;
     let fritzi_result = fritzi_host.await?;
     owner.shutdown().await?;
+    apps.wall_peer.shutdown().await?;
     result?;
     nancy_result?;
     fritzi_result?;

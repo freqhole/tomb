@@ -53,9 +53,18 @@ export const AdminRequestSchema = z.object({
   role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
 })),
   newIdentity: z.boolean()
+}).nullish(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
 }).nullish()
 });
 export type AdminRequest = z.infer<typeof AdminRequestSchema>;
+
+export const AdminRequestExpirySchema = z.union([z.literal('absolute')]);
+export type AdminRequestExpiry = z.infer<typeof AdminRequestExpirySchema>;
 
 export const AdminRequestTrustSchema = z.object({
   requesterIdentity: z.string().min(1),
@@ -134,11 +143,26 @@ export const BackupEnabledSchema = z.object({
 }), z.object({
   code: z.literal('no_hub')
 }), z.object({
+  code: z.literal('device_not_active')
+}), z.object({
+  code: z.literal('snapshot_changed')
+}), z.object({
   code: z.literal('failed')
 })]).nullish()
 })
 });
 export type BackupEnabled = z.infer<typeof BackupEnabledSchema>;
+
+export const BackupExportSummarySchema = z.object({
+  deviceOps: z.number(),
+  friends: z.number(),
+  apps: z.number(),
+  groups: z.number(),
+  threads: z.number(),
+  messages: z.number(),
+  avatar: z.union([z.literal('none'), z.literal('included'), z.literal('missing')])
+});
+export type BackupExportSummary = z.infer<typeof BackupExportSummarySchema>;
 
 export const BackupHubUsageSchema = z.object({
   hub: z.string().min(1),
@@ -172,9 +196,16 @@ export const BackupReasonSchema = z.discriminatedUnion('code', [z.object({
 }), z.object({
   code: z.literal('no_hub')
 }), z.object({
+  code: z.literal('device_not_active')
+}), z.object({
+  code: z.literal('snapshot_changed')
+}), z.object({
   code: z.literal('failed')
 })]);
 export type BackupReason = z.infer<typeof BackupReasonSchema>;
+
+export const BackupScopeSchema = z.union([z.literal('small'), z.literal('full')]);
+export type BackupScope = z.infer<typeof BackupScopeSchema>;
 
 export const BackupStateSchema = z.union([z.literal('off'), z.literal('on'), z.literal('opted_out'), z.literal('no_hub')]);
 export type BackupState = z.infer<typeof BackupStateSchema>;
@@ -205,6 +236,10 @@ export const BackupStatusSchema = z.object({
   code: z.literal('bundle_too_large')
 }), z.object({
   code: z.literal('no_hub')
+}), z.object({
+  code: z.literal('device_not_active')
+}), z.object({
+  code: z.literal('snapshot_changed')
 }), z.object({
   code: z.literal('failed')
 })]).nullish()
@@ -284,6 +319,12 @@ export const BridgeAccessSchema = z.object({
   role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
 })),
   newIdentity: z.boolean()
+}).nullish(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
 }).nullish()
 })),
   knocksOut: z.array(z.object({
@@ -320,6 +361,12 @@ export const BridgeAccessSchema = z.object({
   role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
 })),
   newIdentity: z.boolean()
+}).nullish(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
 }).nullish()
 })),
   consent: z.array(z.object({
@@ -366,6 +413,22 @@ export const BridgeAccessSchema = z.object({
 }))
 });
 export type BridgeAccess = z.infer<typeof BridgeAccessSchema>;
+
+export const BridgeBackupFileSchema = z.object({
+  file: z.string(),
+  recoveryCode: z.string(),
+  scope: z.union([z.literal('small'), z.literal('full')]),
+  summary: z.object({
+  deviceOps: z.number(),
+  friends: z.number(),
+  apps: z.number(),
+  groups: z.number(),
+  threads: z.number(),
+  messages: z.number(),
+  avatar: z.union([z.literal('none'), z.literal('included'), z.literal('missing')])
+})
+});
+export type BridgeBackupFile = z.infer<typeof BridgeBackupFileSchema>;
 
 export const BridgeBackupRestoredSchema = z.object({
   identityId: z.string(),
@@ -660,6 +723,12 @@ export const BridgeKnockRecordSchema = z.object({
   role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
 })),
   newIdentity: z.boolean()
+}).nullish(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
 }).nullish()
 });
 export type BridgeKnockRecord = z.infer<typeof BridgeKnockRecordSchema>;
@@ -749,6 +818,12 @@ export const BridgeSnapshotSchema = z.object({
   role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
 })),
   newIdentity: z.boolean()
+}).nullish(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
 }).nullish()
 })),
   knocksOut: z.array(z.object({
@@ -785,6 +860,12 @@ export const BridgeSnapshotSchema = z.object({
   role: z.union([z.literal('blocked'), z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')])
 })),
   newIdentity: z.boolean()
+}).nullish(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
 }).nullish()
 })),
   consent: z.array(z.object({
@@ -1038,6 +1119,10 @@ export const BridgeSnapshotSchema = z.object({
   avatarPending: z.boolean()
 })),
   friendProfileExt: z.record(z.string().min(1), z.record(z.string(), z.number())),
+  friendHostedApps: z.record(z.string().min(1), z.array(z.object({
+  id: z.string(),
+  name: z.string()
+}))).nullish(),
   friendStatus: z.record(z.string().min(1), z.object({
   text: z.string(),
   emoji: z.string().nullish(),
@@ -1177,6 +1262,9 @@ export type EraseReport = z.infer<typeof EraseReportSchema>;
 export const ExistingDevicePhaseSchema = z.union([z.literal('scanning'), z.literal('dialing'), z.literal('comparing_code'), z.literal('approving'), z.literal('sending'), z.literal('done'), z.literal('failed')]);
 export type ExistingDevicePhase = z.infer<typeof ExistingDevicePhaseSchema>;
 
+export const ExportAvatarSchema = z.union([z.literal('none'), z.literal('included'), z.literal('missing')]);
+export type ExportAvatar = z.infer<typeof ExportAvatarSchema>;
+
 export const GroupErrorCodeSchema = z.union([z.literal('already_invited'), z.literal('already_member'), z.literal('failed'), z.literal('invalid_answer'), z.literal('invalid_card'), z.literal('limit_reached'), z.literal('not_a_friend'), z.literal('not_active'), z.literal('not_found'), z.literal('unreachable'), z.literal('unsupported')]);
 export type GroupErrorCode = z.infer<typeof GroupErrorCodeSchema>;
 
@@ -1257,7 +1345,13 @@ export const InboxEntrySchema = z.object({
   name: z.string(),
   initials: z.string(),
   tone: z.string(),
-  description: z.string()
+  description: z.string(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
+}).nullish()
 }).nullish(),
   summary: z.object({
   key: z.string(),
@@ -1291,7 +1385,13 @@ export const InboxPageSchema = z.object({
   name: z.string(),
   initials: z.string(),
   tone: z.string(),
-  description: z.string()
+  description: z.string(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
+}).nullish()
 }).nullish(),
   summary: z.object({
   key: z.string(),
@@ -1370,6 +1470,12 @@ export const LimitReachedSchema = z.object({
 });
 export type LimitReached = z.infer<typeof LimitReachedSchema>;
 
+export const LinkedHostedAppSchema = z.object({
+  authority: z.string().min(1),
+  app: z.string()
+});
+export type LinkedHostedApp = z.infer<typeof LinkedHostedAppSchema>;
+
 export const NewDevicePhaseSchema = z.union([z.literal('showing_offer'), z.literal('awaiting_request'), z.literal('comparing_code'), z.literal('awaiting_add'), z.literal('accepting'), z.literal('receiving'), z.literal('done'), z.literal('failed')]);
 export type NewDevicePhase = z.infer<typeof NewDevicePhaseSchema>;
 
@@ -1384,7 +1490,13 @@ export const NotificationSchema = z.object({
   name: z.string(),
   initials: z.string(),
   tone: z.string(),
-  description: z.string()
+  description: z.string(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
+}).nullish()
 }).nullish(),
   title: z.object({
   key: z.string(),
@@ -1479,7 +1591,13 @@ export const PeerEventSchema = z.discriminatedUnion('type', [z.object({
   name: z.string(),
   initials: z.string(),
   tone: z.string(),
-  description: z.string()
+  description: z.string(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
+}).nullish()
 }).nullish(),
   summary: z.object({
   key: z.string(),
@@ -1514,7 +1632,13 @@ export const PeerEventSchema = z.discriminatedUnion('type', [z.object({
   name: z.string(),
   initials: z.string(),
   tone: z.string(),
-  description: z.string()
+  description: z.string(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
+}).nullish()
 }).nullish(),
   title: z.object({
   key: z.string(),
@@ -1544,7 +1668,13 @@ export const PeerEventSchema = z.discriminatedUnion('type', [z.object({
   name: z.string(),
   initials: z.string(),
   tone: z.string(),
-  description: z.string()
+  description: z.string(),
+  profile: z.object({
+  name: z.string(),
+  bio: z.string().nullish(),
+  avatar: z.string().nullish(),
+  accent: z.number().nullish()
+}).nullish()
 }).nullish(),
   title: z.object({
   key: z.string(),
@@ -1719,6 +1849,24 @@ export const SocialLimitsSchema = z.object({
   outboxPerTarget: z.number().int().nonnegative()
 });
 export type SocialLimits = z.infer<typeof SocialLimitsSchema>;
+
+export const StorageKindSchema = z.union([z.literal('profile'), z.literal('chat'), z.literal('apps'), z.literal('relay'), z.literal('backup'), z.literal('cache')]);
+export type StorageKind = z.infer<typeof StorageKindSchema>;
+
+export const StorageKindUsageSchema = z.object({
+  kind: z.union([z.literal('profile'), z.literal('chat'), z.literal('apps'), z.literal('relay'), z.literal('backup'), z.literal('cache')]),
+  bytes: z.number()
+});
+export type StorageKindUsage = z.infer<typeof StorageKindUsageSchema>;
+
+export const StorageReportSchema = z.object({
+  totalBytes: z.number(),
+  kinds: z.array(z.object({
+  kind: z.union([z.literal('profile'), z.literal('chat'), z.literal('apps'), z.literal('relay'), z.literal('backup'), z.literal('cache')]),
+  bytes: z.number()
+}))
+});
+export type StorageReport = z.infer<typeof StorageReportSchema>;
 
 export const StoredChatMessageSchema = z.object({
   id: z.string(),

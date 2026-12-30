@@ -6,6 +6,7 @@ use crate::{
     acl::{store::ResourceRelayHoldFor, Resource, Role},
     error::StoreError,
     identity::{signing::base64url_decode, verify_signature, PeerKey, Signature},
+    inbox::InboxStore,
     protocol::{
         RelayAckReason, RelayAckResult, RelayApps, RelayClass, RelayGetBy, RelayKindLimits,
         RelayListingEntry, RelayMessage, RelayProof, RelayPurgeScope, RelayWireItem,
@@ -13,9 +14,9 @@ use crate::{
     },
     relay::{
         forget_proof_bytes, put_proof_bytes, relay_header_aad, relay_item_id, relay_kind,
-        retract_proof_bytes, row_policy, PurgeScope, RelayDelivery, RelayItem, RelayKindRow,
-        RelayPolicy, RelayPutResult, RelayRefusal, RelayStore, RelayTarget, RelayTargetForm,
-        SlotBinding, VerifiedProof, RELAY_KINDS,
+        retract_proof_bytes, row_policy, PurgeScope, RelayDelivery, RelayHoldFor, RelayItem,
+        RelayKindRow, RelayPolicy, RelayPutResult, RelayRefusal, RelayStore, RelayTarget,
+        RelayTargetForm, SlotBinding, VerifiedProof, RELAY_KINDS,
     },
     social::{SignedOriginVerifier, UnixMillis, MAX_UNIX_MILLIS},
 };
@@ -44,6 +45,7 @@ fn friend_kind(kind: &str) -> bool {
 
 async fn app_role(
     ctx: &Context,
+    options: &PeerRelayOptions,
     from: &PeerKey,
     app: &str,
     now: UnixMillis,
@@ -58,7 +60,9 @@ async fn app_role(
         Err(error) => return Err(error.into()),
     };
     policy.validate()?;
-    if policy.relay.unwrap_or_default().hold_for == ResourceRelayHoldFor::Nobody {
+    if options.policy.hold_for == RelayHoldFor::Nobody
+        || policy.relay.unwrap_or_default().hold_for == ResourceRelayHoldFor::Nobody
+    {
         return Ok(Err(RelayAckReason::PolicyOff));
     }
     Ok(host
@@ -244,14 +248,29 @@ pub(in crate::peer::core) async fn hold(
         expires_at = request_deadline(&item.binding.event)
             .unwrap_or_else(|| after(now, options.policy.max_ttl_ms));
     }
-    let Some(app) = app.filter(|app| options.hosted_apps().contains(app)) else {
-        return Ok(refuse(RelayAckReason::AppNotAllowed));
+    // assumption (BACKUP-ADMIT, for planner review): a write-key kind (backup slots) that names
+    // no app is held for anyone under its signed proof and the hub's floor; every other put needs
+    // a hosted app and the sender's live role on it.
+    let policy = match app {
+        None if row.hand_over.requires_write_key() => {
+            if options.policy.hold_for == RelayHoldFor::Nobody {
+                return Ok(refuse(RelayAckReason::PolicyOff));
+            }
+            options
+                .hub
+                .policy
+                .floor_policy(kind_policy(options, row, None))
+        }
+        app => {
+            let Some(app) = app.filter(|app| options.hosted_apps().contains(app)) else {
+                return Ok(refuse(RelayAckReason::AppNotAllowed));
+            };
+            match app_role(ctx, options, from, &app, now).await? {
+                Ok(role) => kind_policy(options, row, Some(role)),
+                Err(reason) => return Ok(refuse(reason)),
+            }
+        }
     };
-    let role = match app_role(ctx, from, &app, now).await? {
-        Ok(role) => role,
-        Err(reason) => return Ok(refuse(reason)),
-    };
-    let policy = kind_policy(options, row, Some(role));
     let mut verified = None;
     if row.hand_over.requires_write_key() {
         let Some(proof) = &proof else {
@@ -509,15 +528,29 @@ pub(in crate::peer::core) async fn serve(
             let apps = options.hosted_apps();
             let mut best = None;
             for app in apps {
-                if let Ok(role) = app_role(ctx, from, app, now).await? {
+                if let Ok(role) = app_role(ctx, options, from, app, now).await? {
                     best = best.max(Some(role));
                 }
             }
+            // explicit hosting is public by default; a registration can hide it without
+            // changing which apps the relay holds for.
+            let advertised = match ctx.inbox().list_apps().await {
+                Ok(registered) => apps
+                    .iter()
+                    .filter(|app| {
+                        !registered
+                            .iter()
+                            .any(|entry| &entry.app == *app && !entry.is_discoverable())
+                    })
+                    .cloned()
+                    .collect(),
+                Err(_) => Vec::new(),
+            };
             RelayMessage::Limits {
                 v: 2,
                 class: RelayClass::Hub,
                 relay_version: RELAY_ITEMS_VERSION,
-                apps: RelayApps::Only(apps.to_vec()),
+                apps: RelayApps::Only(advertised),
                 kinds: RELAY_KINDS
                     .iter()
                     .map(|row| {
@@ -562,6 +595,7 @@ mod tests {
             Subject,
         },
         identity::Ed25519Signer,
+        inbox::{AppEntry, AppPatch, AppVisibility},
         peer::{PeerCore, PeerOptions},
         relay::MemoryRelayStore,
         social::{MemorySocialStore, SenderProfile},
@@ -645,14 +679,10 @@ mod tests {
         .await;
     }
 
-    #[tokio::test]
-    async fn turning_hold_off_keeps_previous_items_deliverable() {
+    fn open_relay(relay: PeerRelayOptions, host: Arc<Host>) -> PeerCore {
         let network = LoopbackNetwork::default();
         let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
         let key = signer.key().clone();
-        let sender = Ed25519Signer::from_seed(&[2; 32]);
-        let target = Ed25519Signer::from_seed(&[3; 32]);
-        let host = Arc::new(Host::default());
         let mut options = PeerOptions::new(
             SenderProfile {
                 name: "relay".into(),
@@ -666,11 +696,19 @@ mod tests {
             Arc::new(ManualClock::default()),
             Arc::new(SeqIds::new("test")),
         );
-        options.resource_host = Some(host.clone());
+        options.resource_host = Some(host);
+        options.relay = Some(relay);
+        PeerCore::open(options).unwrap()
+    }
+
+    #[tokio::test]
+    async fn turning_hold_off_keeps_previous_items_deliverable() {
+        let sender = Ed25519Signer::from_seed(&[2; 32]);
+        let target = Ed25519Signer::from_seed(&[3; 32]);
+        let host = Arc::new(Host::default());
         let mut relay = PeerRelayOptions::new(Arc::new(MemoryRelayStore::default()));
         relay.hosted_apps = Some(vec!["garden".into()]);
-        options.relay = Some(relay);
-        let peer = PeerCore::open(options).unwrap();
+        let peer = open_relay(relay.clone(), host.clone());
         let put = |payload: &str| RelayMessage::Put {
             v: 2,
             kind: "haruspex:mls".into(),
@@ -692,22 +730,90 @@ mod tests {
         };
 
         host.0.store(true, Ordering::Relaxed);
-        assert!(matches!(
-            hold(&peer.inner, sender.key(), put("Yg")).await.unwrap(),
-            Some(RelayMessage::Ack {
-                reason: Some(RelayAckReason::PolicyOff),
-                ..
-            })
-        ));
-        let get = RelayMessage::Get {
+        let get = || RelayMessage::Get {
             v: 2,
             by: RelayGetBy::Id {
                 ids: vec![id.clone()],
             },
         };
-        assert!(matches!(
-            serve(&peer.inner, target.key(), target.key(), get).await.unwrap(),
-            Some(RelayMessage::Items { items, .. }) if items.len() == 1 && items[0].id == id
-        ));
+        for host_wide in [false, true] {
+            let reopened;
+            let peer = if host_wide {
+                host.0.store(false, Ordering::Relaxed);
+                relay.policy.hold_for = RelayHoldFor::Nobody;
+                reopened = open_relay(relay.clone(), host.clone());
+                &reopened
+            } else {
+                &peer
+            };
+            assert!(matches!(
+                hold(&peer.inner, sender.key(), put("Yg")).await.unwrap(),
+                Some(RelayMessage::Ack {
+                    v: 2,
+                    result: RelayAckResult::Refused,
+                    reason: Some(RelayAckReason::PolicyOff),
+                    granted_ttl_ms: None,
+                    ..
+                })
+            ));
+            assert!(matches!(
+                serve(&peer.inner, sender.key(), sender.key(), get()).await.unwrap(),
+                Some(RelayMessage::Items { items, .. }) if items.is_empty()
+            ));
+            assert!(matches!(
+                serve(&peer.inner, target.key(), target.key(), get()).await.unwrap(),
+                Some(RelayMessage::Items { items, .. }) if items.len() == 1 && items[0].id == id
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn relay_info_hides_invite_only_apps_without_removing_holding_eligibility() {
+        let mut relay = PeerRelayOptions::new(Arc::new(MemoryRelayStore::default()));
+        relay.hosted_apps = Some(vec!["garden".into(), "books".into()]);
+        let peer = open_relay(relay, Arc::new(Host::default()));
+        let inbox = peer.inner.inbox();
+        let mut garden = AppEntry::new("garden", "garden", 1);
+        garden.visibility = Some(AppVisibility::InviteOnly);
+        inbox.register_app(&garden).await.unwrap();
+        inbox
+            .register_app(&AppEntry::new("books", "books", 1))
+            .await
+            .unwrap();
+        let asker = Ed25519Signer::from_seed(&[2; 32]);
+        for (visibility, expected) in [
+            (AppVisibility::Public, vec!["books"]),
+            (AppVisibility::InviteOnly, vec![]),
+        ] {
+            peer.apps()
+                .update(
+                    "books".into(),
+                    AppPatch {
+                        visibility: Some(visibility),
+                        ..AppPatch::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let Some(RelayMessage::Limits {
+                apps: RelayApps::Only(apps),
+                asker_class,
+                kinds,
+                ..
+            }) = serve(
+                &peer.inner,
+                asker.key(),
+                asker.key(),
+                RelayMessage::Info { v: 2 },
+            )
+            .await
+            .unwrap()
+            else {
+                panic!("expected relay limits");
+            };
+            assert_eq!(apps, expected);
+            assert_eq!(asker_class.as_deref(), Some("member"));
+            assert!(kinds["haruspex:mls"].allowed);
+        }
     }
 }

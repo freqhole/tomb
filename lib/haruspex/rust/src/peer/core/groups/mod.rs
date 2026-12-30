@@ -31,6 +31,24 @@ pub(crate) use store::{
 };
 
 pub(super) use store::put as put_record;
+
+/// the live owned groups and joined memberships inside the caller's transaction; a corrupt row
+/// is an error and a tombstone is skipped.
+#[cfg(feature = "backup")]
+pub(super) async fn live_groups(
+    tx: &mut dyn SocialTransaction,
+    now: UnixMillis,
+) -> Result<(Vec<OwnedGroup>, Vec<Membership>), PeerError> {
+    let records = store::read(tx, now).await?;
+    Ok((
+        records.owned.into_iter().map(|entry| entry.body).collect(),
+        records
+            .member_of
+            .into_iter()
+            .map(|entry| entry.body)
+            .collect(),
+    ))
+}
 pub use store::PeerGroupsSnapshot;
 
 pub(super) const GROUP_OUTBOX: &str = "group-invite";

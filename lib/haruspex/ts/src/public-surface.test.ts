@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 const PACKAGE_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // building a typescript program is slow under coverage instrumentation and parallel workers.
 const PROGRAM_TIMEOUT_MS = 30_000;
-const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./peer/bootstrap", "./seal", "./share", "./sounds", "./transport", "./solid/panel", "./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker", "./testing", "./testing/vitest"] as const;
+const SUBPATHS = ["./record", "./social", "./inbox", "./knock", "./panel", "./peer", "./peer/bootstrap", "./peer/bootstrap/remote", "./seal", "./share", "./sounds", "./transport", "./solid/panel", "./solid/ui", "./solid/ui/accounts", "./solid/ui/emoji-picker", "./testing", "./testing/vitest"] as const;
 const packageJson: unknown = JSON.parse(readFileSync(join(PACKAGE_DIR, "package.json"), "utf8"));
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -200,6 +200,7 @@ describe("source exports", () => {
     expect(sourceEntryFor("./testing")).toBe(join(PACKAGE_DIR, "src/testing/index.ts"));
     expect(sourceEntryFor("./testing/vitest")).toBe(join(PACKAGE_DIR, "src/testing/vitest.ts"));
     expect(sourceEntryFor("./peer")).toBe(join(PACKAGE_DIR, "src/peer/peer.ts"));
+    expect(sourceEntryFor("./peer/bootstrap/remote")).toBe(join(PACKAGE_DIR, "src/peer/bootstrap/remote.ts"));
     expect(sourceEntryFor("./solid/views")).toBe(join(PACKAGE_DIR, "src/solid/views.ts"));
     expect(sourceEntryFor("./solid/panel")).toBe(join(PACKAGE_DIR, "src/solid/panel/index.ts"));
     expect(sourceEntryFor("./solid/ui")).toBe(join(PACKAGE_DIR, "src/solid/ui/index.ts"));

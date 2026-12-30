@@ -249,28 +249,6 @@ pub(super) async fn load(store: &dyn SocialStore) -> Result<Stored, PeerError> {
     })
 }
 
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum BackupExportError {
-    #[error("backup export is not configured")]
-    NotAvailable,
-    #[error(transparent)]
-    Peer(#[from] PeerError),
-    #[cfg(feature = "backup")]
-    #[error(transparent)]
-    Bundle(#[from] crate::backup::BackupError),
-}
-
-impl super::PeerCore {
-    /// builds an encrypted file using the backup's existing unlock slots, without contacting a hub.
-    pub async fn export_backup(&self) -> Result<Vec<u8>, BackupExportError> {
-        #[cfg(feature = "backup")]
-        return super::backup::export(&self.inner).await;
-        #[cfg(not(feature = "backup"))]
-        Err(BackupExportError::NotAvailable)
-    }
-}
-
 pub(super) async fn save_peer(
     store: &dyn SocialStore,
     known: &HashSet<PeerKey>,
@@ -452,6 +430,21 @@ pub(super) async fn load_values(
     let id = RecordId::new(SETTINGS_ID).map_err(PeerError::Invalid)?;
     Ok(tx
         .load_opaque(SETTINGS_KIND, &id, RecordLimits::DEFAULT)
+        .await?
+        .filter(|row| row.deleted_at.is_none())
+        .map(|row| serde_json::from_value(row.value))
+        .transpose()?
+        .unwrap_or_default())
+}
+
+/// the remembered peers inside the caller's transaction.
+#[cfg(feature = "backup")]
+pub(super) async fn load_peers(
+    tx: &mut dyn SocialTransaction,
+) -> Result<HashSet<PeerKey>, PeerError> {
+    let id = RecordId::new(INDEX_ID).map_err(PeerError::Invalid)?;
+    Ok(tx
+        .load_opaque(INDEX_KIND, &id, RecordLimits::DEFAULT)
         .await?
         .filter(|row| row.deleted_at.is_none())
         .map(|row| serde_json::from_value(row.value))

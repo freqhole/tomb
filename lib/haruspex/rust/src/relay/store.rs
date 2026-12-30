@@ -149,7 +149,7 @@ pub enum RelayPutResult {
     Refused { reason: RelayRefusal },
 }
 
-/// legacy snapshot policy value; app-relay admission uses the resource policy instead.
+/// the host-wide holding policy; each app also has its own admission policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize, ZodSchema)]
 #[non_exhaustive]
 pub enum RelayHoldFor {
@@ -166,7 +166,7 @@ pub enum RelayHoldFor {
 #[serde(default)]
 #[non_exhaustive]
 pub struct RelayPolicy {
-    /// kept in the existing schema; does not grant or deny app-relay admission.
+    /// `Nobody` disables new relay holds; `Friends` defers eligibility to the app policy.
     #[serde(rename = "holdFor")]
     pub hold_for: RelayHoldFor,
     #[serde(rename = "maxItems")]

@@ -74,11 +74,11 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     }
   }
 
-  const changeDevice = (kind: "removeDevice" | "restoreDevice", text: string): Promise<PeerResult> =>
+  const changeDevice = (kind: "removeDevice" | "restoreDevice" | "renameDevice", text: string, label?: string): Promise<PeerResult> =>
     options.devices
       ? run(() => {
         const key = parsePeerKey(text);
-        return key.ok ? { kind, key: key.peer_key } : undefined;
+        return key.ok ? { kind, key: key.peer_key, label } : undefined;
       })
       : Promise.resolve({ ok: false, reason: "not_implemented", capability: "deviceOps" });
 
@@ -89,16 +89,36 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
   if (options.chat) capabilities.add("reactions");
   const erase = (action: Parameters<typeof core.erase>[0], progress?: Parameters<typeof core.erase>[1]) =>
     core.erase(action, progress).catch(failed);
+  // queued once, after the first local snapshot or the first call that must reach the network.
+  const startTransport = () => {
+    if (core.retired || closed || transportStartAttempted || transportStartTimer !== undefined) return;
+    transportStartTimer = setTimeout(() => {
+      transportStartTimer = undefined;
+      if (core.retired || closed || transportStartAttempted) return;
+      transportStartAttempted = true;
+      void Promise.resolve(options.transport.start?.()).catch((_error: unknown) => {
+        if (closed) return;
+        log.error("transport-start", "transport startup failed");
+      });
+    });
+  };
+  const localAdmin = bindPeerAdmin(core.key, options.clock, options.adminAuthority);
   const facade: LocalPeer = {
     key: core.key,
-    ...bindPeerAdmin(core.key, options.clock, options.adminAuthority),
+    ...localAdmin,
+    admin: (resource, authority) => authority === undefined
+      ? localAdmin.admin(resource) : core.adminVia(resource, authority),
     trace: core.trace,
     groups: core.groups,
     chat: core.chat,
     apps: core.apps,
     as: core.as,
     access: core.access,
-    invites: core.invites,
+    // a first-run invite screen may join before anything has asked for a snapshot.
+    invites: {
+      inspect: (input) => (startTransport(), core.invites.inspect(input)),
+      redeem: (input) => (startTransport(), core.invites.redeem(input)),
+    },
     outbox: core.outbox,
     inbox: core.inbox,
     shares: core.shares,
@@ -111,6 +131,7 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
       linkNewDevice: (text, gate) => startLink(() => core.linkNewDevice(text, gate)),
       removeDevice: (key) => changeDevice("removeDevice", key),
       restoreDevice: (key) => changeDevice("restoreDevice", key),
+      renameDevice: (key, label) => changeDevice("renameDevice", key, label),
       eraseDevice: (progress) => erase("eraseDevice", progress),
       destroyIdentity: (progress) => erase("destroyIdentity", progress),
       wipeLocal: () => erase("wipeLocal"),
@@ -122,7 +143,6 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     settings: {
       get: async () => (await core.read()).settings,
       update: (patch) => run(() => ({ kind: "updateSettings", patch })),
-      exportBackup: async () => ({ ok: false, reason: "not_available", detail: "backup export is not configured" }),
     },
     async snapshot() {
       const current = await core.read();
@@ -134,18 +154,7 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
         ...projectSnapshot({ ...current, requestOutbox }, options.directory), access: current.access, outbox: current.outbox,
         inbox: current.inbox, shares: current.shares,
       };
-      // the local snapshot is complete before transport startup is queued.
-      if (!core.retired && !closed && !transportStartAttempted && transportStartTimer === undefined) {
-        transportStartTimer = setTimeout(() => {
-          transportStartTimer = undefined;
-          if (core.retired || closed || transportStartAttempted) return;
-          transportStartAttempted = true;
-          void Promise.resolve(options.transport.start?.()).catch((_error: unknown) => {
-            if (closed) return;
-            log.error("transport-start", "transport startup failed");
-          });
-        });
-      }
+      startTransport();
       return snapshot;
     },
     subscribe(listener) {

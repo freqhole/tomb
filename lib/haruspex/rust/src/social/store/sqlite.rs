@@ -9,9 +9,9 @@ mod ordered;
 
 use super::super::core::contract::{
     apply_tombstone, compare_exchange_opaque, ensure_supported, list_opaque, load_opaque,
-    rate_windows_map, snapshot_from, upsert, upsert_loaded, DeltaOperation, OpaqueSocialRecord,
-    RecordMap, SocialDelta, SocialScope, SocialSnapshot, SocialStore, SocialStoreError,
-    SocialTransaction,
+    rate_windows_map, record_json, snapshot_from, upsert, upsert_loaded, DeltaOperation,
+    OpaqueSocialRecord, RecordMap, SocialDelta, SocialScope, SocialSnapshot, SocialStore,
+    SocialStoreError, SocialTransaction, STORED_DECISION_CLAIMS, STORED_RATE_WINDOWS,
 };
 use super::super::core::ordered::{OrderedEntry, OrderedPage};
 use super::super::{
@@ -554,6 +554,35 @@ impl SocialTransaction for SqliteSocialTransaction {
         ordered::page(&mut self.tx, &owner, kind, stream, page).await
     }
 
+    async fn stored_bytes(&mut self) -> Result<Option<BTreeMap<String, u64>>, SocialStoreError> {
+        let owner = self.owner_text()?;
+        let rows = sqlx::query_as::<_, (String, Option<i64>)>(
+            "SELECT record_kind, SUM(length(CAST(record_json AS BLOB))) FROM social_records
+               WHERE owner_peer_key = ?1 GROUP BY record_kind
+             UNION ALL SELECT kind, SUM(length(CAST(value_json AS BLOB))) FROM social_ordered
+               WHERE owner_peer_key = ?1 GROUP BY kind
+             UNION ALL SELECT ?2, SUM(length(CAST(attempts_json AS BLOB))) FROM social_rate_windows
+               WHERE owner_peer_key = ?1
+             UNION ALL SELECT ?3, SUM(length(CAST(decision_json AS BLOB)) + length(CAST(state AS BLOB)))
+               FROM social_claims WHERE owner_peer_key = ?1",
+        )
+        .bind(owner)
+        .bind(STORED_RATE_WINDOWS)
+        .bind(STORED_DECISION_CLAIMS)
+        .fetch_all(&mut *self.tx)
+        .await
+        .map_err(|error| SocialStoreError::Unavailable {
+            operation: format!("measure sqlite social rows: {error}"),
+        })?;
+        let mut bytes = BTreeMap::new();
+        for (kind, sum) in rows {
+            if let Some(sum) = sum {
+                *bytes.entry(kind).or_default() += sum.unsigned_abs();
+            }
+        }
+        Ok(Some(bytes))
+    }
+
     async fn apply(&mut self, delta: SocialDelta) -> Result<(), SocialStoreError> {
         if delta.claim.is_some() {
             return Err(SocialStoreError::Unavailable {
@@ -820,24 +849,7 @@ impl SocialTransaction for SqliteSocialTransaction {
                         record_id: record.id().to_owned(),
                     });
                 }
-                let json = match record {
-                    SocialRecord::Unknown { .. } => OpaqueSocialRecord::from_social_record(record)
-                        .ok_or_else(|| SocialStoreError::CorruptRecord {
-                            record_id: record.id().to_owned(),
-                            reason: "invalid opaque social record".to_owned(),
-                        })?
-                        .to_wire_json()
-                        .map_err(|error| SocialStoreError::CorruptRecord {
-                            record_id: record.id().to_owned(),
-                            reason: error.to_string(),
-                        })?,
-                    _ => serde_json::to_string(record).map_err(|error| {
-                        SocialStoreError::CorruptRecord {
-                            record_id: record.id().to_owned(),
-                            reason: error.to_string(),
-                        }
-                    })?,
-                };
+                let json = record_json(record)?;
                 let revision = i64::try_from(record.revision()).map_err(|error| {
                     SocialStoreError::CorruptRecord {
                         record_id: record.id().to_owned(),

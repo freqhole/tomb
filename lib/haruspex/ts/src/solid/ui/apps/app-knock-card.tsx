@@ -15,7 +15,7 @@ export interface AppKnockCardProps {
   knock: AppKnockView;
   /** the roles an approval can grant (the whole ladder, admin included), least privileged first; the first is preselected. */
   roles?: readonly AppRole[];
-  /** offer how long an approval lasts; needs a host that can expire access. */
+  /** offer an absolute end date for an approval; needs a host that enforces it. */
   lifetime?: boolean;
   /** `role` is set when approving with `roles`; `lifetime` only with `lifetime`. */
   onDecision?: (decision: AppKnockDecision, role?: AppRole, lifetime?: GrantLifetime) => void;
@@ -47,7 +47,7 @@ export function AppKnockCard(props: AppKnockCardProps) {
       </div>}</Show>
       <Show when={props.onDecision}>{decide => (
         <>
-          <Show when={props.lifetime}><LifetimeChoice value={lifetime()} onChange={setLifetime} /></Show>
+          <Show when={props.lifetime}><LifetimeChoice value={lifetime()} onChange={setLifetime} kinds={["never", "until"]} /></Show>
           <div class="hx-app-knock__actions">
             <Button variant="secondary" onClick={() => decide()("decline")}>{t("apps-knock-decline")}</Button>
             <Button variant="ghost" onClick={() => decide()("ignore")}>{t("apps-knock-ignore")}</Button>

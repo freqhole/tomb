@@ -103,7 +103,7 @@ test("packed snapshots preserve arbitrary colors below the app-data frame cap", 
   const packed = packSnapshot(board);
   assert.equal(packed.colors.length, 16_384);
   assert.equal(packed.seq, 27);
-  assert.ok(Buffer.byteLength(JSON.stringify({ type: "wall:data", v: 1, body: packed })) < 64 * 1024);
+  assert.ok(Buffer.byteLength(JSON.stringify({ type: "necropolis:data", v: 1, body: packed })) < 64 * 1024);
   const decoded = unpackSnapshot(packed);
   assert.equal(decoded.generation, board.generation);
   assert.equal(decoded.seed, board.seed);

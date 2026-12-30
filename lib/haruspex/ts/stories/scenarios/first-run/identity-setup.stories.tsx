@@ -1,5 +1,5 @@
 import { createBootstrap, type BootstrapPorts } from "@freqhole/haruspex/peer/bootstrap";
-import { PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES } from "@freqhole/haruspex/social";
+import { PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS } from "@freqhole/haruspex/social";
 import { createBootstrapTestPorts, createMemoryBootstrapStore } from "@freqhole/haruspex/testing";
 import { FirstRunFlow, SocialPanel, useT, Workspace } from "@freqhole/haruspex/solid/ui";
 import { createSignal, onCleanup } from "solid-js";
@@ -155,8 +155,8 @@ export const CreatingWithValidationError: Story = {
     fireEvent.input(bio, { target: { value: "x".repeat(PROFILE_BIO_MAX_CHARS + 1) } });
     await expect(canvas.getByRole("alert")).toHaveTextContent(t("profile-error-bio-too-long"));
     await expect(confirm).toBeDisabled();
-    fireEvent.input(bio, { target: { value: Array(PROFILE_BIO_MAX_LINES + 1).fill("x").join("\n") } });
-    await expect(canvas.getByRole("alert")).toHaveTextContent(t("profile-error-bio-too-many-lines"));
+    fireEvent.input(bio, { target: { value: `${"records\n".repeat(9)}and radio` } });
+    await expect(confirm).toBeEnabled();
     fireEvent.input(bio, { target: { value: "collects records" } });
 
     const file = canvas.getByLabelText(t("profile-avatar-choose"));

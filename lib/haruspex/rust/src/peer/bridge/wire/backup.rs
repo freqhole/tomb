@@ -94,7 +94,7 @@ impl BridgeBootstrapState {
 }
 
 #[cfg(feature = "backup")]
-pub(crate) use models::BridgeBackupRestored;
+pub(crate) use models::{BridgeBackupFile, BridgeBackupRestored};
 
 #[cfg(feature = "backup")]
 mod models {
@@ -105,9 +105,11 @@ mod models {
     use zod_gen::ZodGenerator;
     use zod_gen_derive::ZodSchema;
 
+    use crate::backup::BackupScope;
     use crate::peer::{
-        BackupDatasetUsage, BackupEnabled, BackupHubUsage, BackupReason, BackupRestored,
-        BackupState, BackupStatus, BackupUsage, PrfUnavailable,
+        BackupDatasetUsage, BackupEnabled, BackupExportSummary, BackupFile, BackupHubUsage,
+        BackupReason, BackupRestored, BackupState, BackupStatus, BackupUsage, ExportAvatar,
+        PrfUnavailable,
     };
 
     /// an opened bundle; `BackupRestored` counts friends in `usize` and keeps datasets in a
@@ -136,6 +138,28 @@ mod models {
         }
     }
 
+    /// a sealed `.haruspex-backup` file as unpadded base64url text, so the bridge carries one
+    /// bounded string instead of a json number per byte. the code is shown once, never stored.
+    #[derive(Serialize, ZodSchema)]
+    pub(crate) struct BridgeBackupFile {
+        file: String,
+        #[serde(rename = "recoveryCode")]
+        recovery_code: String,
+        scope: BackupScope,
+        summary: BackupExportSummary,
+    }
+
+    impl From<BackupFile> for BridgeBackupFile {
+        fn from(file: BackupFile) -> Self {
+            Self {
+                file: crate::identity::signing::base64url_encode(&file.bytes),
+                recovery_code: file.recovery_code,
+                scope: file.scope,
+                summary: file.summary,
+            }
+        }
+    }
+
     pub(super) fn register_types(generator: &mut ZodGenerator) {
         generator.add_schema::<PrfUnavailable>("PrfUnavailable");
         generator.add_schema::<BackupReason>("BackupReason");
@@ -146,6 +170,10 @@ mod models {
         generator.add_schema::<BackupHubUsage>("BackupHubUsage");
         generator.add_schema::<BackupUsage>("BackupUsage");
         generator.add_schema::<BridgeBackupRestored>("BridgeBackupRestored");
+        generator.add_schema::<BackupScope>("BackupScope");
+        generator.add_schema::<ExportAvatar>("ExportAvatar");
+        generator.add_schema::<BackupExportSummary>("BackupExportSummary");
+        generator.add_schema::<BridgeBackupFile>("BridgeBackupFile");
     }
 
     #[cfg(test)]

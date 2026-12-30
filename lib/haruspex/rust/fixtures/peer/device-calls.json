@@ -23,6 +23,10 @@
       "reply": { "ok": false, "error": { "code": "not_implemented", "message": "deviceOps is not implemented", "capability": "deviceOps" } }
     },
     {
+      "request": { "method": "renameDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "label": "studio" } },
+      "reply": { "ok": false, "error": { "code": "not_implemented", "message": "deviceOps is not implemented", "capability": "deviceOps" } }
+    },
+    {
       "request": { "method": "eraseDevice", "params": {} },
       "reply": { "ok": false, "error": { "code": "not_implemented", "message": "deviceOps is not implemented", "capability": "deviceOps" } }
     }
@@ -33,8 +37,20 @@
       "reply": { "ok": false, "error": { "code": "bad_offer", "message": "invalid device link offer" } }
     },
     {
+      "request": { "method": "renameDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "label": "studio" } },
+      "reply": { "ok": true, "value": null }
+    },
+    {
+      "request": { "method": "renameDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "label": "" } },
+      "reply": { "ok": false, "error": { "code": "refused", "message": "invalid RenameKey device operation statement" } }
+    },
+    {
       "request": { "method": "removeDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d" } },
       "reply": { "ok": true, "value": null }
+    },
+    {
+      "request": { "method": "renameDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "label": "desk" } },
+      "reply": { "ok": false, "error": { "code": "not_active", "message": "this device or the target is not active" } }
     },
     {
       "request": { "method": "restoreDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d" } },

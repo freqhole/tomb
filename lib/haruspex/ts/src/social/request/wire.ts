@@ -38,6 +38,17 @@ export interface FriendRequestBodyInput {
 }
 
 export const REQUEST_INTRODUCTION_KEY = "haruspex.request_introduction";
+export const REQUEST_INTRO_MAX_CHARS = 1_000;
+
+export function validRequestIntro(message: unknown): message is string {
+  if (typeof message !== "string") return false;
+  let length = 0;
+  for (const scalar of message) {
+    const code = scalar.codePointAt(0)!;
+    if (++length > REQUEST_INTRO_MAX_CHARS || (code >= 0xd800 && code <= 0xdfff)) return false;
+  }
+  return true;
+}
 
 export function outboundIntroduction(request: { readonly extra: Record<string, unknown> }): string | undefined {
   const message = request.extra[REQUEST_INTRODUCTION_KEY];

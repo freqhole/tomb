@@ -9,6 +9,7 @@ AdminMember
 AdminMemberListOptions
 AdminRequest
 AdminRequestDecision
+AdminRequestExpiry
 AdminRequestFilter
 AdminRequestOutcome
 AdminRequestTrust
@@ -116,6 +117,7 @@ PeerResult
 PeerSettingsApi
 PeerShares
 PeerSnapshot
+PeerStorage
 PresenceAudience
 PrfUnavailable
 ProfilePatch
@@ -134,6 +136,8 @@ ShareFilter
 ShareSendResult
 SocialLimitCounts
 SocialLimits
+StorageKind
+StorageReport
 WebBootstrapOptions
 WebBootstrapPorts
 WebBootstrapStores

@@ -10,6 +10,8 @@ import type { ChatDeletion, ChatEdited, ChatMessageStatus } from "./codegen/sche
 export type { ChatMessageStatus } from "./codegen/schema.js";
 
 export const CHAT_CONTENT_TYPE = "haruspex:chat";
+export const CHAT_EDIT_MAX = 10;
+export const CHAT_EXT_MAX = 2 * 1024;
 
 /** the events the chat facade emits: a message stored, and a delivery status that changed. */
 export const CHAT_EVENTS = ["chat.message", "chat.status", "chat.changed"] as const;

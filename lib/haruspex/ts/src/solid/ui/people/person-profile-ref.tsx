@@ -1,9 +1,10 @@
-import { createContext, useContext, type ComponentProps, type JSX } from "solid-js";
+import { createContext, Show, useContext, type ComponentProps, type JSX } from "solid-js";
+import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendView } from "../../../panel/view-models/friend-list.js";
 import type { PeerGroupsSnapshot } from "../../../peer/groups.js";
 import { PersonRef, PersonRefCard } from "../patterns/person-ref/index.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
-import { HxPersonAbout, statusLineText } from "../presentation/presentation-card.jsx";
+import { bioPreview, HxCardBio, HxPersonAbout, statusLineText } from "../presentation/presentation-card.jsx";
 import { PeerKeyDisplay } from "../shared/peer-key-display.jsx";
 
 export const PersonProfiles = createContext<{
@@ -27,7 +28,7 @@ export function sharedGroupNames(snapshot?: PeerGroupsSnapshot) {
 }
 
 export function PersonProfileRef(props: {
-  person: ComponentProps<typeof HxPresentationCard>["card"] & { name: string; id?: string };
+  person: ComponentProps<typeof HxPresentationCard>["card"] & Pick<PersonView, "name" | "profile">;
   name?: string;
   label?: JSX.Element;
   avatar?: JSX.Element;
@@ -45,18 +46,27 @@ export function PersonProfileRef(props: {
 }) {
   const profiles = useContext(PersonProfiles);
   const friend = () => props.person.id ? profiles?.friend(props.person.id) : undefined;
-  const visibleName = () => props.name ?? (props.label ? props.person.name : friend()?.alias || props.person.name);
-  const person = () => friend()?.person ?? props.person;
+  const directoryPerson = () => props.person.profile ? undefined : friend();
+  const visibleName = () => props.name ?? (props.label ? props.person.name : directoryPerson()?.alias || props.person.name);
+  const person = () => directoryPerson()?.person ?? props.person;
   const open = () => props.onOpenPerson ?? (friend() ? () => profiles?.open(props.person.id!) : undefined);
   const avatar = () => <HxPresentationCard card={person()} avatarOnly
-    presence={props.presence ?? friend()?.presence} class={props.avatarClass} />;
-  const detail = () => statusLineText(person()) || person().bio || person().description;
-  return <PersonRef name={visibleName()} label={props.label} avatarOnly={props.avatarOnly}
-    detail={props.showDetail ? detail() : undefined}
+    presence={props.presence ?? directoryPerson()?.presence} class={props.avatarClass} />;
+  const detail = () => props.showDetail && !props.avatarOnly
+    ? statusLineText(person()) || person().bio || person().description : undefined;
+  const long = () => {
+    const text = detail();
+    return text && bioPreview(text) !== text ? text : undefined;
+  };
+  const trigger = (summary?: () => string | undefined) => <PersonRef name={visibleName()} label={props.label} avatarOnly={props.avatarOnly}
+    detail={summary?.()}
     avatar={props.nameOnly ? undefined : props.avatar ?? avatar()} onOpenPerson={() => open()?.()}
     card={onOpenPerson => <PersonRefCard name={visibleName()} avatar={avatar()}
       summary={<HxPersonAbout person={person()} />}
-      groups={props.groups ?? (props.person.id ? profiles?.groups(props.person.id) : undefined)}
+      groups={props.groups ?? (props.person.id && !props.person.profile ? profiles?.groups(props.person.id) : undefined)}
       apps={props.apps} onOpenPerson={open() ? onOpenPerson : undefined}
-      footer={props.person.id ? <PeerKeyDisplay value={props.person.id} /> : undefined} />} />;
+      footer={props.person.id ? <PeerKeyDisplay value={props.person.id} /> : undefined} />} />
+  return <Show when={long()} fallback={trigger(detail)}>{text =>
+    <span class="hx-person-ref-summary">{trigger()}<HxCardBio text={text()} /></span>
+  }</Show>;
 }

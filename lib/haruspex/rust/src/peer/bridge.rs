@@ -24,7 +24,11 @@
 //!   callers can distinguish supported empty app/access state from an older bridge. scoped app
 //!   reads are not on this bridge: they require a host-bound app principal.
 //! - `administeredResources {}` and `admin {resource, request}` use the authenticated
-//!   peer's authority binding. `request.kind` selects the typed operation.
+//!   peer's local authority binding. `admin {authority, resource, request}` sends one app
+//!   operation to that exact device without an `open` probe, retry or local fallback.
+//!   `request.kind` selects the typed operation.
+//! - `linkedHostedApps {device}` reads app routes from one active device in `snapshot.devices`
+//!   over authenticated sibling sync. the snapshot itself does not fetch or cache these routes.
 //! - `snapshot.localAppHosts` names app handlers attached by trusted local composition.
 //!   `local_app_call {app, body}` calls one directly as the active local peer, never over
 //!   app data. an app registration, membership or admin role does not attach a handler.
@@ -40,7 +44,8 @@
 //!   `inbox_act {id, action}`, `inbox_set_state {id, state}`, `inbox_dismiss_all {filter?}`,
 //!   `inbox_undo {token}`. bulk dismissal returns a one-shot `{ token, undoMs }`.
 //! - `shares_list {app?, unread?, dismissed?, limit?, after?}`, `shares_mark_read {id}`,
-//!   `shares_dismiss {id}`, `shares_restore {id}`, `shares_send {draft}`. send validates only.
+//!   `shares_dismiss {id}`, `shares_restore {id}`, `shares_send {draft}`. send confirms direct
+//!   inbox intake and does not enqueue a relay fallback.
 //! - `notifications_list`, `notifications_mark_read {entryId}`, `notifications_policy` and
 //!   `notifications_mark_all_read {filter?}`, `notifications_set_policy {policy}`. predicates run on the caller side; events are
 //!   `{ type: "inbox.entry", entry }` and `{ type: "notification", notification }`.
@@ -49,8 +54,10 @@
 //! - `snapshot.deviceOps` and `snapshot.deviceLink`
 //!   indicate device support, with `snapshot.devices` carrying the device history when configured.
 //!   history includes `set`, `ops`, `frozen` and `rulesTooNew`; newer rules freeze the view.
-//!   absent relay support and `settings_export_backup` return `not_available` until their
-//!   respective providers are configured.
+//!   `removeDevice {key}`, `restoreDevice {key}` and `renameDevice {key, label}` sign device ops.
+//!   absent relay support returns `not_available` until its provider is configured.
+//!   `backup_export_file {scope}` seals a `.haruspex-backup` file locally (no relay) and answers
+//!   `{file, recoveryCode, scope, summary}`, with `file` as unpadded base64url.
 //! - methods: `snapshot`, `addFriend {to, introduction?}`, `respondToRequest {requestId, action}`,
 //!   `manageFriend {personId, action, value?}`, `unblock {personId}`,
 //!   `setReachability {reachability}`, `setPresenceAudience {audience}`, `profileGet`,
@@ -130,7 +137,7 @@
 use std::{future::Future, pin::Pin, sync::Arc};
 
 mod access;
-mod admin;
+pub(super) mod admin;
 mod app_data;
 #[cfg(feature = "backup")]
 mod backup;
@@ -145,6 +152,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::{
+    devices::{DeviceOpError, DeviceOpKind},
     identity::PeerKey,
     inbox::AppPatch,
     protocol::GroupAnswer,
@@ -157,9 +165,9 @@ use crate::{
 use super::{
     bootstrap::{Bootstrap, BootstrapError, BootstrapState},
     core::link_words,
-    AppError, AppRegistration, BackupExportError, Cancel, DeviceChangeRefusal, DeviceLinkError,
-    GroupCreateOptions, GroupError, OutboxDraft, OutboxFilter, PeerCore, PeerDeviceLink, PeerError,
-    ProfilePatch, RelayUse, SettingName, SettingsPatch,
+    AppError, AppRegistration, Cancel, DeviceChangeRefusal, DeviceLinkError, GroupCreateOptions,
+    GroupError, OutboxDraft, OutboxFilter, PeerCore, PeerDeviceLink, PeerError, ProfilePatch,
+    RelayUse, SettingName, SettingsPatch, StorageReportError,
 };
 
 type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, BridgeError>> + Send + 'a>>;
@@ -223,6 +231,10 @@ const METHODS: &[(&str, Method)] = &[
     }),
     #[cfg(feature = "backup")]
     ("backup_usage", |core, _| Box::pin(backup::usage(core))),
+    #[cfg(feature = "backup")]
+    ("backup_export_file", |core, input| {
+        Box::pin(backup::export_file(core, input))
+    }),
     ("notifications_policy", |core, _| {
         Box::pin(notifications::policy(core))
     }),
@@ -271,16 +283,16 @@ const METHODS: &[(&str, Method)] = &[
         Box::pin(set_audience(core, params))
     }),
     ("settings_get", |core, _| Box::pin(settings_get(core))),
-    ("settings_update", |core, params| {
-        Box::pin(settings_update(core, params))
-    }),
-    ("settings_export_backup", |core, _| {
+    ("storage_report", |core, _| {
         Box::pin(async move {
-            json_value(core.export_backup().await.map_err(|error| match error {
-                BackupExportError::NotAvailable => BridgeError::new("not_available", error),
-                _ => BridgeError::new("failed", error),
+            json_value(core.storage_report().await.map_err(|error| match error {
+                StorageReportError::NotAvailable(_) => BridgeError::new("not_available", error),
+                StorageReportError::Failed(error) => error.into(),
             })?)
         })
+    }),
+    ("settings_update", |core, params| {
+        Box::pin(settings_update(core, params))
     }),
     ("access_knock", |core, input| {
         Box::pin(access::knock(core, input))
@@ -289,16 +301,10 @@ const METHODS: &[(&str, Method)] = &[
         Box::pin(access::answer(core, input))
     }),
     ("access_remove_joined_app", |core, input| {
-        Box::pin(async move {
-            #[derive(Deserialize)]
-            struct Params {
-                authority: PeerKey,
-                app: String,
-            }
-            let Params { authority, app } = params(input)?;
-            core.remove_joined_app(&authority, &app).await?;
-            Ok(json!({ "ok": true }))
-        })
+        Box::pin(joined_app_action(core, input, false))
+    }),
+    ("access_leave_app", |core, input| {
+        Box::pin(joined_app_action(core, input, true))
     }),
     ("consent_request", |core, input| {
         Box::pin(access::request(core, input))
@@ -340,7 +346,12 @@ const METHODS: &[(&str, Method)] = &[
     ("administeredResources", |core, params| {
         Box::pin(admin::list(core, params))
     }),
-    ("admin", |core, params| Box::pin(admin::call(core, params))),
+    ("linkedHostedApps", |core, params| {
+        Box::pin(admin::linked_hosted_apps(core, params))
+    }),
+    (crate::protocol::kinds::admin::METHOD, |core, params| {
+        Box::pin(admin::call(core, params))
+    }),
     ("profileUpdate", |core, params| {
         Box::pin(profile_update(core, params))
     }),
@@ -387,7 +398,7 @@ const METHODS: &[(&str, Method)] = &[
         })
     }),
     ("removeDevice", |core, params| {
-        Box::pin(change_device(core, params, false))
+        Box::pin(change_device(core, params, DeviceOpKind::RemoveKey))
     }),
     ("eraseDevice", |core, _| {
         Box::pin(wipe_command(core, "eraseDevice"))
@@ -399,7 +410,10 @@ const METHODS: &[(&str, Method)] = &[
         Box::pin(wipe_command(core, "wipeLocal"))
     }),
     ("restoreDevice", |core, params| {
-        Box::pin(change_device(core, params, true))
+        Box::pin(change_device(core, params, DeviceOpKind::RestoreKey))
+    }),
+    ("renameDevice", |core, params| {
+        Box::pin(change_device(core, params, DeviceOpKind::RenameKey))
     }),
     ("chat_threads", |core, _| Box::pin(chat::threads(core))),
     ("chat_messages", |core, params| {
@@ -528,6 +542,8 @@ impl From<PeerError> for BridgeError {
                 DeviceChangeRefusal::WouldLeaveNoDevices => "would_leave_no_devices",
                 DeviceChangeRefusal::Refused => "refused",
             },
+            // a statement this peer refused to sign, such as an empty or oversized device label.
+            PeerError::Device(DeviceOpError::Malformed(_)) => "refused",
             _ => "failed",
         };
         Self::new(code, error)
@@ -837,6 +853,25 @@ fn params<T: DeserializeOwned>(params: Value) -> Result<T, BridgeError> {
     serde_json::from_value(params).map_err(|error| BridgeError::new("bad_request", error))
 }
 
+async fn joined_app_action(
+    core: &PeerCore,
+    input: Value,
+    leave: bool,
+) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    struct Params {
+        authority: PeerKey,
+        app: String,
+    }
+    let Params { authority, app } = params(input)?;
+    if leave {
+        core.leave_app(&authority, &app).await?;
+    } else {
+        core.remove_joined_app(&authority, &app).await?;
+    }
+    Ok(json!({ "ok": true }))
+}
+
 fn person(text: &str) -> Result<PeerKey, BridgeError> {
     PeerKey::parse(text).map_err(|_| BridgeError::new("refused", "invalid peer key"))
 }
@@ -921,24 +956,36 @@ async fn snapshot(
         profile: snapshot.profile,
         avatars: snapshot_wire::PeerMap(snapshot.avatars),
         friend_profile_ext: snapshot_wire::FriendProfileExt(snapshot.friend_profile_ext),
+        friend_hosted_apps: (!snapshot.friend_hosted_apps.is_empty())
+            .then_some(snapshot_wire::PeerMap(snapshot.friend_hosted_apps)),
         friend_status: snapshot_wire::PeerMap(snapshot.friend_status),
         version_notices: snapshot_wire::PeerMap(snapshot.version_notices),
     })
 }
 
-async fn change_device(core: &PeerCore, value: Value, restore: bool) -> Result<Value, BridgeError> {
+async fn change_device(
+    core: &PeerCore,
+    value: Value,
+    kind: DeviceOpKind,
+) -> Result<Value, BridgeError> {
     #[derive(Deserialize)]
     struct Device {
         key: String,
+        #[serde(default)]
+        label: Option<String>,
     }
     if !core.devices_configured() {
         return Err(BridgeError::not_implemented("deviceOps"));
     }
-    let key = person(&params::<Device>(value)?.key)?;
-    done(if restore {
-        core.restore_device(&key).await
-    } else {
-        core.remove_device(&key).await
+    let Device { key, label } = params(value)?;
+    let key = person(&key)?;
+    done(match (kind, label) {
+        (DeviceOpKind::RenameKey, Some(label)) => core.rename_device(&key, &label).await,
+        (DeviceOpKind::RenameKey, None) => {
+            return Err(BridgeError::new("bad_request", "missing field `label`"))
+        }
+        (DeviceOpKind::RestoreKey, _) => core.restore_device(&key).await,
+        _ => core.remove_device(&key).await,
     })
 }
 

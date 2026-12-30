@@ -12,13 +12,16 @@ use super::super::store::{
     NewResourceInvite,
 };
 use super::{create_on, InviteRow};
-use crate::acl::sqlite::{admit_on, direct_standing_on, identity_id_on, policy_on};
+use crate::acl::sqlite::{
+    admit_on, app_identity_on, direct_standing_on, identity_id_on, policy_on,
+    register_app_identity_on,
+};
 use crate::acl::{Resource, Role};
 use crate::error::StoreError;
-use crate::identity::sqlite::{add_device_on, upsert_identity_on};
-use crate::identity::{DeviceNode, Identity, PeerKey};
+use crate::identity::PeerKey;
 use crate::invite::policy::InviteAvailability;
 use crate::knock::{KnockDecision, KnockStatus};
+use crate::social::ContactProfile;
 
 const APP: &str = "app-membership";
 
@@ -280,25 +283,40 @@ pub(crate) async fn inspect(
     now: i64,
 ) -> Result<AppInviteAnswer, StoreError> {
     let mut tx = pool.begin().await?;
-    let answer = answer_on(&mut tx, resource, code, caller, now, false).await;
+    let answer = answer_on(&mut tx, resource, code, caller, None, now).await;
     tx.rollback().await?;
     answer
 }
 
 /// redeem `code` for `caller`: everything commits together or nothing does.
-/// a verified caller with no identity row is added, unnamed, with its key as
-/// the only device, in the same transaction as the grant.
+/// a verified caller with no identity row is added, unnamed, in the same
+/// transaction as the grant.
 pub(crate) async fn redeem(
     pool: &SqlitePool,
     resource: &Resource,
     code: &str,
     caller: &PeerKey,
+    device: Option<&PeerKey>,
+    profile: Option<&ContactProfile>,
     now: i64,
 ) -> Result<AppInviteAnswer, StoreError> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let answer = answer_on(&mut tx, resource, code, caller, now, true).await?;
+    let answer = answer_on(
+        &mut tx,
+        resource,
+        code,
+        caller,
+        Some(Redemption { device, profile }),
+        now,
+    )
+    .await?;
     tx.commit().await?;
     Ok(answer)
+}
+
+struct Redemption<'a> {
+    device: Option<&'a PeerKey>,
+    profile: Option<&'a ContactProfile>,
 }
 
 async fn answer_on(
@@ -306,9 +324,10 @@ async fn answer_on(
     resource: &Resource,
     code: &str,
     caller: &PeerKey,
+    redemption: Option<Redemption<'_>>,
     now: i64,
-    redeem: bool,
 ) -> Result<AppInviteAnswer, StoreError> {
+    let device = redemption.as_ref().and_then(|request| request.device);
     let unavailable = Ok(AppInviteAnswer::unavailable());
     let Ok(caller_text) = caller.canonical_text() else {
         return unavailable;
@@ -324,21 +343,19 @@ async fn answer_on(
     // `None` is a verified caller this authority has never seen. a key with
     // any device row (a removed device, a deleted identity) never comes back
     // through an invite.
-    let identity_id = match identity_id_on(connection, caller).await {
-        Ok(id) => Some(id),
-        Err(StoreError::NotFound) => {
-            let known: bool =
-                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM device_nodez WHERE node_id = ?1)")
-                    .bind(&caller_text)
-                    .fetch_one(&mut *connection)
-                    .await?;
-            if known {
-                return unavailable;
-            }
-            None
-        }
+    let identity_id = match app_identity_on(connection, caller).await {
+        Ok(id) => id,
+        Err(StoreError::NotFound) => return unavailable,
         Err(error) => return Err(error),
     };
+    if let Some(device) = device.filter(|device| *device != caller) {
+        match app_identity_on(connection, device).await {
+            Ok(None) => {}
+            Ok(id) if id == identity_id => {}
+            Ok(_) | Err(StoreError::NotFound) => return unavailable,
+            Err(error) => return Err(error),
+        }
+    }
     let Some(invite) = find_on(connection, resource, code).await? else {
         return unavailable;
     };
@@ -369,6 +386,9 @@ async fn answer_on(
     if let Some(live) = standing.filter(|grant| {
         grant.expires_at.is_none_or(|at| at > now) && grant.role >= invite.grants_role
     }) {
+        if let Some(device) = device {
+            register_app_identity_on(connection, caller, device, now).await?;
+        }
         return Ok(AppInviteAnswer {
             status: AppInviteStatus::Joined,
             role: Some(live.role),
@@ -383,36 +403,13 @@ async fn answer_on(
         expires_at: invite.link_expires_at,
         bound,
     };
-    if !redeem || status != AppInviteStatus::Available {
+    let Some(redemption) = redemption.filter(|_| status == AppInviteStatus::Available) else {
         return Ok(answer);
-    }
-    let identity_id = match identity_id {
-        Some(id) => id,
-        None => {
-            let identity = upsert_identity_on(
-                connection,
-                Identity {
-                    id: Uuid::new_v4(),
-                    username: None,
-                    created_at: now,
-                    metadata: None,
-                    deleted_at: None,
-                },
-            )
-            .await?;
-            add_device_on(
-                connection,
-                DeviceNode {
-                    identity_id: identity.id,
-                    node_id: caller_text.clone(),
-                    instance_name: None,
-                    created_at: now,
-                    last_seen_at: now,
-                    deleted_at: None,
-                },
-            )
-            .await?;
-            identity.id
+    };
+    let identity_id = match (identity_id, device) {
+        (Some(id), None) => id,
+        (_, device) => {
+            register_app_identity_on(connection, caller, device.unwrap_or(caller), now).await?
         }
     };
     let by = format!("invite:{}", invite.id);
@@ -455,8 +452,15 @@ async fn answer_on(
             now,
         )
         .await?;
-        super::notifications::record_on(connection, resource, &caller_text, grant.role, now)
-            .await?;
+        super::notifications::record_on(
+            connection,
+            resource,
+            &caller_text,
+            grant.role,
+            now,
+            redemption.profile,
+        )
+        .await?;
     }
     Ok(AppInviteAnswer {
         status: AppInviteStatus::Joined,

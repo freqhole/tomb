@@ -5,6 +5,7 @@ import { ProfileExtSchema } from "../../../protocol/schema.js";
 import { EXTRA_MAX_BYTES, EXTRA_MAX_DEPTH, measureJson } from "../../../record/extra.js";
 import type { SocialSnapshot } from "../../../social/core/contracts.js";
 import type { JsonValue } from "../../../social/policy/types.js";
+import type { ContactProfile } from "../../../social/profile/contact-profile.js";
 import {
   evaluateProfileDisclosure,
   equivalentProfileField,
@@ -18,15 +19,12 @@ import {
 } from "../../../social/profile/profile.js";
 import type { WireBody } from "../../../social/request/wire.js";
 
+export const HOSTED_APPS_NAMESPACE = "haruspex.hosted-apps";
+
 /** one app namespace of the profile: its own version `v` and whatever the app keeps beside it. */
 export type ProfileExtValue = { readonly v: number; readonly [key: string]: JsonValue };
 
-export interface OwnProfile {
-  readonly name: string;
-  readonly bio: string | null;
-  /** the picture's content hash; the picture itself travels by the avatar exchange. */
-  readonly avatar: string | null;
-  readonly accent: number | null;
+export interface OwnProfile extends Readonly<ContactProfile> {
   readonly ext: Readonly<Record<string, ProfileExtValue>>;
   /** the short status line; friends see it with the bio. it is gone once `clearAt` has passed. */
   readonly status: ProfileStatus | null;
@@ -96,7 +94,9 @@ export function checkPatch(patch: ProfilePatch, ext: OwnProfile["ext"], rules: P
   if (patch.ext === undefined) return { ok: true, fields, picture };
   const next: Record<string, ProfileExtValue> = { ...ext };
   for (const [namespace, value] of Object.entries(patch.ext)) {
-    if (!namespace || namespace === PROFILE_PRESENTATION_NAMESPACE) return { ok: false, error: "ext_invalid" };
+    if (!namespace || namespace === PROFILE_PRESENTATION_NAMESPACE || namespace === HOSTED_APPS_NAMESPACE) {
+      return { ok: false, error: "ext_invalid" };
+    }
     if (value === null) delete next[namespace];
     else if (!isPlainObject(value) || !Number.isSafeInteger(value.v) || value.v < 1) return { ok: false, error: "ext_invalid" };
     else next[namespace] = value;
@@ -132,19 +132,30 @@ export function disclosedFields(
   return [...own.value.fields.filter((field) => !isAppNamespace(field)), ...(ext?.ok ? ext.value.fields : [])];
 }
 
+export function disclosedCard(profile: ContactProfile, fields: readonly ProfileField[]): ContactProfile {
+  const has = (field: ProfileField) => fields.some((shown) => equivalentProfileField(shown, field));
+  return {
+    name: has("name") ? profile.name : "",
+    bio: has("bio") ? profile.bio : null,
+    avatar: has("avatar") ? profile.avatar : null,
+    accent: has("accent") ? profile.accent : null,
+  };
+}
+
 /** a profile-response carrying only the disclosed fields; the rest go out empty, as the wire requires. */
 export function profileResponse(profile: OwnProfile, fields: readonly ProfileField[]): WireBody {
-  const has = (field: ProfileField) => fields.some((shown) => equivalentProfileField(shown, field));
-  const ext = Object.entries(profile.ext).filter(([namespace]) => fields.includes(`ext:${namespace}`));
+  const { name, bio, avatar, accent } = disclosedCard(profile, fields);
+  const ext = Object.entries(profile.ext).filter(([namespace]) =>
+    namespace !== HOSTED_APPS_NAMESPACE && fields.includes(`ext:${namespace}`));
   return {
     type: "profile-response",
     v: 1,
-    username: has("name") ? profile.name : "",
-    bio: has("bio") ? profile.bio ?? "" : "",
-    avatarDataUrl: has("avatar") ? profile.avatar ?? "" : "",
-    ...(has("accent") && profile.accent !== null ? { accentColor: profile.accent } : {}),
+    username: name,
+    bio: bio ?? "",
+    avatarDataUrl: avatar ?? "",
+    ...(accent !== null ? { accentColor: accent } : {}),
     ...(ext.length ? { ext: Object.fromEntries(ext) } : {}),
-    ...(has("bio") && profile.status !== null ? { status: profile.status } : {}),
+    ...(fields.some(field => equivalentProfileField(field, "bio")) && profile.status !== null ? { status: profile.status } : {}),
   };
 }
 
@@ -152,6 +163,6 @@ export function profileResponse(profile: OwnProfile, fields: readonly ProfileFie
 export function extVersions(ext: unknown): Readonly<Record<string, number>> {
   if (!isPlainObject(ext)) return {};
   return Object.fromEntries(Object.entries(ext).flatMap(([namespace, value]) =>
-    isPlainObject(value) && Number.isSafeInteger(value.v) && (value.v as number) >= 1
+    namespace !== HOSTED_APPS_NAMESPACE && isPlainObject(value) && Number.isSafeInteger(value.v) && (value.v as number) >= 1
       ? [[namespace, value.v as number]] : []));
 }

@@ -10,6 +10,7 @@ use zod_gen_derive::ZodSchema;
 
 use crate::acl::Role;
 use crate::error::StoreError;
+use crate::social::{ContactProfile, REQUEST_PROFILE_KEY};
 
 /// who initiated the knock: a peer knocking on us (`Inbound`) or us knocking
 /// on a peer (`Outbound`).
@@ -126,6 +127,13 @@ pub struct KnockRecord {
 }
 
 impl KnockRecord {
+    pub(crate) fn requester_profile(&self) -> Option<ContactProfile> {
+        if self.direction != KnockDirection::Inbound || !self.app_qualified() {
+            return None;
+        }
+        ContactProfile::from_request(self.metadata.as_ref()?.get(REQUEST_PROFILE_KEY)?)
+    }
+
     pub(crate) fn app_qualified(&self) -> bool {
         self.metadata
             .as_ref()

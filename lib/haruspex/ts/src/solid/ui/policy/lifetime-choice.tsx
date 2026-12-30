@@ -27,13 +27,16 @@ export function lifetimeLabel(t: UiTranslator, value: GrantLifetime) {
 
 const kinds = ["never", "until", "inactive"] as const;
 
-export function LifetimeChoice(props: { value: GrantLifetime; onChange: (value: GrantLifetime) => void }) {
+/** `kinds` narrows the offered choices to what the host enforces. */
+export function LifetimeChoice(props: {
+  value: GrantLifetime; onChange: (value: GrantLifetime) => void; kinds?: readonly GrantLifetime["kind"][];
+}) {
   const t = useT();
   const message = () => { const key = lifetimeError(props.value); return key && t(key); };
 
   return (
     <div class="hx-flow__stack">
-      <SegmentedChoice label={t("access-lifetime")} options={kinds.map(value => ({ value, label: t(`access-lifetime-${value}`) }))} value={props.value.kind} onChange={kind => {
+      <SegmentedChoice label={t("access-lifetime")} options={(props.kinds ?? kinds).map(value => ({ value, label: t(`access-lifetime-${value}`) }))} value={props.value.kind} onChange={kind => {
         props.onChange(kind === "until" ? { kind, at: today() } : kind === "inactive" ? { kind, days: 90 } : { kind });
       }} />
       <Switch>

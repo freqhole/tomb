@@ -186,32 +186,14 @@ async fn serve_smoke(
 }
 
 #[cfg(feature = "seal")]
-async fn cross_runtime(
-    data_dir: &std::path::Path,
-    genesis: &str,
-) -> Result<(), Box<dyn std::error::Error>> {
+async fn cross_runtime(data_dir: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     use haruspex::{
-        devices::{sqlite::SqliteDeviceOpStore, DeviceLimits, DeviceOp, DeviceOpStore},
         peer::bootstrap::{BootstrapOptions, BootstrapState, CreateIdentityInput},
         sqlite::{open_at, DEFAULT_DB_FILENAME},
     };
 
     let pool = open_at(&data_dir.join(DEFAULT_DB_FILENAME)).await?;
     let authority = authority(&pool, &["wall", "other"], Arc::new(SystemClock::new())).await?;
-    // the authority already knows the invitee's signed device, but grants no social or app access.
-    let genesis: DeviceOp = serde_json::from_str(genesis)?;
-    let invitee = genesis.statement.identity.clone();
-    let admission = SqliteDeviceOpStore::new(pool.clone())
-        .add(&invitee, &[genesis], &DeviceLimits::default())
-        .await?;
-    if admission.accepted.len() != 1
-        || !admission.refused.is_empty()
-        || !admission.invalid.is_empty()
-    {
-        return Err(io::Error::other("invitee device history was refused").into());
-    }
-    register_identity(&pool, &invitee, "sluggo", None).await?;
-
     let token = Uuid::new_v4().to_string();
     let mut options = BootstrapOptions::new(data_dir);
     options.admin_authority = Some(authority);
@@ -246,13 +228,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(feature = "seal")]
         {
             let args: Vec<_> = std::env::args().collect();
-            if let [_, mode, data, genesis] = args.as_slice() {
+            if let [_, mode, data] = args.as_slice() {
                 if mode == "--cross-runtime" {
-                    return cross_runtime(std::path::Path::new(data), genesis).await;
+                    return cross_runtime(std::path::Path::new(data)).await;
                 }
             }
         }
-        return Err(io::Error::other("expected --cross-runtime <data> <genesis> with seal").into());
+        return Err(io::Error::other("expected --cross-runtime <data> with seal").into());
     }
     let pool = open_in_memory().await;
     let network = LoopbackNetwork::default();

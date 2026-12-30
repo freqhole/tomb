@@ -46,6 +46,7 @@ fn profile_wire_extension_limits_apply_to_every_profile_body() {
         serde_json::json!({"type": "friend-request", "fromNodeId": "a", "fromUsername": "a"}),
         serde_json::json!({"type": "friend-accept", "fromNodeId": "a", "fromUsername": "a"}),
         serde_json::json!({"type": "identity-update", "nodeId": "a"}),
+        serde_json::json!({"type": "invite-request", "op": "redeem", "requestId": "r", "resourceId": "wall", "code": "example-code-1234"}),
         serde_json::json!({"type": "knock-request", "knockId": "k", "nodeId": "a", "message": "", "scope": {"kind": "browse"}}),
     ];
     for body in bodies {
@@ -55,6 +56,100 @@ fn profile_wire_extension_limits_apply_to_every_profile_body() {
             assert!(serde_json::from_value::<FriendzMessage>(input).is_err());
         }
     }
+}
+
+#[test]
+fn request_profile_encoding_budget() {
+    use crate::{
+        devices::{create_add_key, create_genesis, create_remove_key, NewDevice},
+        identity::Ed25519Signer,
+        social::{ContactProfile, UnixMillis, MAX_UNIX_MILLIS, REQUEST_PROFILE_KEY},
+    };
+    let signer = Ed25519Signer::from_seed(&[41; 32]);
+    let sibling = Ed25519Signer::from_seed(&[42; 32]);
+    let genesis = create_genesis(&signer).unwrap();
+    let add = create_add_key(
+        signer.key(),
+        &signer,
+        NewDevice::Signer(&sibling),
+        vec![genesis.id.clone()],
+        UnixMillis::new(1).unwrap(),
+        None,
+    )
+    .unwrap();
+    let remove = create_remove_key(
+        signer.key(),
+        &signer,
+        sibling.key(),
+        vec![add.id.clone()],
+        UnixMillis::new(2).unwrap(),
+    )
+    .unwrap();
+    let card = ContactProfile {
+        name: "𝄞".repeat(64),
+        bio: Some("𝄞".repeat(2_000)),
+        avatar: Some(format!("blake3:{}", "ab".repeat(32))),
+        accent: Some(-MAX_UNIX_MILLIS),
+    }
+    .for_request()
+    .unwrap();
+    let mut ext = Ext::new();
+    ext.set_typed(REQUEST_PROFILE_KEY, &card).unwrap();
+    let mut redeem = CoreMessage::InviteRequest {
+        v: 1,
+        request_id: "r".into(),
+        op: InviteOp::Redeem,
+        resource_id: "wall".into(),
+        code: "a".repeat(128),
+        authority: Some(vec![genesis.clone()]),
+        ext: Some(ext.clone()),
+    };
+    let mut knock = CoreMessage::KnockRequest {
+        v: 1,
+        knock_id: "k".repeat(36),
+        node_id: signer.key().canonical_text().unwrap(),
+        username: None,
+        message: "may i join?".into(),
+        scope: WireKnockScope::Resource {
+            resource_id: "wall".into(),
+            requested_role: Some(Role::Member),
+        },
+        app: Some("wall".into()),
+        authority: Some(vec![genesis.clone()]),
+        ext: Some(ext),
+    };
+    let encoded = |message: CoreMessage| {
+        let message = FriendzMessage::Core(message);
+        let bytes = serde_json::to_vec(&message).unwrap();
+        let profile = &serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["ext"]
+            [REQUEST_PROFILE_KEY];
+        assert_eq!(ContactProfile::from_request(profile).as_ref(), Some(&card));
+        assert_eq!(
+            serde_json::from_slice::<FriendzMessage>(&bytes).unwrap(),
+            message
+        );
+        bytes.len()
+    };
+    let card_bytes = serde_json::to_vec(&card).unwrap().len();
+    let redeem_bytes = encoded(redeem.clone());
+    let knock_bytes = encoded(knock.clone());
+    let proof = Some(vec![genesis, add, remove]);
+    let proof_bytes = serde_json::to_vec(&proof).unwrap().len();
+    if let CoreMessage::InviteRequest { authority, .. } = &mut redeem {
+        authority.clone_from(&proof);
+    }
+    if let CoreMessage::KnockRequest {
+        authority, message, ..
+    } = &mut knock
+    {
+        *authority = proof;
+        // null escapes to six bytes per code point, the largest compact JSON expansion.
+        *message = "\0".repeat(1_000);
+    }
+    let (long_redeem, long_knock) = (encoded(redeem), encoded(knock));
+    println!(
+        "compact JSON bytes: card={card_bytes}, genesis redeem={redeem_bytes}, genesis short knock={knock_bytes}, genesis/add/remove proof={proof_bytes}, genesis/add/remove redeem={long_redeem}, genesis/add/remove full escaped knock={long_knock}"
+    );
 }
 
 fn v(msg: &serde_json::Value) -> &serde_json::Value {
@@ -188,6 +283,7 @@ fn knock_request_resource_scope_round_trips() {
             requested_role: Some(Role::Member),
         },
         app: None,
+        authority: None,
         ext: None,
     });
     let json = serde_json::to_string(&msg).unwrap();
@@ -214,6 +310,7 @@ fn app_qualified_knock_request_and_outcome_round_trip() {
             requested_role: Some(Role::Viewer),
         },
         app: Some("wall".to_string()),
+        authority: None,
         ext: None,
     });
     let encoded = serde_json::to_value(&request).unwrap();

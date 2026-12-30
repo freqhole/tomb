@@ -1,5 +1,5 @@
 import { render } from "solid-js/web";
-import { createRemoteBootstrap } from "../../../ts/src/peer/peer.js";
+import { createRemoteBootstrap } from "../../../ts/src/peer/bootstrap/remote.js";
 import { FirstRunFlow } from "../../../ts/src/solid/ui/index.js";
 import "../../../ts/src/solid/ui/theme.css";
 import { channel } from "./shell.js";

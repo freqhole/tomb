@@ -1045,7 +1045,11 @@ fn exchange_capabilities(ctx: &Context) -> Capabilities {
 pub(super) fn local_capabilities(ctx: &Context) -> Capabilities {
     let mut capabilities = Capabilities::new(BrowseCapability::Knock)
         .with_feature(avatar::FEATURE, avatar::VERSION)
-        .with_feature(GROUPS_FEATURE, GROUPS_VERSION);
+        .with_feature(GROUPS_FEATURE, GROUPS_VERSION)
+        .with_feature(
+            crate::protocol::INBOX_FEATURE,
+            crate::protocol::INBOX_VERSION,
+        );
     capabilities.agent = ctx.options.agent.clone();
     #[cfg(feature = "seal")]
     if ctx.options.chat.is_some() {

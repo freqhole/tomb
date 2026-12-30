@@ -5,6 +5,7 @@
 
 import { base64url, fromBase64url } from "../../../identity/foundation/base64url.js";
 import { parsePeerKey, verifySignature, type PeerKey } from "../../../identity/index.js";
+import { isDiscoverableApp } from "../../../inbox/app-display.js";
 import { classPolicy, hubPolicy, relayClass, rowPolicy, type RelayClassRule } from "../../../relay/hub.js";
 import {
   forgetProofBytes, parseRelayTarget, putProofBytes, relayHeaderAad, relayItemId, retractProofBytes,
@@ -300,12 +301,15 @@ export async function serve(
       const hub = hubPolicy(config.hub);
       const onHub = hub.mode === "hub";
       const named = storingClass(config, from);
+      const registered = await ctx.inbox.listApps();
+      const apps = registered.ok ? (config.hostedApps ?? []).filter(id =>
+        !registered.value.some(app => app.app === id && !isDiscoverableApp(app))) : [];
       return {
         type: "haruspex:relay-limits",
         v: 2,
-        class: onHub ? "hub" : "friend",
+        class: "hub",
         relay_version: RELAY_ITEMS_VERSION,
-        apps: config.hostedApps === undefined ? "any" : [...config.hostedApps],
+        apps,
         kinds: Object.fromEntries(RELAY_KINDS.map((row) => {
           let allowed = friend;
           let policy: RelayPolicy;

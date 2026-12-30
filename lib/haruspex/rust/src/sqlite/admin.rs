@@ -11,7 +11,7 @@ use crate::{
         Account, AccountQuery, AccountStore, ManagedAccountStore,
     },
     acl::{
-        sqlite::{direct_standing_on, SqliteGrantStore, SqliteResourceHost},
+        sqlite::{direct_standing_on, policy_on, SqliteGrantStore, SqliteResourceHost},
         AclEvaluator, Resource, ResourceHost, Role,
     },
     api::knocks::{KnockApi, KnockEvents},
@@ -21,8 +21,8 @@ use crate::{
     invite::{code::generate_word_code, sqlite::SqliteInviteStore, ManagedInviteStore},
     knock::{sqlite::SqliteKnockStore, StrongAuthorizer},
     lychgate_admin::resource::{
-        account_error, AdminError, AdminKnockStore, AdminMemberEdit, AdminResource,
-        AdminResourceKind, AdminSharedApp, LocalAdminAuthority, LocalAdminSession,
+        account_error, AdminError, AdminKnockStore, AdminMemberEdit, AdminRequestExpiry,
+        AdminResource, AdminResourceKind, AdminSharedApp, LocalAdminAuthority, LocalAdminSession,
     },
     peer::{Clock, PeerOptions},
 };
@@ -327,83 +327,15 @@ impl LocalAdminSession for Session<'_> {
         edit: AdminMemberEdit,
         now: i64,
     ) -> Result<(), AdminError> {
-        use AdminMemberEdit::*;
+        self.edit_member_on(Some(target), edit, now).await
+    }
 
-        let mut tx = self
-            .host
-            .pool
-            .begin_with("BEGIN IMMEDIATE")
+    async fn leave_app(&self, now: i64) -> Result<(), AdminError> {
+        if self.resource.kind != "app" {
+            return Err(AdminError::NotImplemented);
+        }
+        self.edit_member_on(None, AdminMemberEdit::Remove, now)
             .await
-            .map_err(failed)?;
-        let now = now.max(self.host.clock.now().get().div_euclid(1000));
-        let node = self
-            .device
-            .canonical_text()
-            .map_err(|_| AdminError::NotAdmin)?;
-        let still_bound: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM device_nodez WHERE node_id = ?1 AND identity_id = ?2 AND deleted_at IS NULL)",
-        )
-        .bind(&node).bind(self.actor.to_string()).fetch_one(&mut *tx).await.map_err(failed)?;
-        let actor = member_on(&mut tx, &self.resource, self.actor).await?;
-        if !still_bound
-            || !actor.is_some_and(|row| {
-                row.deleted_at.is_none()
-                    && row.expires_at.is_none_or(|at| at > now)
-                    && Role::parse(&row.role).is_some_and(|role| role.is_admin())
-            })
-        {
-            return Err(AdminError::NotAdmin);
-        }
-
-        let current = member_on(&mut tx, &self.resource, target.id)
-            .await?
-            .ok_or(AdminError::NotFound)?;
-        if current.role == Role::Root.as_str() {
-            return Err(AdminError::RootProtected);
-        }
-        if self.resource.kind != "instance" && current.identity_deleted_at.is_some() {
-            return Err(AdminError::NotFound);
-        }
-        if current.role != target.role.as_str() || current.deleted_at != target.deleted_at {
-            return Err(AdminError::Failed);
-        }
-        if target.role == Role::Admin
-            && target.deleted_at.is_none()
-            && current.expires_at.is_none()
-            && matches!(edit, ChangeRole(_) | Remove)
-        {
-            ensure_other_admin_on(&mut tx, &self.resource, target.id)
-                .await
-                .map_err(account_error)?;
-        }
-        if self.resource.kind == "instance" && !matches!(edit, ChangeRole(_)) {
-            sqlx::query("UPDATE identityz SET deleted_at = ?1 WHERE id = ?2")
-                .bind(matches!(edit, Remove).then_some(now))
-                .bind(target.id.to_string())
-                .execute(&mut *tx)
-                .await
-                .map_err(failed)?;
-        } else if let ChangeRole(role) = edit {
-            sqlx::query("UPDATE role_grantz SET role = ?4, granted_by = ?5, granted_at = ?6,
-                expires_at = CASE WHEN ?4 IN ('blocked', 'admin') THEN NULL ELSE expires_at END
-                WHERE resource_kind = ?1 AND resource_id = ?2 AND subject_id = ?3 AND subject_kind = 'identity'")
-                .bind(&self.resource.kind).bind(&self.resource.id).bind(target.id.to_string())
-                .bind(role.as_str()).bind(node).bind(now)
-                .execute(&mut *tx).await.map_err(failed)?;
-        } else {
-            sqlx::query(
-                "UPDATE role_grantz SET removed_at = ?4 WHERE resource_kind = ?1
-                AND resource_id = ?2 AND subject_id = ?3 AND subject_kind = 'identity'",
-            )
-            .bind(&self.resource.kind)
-            .bind(&self.resource.id)
-            .bind(target.id.to_string())
-            .bind(matches!(edit, Remove).then_some(now))
-            .execute(&mut *tx)
-            .await
-            .map_err(failed)?;
-        }
-        tx.commit().await.map_err(failed)
     }
 
     fn knocks(&self) -> KnockApi<'_, dyn AdminKnockStore + '_> {
@@ -423,6 +355,14 @@ impl LocalAdminSession for Session<'_> {
         &self.host.invites
     }
 
+    fn request_expiry(&self) -> Result<AdminRequestExpiry, AdminError> {
+        if self.resource.kind == "app" {
+            Ok(AdminRequestExpiry::Absolute)
+        } else {
+            Err(AdminError::NotImplemented)
+        }
+    }
+
     fn new_invite_codes(&self, word_count: usize, count: u32) -> Result<Vec<String>, AdminError> {
         (0..count)
             .map(|_| generate_word_code(&self.host.words, word_count).map_err(failed))
@@ -431,5 +371,112 @@ impl LocalAdminSession for Session<'_> {
 
     fn strong_authorizer(&self) -> Option<&dyn StrongAuthorizer> {
         self.host.strong.as_deref()
+    }
+}
+
+impl Session<'_> {
+    async fn edit_member_on(
+        &self,
+        target: Option<&Account>,
+        edit: AdminMemberEdit,
+        now: i64,
+    ) -> Result<(), AdminError> {
+        use AdminMemberEdit::*;
+
+        let mut tx = self
+            .host
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(failed)?;
+        let now = now.max(self.host.clock.now().get().div_euclid(1000));
+        let node = self
+            .device
+            .canonical_text()
+            .map_err(|_| AdminError::NotAdmin)?;
+        let still_bound: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM device_nodez WHERE node_id = ?1 AND identity_id = ?2 AND deleted_at IS NULL)",
+        )
+        .bind(&node).bind(self.actor.to_string()).fetch_one(&mut *tx).await.map_err(failed)?;
+        if !still_bound {
+            return Err(AdminError::NotAdmin);
+        }
+        let actor = member_on(&mut tx, &self.resource, self.actor).await?;
+        let (id, current) = if let Some(target) = target {
+            if !actor.is_some_and(|row| {
+                row.deleted_at.is_none()
+                    && row.expires_at.is_none_or(|at| at > now)
+                    && Role::parse(&row.role).is_some_and(|role| role.is_admin())
+            }) {
+                return Err(AdminError::NotAdmin);
+            }
+            (
+                target.id,
+                member_on(&mut tx, &self.resource, target.id)
+                    .await?
+                    .ok_or(AdminError::NotFound)?,
+            )
+        } else {
+            policy_on(&mut tx, &self.resource).await.map_err(failed)?;
+            (self.actor, actor.ok_or(AdminError::NotFound)?)
+        };
+        if current.role == Role::Root.as_str() {
+            return Err(AdminError::RootProtected);
+        }
+        if self.resource.kind != "instance" && current.identity_deleted_at.is_some() {
+            return Err(AdminError::NotFound);
+        }
+        if let Some(target) = target {
+            if current.role != target.role.as_str() || current.deleted_at != target.deleted_at {
+                return Err(AdminError::Failed);
+            }
+        } else {
+            if !Role::parse(&current.role).is_some_and(|role| role.is_assignable()) {
+                return Err(AdminError::NotFound);
+            }
+            if current.deleted_at.is_some() {
+                return Ok(());
+            }
+            if current.expires_at.is_some_and(|at| at <= now) {
+                return Err(AdminError::NotFound);
+            }
+        }
+        if current.role == Role::Admin.as_str()
+            && current.deleted_at.is_none()
+            && (current.expires_at.is_none() || target.is_none())
+            && matches!(edit, ChangeRole(_) | Remove)
+        {
+            ensure_other_admin_on(&mut tx, &self.resource, id)
+                .await
+                .map_err(account_error)?;
+        }
+        if self.resource.kind == "instance" && !matches!(edit, ChangeRole(_)) {
+            sqlx::query("UPDATE identityz SET deleted_at = ?1 WHERE id = ?2")
+                .bind(matches!(edit, Remove).then_some(now))
+                .bind(id.to_string())
+                .execute(&mut *tx)
+                .await
+                .map_err(failed)?;
+        } else if let ChangeRole(role) = edit {
+            sqlx::query("UPDATE role_grantz SET role = ?4, granted_by = ?5, granted_at = ?6,
+                expires_at = CASE WHEN ?4 IN ('blocked', 'admin') THEN NULL ELSE expires_at END
+                WHERE resource_kind = ?1 AND resource_id = ?2 AND subject_id = ?3 AND subject_kind = 'identity'")
+                .bind(&self.resource.kind).bind(&self.resource.id).bind(id.to_string())
+                .bind(role.as_str()).bind(node).bind(now)
+                .execute(&mut *tx).await.map_err(failed)?;
+        } else {
+            sqlx::query(
+                "UPDATE role_grantz SET removed_at = ?4 WHERE resource_kind = ?1
+                AND resource_id = ?2 AND subject_id = ?3 AND subject_kind = 'identity'",
+            )
+            .bind(&self.resource.kind)
+            .bind(&self.resource.id)
+            .bind(id.to_string())
+            .bind(matches!(edit, Remove).then_some(now))
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+        }
+        tx.commit().await.map_err(failed)
     }
 }

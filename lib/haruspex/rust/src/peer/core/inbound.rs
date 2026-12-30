@@ -3,7 +3,11 @@ use std::sync::Arc;
 use crate::{
     identity::PeerKey,
     protocol::{
-        kinds::avatar::AvatarMessage, negotiate, CoreMessage, RelayMessage, GROUPS_FEATURE,
+        kinds::{
+            admin::{self, AdminMessage, AdminResult},
+            avatar::AvatarMessage,
+        },
+        negotiate, CoreMessage, RelayMessage, GROUPS_FEATURE, INBOX_FEATURE, INBOX_VERSION,
     },
     social::{
         decision_ids_for, friend_outcome_body, Admission, DeltaOperation, DirectEvent,
@@ -30,6 +34,7 @@ struct Session {
     relay_app_info: bool,
     avatar_agreed: bool,
     groups_agreed: bool,
+    inbox_agreed: bool,
     /// both sides advertised the ticket exchange; sealed items may come direct.
     sealed_agreed: bool,
     started: bool,
@@ -104,6 +109,24 @@ impl Context {
         frame: &[u8],
         wire: WireMessage,
     ) -> Result<Option<PeerKey>, PeerError> {
+        if let WireMessage::Admin(message) = wire {
+            session.started = true;
+            let result = match message {
+                Some(AdminMessage::Reply { .. }) => return Ok(None),
+                Some(AdminMessage::Request { params, .. }) => self
+                    .remote_admin(device, params)
+                    .await
+                    .map_or(AdminResult::Unavailable, |value| AdminResult::Ok { value }),
+                None => AdminResult::Unavailable,
+            };
+            stream
+                .send(frame::encode_admin(AdminMessage::Reply {
+                    v: admin::VERSION,
+                    result,
+                })?)
+                .await?;
+            return Ok(None);
+        }
         let sender = self.resolve_device(device).await?;
         let opening = !std::mem::replace(&mut session.started, true);
         if opening
@@ -131,7 +154,8 @@ impl Context {
             if let WireMessage::Core(message) = &wire {
                 if let CoreMessage::Hello { capabilities, .. } = message.as_ref() {
                     if let Some(version) = super::devices::sync::version(capabilities) {
-                        self.accept_sync(device, stream, version).await?;
+                        self.accept_sync(device, stream, version, capabilities)
+                            .await?;
                         return Ok(None);
                     }
                 }
@@ -148,6 +172,10 @@ impl Context {
             if !self.receive_device_ops(device, sender, message).await? {
                 self.drop_frame(frame);
             }
+            return Ok(None);
+        }
+        if let WireMessage::AppLeave(message) = wire {
+            self.receive_app_leave(device, message, stream).await?;
             return Ok(None);
         }
         if let WireMessage::App { app, body } = wire {
@@ -213,7 +241,7 @@ impl Context {
                     .refuses_version(&from, message.message_type(), stream, false)
                     .await
                 && self
-                    .receive_knock(&from, is_friend, *message, stream)
+                    .receive_knock(&from, is_friend, device, *message, stream)
                     .await?
             {
                 return Ok(None);
@@ -239,7 +267,7 @@ impl Context {
                         .refuses_version(&from, message.message_type(), stream, false)
                         .await
                     && self
-                        .receive_invite(&from, is_friend, *message, stream)
+                        .receive_invite(&from, is_friend, device, *message, stream)
                         .await?
                 {
                     return Ok(None);
@@ -341,6 +369,24 @@ impl Context {
         .map(|admitted| admitted.then_some(from))
     }
 
+    async fn remote_admin(&self, device: &PeerKey, params: Value) -> Option<Value> {
+        let from = match self.resolve_device(device).await.ok()? {
+            Sender::Friend(identity) => identity,
+            Sender::Sibling => self.key().clone(),
+            Sender::Unknown => self
+                .registered_identity_for_device(device)
+                .await
+                .ok()?
+                .unwrap_or_else(|| device.clone()),
+            Sender::Removed | Sender::Suspended(_) => return None,
+        };
+        if !self.app_peer_allowed(&from).await.ok()? {
+            return None;
+        }
+        // the social admission key never substitutes for the authenticated device.
+        crate::peer::bridge::admin::remote(self, device, params).await
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn dispatch(
         self: &Arc<Self>,
@@ -369,6 +415,15 @@ impl Context {
                 return Ok(false);
             }
             WireMessage::Relay(message) => {
+                if std::mem::take(&mut session.inbox_agreed) {
+                    let result = if silent {
+                        Ok(())
+                    } else {
+                        self.answer_share(from, stream, message).await
+                    };
+                    stream.close();
+                    return result.map(|()| false);
+                }
                 let sealed_only = !session.relay_agreed
                     && session.sealed_agreed
                     && matches!(&message, RelayMessage::Items { items, .. }
@@ -425,7 +480,9 @@ impl Context {
                     }
                 };
             }
-            WireMessage::App { .. } => unreachable!("app data is admitted before peer dispatch"),
+            WireMessage::Admin(_) | WireMessage::AppLeave(_) | WireMessage::App { .. } => {
+                unreachable!("app requests are admitted before peer dispatch")
+            }
             WireMessage::Other | WireMessage::Devices(_) => {
                 self.finding("unsupported_message", "ignored an unsupported core frame");
                 return Ok(false);
@@ -493,10 +550,11 @@ impl Context {
                         friend.then_some(from),
                     )
                     .await?;
-                session.groups_agreed =
-                    negotiate(Some(&local.features), Some(&capabilities.features))
-                        .supports(GROUPS_FEATURE)
-                        .is_some();
+                let agreed = negotiate(Some(&local.features), Some(&capabilities.features));
+                session.groups_agreed = agreed.supports(GROUPS_FEATURE).is_some();
+                // the dedicated inbox exchange must never fall through to generic relay intake.
+                session.inbox_agreed = capabilities.features.len() == 1
+                    && agreed.supports(INBOX_FEATURE) == Some(INBOX_VERSION);
                 let avatar = if session.avatar_agreed && (!silent || sibling) {
                     self.advertised_avatar(from).await?
                 } else {

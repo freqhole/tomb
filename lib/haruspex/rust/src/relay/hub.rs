@@ -79,8 +79,14 @@ impl RelayHubPolicy {
         };
         policy.max_ttl_ms = policy.max_ttl_ms.min(retention_ms);
         if write_key {
-            policy.slot_floor_ms = Some(self.slot_floor_ms.max(policy.slot_floor_ms.unwrap_or(0)));
+            policy = self.floor_policy(policy);
         }
+        policy
+    }
+
+    /// the hub's write-key floor over the given policy.
+    pub(crate) fn floor_policy(&self, mut policy: RelayPolicy) -> RelayPolicy {
+        policy.slot_floor_ms = Some(self.slot_floor_ms.max(policy.slot_floor_ms.unwrap_or(0)));
         policy
     }
 

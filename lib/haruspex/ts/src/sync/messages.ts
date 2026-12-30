@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
 import type { KindEntry } from "../protocol/messages.js";
 import { reserveHaruspexKinds } from "../protocol/registry.js";
 import { SYNC_KINDS, type SyncKind } from "./merge.js";
@@ -14,21 +15,23 @@ export const DEVICE_SYNC_FEATURE = "device-sync";
  * version 5 adds `ignored_identity` under the same rule.
  * version 6 adds `inbox_entry_state` under the same rule.
  * version 7 adds `chat_mute` under the same rule.
+ * version 8 adds `peer_joined_app` under the same rule.
  */
-export const DEVICE_SYNC_VERSION = 7;
+export const DEVICE_SYNC_VERSION = 8;
 const IGNORED_IDENTITY_VERSION = 5;
 /** the first version whose friend edges carry label clocks. */
 export const LABEL_CLOCKS_VERSION = 3;
 /** the first version that syncs chat read markers. */
 export const CHAT_READ_VERSION = 4;
 
-const V6_KINDS = SYNC_KINDS.filter((kind) => kind !== "chat_mute");
+const V7_KINDS = SYNC_KINDS.filter((kind) => kind !== JOINED_APP_KIND);
+const V6_KINDS = V7_KINDS.filter((kind) => kind !== "chat_mute");
 const V5_KINDS = V6_KINDS.filter((kind) => kind !== "inbox_entry_state");
 const V4_KINDS = V5_KINDS.filter((kind) => kind !== "ignored_identity");
 const V2_KINDS = V4_KINDS.filter((kind) => kind !== "chat_read");
 const V1_KINDS = V2_KINDS.filter((kind) => kind !== "device_activity");
 export const syncKinds = (version: number): readonly SyncKind[] =>
-  version >= DEVICE_SYNC_VERSION ? SYNC_KINDS : version >= 6 ? V6_KINDS : version >= IGNORED_IDENTITY_VERSION ? V5_KINDS :
+  version >= DEVICE_SYNC_VERSION ? SYNC_KINDS : version >= 7 ? V7_KINDS : version >= 6 ? V6_KINDS : version >= IGNORED_IDENTITY_VERSION ? V5_KINDS :
     version >= CHAT_READ_VERSION ? V4_KINDS : version >= 2 ? V2_KINDS : V1_KINDS;
 
 export type SyncItem = z.output<ReturnType<typeof itemOf>>;
@@ -58,7 +61,10 @@ export const SYNC_MESSAGE_KINDS = registry(syncKinds(1));
 const SYNC_MESSAGE_KINDS_V2 = registry(syncKinds(2));
 const SYNC_MESSAGE_KINDS_V4 = registry(syncKinds(CHAT_READ_VERSION));
 const SYNC_MESSAGE_KINDS_V5 = registry(syncKinds(IGNORED_IDENTITY_VERSION));
-const SYNC_MESSAGE_KINDS_V6 = registry(syncKinds(DEVICE_SYNC_VERSION));
+const SYNC_MESSAGE_KINDS_V6 = registry(syncKinds(6));
+const SYNC_MESSAGE_KINDS_V7 = registry(syncKinds(7));
+const SYNC_MESSAGE_KINDS_V8 = registry(syncKinds(DEVICE_SYNC_VERSION));
 export const syncMessageKinds = (version: number) =>
-  version >= DEVICE_SYNC_VERSION ? SYNC_MESSAGE_KINDS_V6 : version >= IGNORED_IDENTITY_VERSION ? SYNC_MESSAGE_KINDS_V5 :
+  version >= DEVICE_SYNC_VERSION ? SYNC_MESSAGE_KINDS_V8 : version >= 7 ? SYNC_MESSAGE_KINDS_V7 :
+    version >= 6 ? SYNC_MESSAGE_KINDS_V6 : version >= IGNORED_IDENTITY_VERSION ? SYNC_MESSAGE_KINDS_V5 :
     version >= CHAT_READ_VERSION ? SYNC_MESSAGE_KINDS_V4 : version >= 2 ? SYNC_MESSAGE_KINDS_V2 : SYNC_MESSAGE_KINDS;

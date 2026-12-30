@@ -10,10 +10,12 @@ import {
   ErrorDetailSchema,
 } from "../api/index.js";
 import { AdminRequestSchema, AdminRequestTrustSchema } from "../peer/codegen/schema.js";
+import { requestProfileField } from "../social/profile/contact-profile.js";
 
 export const adminRequestSchema = AdminRequestSchema.partial({ nodeId: true }).extend({
   createdAt: z.int(),
   trust: AdminRequestTrustSchema.optional(),
+  profile: requestProfileField,
 }).strict();
 
 /** one structured error from a failed admin command; only `detail` is

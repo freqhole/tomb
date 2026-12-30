@@ -155,7 +155,6 @@ it("reopens relay settings through a fresh browser bootstrap with the same ident
   if (reopened.phase !== "ready") throw new Error("not ready");
   try {
     expect(reopened.peer.capabilities().has("relayUse")).toBe(true);
-    expect(await reopened.peer.settings.exportBackup()).toMatchObject({ ok: false, reason: "not_available" });
   } finally {
     await reopened.peer.close();
   }
@@ -486,6 +485,26 @@ it("reports transport startup failure through offline status and change events",
   expect(log).toHaveBeenCalledWith("[hx peer.assemble.transport-start] transport startup failed");
   await state.peer.close();
   log.mockRestore();
+});
+
+it("starts the transport for an invite redeemed before any snapshot and dials once it is online", async () => {
+  const open_bi = vi.fn(async () => { throw new Error("no test dial"); });
+  const middenFactory = vi.fn(async (secret?: Uint8Array) => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return { ...fakeNode(secret!), open_bi, accept: () => new Promise<null>(() => {}) };
+  });
+  const bootstrap = openWebBootstrap({ appName: "first-run-invite", storage: "memory", chat: false, middenFactory });
+  await bootstrap.open();
+  await bootstrap.createIdentity({ name: "first-joiner" });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("expected a ready peer");
+  const authority = ed25519Signer(new Uint8Array(32).fill(3)).key;
+
+  expect(await (state.peer as LocalPeer).invites.redeem({ authority, resource: "wall", code: "secret_invite_12345" }))
+    .toEqual({ status: "unreachable" });
+  expect(middenFactory).toHaveBeenCalledOnce();
+  expect(open_bi).toHaveBeenCalledOnce();
+  await state.peer.close();
 });
 
 it("chat false leaves chat unavailable", async () => {

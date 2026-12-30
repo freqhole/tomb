@@ -23,8 +23,8 @@ pub use ops::{
 };
 pub use replay::{derive_device_set, DEVICE_RULES};
 pub use statement::{
-    accept_add_key, create_add_key, create_genesis, create_remove_key, create_restore_key,
-    device_op_id, device_op_statement_bytes, NewDevice,
+    accept_add_key, create_add_key, create_genesis, create_remove_key, create_rename_key,
+    create_restore_key, device_op_id, device_op_statement_bytes, NewDevice,
 };
 pub use store::DeviceOpStore;
 
@@ -36,5 +36,7 @@ pub(crate) fn proves_op(identity: &IdentityRef, op: &DeviceOp) -> bool {
 mod authority_v1_tests;
 #[cfg(all(test, feature = "test-utils"))]
 mod quota_tests;
+#[cfg(test)]
+mod rename_tests;
 #[cfg(test)]
 mod tests;

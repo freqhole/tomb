@@ -42,15 +42,17 @@ async function toRollo(world: ReturnType<typeof buildWorld>, from: CastName, mes
   if (!dialed.ok) throw new Error("rollo is unreachable");
   const acks: WireMessage[] = [];
   if (agree) {
+    const version = message.type === "haruspex:relay-info" ? 2 : 1;
     await dialed.stream.send(encodeWire({
-      type: "hello", v: 1, nodeId: cast[from].key, capabilities: { browse: "knock", features: { "relay-items": 1 } },
+      type: "hello", v: 1, nodeId: cast[from].key, capabilities: { browse: "knock", features: { "relay-items": version } },
     }));
   }
   await dialed.stream.send(encodeWire(message));
   if (agree) {
     for await (const frame of dialed.stream.frames()) {
       const reply = decodeWire(frame);
-      if (reply?.type === "haruspex:relay-ack" || reply?.type === "haruspex:relay-removed") {
+      if (reply?.type === "haruspex:relay-ack" || reply?.type === "haruspex:relay-removed" ||
+          reply?.type === "haruspex:relay-limits") {
         acks.push(reply);
         break;
       }
@@ -84,6 +86,24 @@ async function signedRequest(world: ReturnType<typeof buildWorld>, signer: CastN
 }
 
 describe("app relay provider state", () => {
+  it("advertises only discoverable hosted apps to friends and strangers", async () => {
+    const world = buildWorld(["rollo", "nancy", "sluggo"], undefined, {
+      rollo: { apps: { garden: { name: "garden", relay: "rollo" }, books: { name: "books", relay: "rollo" } } },
+    });
+    try {
+      await settleScenario(world.env);
+      await friendsWithRollo(world, "nancy");
+      expect(await world.peers.rollo.apps.update("garden", { visibility: "invite_only" })).toEqual({ ok: true });
+      for (const from of ["nancy", "sluggo"] as const) {
+        expect(await toRollo(world, from, { type: "haruspex:relay-info", v: 2 })).toMatchObject([
+          { type: "haruspex:relay-limits", apps: ["books"] },
+        ]);
+      }
+    } finally {
+      await Promise.all(Object.values(world.peers).map(peer => peer.close()));
+    }
+  });
+
   it("keeps choice off through provider stop, return, re-registration and key refresh", async () => {
     const world = buildWorld(["rollo", "sluggo", "nancy"], undefined, {
       rollo: { apps: { garden: { name: "garden", relay: "rollo" } } },

@@ -1,15 +1,24 @@
+import type { DeviceOp, DeviceSet } from "../devices/ops.js";
 import type { PeerKey } from "../identity/index.js";
 import type { PersonView } from "../panel/view-models/add-friend.js";
 import type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
 import { accentToneFor } from "../state/accent-color.js";
 import { retainNotices } from "../sync/notices.js";
 import type { DeviceActivity } from "../sync/records.js";
-import type { createDeviceDirectory } from "./core/devices/directory.js";
+
+export function isFriend(status: string | undefined): boolean {
+  return status === "accepted" || status === "allowed";
+}
 
 export interface DeviceProjectionInput {
   readonly currentKey: PeerKey;
   readonly now: number;
-  readonly history?: Awaited<ReturnType<ReturnType<typeof createDeviceDirectory>["readOwn"]>>;
+  readonly history?: {
+    readonly set?: DeviceSet;
+    readonly ops: readonly DeviceOp[];
+    readonly frozen: boolean;
+    readonly rulesTooNew: boolean;
+  };
   /** each device's own activity entry, by device key, as synced between siblings. */
   readonly activity?: ReadonlyMap<string, DeviceActivity>;
 }

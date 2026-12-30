@@ -118,6 +118,40 @@ fn shared_profile_validator_cases() {
     }
 }
 
+#[test]
+fn shared_d21_text_limits() {
+    #[derive(Deserialize)]
+    struct TextCase {
+        name: String,
+        kind: String,
+        unit: String,
+        repeat: usize,
+        suffix: String,
+        accepted: bool,
+    }
+
+    let cases: Vec<TextCase> = serde_json::from_str(include_str!(
+        "../../../../fixtures/profile/text-limits.json"
+    ))
+    .unwrap();
+    for case in cases {
+        let text = case.unit.repeat(case.repeat) + &case.suffix;
+        let accepted = match case.kind.as_str() {
+            "bio" => ProfileRules::default()
+                .validate_bio(&text)
+                .is_ok_and(|bio| bio == text),
+            "intro" => {
+                let introduction: crate::social::Introduction =
+                    serde_json::from_value(serde_json::json!({"name": "guest", "message": text}))
+                        .unwrap();
+                introduction.validate().is_ok()
+            }
+            kind => panic!("unknown text limit fixture kind: {kind}"),
+        };
+        assert_eq!(accepted, case.accepted, "{}", case.name);
+    }
+}
+
 #[derive(Deserialize)]
 struct LimitCase {
     name: String,

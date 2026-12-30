@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from "node:fs";
 import { render } from "solid-js/web";
 import { createSignal } from "solid-js";
 import QRCode from "qrcode";
@@ -239,6 +240,72 @@ it("lists two walls by authority and keeps member controls separate from app adm
   }
 });
 
+it("requests a friend's hosted app by authority, then shows waiting and the joined app", async () => {
+  const authority = cast.nancy.key;
+  const wire = JSON.parse(readFileSync("../rust/fixtures/peer/snapshot.json", "utf8"));
+  const friend = wire.edges.find((edge: { peer_key: string }) => edge.peer_key === cast.sluggo.key);
+  let stage: "draft" | "pending" | "member" = "draft";
+  const call = vi.fn(({ method }: { method: string }) => {
+    if (method === "access_knock") {
+      stage = "pending";
+      channel.emit({ type: "changed" });
+      return { ok: true as const, value: { ok: true, value: "request" } };
+    }
+    if (method === "listApps") return { ok: true as const, value: { ok: true, value: [] } };
+    return { ok: true as const, value: {
+      ...snapshot, key: cast.sluggo.key, name: "sluggo", online: [authority], registeredApps: [],
+      edges: [{ ...friend, peer_key: authority, tags: [], card: { ...friend.card, name: "nancy" } }],
+      friendHostedApps: {
+        [authority]: [{ id: "wall", name: "Necropolis" }, { id: "", name: "invalid listing" }],
+        [cast.butch.key]: [{ id: "hidden", name: "stranger listing" }],
+      },
+      access: {
+        consent: [], appGrants: [], knocksIn: [],
+        knocksOut: stage === "pending" ? [{ id: "request", status: "pending", nodeId: authority, direction: "outbound", message: "",
+          scope: { kind: "resource", resourceId: "wall" }, app: "wall", createdAt: 1, decisions: [] }] : [],
+        joinedApps: stage === "member" ? [{ authority, app: "wall", role: "reader", joined_at: 1 }] : [],
+      },
+    } };
+  });
+  const channel = createLoopbackChannel(call);
+  const peer = createRemotePeer(channel);
+  const [route, setRoute] = createSignal<SocialPanelRoute>({ tab: "friends" });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <Workspace peer={peer} route={route()} onRouteChange={setRoute} chat="off" friendApps={() => ["participation only"]}
+    appDirectory={{ apps: [], onKnock: vi.fn() }} />, host);
+  const button = (selector: string) => host.querySelector<HTMLButtonElement>(selector)!;
+  const row = (name: string) => Array.from(host.querySelectorAll<HTMLElement>(".hx-app-row"))
+    .find(element => element.querySelector(".hx-app-row__name")?.textContent === name);
+  try {
+    expect((await peer.snapshot()).friendHostedApps).toEqual({ [authority]: [{ id: "wall", name: "Necropolis" }] });
+    await vi.waitFor(() => button('[data-tour="panel-trigger"]').click());
+    await vi.waitFor(() => expect(host.textContent).toContain("nancy"));
+    await vi.waitFor(() => button(".hx-people-row--friend [data-row-trigger]").click());
+    expect(host.querySelector(".hx-friend-detail")?.textContent).not.toContain("stranger listing");
+    row("participation only")!.querySelector<HTMLButtonElement>("[data-row-trigger]")!.click();
+    expect(host.querySelector(".hx-app-detail form")).toBeNull();
+    button(".hx-app-detail__back").click();
+    row("Necropolis")!.querySelector<HTMLButtonElement>("[data-row-trigger]")!.click();
+    expect(call).not.toHaveBeenCalledWith(expect.objectContaining({ method: "access_knock" }));
+    const submit = button(".hx-app-detail button[type=submit]");
+    expect(submit.textContent).toBe("ask for access");
+    submit.click();
+    await vi.waitFor(() => expect(host.querySelector(".hx-app-detail")?.textContent).toContain("waiting for an admin"));
+    expect(call).toHaveBeenCalledWith({ method: "access_knock",
+      params: { app: "wall", to: authority, scope: { kind: "resource", resourceId: "wall" }, message: "" } });
+    stage = "member";
+    channel.emit({ type: "changed" });
+    await vi.waitFor(() => expect(host.querySelector(".hx-app-detail")?.textContent).toContain("you have access"));
+    button(".hx-app-detail__back").click();
+    expect(row("Necropolis")?.textContent).toContain("joined");
+    setRoute({ tab: "apps" });
+    await vi.waitFor(() => expect(row("Necropolis")?.textContent).toContain("joined"));
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
+
 it.each(["local", "remote"] as const)("reviews and explicitly joins a pasted invite in the default Workspace with a %s peer", async kind => {
   const fontSize = document.documentElement.style.fontSize;
   document.documentElement.style.fontSize = "16px";
@@ -292,9 +359,10 @@ it.each(["local", "remote"] as const)("reviews and explicitly joins a pasted inv
     text.dispatchEvent(new Event("input", { bubbles: true }));
     button("review invite")!.click();
     await vi.waitFor(() => expect(button("join wall")).toBeDefined());
-    expect(inspect).toHaveBeenCalledExactlyOnceWith(input);
+    expect(label(host)).toContain("details from the link, not yet checked.");
+    expect(inspect).not.toHaveBeenCalled();
     expect(redeem).not.toHaveBeenCalled();
-    expect(host.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
+    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
     button("join wall")!.click();
     await vi.waitFor(() => expect(label(host)).toContain("you joined wall as viewer"));
     expect(redeem).toHaveBeenCalledExactlyOnceWith(input);
@@ -801,6 +869,32 @@ it("explains a refused or unsaved friend request instead of the generic failure"
   } finally {
     dispose();
     host.remove();
+  }
+});
+
+it("marks peer inbox entries read without resolving their actions", async () => {
+  const { network, peers: { nancy, sluggo } } = buildWorld(["nancy", "sluggo"]);
+  const host = document.body.appendChild(document.createElement("div"));
+  let dispose: (() => void) | undefined;
+  try {
+    expect(await sluggo.addFriend(nancy.key)).toEqual({ ok: true });
+    await network.settle();
+    dispose = render(() => <SocialPanel peer={nancy} open chat="off" route={{ tab: "inbox" }} />, host);
+    const mark = () => host.querySelector<HTMLButtonElement>('[aria-label="mark all read"]');
+    const button = await vi.waitFor(() => {
+      expect(mark()).not.toBeNull();
+      return mark()!;
+    });
+    button.click();
+    await vi.waitFor(async () => {
+      expect((await nancy.snapshot()).inbox.byKind["friend-request"]).toEqual({ unread: 0, actionable: 1 });
+      expect(mark()).toBeNull();
+    });
+    expect(host.querySelector(".hx-request-card .hx-actions")).not.toBeNull();
+  } finally {
+    dispose?.();
+    host.remove();
+    await Promise.all([nancy.close(), sluggo.close()]);
   }
 });
 

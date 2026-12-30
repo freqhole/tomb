@@ -286,6 +286,17 @@ pub trait ResourceHost: Send + Sync {
         identity: &crate::identity::PeerKey,
     ) -> Result<Option<RoleGrant>, StoreError>;
 
+    /// record a verified app requester without giving them any access.
+    async fn register_app_requester(
+        &self,
+        _resource: &Resource,
+        _identity: &crate::identity::PeerKey,
+        _device: &crate::identity::PeerKey,
+        _now: i64,
+    ) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
     /// the live identity role on this exact resource, with no ancestor or friend fallback.
     async fn live_role(
         &self,
@@ -354,6 +365,37 @@ pub trait ResourceHost: Send + Sync {
         _now: i64,
     ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
         Ok(crate::invite::AppInviteAnswer::unavailable())
+    }
+
+    /// like `redeem_invite`, atomically including the verified device binding.
+    async fn redeem_invite_for_device(
+        &self,
+        _resource: &Resource,
+        _code: &str,
+        _caller: &crate::identity::PeerKey,
+        _device: &crate::identity::PeerKey,
+        _now: i64,
+    ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
+        Ok(crate::invite::AppInviteAnswer::unavailable())
+    }
+
+    /// redeem as an authenticated caller; the optional card is receipt data only.
+    async fn redeem_invite_with_profile(
+        &self,
+        resource: &Resource,
+        code: &str,
+        caller: &crate::identity::PeerKey,
+        device: Option<&crate::identity::PeerKey>,
+        _profile: Option<&crate::social::ContactProfile>,
+        now: i64,
+    ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
+        match device {
+            Some(device) => {
+                self.redeem_invite_for_device(resource, code, caller, device, now)
+                    .await
+            }
+            None => self.redeem_invite(resource, code, caller, now).await,
+        }
     }
 }
 

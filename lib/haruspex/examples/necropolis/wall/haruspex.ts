@@ -45,7 +45,7 @@ export function wallStatus(peer: StatusPeer, now = Date.now): WallAppStatus {
       if (result?.ok) next = now() + 60_000;
       if (asked || !result || !("decision" in result) || result.decision !== "needs_prompt" || !peer.apps.request) return;
       asked = true;
-      await peer.apps.register({ id: WALL, name: "necropolis wall" });
+      await peer.apps.register({ id: WALL, name: WALL });
       await peer.apps.request(WALL, { read: [], write: [{ kind: "action", name: "status:write" }] },
         "show \"painting the wall\" as your status while you paint");
     },

@@ -77,6 +77,8 @@ pub(crate) use content::id as chat_id;
 pub(crate) use content::pair_thread;
 pub use history::{ChatReaction, ChatReply, ChatReplyState, ChatSendInput};
 pub(super) use receive::receive;
+#[cfg(feature = "backup")]
+pub(super) use records::{export_messages, list_threads};
 #[cfg(any(test, feature = "world"))]
 pub(crate) use records::{write_chat_history, ThreadRecord};
 #[cfg(feature = "seal")]
@@ -503,6 +505,10 @@ pub trait SealPort: Send + Sync {
     /// the sealed threads, one per friend.
     async fn threads(&self) -> Vec<SealedThread> {
         Vec::new()
+    }
+    /// the stored bytes of this device's sealed state; `None` when the seal does not measure it.
+    async fn stored_bytes(&self) -> Result<Option<u64>, String> {
+        Ok(None)
     }
 }
 

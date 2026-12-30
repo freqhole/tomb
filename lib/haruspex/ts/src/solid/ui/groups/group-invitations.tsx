@@ -5,6 +5,7 @@ import { useT } from "../i18n/context.jsx";
 import { PersonProfileRef } from "../people/person-profile-ref.jsx";
 import { HxPresentationCard } from "../presentation/index.js";
 import { Button } from "../primitives/index.js";
+import { RequestCardSide } from "../requests/request-card.jsx";
 
 const log = logger("solid.group.invitations");
 
@@ -35,7 +36,8 @@ export function GroupInvitations(props: {
       <section class="hx-flow-notice" aria-label={t("groups-invitation-from", { name: invitation.group.owner.name })}>
         <HxPresentationCard card={invitation.group} />
         <p><PersonProfileRef person={invitation.group.owner}
-          label={t("groups-owner", { name: invitation.group.owner.name })} /></p>
+          label={t("groups-owner", { name: invitation.group.owner.name })} />
+          {" "}<RequestCardSide at={invitation.receivedAt} /></p>
         <div class="hx-actions">
           <Button variant="secondary" disabled={busy()} onClick={() => { void respond(invitation.id, "decline"); }}>
             {t("groups-invitation-decline")}

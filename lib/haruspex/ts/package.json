@@ -105,6 +105,10 @@
             "types": "./dist/peer/bootstrap/bootstrap.d.ts",
             "import": "./dist/peer/bootstrap/bootstrap.js"
         },
+        "./peer/bootstrap/remote": {
+            "types": "./dist/peer/bootstrap/remote.d.ts",
+            "import": "./dist/peer/bootstrap/remote.js"
+        },
         "./transport": {
             "types": "./dist/transport/index.d.ts",
             "import": "./dist/transport/index.js"
@@ -158,6 +162,7 @@
         "test-storybook": "vitest run --config vitest.storybook.config.ts",
         "test:example-smoke": "node tests/example-smoke.mjs",
         "test:cross-runtime-smoke": "node tests/cross-runtime-smoke.mjs",
+        "test:cross-runtime-ui": "SMOKE_UI_ONLY=1 node tests/cross-runtime-smoke.mjs",
         "test:live-invite-bridge": "cargo build --locked --quiet --manifest-path ../rust/Cargo.toml --example remote-invite-bridge --features test-utils && HARUSPEX_LIVE_RUST_BRIDGE=1 vitest run src/peer/remote-invite-rust.test.ts",
         "capabilities": "node scripts/capabilities.mjs",
         "typecheck": "node node_modules/typescript/bin/tsc -p tsconfig.build.json --noEmit && node node_modules/typescript/bin/tsc -p tsconfig.tests.json && node node_modules/typescript/bin/tsc -p tsconfig.storybook.json && node node_modules/typescript/bin/tsc -p www/tsconfig.json",

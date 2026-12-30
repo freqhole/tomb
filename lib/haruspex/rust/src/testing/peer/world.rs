@@ -935,27 +935,19 @@ impl ScenarioPeer for CoreScenarioPeer {
                     Err(error) => Err(display(error)),
                 }
             }
-            "setRelayUse" | "exportBackup" => {
-                let result: Result<(), String> = match command {
-                    "setRelayUse" => {
-                        let app = args
-                            .get("app")
-                            .and_then(Value::as_str)
-                            .ok_or_else(|| "missing app".to_owned())?;
-                        let relay_use: RelayUse =
-                            serde_json::from_value(args.get("use").cloned().unwrap_or(Value::Null))
-                                .map_err(display)?;
-                        core.apps()
-                            .set_relay_use(app, relay_use)
-                            .await
-                            .map_err(|error| error.to_string())
-                    }
-                    _ => core
-                        .export_backup()
-                        .await
-                        .map(|_| ())
-                        .map_err(|error| error.to_string()),
-                };
+            "setRelayUse" => {
+                let app = args
+                    .get("app")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "missing app".to_owned())?;
+                let relay_use: RelayUse =
+                    serde_json::from_value(args.get("use").cloned().unwrap_or(Value::Null))
+                        .map_err(display)?;
+                let result = core
+                    .apps()
+                    .set_relay_use(app, relay_use)
+                    .await
+                    .map_err(|error| error.to_string());
                 if let Some(expected) = args.get("refused") {
                     let actual = match result {
                         Ok(()) => json!({ "ok": true }),

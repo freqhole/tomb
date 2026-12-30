@@ -48,13 +48,16 @@ describe("withAdminRequestTrust", () => {
 
   it("uses the selected administered app's requests even when another app has the same request id", () => {
     const directory: AppDirectory = { apps: [app("freqhole"), app("skein")] };
-    const requests = [request("same-request", {
+    const profile = { name: "", bio: "only this", avatar: null, accent: null };
+    const requests = [{ ...request("same-request", {
       requesterIdentity: "skein-identity", friend: true, otherApps: [], newIdentity: false,
-    })];
+    }), profile }];
 
     const selected = withAdminRequestTrust(directory, "skein", requests);
-    expect(selected.apps.find(entry => entry.id === "skein")?.knocks?.[0]?.trust).toEqual({ friend: true });
-    expect(selected.apps.find(entry => entry.id === "freqhole")?.knocks?.[0]?.trust).toBeUndefined();
+    expect(selected.apps.find(entry => entry.id === "skein")?.knocks?.[0])
+      .toMatchObject({ trust: { friend: true }, person: { name: "agnes", bio: "only this", profile } });
+    expect(selected.apps.find(entry => entry.id === "freqhole")?.knocks?.[0])
+      .toEqual(app("freqhole").knocks?.[0]);
   });
 
   it("removes any trust view when the matching authority request has no projection", () => {

@@ -1,0 +1,8 @@
+[
+  {"name":"bio at bound with Unicode, escaping and many lines","kind":"bio","unit":"𝄞\"\\\n","repeat":499,"suffix":"𝄞\"\\𝄞","accepted":true},
+  {"name":"bio at bound with largest UTF-8 scalars","kind":"bio","unit":"𝄞","repeat":2000,"suffix":"","accepted":true},
+  {"name":"bio one code point over bound","kind":"bio","unit":"𝄞","repeat":2001,"suffix":"","accepted":false},
+  {"name":"intro at bound with Unicode, escaping and many lines","kind":"intro","unit":"𝄞\"\\\n","repeat":249,"suffix":"𝄞\"\\𝄞","accepted":true},
+  {"name":"intro at bound with worst-case JSON escaping","kind":"intro","unit":"\u0000","repeat":1000,"suffix":"","accepted":true},
+  {"name":"intro one code point over bound","kind":"intro","unit":"𝄞","repeat":1001,"suffix":"","accepted":false}
+]

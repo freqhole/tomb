@@ -17,8 +17,12 @@ use super::ordered::{OrderedEntry, OrderedPage};
 mod store;
 pub(crate) use store::{
     apply_tombstone, compare_exchange_opaque, ensure_supported, list_opaque, load_opaque,
-    rate_windows_map, snapshot_from, upsert, upsert_loaded, RecordMap,
+    rate_windows_map, record_json, snapshot_from, upsert, upsert_loaded, RecordMap,
 };
+
+/// `SocialTransaction::stored_bytes` keys for the owner's rate windows and decision claims.
+pub(crate) const STORED_RATE_WINDOWS: &str = "rate_window";
+pub(crate) const STORED_DECISION_CLAIMS: &str = "decision_claim";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -982,6 +986,15 @@ pub trait SocialTransaction: Send {
         Err(SocialStoreError::Unavailable {
             operation: "ordered entries are not supported by this store".to_owned(),
         })
+    }
+    /// read-only: the stored payload bytes of this owner's rows, keyed by record or ordered kind
+    /// (and `STORED_RATE_WINDOWS` / `STORED_DECISION_CLAIMS`). counts the persisted JSON text
+    /// as UTF-8, never row, index or file overhead, and never another owner's rows. `None` when
+    /// the store does not measure them.
+    async fn stored_bytes(
+        &mut self,
+    ) -> Result<Option<std::collections::BTreeMap<String, u64>>, SocialStoreError> {
+        Ok(None)
     }
     async fn apply_and_finalize(
         &mut self,

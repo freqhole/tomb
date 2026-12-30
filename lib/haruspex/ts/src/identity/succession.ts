@@ -168,14 +168,16 @@ export async function verifySuccession(
   const log = async (identity: IdentityRef, ops: readonly DeviceOp[], proved: readonly DeviceOp[]) => {
     try {
       const set = await deriveSuccessionDeviceSet(identity, ops, preview);
-      const rejected = new Set(set.rejected.map(entry => entry.id));
+      const rejected = new Map(set.rejected.map(({ id, reason }) => [id, reason]));
       const degraded = new Set(set.degraded);
       const valid = proved.filter(op => !rejected.has(op.id));
       const standing = new Map(valid.flatMap(op => {
         const anchor = successionAnchor(op.statement);
         return anchor && !degraded.has(op.id) ? [[op.id, { op, anchor }] as const] : [];
       }));
-      return { valid, standing, degraded };
+      const unresolvedTerminal = proved.some(({ id, statement }) =>
+        rejected.get(id) === "unknown_dependency" && successionAnchor(statement)?.target !== undefined);
+      return { valid, standing, degraded, unresolvedTerminal, retired: set.retired };
     } catch (error) {
       if (!(error instanceof DeviceRulesTooNew || error instanceof DeviceHistoryTooLong)) throw error;
     }
@@ -198,6 +200,8 @@ export async function verifySuccession(
     sourceAnchor = true;
   }
   if (source.valid.some(op => !successionAnchor(op.statement)?.target && !sourceAt.seen.has(op.id))) return "frontier_behind";
-  return sourceAnchor && [...target.standing.values()].some(({ op, anchor }) =>
-    anchor.id === id && !anchor.target && op.statement.key === statement.source) ? "accepted" : "not_finalized";
+  if (!sourceAnchor || ![...target.standing.values()].some(({ op, anchor }) =>
+    anchor.id === id && !anchor.target && op.statement.key === statement.source)) return "not_finalized";
+  if (target.retired) return "signer_not_active";
+  return source.unresolvedTerminal || target.unresolvedTerminal ? "frontier_behind" : "accepted";
 }

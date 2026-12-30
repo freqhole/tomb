@@ -4,10 +4,11 @@ import { DEFAULT_RECORD_LIMITS, measureJson } from "../record/extra.js";
 import { socialRecordSchema, type SocialRecord } from "../social/core/contracts.js";
 import { normalizeAlias } from "../social/friend/labels.js";
 import { peerKeyText } from "../devices/schema.js";
+import { JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
 import { parseHlc } from "./hlc.js";
 import type { SyncRecord } from "./merge.js";
 import {
-  activityBody, chatMuteBody, chatReadBody, inboxEntryBody, profileBody, rawRecord, settingsBody,
+  activityBody, chatMuteBody, chatReadBody, inboxEntryBody, joinedAppRecord, MAX_SYNC_BYTES, profileBody, rawRecord, settingsBody,
   type activityFields, type DEVICE_PLATFORMS,
 } from "./schema.js";
 
@@ -52,6 +53,7 @@ export function toSocialSyncRecord(row: SyncRecord, local?: SocialSyncRecord): S
     case "device_activity":
     case "ignored_identity":
     case "inbox_entry_state":
+    case JOINED_APP_KIND:
     case "chat_read": return;
     case "chat_mute": return;
     case "friend_edge": {
@@ -80,15 +82,26 @@ export function toSocialSyncRecord(row: SyncRecord, local?: SocialSyncRecord): S
   if (parsed.success && isSocialSyncRecord(parsed.data)) return parsed.data;
 }
 
-export function parseSyncRecord(raw: unknown): SyncRecord | undefined {
-  let measured: ReturnType<typeof measureJson>;
+function withinBounds(raw: unknown, limits = DEFAULT_RECORD_LIMITS): boolean {
   try {
-    measured = measureJson(raw);
+    const { bytes, depth } = measureJson(raw);
+    return bytes <= limits.maxBytes && depth <= limits.maxDepth;
   } catch (error) {
-    if (error instanceof CanonicalJsonError || error instanceof RangeError) return;
+    if (error instanceof CanonicalJsonError || error instanceof RangeError) return false;
     throw error;
   }
-  if (measured.bytes > DEFAULT_RECORD_LIMITS.maxBytes || measured.depth > DEFAULT_RECORD_LIMITS.maxDepth) return;
+}
+
+export function parseSyncRecord(raw: unknown): SyncRecord | undefined {
+  if (typeof raw === "object" && raw !== null && "kind" in raw && raw.kind === JOINED_APP_KIND) {
+    // the key and value both carry the authority; only the value has the stored record's bounds.
+    if (!withinBounds(raw, { maxBytes: MAX_SYNC_BYTES, maxDepth: DEFAULT_RECORD_LIMITS.maxDepth + 2 })) return;
+    const parsed = joinedAppRecord.safeParse(raw);
+    if (!parsed.success || !withinBounds(parsed.data.record.value)) return;
+    const { field_hlc: _empty, ...record } = parsed.data.record;
+    return { kind: JOINED_APP_KIND, record };
+  }
+  if (!withinBounds(raw)) return;
   const parsed = rawRecord.safeParse(raw);
   if (!parsed.success) return;
   const { data } = parsed;

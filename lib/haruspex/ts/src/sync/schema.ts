@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { MAX_LINK_OPS } from "../devices/link/schema.js";
 import { DeviceOpWireSchema, peerKeyText } from "../devices/schema.js";
+import { peerKeyCanonical } from "../identity/foundation/schema.js";
 import { inboxEntryId, inboxEntryStatus, notificationPolicy } from "../inbox/read-model/schema.js";
+import { joinedAppName, joinedAppSchema, JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
+import { DEFAULT_RECORD_LIMITS } from "../record/extra.js";
 import { isJsonValue } from "../social/policy/json.js";
 import { validateBio, validateDisplayName, validateStatus, type ProfileStatus } from "../social/profile/profile.js";
 import { isAgentName } from "../version/agent.js";
@@ -10,8 +13,15 @@ import { MAX_CLOCK_SKEW_MS, parseHlc } from "./hlc.js";
 import { SYNC_KINDS, type SyncKind } from "./merge.js";
 import type { SyncNotice } from "./notices.js";
 
+const syncId = z.string().min(1).max(256);
+const joinedAppId = z.string().refine((id) => {
+  if (utf8.encode(id).length > DEFAULT_RECORD_LIMITS.maxBytes) return false;
+  const slash = id.indexOf("/");
+  return slash > 0 && peerKeyCanonical.safeParse(id.slice(0, slash)).success &&
+    joinedAppName.safeParse(id.slice(slash + 1)).success;
+});
 const envelope = {
-  id: z.string().min(1).max(256),
+  id: syncId,
   v: z.literal(1),
   rev: z.int().nonnegative(),
   updated_at: z.int().nonnegative(),
@@ -68,7 +78,17 @@ export const chatMuteFields = z.strictObject({ muted: z.boolean() });
 export const chatMuteBody = chatMuteFields.extend({
   ...envelope, id: z.string().min(1).max(128), deleted_at: z.null(), field_hlc: fieldHlc,
 });
-export const rawRecord = z.strictObject({ kind: z.enum(SYNC_KINDS), record: z.object(envelope).passthrough() });
+export const rawRecord = z.strictObject({
+  kind: z.enum(SYNC_KINDS).exclude([JOINED_APP_KIND]), record: z.object(envelope).passthrough(),
+});
+export const joinedAppRecord = z.strictObject({
+  kind: z.literal(JOINED_APP_KIND),
+  record: z.strictObject({
+    ...envelope, id: joinedAppId, origin: peerKeyText, field_hlc: z.strictObject({}).optional(),
+    value: z.strictObject({ ...joinedAppSchema.shape, authority: peerKeyCanonical }).nullable(),
+  }).refine(({ id, hlc, origin, deleted_at, value }) => parseHlc(hlc)?.[2] === origin &&
+    (deleted_at !== null ? value === null : value !== null && `${value.authority}/${value.app}` === id)),
+});
 
 export const noticeSchema = z.array(z.strictObject({
   id: z.string(), kind: z.enum(SYNC_KINDS), recordId: z.string(), field: z.string(),
@@ -82,7 +102,8 @@ export const MAX_SYNC_RECORDS = 200;
 export const MAX_SYNC_BYTES = 256 * 1024;
 
 export const itemOf = (kinds: readonly SyncKind[]) =>
-  z.object({ kind: z.enum(SYNC_KINDS).refine((kind) => kinds.includes(kind)), id: z.string().min(1).max(256) });
+  z.object({ kind: z.enum(SYNC_KINDS).refine((kind) => kinds.includes(kind)), id: z.string() })
+    .refine(({ kind, id }) => (kind === JOINED_APP_KIND ? joinedAppId : syncId).safeParse(id).success);
 export const summaryItemOf = (kinds: readonly SyncKind[]) =>
   itemOf(kinds).extend({ hlc: z.string().refine((text) => text === "" || parseHlc(text) !== undefined) });
 

@@ -17,7 +17,8 @@ export async function castWallLink(): Promise<string | undefined> {
   const response = await fetch("./cast-links.json", { cache: "no-store" }).catch(() => undefined);
   if (!response?.ok) return undefined;
   const links: unknown = await response.json().catch(() => undefined);
-  const link = object(links) && object(links.apps) && object(links.apps.wall) ? links.apps.wall.link : undefined;
+  const app = object(links) && object(links.apps) ? links.apps[WALL] : undefined;
+  const link = object(app) ? app.link : undefined;
   if (typeof link !== "string") return undefined;
   const parsed = parsePeerKey(link);
   return parsed.ok ? parsed.peer_key : undefined;

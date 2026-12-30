@@ -1,8 +1,8 @@
 // local labels a person puts on a friend (alias, tags) and the bounds a received contact card
 // must meet before it is stored. pure functions; the shared fixture decides the cases.
 
-import type { ContactProfile } from "../profile/contact-profile.js";
-import { validateAvatar, validateBio, validateDisplayName } from "../profile/profile.js";
+import { normalizedContactProfile, type ContactProfile } from "../profile/contact-profile.js";
+import { validateDisplayName } from "../profile/profile.js";
 import { SOCIAL_LIMIT_BOUNDS } from "../core/limits.js";
 
 export const ALIAS_MAX_CHARS = 64;
@@ -53,18 +53,6 @@ export interface ContactCardInput {
 
 /** a card that meets the profile bounds, or null (an invalid card is ignored, never partly kept). */
 export function normalizeContactCard(input: ContactCardInput | null | undefined): ContactProfile | null {
-  if (input == null) return null;
-  const name = validateDisplayName(input.name);
-  if (!name.ok || name.value === "") return null;
-  let bio: string | null = null;
-  if (input.bio !== null && input.bio !== undefined) {
-    const checked = validateBio(input.bio);
-    if (!checked.ok) return null;
-    bio = checked.value === "" ? null : checked.value;
-  }
-  const accent = input.accent ?? null;
-  if (accent !== null && !Number.isSafeInteger(accent)) return null;
-  const avatar = input.avatar ?? null;
-  if (avatar !== null && (!avatar.startsWith("blake3:") || !validateAvatar(avatar).ok)) return null;
-  return { name: name.value, bio, avatar, accent };
+  const card = input && normalizedContactProfile(input);
+  return card?.name ? card : null;
 }

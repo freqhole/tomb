@@ -44,7 +44,9 @@ it.skipIf(process.env.HARUSPEX_LIVE_RUST_BRIDGE !== "1")("joins through the UI s
       getItem: key => storage.get(key) ?? null, setItem: (key, value) => { storage.set(key, value); },
     } });
     const preview = await source.inspect(text);
-    expect(preview).toMatchObject({ resource: "wall", role: "viewer" });
+    expect(preview).toMatchObject({ resource: "wall" });
+    expect(preview).not.toHaveProperty("role");
+    expect(await appAdmin.members.list()).not.toContainEqual(expect.objectContaining({ name: "sluggo" }));
     expect(await preview!.join({ befriend: false })).toEqual({ status: "joined", role: "viewer" });
     expect(await preview!.join({ befriend: false })).toEqual({ status: "joined", role: "viewer" });
     expect(await appAdmin.members.list()).toContainEqual(expect.objectContaining({ name: "sluggo", role: "viewer", status: "active" }));

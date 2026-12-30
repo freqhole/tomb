@@ -22,15 +22,27 @@ composes the Haruspex first-run flow and social
 panel directly; the desktop shell uses the generic `call`/`onEvent` bridge to the Rust
 `PeerBridge`.
 
-## the wall app
+## the wall
+
+the registered app ID and name are both `necropolis`. `wall` is the painting feature,
+not an alternate app ID.
+
+**existing pre-release profiles:** this rename is not an in-place upgrade. grants, joined-app
+records, invites and local app consent for `wall` do not carry over to `necropolis`; the rename
+does not rewrite or delete those records. if you still need that access, keep the old checkout
+and its stores together rather than starting the renamed example against them. to try the
+rename, use a separate browser profile and set aside any existing cast and desktop stores
+before starting fresh. the host must grant access or issue new invites. the cast reset below
+is optional and destructive, not a migration.
 
 the wall is the page. the toolbar holds the wall name and your role (viewer, member or admin),
 the controls your role allows (color and painting for members, clear, restore logo and renaming
 for admins, share where permitted) and the Haruspex avatar, which opens the social panel.
 a viewer sees the board read-only.
 
-the cast host writes the friend links of the cast and of the wall app peer to
-`.data/cast/links.json` (gitignored). the web dev server serves it as `/cast-links.json`. the first
+the cast host writes the friend links of the cast and of the `necropolis` app peer to
+`.data/cast/links.json` (gitignored), with the app link at `apps.necropolis.link`. the web dev
+server serves it as `/cast-links.json`. the first
 time an identity sees it, the app connects to the cast's wall automatically ("connecting to the
 cast's wall..." shows in the toolbar) and remembers that it tried; afterwards **connect to the
 cast's wall** and a pasted wall link (a friend link or bare node ID) stay available, and
@@ -57,8 +69,8 @@ peers. stop the first host before starting another with the same data.
 the equivalent direct command is `necropolis cast-links --cast nancy,sluggo --owner '<key1>,<key2>'`
 (or `cargo run --manifest-path lib/haruspex/examples/necropolis/cli/Cargo.toml -- cast-links` for the full cast).
 `cast-links` prints the name, prefixed iroh node ID, and friend link of each member and keeps hosting until
-you press Ctrl-C. it lists the separate wall app peer under `apps`, even in a subset run. the
-wall peer has its own persistent endpoint and no persona.
+you press Ctrl-C. it lists the separate `necropolis` app peer under `apps`, even in a subset
+run. the wall peer has its own persistent endpoint and no persona.
 
 in either hello-pwa or hello-tauri, finish first-run setup, then choose **friends → add people →
 add a friend**. paste the entire `friend link` value (`ed25519-v1:…`) into **their id** and choose
@@ -69,6 +81,8 @@ or `/mode cycle` once encrypted chat is ready; try `got a minute?` for a scripte
 until the timer expires; `/online` can be sent when the bot is reachable. restarting the host or
 reopening an endpoint restores runtime persona defaults but keeps friendships and chat history.
 wall commands depend on the wall integration registering its actions.
+use `necropolis` as the app argument to `/redeem-invite <authority> <app> <code>` and
+`/ask-access <authority> <app>`. the feature command remains `/share-wall`.
 
 to check owner permissions, try `/help` from both listed hello identities and from an unlisted
 friend. only the listed identities should get nancy's command list. restart with `OWNER=any`

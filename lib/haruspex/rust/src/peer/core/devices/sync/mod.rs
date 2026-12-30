@@ -52,6 +52,14 @@ pub struct PeerSyncOptions {
     pub platform: DevicePlatform,
 }
 
+/// a route advertised by the exact linked device that hosts the app, not an admin grant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, zod_gen_derive::ZodSchema)]
+#[non_exhaustive]
+pub struct LinkedHostedApp {
+    pub authority: PeerKey,
+    pub app: String,
+}
+
 impl PeerSyncOptions {
     pub fn new(siblings: Vec<PeerKey>, platform: DevicePlatform) -> Self {
         Self { siblings, platform }
@@ -93,6 +101,33 @@ impl PeerCore {
         result
     }
 
+    /// reads the current hosted apps from one active sibling's authenticated sync session.
+    /// `None` means no inventory was available, not that the sibling hosts no apps.
+    pub async fn linked_hosted_apps(
+        &self,
+        device: &PeerKey,
+    ) -> Result<Option<Vec<LinkedHostedApp>>, PeerError> {
+        let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
+        let _changed = ctx.changed_on_return();
+        let Some(apps) = ctx
+            .dial_sync(device, None, true)
+            .await?
+            .and_then(|reply| reply.hosted_apps)
+        else {
+            return Ok(None);
+        };
+        ctx.require_sync_peer(device).await?;
+        Ok(Some(
+            apps.into_iter()
+                .map(|app| LinkedHostedApp {
+                    authority: device.clone(),
+                    app,
+                })
+                .collect(),
+        ))
+    }
+
     pub async fn sync_notices(&self) -> Result<Vec<SyncNotice>, PeerError> {
         self.inner.read_sync_notices().await
     }
@@ -112,9 +147,7 @@ impl PeerCore {
     }
 }
 
-pub(in crate::peer::core) fn version(capabilities: &Capabilities) -> Option<u32> {
-    session::version(capabilities)
-}
+pub(in crate::peer::core) use session::version;
 
 impl Context {
     pub(in crate::peer::core) fn sync_options(&self) -> Option<&PeerSyncOptions> {
@@ -234,19 +267,23 @@ impl Context {
         peer: &PeerKey,
         stream: &dyn Stream,
         version: u32,
+        capabilities: &Capabilities,
     ) -> Result<(), PeerError> {
         if self.require_sync_peer(peer).await.is_err() {
             self.finding("sync_not_sibling", "device sync counterparty is not active");
             stream.close();
             return Ok(());
         }
+        let inventory = capabilities.features.get(session::HOSTED_APPS_FEATURE) == Some(&1);
         let result = self
-            .with_deadline(session::Session::new(self, peer, stream).answer(version))
+            .with_deadline(session::Session::new(self, peer, stream).answer(version, inventory))
             .await;
         stream.close();
         result?;
         self.sync.connected.lock().unwrap().insert(peer.clone());
-        self.fetch_sibling_avatar(peer).await?;
+        if !inventory {
+            self.fetch_sibling_avatar(peer).await?;
+        }
         Ok(())
     }
 
@@ -254,26 +291,30 @@ impl Context {
         &self,
         peer: &PeerKey,
         record: Option<&SyncRecord>,
-    ) -> Result<bool, PeerError> {
+        inventory: bool,
+    ) -> Result<Option<session::SyncReply>, PeerError> {
         self.require_sync_peer(peer).await?;
         let stream = match self.dial(peer).await {
             Ok(stream) => stream,
             Err(_) => {
                 self.sync.connected.lock().unwrap().remove(peer);
-                return Ok(false);
+                return Ok(None);
             }
         };
         let result = self
-            .with_deadline(session::Session::new(self, peer, stream.as_ref()).dial(record))
+            .with_deadline(
+                session::Session::new(self, peer, stream.as_ref()).dial(record, inventory),
+            )
             .await;
         stream.close();
-        if result? {
+        let result = result?;
+        if result.is_some() {
             self.sync.connected.lock().unwrap().insert(peer.clone());
-            self.fetch_sibling_avatar(peer).await?;
-            Ok(true)
-        } else {
-            Ok(false)
+            if !inventory {
+                self.fetch_sibling_avatar(peer).await?;
+            }
         }
+        Ok(result)
     }
 
     pub(in crate::peer::core) async fn refresh_sync(&self) -> Result<(), PeerError> {
@@ -288,8 +329,8 @@ impl Context {
         let mut connected = false;
         for peer in refs {
             if self.require_sync_peer(&peer).await.is_ok() {
-                match self.dial_sync(&peer, None).await {
-                    Ok(result) => connected |= result,
+                match self.dial_sync(&peer, None, false).await {
+                    Ok(result) => connected |= result.is_some(),
                     Err(error) => {
                         failure.get_or_insert(error);
                     }
@@ -309,7 +350,7 @@ impl Context {
         for record in &records {
             for peer in &siblings {
                 if self.require_sync_peer(peer).await.is_ok() {
-                    if let Err(error) = self.dial_sync(peer, Some(record)).await {
+                    if let Err(error) = self.dial_sync(peer, Some(record), false).await {
                         self.finding("sync_failed", error);
                     }
                 } else {

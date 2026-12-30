@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type ConfigEnv, type Plugin, type UserConfig } from "vite";
 import solid from "vite-plugin-solid";
 import wasm from "vite-plugin-wasm";
 import { haruspexSource, haruspexWasmAssets } from "../../haruspex-source";
@@ -26,15 +26,26 @@ const castLinksPlugin: Plugin = {
   },
 };
 
-export default defineConfig(({ command }) => ({
-  base: "./",
-  plugins: [wasm(), solid(), castLinksPlugin],
-  resolve: { dedupe: ["solid-js"], alias: command === "serve" ? haruspexSource : [] },
-  server: {
-    host: "127.0.0.1",
-    port: 5173,
-    strictPort: true,
-    fs: { allow: [repoRoot] },
-  },
-  build: { target: "esnext", outDir: "dist", emptyOutDir: true, assetsInclude: haruspexWasmAssets },
-}));
+export function necropolisFrontend({ command }: ConfigEnv): UserConfig {
+  return {
+    base: "./",
+    plugins: [solid(), castLinksPlugin],
+    resolve: { dedupe: ["solid-js"], alias: command === "serve" ? haruspexSource : [] },
+    server: {
+      host: "127.0.0.1",
+      port: 5173,
+      strictPort: true,
+      fs: { allow: [repoRoot] },
+    },
+    build: { target: "esnext", outDir: "dist", emptyOutDir: true },
+  };
+}
+
+export default defineConfig(env => {
+  const config = necropolisFrontend(env);
+  return {
+    ...config,
+    plugins: [wasm(), ...(config.plugins ?? [])],
+    build: { ...config.build, assetsInclude: haruspexWasmAssets },
+  };
+});

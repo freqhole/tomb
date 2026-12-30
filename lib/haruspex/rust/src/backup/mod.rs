@@ -3,7 +3,8 @@
 //! (datasets in, bundle bytes out) and `import` (bundle bytes in, datasets out).
 //!
 //! port: `build`, `import`, `add_slot`, `Unlock`, `RecoveryCode`, `DatasetRegistry`,
-//! `SizePolicy`, `ControlRecord`, `BackupRng` and the typed `BackupError`. everything here is
+//! `SizePolicy`, `ControlRecord`, `BackupRng`, the typed `BackupError`, and the
+//! `.haruspex-backup` file's `seal_file` / `open_file`. everything here is
 //! pure: time, ids and randomness come in as parameters (`BackupRng::Seeded` in tests).
 //!
 //! never depends on: stores, the relay, the peer core, the clock or io. the relay put and the
@@ -16,6 +17,7 @@ mod build;
 mod bundle;
 mod control;
 mod datasets;
+mod file;
 mod import;
 mod slots;
 
@@ -26,6 +28,9 @@ pub use build::{build, BuildInput};
 pub use bundle::{DatasetKey, EncryptedBundle, EncryptedRecord, KeySlot, BUNDLE_V};
 pub use control::{BackupTarget, ControlRecord, TargetKind, CONTROL_DATASET};
 pub use datasets::{DatasetRegistry, DatasetRegistryError, DatasetSpec, Datasets, SizePolicy};
+pub use file::{
+    json_depth, open_file, seal_file, BackupScope, SealedFile, FILE_FORMAT, FILE_MAX_DEPTH, FILE_V,
+};
 pub use import::{import, Imported};
 pub use slots::{add_slot, prf_salt, RecoveryCode, Unlock, BACKUP_LABEL};
 

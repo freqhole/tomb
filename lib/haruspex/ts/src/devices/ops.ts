@@ -12,7 +12,7 @@ import type { UnixMillis } from "../social/core/primitives.js";
 /** the identity's name: the genesis device's peer key. never changes. */
 export type IdentityRef = PeerKey;
 
-export type DeviceOpKind = "genesis" | "add_key" | "remove_key" | "restore_key" | "identity_retired";
+export type DeviceOpKind = "genesis" | "add_key" | "remove_key" | "restore_key" | "identity_retired" | "rename_key";
 
 /**
  * what is signed (RFC 8785 canonical json, domain-tagged `haruspex/device-op/v1`). a kind or field from
@@ -24,6 +24,7 @@ export interface DeviceOpStatement {
   /**
    * genesis: the first device key (equals identity). add_key: the new device. remove_key: the device removed.
    * restore_key: the suspended device made active again. identity_retired: the identity key.
+   * rename_key: the active device whose label changes.
    */
   readonly key: PeerKey;
   /** the active device that signs. genesis: equals key. */
@@ -32,7 +33,10 @@ export interface DeviceOpStatement {
   readonly deps: readonly string[];
   /** the signer's clock; informational, never used to decide validity. */
   readonly at: UnixMillis;
-  /** a human name for an added device (at most 64 characters); never authoritative. */
+  /**
+   * a human name for an added or renamed device (at most 64 characters, never empty on a rename, not trimmed);
+   * never authoritative.
+   */
   readonly label?: string;
   /** the replay rules version the op needs, an integer from 2 to 1000; omitted for version 1. */
   readonly rules?: number;
@@ -100,6 +104,7 @@ export interface DeviceSet {
  * a standing removal removes; other removals and unvouched adds suspend. a standing restore must see all
  * suspension causes. if every key would be removed, suspend the targets of the last removals instead.
  * newer rules and their dependents are held back. if a live key signed a newer op, the identity is frozen.
+ * a rename needs an active target; among a key's standing renames, one that saw another wins, then clock, then id.
  */
 export type DeriveDeviceSet = (identity: IdentityRef, ops: readonly DeviceOp[]) => Promise<DeviceSet> | DeviceSet;
 

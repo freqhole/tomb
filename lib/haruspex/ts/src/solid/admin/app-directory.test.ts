@@ -7,9 +7,10 @@ import type { AdminDispatch } from "../../admin/dispatch.js";
 import type { KnockRow } from "../../admin/knocks.js";
 import type { KnockStore, KnockTransport } from "../../knock/types.js";
 import { createRemotePeer, type BridgeRequest } from "../../peer/remote.js";
-import { cast } from "../../testing/peer/cast.js";
+import { cast, castDeviceSigner } from "../../testing/peer/cast.js";
 import { createLoopbackChannel } from "../../testing/peer/bridge-channel.js";
 import { createPeerAppDirectory, createPeerInviteDirectory } from "../ui/apps/peer-invite-directory.js";
+import { memberAppRowId } from "../ui/apps/member-app-directory.js";
 import { navigate } from "../ui/social-panel/route.js";
 import { SocialPanel } from "../ui/social-panel/social-panel.jsx";
 import { createAppHostDirectory, type AppHost } from "./app-directory.js";
@@ -83,8 +84,10 @@ describe("app directories", () => {
     expect(directory.canClearIcon).toBe(false);
   });
 
+  const appId = "necropolis";
+
   function peerHost() {
-    const resource = { kind: "app", id: "wall" };
+    const resource = { kind: "app", id: appId };
     let hosting = true;
     let requests = ["approve", "deny", "ignore"].map(id => ({
       id, name: id, message: `please let me ${id}`, status: "pending", createdAt: 42,
@@ -103,12 +106,12 @@ describe("app directories", () => {
         case "snapshot": return ok({
           key: cast.nancy.key, name: "nancy", edges: [], pendingRequests: [], outboundRequests: [], online: [],
           connection: "online", audience: "friends", reachability: "friends", findings: [],
-          ...(hosting ? { localAppHosts: ["wall"] } : {}),
+          ...(hosting ? { localAppHosts: [appId] } : {}),
         });
       case "notifications_set_context": return ok({});
         case "administeredResources": return ok(hosting ? [resource, { kind: "hub", id: "hub" }, { kind: "app", id: "refused" }] : []);
         case "listApps": return ok(ok([
-          { id: "wall", name: "necropolis wall", relayUse: "use" },
+          { id: appId, name: "necropolis", relayUse: "use" },
           { id: "registered", name: "registered only", relayUse: "use" },
         ]));
         case "admin": {
@@ -155,37 +158,37 @@ describe("app directories", () => {
       });
       try {
         const { directory, refresh } = root;
-        await vi.waitFor(() => expect(directory()?.apps.map(app => app.id)).toEqual(["wall"]));
-        await refresh("wall");
+        await vi.waitFor(() => expect(directory()?.apps.map(app => app.id)).toEqual([appId]));
+        await refresh(appId);
         expect(call.mock.calls.filter(([frame]) => frame.method === "admin" &&
           (frame.params?.request as { kind: string }).kind === "list_requests")).toHaveLength(1);
         const actions = directory()!;
         expect(actions.apps[0]?.knocks?.[0]).toMatchObject({ person: { id: cast.rollo.key }, trust: { friend: true }, receivedAt: 42 });
-        await expect(actions.onCreateInvite?.("wall", { role: "admin" })).rejects.toThrow();
+        await expect(actions.onCreateInvite?.(appId, { role: "admin" })).rejects.toThrow();
         await expect(actions.onCreateInvite?.("registered", { role: "member" })).resolves.toBeUndefined();
         actions.onMemberRole?.("registered", "member", "admin");
-        actions.onKnockDecision?.("wall", "approve", "approve", "member");
-        actions.onKnockDecision?.("wall", "deny", "decline");
-        actions.onKnockDecision?.("wall", "ignore", "ignore");
+        actions.onKnockDecision?.(appId, "approve", "approve", "member");
+        actions.onKnockDecision?.(appId, "deny", "decline");
+        actions.onKnockDecision?.(appId, "ignore", "ignore");
         await vi.waitFor(() => expect(directory()?.apps[0]?.knocks).toEqual([]));
         for (const [id, decision] of [["approve", { kind: "accept", role: "member" }], ["deny", { kind: "deny" }], ["ignore", { kind: "ignore" }]]) {
           expect(call).toHaveBeenCalledWith(request({ kind: "decide", id, decision }));
         }
         expect(call.mock.calls.filter(([frame]) => frame.method === "admin").every(([frame]) =>
-          ["wall", "refused"].includes((frame.params?.resource as { id: string }).id))).toBe(true);
+          [appId, "refused"].includes((frame.params?.resource as { id: string }).id))).toBe(true);
         expect(call).not.toHaveBeenCalledWith(request(expect.objectContaining({ kind: "generate_invites" })));
 
-        actions.onRemoveMember?.("wall", "root");
+        actions.onRemoveMember?.(appId, "root");
         await vi.waitFor(() => expect(directory()?.apps[0]?.error).toBe("root is structural"));
-        actions.onMemberRole?.("wall", "admin", "viewer");
+        actions.onMemberRole?.(appId, "admin", "viewer");
         await vi.waitFor(() => expect(directory()?.apps[0]?.error).toBe("cannot remove or demote the last active admin"));
         const memberRole = () => directory()?.apps[0]?.members?.find(member => member.person.id === "member")?.role;
-        actions.onMemberRole?.("wall", "member", "admin");
+        actions.onMemberRole?.(appId, "member", "admin");
         await vi.waitFor(() => expect(memberRole()).toBe("admin"));
         expect(call).toHaveBeenCalledWith(request({ kind: "change_role", id: "member", role: "admin" }));
-        actions.onMemberRole?.("wall", "member", "blocked");
+        actions.onMemberRole?.(appId, "member", "blocked");
         await vi.waitFor(() => expect(memberRole()).toBe("blocked"));
-        actions.onRemoveMember?.("wall", "member");
+        actions.onRemoveMember?.(appId, "member");
         await vi.waitFor(() => expect(directory()?.apps[0]?.members).toHaveLength(2));
         expect(directory()?.apps[0]?.error).toBeUndefined();
         loseAuthority();
@@ -200,11 +203,11 @@ describe("app directories", () => {
       const { peer, call, request, loseAuthority } = peerHost();
       const host = document.body.appendChild(document.createElement("div"));
       const dispose = render(() => createComponent(SocialPanel, {
-        peer, open: true, expandable: false, chat: "off", route: navigate({ kind: "admin-event", id: "wall" }),
+        peer, open: true, expandable: false, chat: "off", route: navigate({ kind: "admin-event", id: appId }),
       }), host);
       const detail = () => host.querySelector(".hx-app-detail");
       try {
-        await vi.waitFor(() => expect(detail()?.textContent).toContain("necropolis wall"));
+        await vi.waitFor(() => expect(detail()?.textContent).toContain("necropolis"));
         expect(detail()?.textContent).toContain("your friend");
         expect(detail()?.querySelector(".hx-app-detail__new-invite")).not.toBeNull();
         Array.from(detail()!.querySelectorAll("button")).find(button => button.textContent === "decline")!.click();
@@ -228,6 +231,132 @@ describe("app directories", () => {
         expect(detail()?.querySelector('[role="alert"]')).toBeNull();
         loseAuthority();
         await vi.waitFor(() => expect(detail()).toBeNull());
+      } finally {
+        dispose();
+        host.remove();
+      }
+    });
+
+    it("approves the selected host's request from the existing panel without opening a route probe", async () => {
+      const phone = castDeviceSigner("nancy", "phone").key;
+      const laptop = castDeviceSigner("nancy", "laptop").key;
+      const desktop = castDeviceSigner("nancy", "desktop").key;
+      const spare = castDeviceSigner("nancy", "spare").key;
+      const joined = cast.fritzi.key;
+      const resource = { kind: "app", id: appId };
+      const device = (key: string, label: string, status = "active") => ({
+        key, label, status, addedBy: cast.nancy.key, addedAt: 1, removedBy: null, removedAt: null, conflict: false,
+      });
+      let devices = [device(phone, "phone"), device(laptop, "laptop"), device(desktop, "desktop"), device(spare, "spare", "removed")];
+      let failedHost: string | undefined;
+      let rulesTooNew = false;
+      const approved = new Set<string>();
+      const ok = (value: unknown) => ({ ok: true as const, value });
+      const fail = { ok: false as const, error: { code: "failed", message: "unavailable" } };
+      const call = vi.fn(({ method, params }: BridgeRequest) => {
+        switch (method) {
+          case "snapshot": return ok({
+            key: cast.nancy.key, name: "nancy", edges: [], pendingRequests: [], outboundRequests: [], online: [],
+            connection: "online", audience: "friends", reachability: "friends", findings: [],
+            access: { knocksIn: [], knocksOut: [], consent: [], appGrants: [], joinedApps: [
+              { authority: joined, app: appId, title: "joined wall", joined_at: 1 },
+            ] },
+            devices: { currentKey: phone, now: 100, history: {
+              set: { identity: cast.nancy.key, rules: 1, retired: false, devices, heads: [], rejected: [], degraded: [] },
+              ops: [], frozen: false, rulesTooNew,
+            } },
+          });
+          case "notifications_set_context": return ok({});
+          case "administeredResources": return ok([resource]);
+          case "listApps": return ok(ok([{ id: appId, name: "local wall", relayUse: "use" }]));
+          case "linkedHostedApps": {
+            queueMicrotask(() => channel.emit({ type: "changed" }));
+            const authority = params.device;
+            return authority !== failedHost && (authority === laptop || authority === desktop)
+              ? ok([{ authority, app: appId }]) : fail;
+          }
+          case "admin": {
+            const authority = params.authority as string | undefined;
+            const request = params.request as { kind: string };
+            const name = authority === laptop ? "agnes" : authority === desktop ? "rollo" : authority === joined ? "butch" : "local";
+            switch (request.kind) {
+              case "open": return authority === undefined ? ok(null) : fail;
+              case "list_invites": return ok([{ code: "same-code", role: "viewer", active: false, uses: name === "agnes" ? 1 : 2 }]);
+              case "list_members": return ok([{ id: "same-member", name, role: "member", status: "active" }]);
+              case "list_requests": return ok(approved.has(name) ? [] : [{ id: "same-request", name, message: "", status: "pending", createdAt: 42 }]);
+              case "decide": approved.add(name); return ok(null);
+            }
+          }
+        }
+        return fail;
+      });
+      const channel = createLoopbackChannel(call);
+      const peer = createRemotePeer(channel);
+      const destination = (authority: string) => navigate({ kind: "admin-event", id: memberAppRowId(authority, appId) });
+      const [route, setRoute] = createSignal(destination(desktop));
+      const [open, setOpen] = createSignal(true);
+      const host = document.body.appendChild(document.createElement("div"));
+      const dispose = render(() => createComponent(SocialPanel, {
+        peer, get open() { return open(); }, expandable: false, chat: "off", get route() { return route(); },
+      }), host);
+      const detail = () => host.querySelector(".hx-app-detail");
+      const approval = () => detail()?.querySelector<HTMLButtonElement>(".hx-app-knock .hx-approve-as button");
+      const show = (authority: string) => setRoute(destination(authority));
+      const operations = (kind: string) => call.mock.calls.flatMap(([frame]) => frame.method === "admin"
+        && (frame.params.request as { kind: string }).kind === kind ? [frame.params] : []);
+      const inventoryReads = () => call.mock.calls.filter(([frame]) => frame.method === "linkedHostedApps").map(([frame]) => frame.params.device);
+      try {
+        await vi.waitFor(() => expect(inventoryReads().sort(), host.textContent ?? "").toEqual([desktop, laptop].sort()));
+        await vi.waitFor(() => {
+          expect(new Set(operations("list_invites").map(params => params.authority))).toEqual(new Set([desktop, laptop, joined, undefined]));
+          expect(detail()?.textContent).toContain("desktop");
+          expect(detail()?.textContent).toContain("rollo");
+        });
+        const reads = call.mock.calls.length;
+        show(laptop);
+        expect(detail()?.textContent).toContain("agnes");
+        expect(detail()?.textContent).not.toContain("rollo");
+        await settle();
+        expect(call.mock.calls.slice(reads).filter(([frame]) => ["admin", "linkedHostedApps"].includes(frame.method))).toEqual([]);
+        expect(inventoryReads().sort()).toEqual([desktop, laptop].sort());
+        expect(operations("open").every(params => params.authority === undefined)).toBe(true);
+        setRoute({ tab: "inbox" });
+        const requests = Array.from(host.querySelectorAll(".hx-app-knock"));
+        expect(requests.some(request => request.textContent?.includes("rollo"))).toBe(true);
+        requests.find(request => request.textContent?.includes("agnes"))!.querySelector<HTMLButtonElement>(".hx-approve-as button")!.click();
+        await vi.waitFor(() => expect(operations("decide")).toEqual([{
+          authority: laptop, resource, request: { kind: "decide", id: "same-request", decision: { kind: "accept", role: "viewer" } },
+        }]));
+        show(laptop);
+        await vi.waitFor(() => expect(approval()).toBeNull());
+        show(joined);
+        expect(detail()?.textContent).toContain("joined wall");
+        expect(detail()?.textContent).toContain("butch");
+        show(desktop);
+        expect(approval()).not.toBeNull();
+
+        const removedApproval = approval()!;
+        devices = devices.map(row => row.key === desktop ? { ...row, status: "removed" } : row);
+        channel.emit({ type: "changed" });
+        await vi.waitFor(() => expect(detail()).toBeNull());
+        removedApproval.click();
+        expect(operations("decide")).toHaveLength(1);
+
+        show(laptop);
+        expect(detail()).not.toBeNull();
+        failedHost = laptop;
+        setOpen(false);
+        setOpen(true);
+        await vi.waitFor(() => expect(detail()).toBeNull());
+        expect(inventoryReads().filter(key => key === laptop)).toHaveLength(2);
+        expect(inventoryReads().filter(key => key === desktop)).toHaveLength(1);
+
+        const readsBeforeFreeze = inventoryReads().length;
+        rulesTooNew = true;
+        show(joined);
+        channel.emit({ type: "changed" });
+        await vi.waitFor(() => expect(approval()).toBeNull());
+        expect(inventoryReads()).toHaveLength(readsBeforeFreeze);
       } finally {
         dispose();
         host.remove();

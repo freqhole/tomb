@@ -19,14 +19,17 @@ import { grantsFromRecords } from "../../../social/access/grant.js";
 import type { Scope } from "../../../social/access/scope.js";
 import { RecordIdSchema, type UnixMillis } from "../../../social/core/primitives.js";
 import { liveEdge } from "../../../social/friend/edge.js";
+import { readRequestProfile, REQUEST_PROFILE_KEY } from "../../../social/profile/contact-profile.js";
 import { ProfileRules, validateStatus, type ProfileStatus } from "../../../social/profile/profile.js";
 import type { Stream } from "../../../transport/ports.js";
+import type { BridgeSnapshot } from "../../codegen/schema.js";
 import type { CoreContext } from "../context.js";
 import { dialDevice } from "../devices/dial.js";
 import { isFriend } from "../devices/directory.js";
 import { scopeFor } from "../ids.js";
 import { appAnswers, loadSettings, readAppStatuses } from "../presence/settings.js";
-import { checkPatch, disclosedFields, extVersions, profileResponse, type OwnProfile, type ProfilePatch, type ProfileUpdateError } from "./rules.js";
+import { checkPatch, disclosedCard, disclosedFields, extVersions, HOSTED_APPS_NAMESPACE, profileResponse, type OwnProfile, type ProfilePatch, type ProfileUpdateError } from "./rules.js";
+import { readHostedApps } from "./schema.js";
 
 const OWN_KIND = "peer_core_own_ext";
 const OWN_ID = RecordIdSchema.parse("own_ext");
@@ -219,12 +222,20 @@ export async function readProfiles(ctx: CoreContext, { edges }: SocialSnapshot) 
     const key = parsePeerKey(id);
     return key.ok && deletedAt === null && friends.has(key.peer_key) ? key.peer_key : undefined;
   };
+  const friendVersions = new Map<PeerKey, Readonly<Record<string, number>>>();
+  const hostedApps: NonNullable<BridgeSnapshot["friendHostedApps"]> = {};
+  for (const { id, deletedAt, value } of rows) {
+    const key = ofFriend(id, deletedAt);
+    if (!key) continue;
+    friendVersions.set(key, extVersions(value));
+    const apps = value && typeof value === "object" && !Array.isArray(value)
+      ? readHostedApps(value[HOSTED_APPS_NAMESPACE]) : [];
+    if (apps.length) hostedApps[key] = apps;
+  }
   return {
     own: await readOwnProfile(ctx),
-    friends: new Map(rows.flatMap(({ id, deletedAt, value }): [PeerKey, Readonly<Record<string, number>>][] => {
-      const key = ofFriend(id, deletedAt);
-      return key ? [[key, extVersions(value)]] : [];
-    })),
+    friends: friendVersions,
+    hostedApps,
     statuses: new Map(statusRows.flatMap(({ id, deletedAt, value }): [PeerKey, ProfileStatus][] => {
       const key = ofFriend(id, deletedAt);
       const valid = validateStatus(value);
@@ -236,15 +247,26 @@ export async function readProfiles(ctx: CoreContext, { edges }: SocialSnapshot) 
   };
 }
 
-/** what a profile request from `from` gets: nothing for a blocked peer, otherwise the disclosed fields. */
-export const profileReply = (ctx: CoreContext, from: PeerKey, friendOnly = false) => transact(ctx, async (tx) => {
+const selectProfile = (ctx: CoreContext, from: PeerKey, friendOnly = false) => transact(ctx, async (tx) => {
   const snapshot = await tx.load(scopeFor(ctx.key, [from], ["social_policy", "friend_edge"]));
   const status = liveEdge(snapshot, from)?.status;
   if (status === "blocked" || (friendOnly && !isFriend(status))) return;
   const fields = disclosedFields(snapshot.policy, ctx.options.profileDisclosure,
     { audiences: [isFriend(status) ? "friend" : "stranger"], groups: [] });
-  return profileResponse(await readOwnProfile(ctx, tx), fields);
+  return { own: await readOwnProfile(ctx, tx), fields };
 });
+
+/** what a profile request from `from` gets: nothing for a blocked peer, otherwise the disclosed fields. */
+export async function profileReply(ctx: CoreContext, from: PeerKey, friendOnly = false) {
+  const selected = await selectProfile(ctx, from, friendOnly);
+  if (selected) return profileResponse(selected.own, selected.fields);
+}
+
+export async function requestProfile(ctx: CoreContext, to: PeerKey) {
+  const selected = await selectProfile(ctx, to);
+  const card = selected && readRequestProfile(disclosedCard(selected.own, selected.fields));
+  if (card) return { [REQUEST_PROFILE_KEY]: card };
+}
 
 /** a push and a requested reply take the same authenticated contact-card path. */
 export async function receiveProfile(ctx: CoreContext, from: PeerKey, device: PeerKey, message: ProfileResponseMessage) {
@@ -271,6 +293,7 @@ export async function receiveProfile(ctx: CoreContext, from: PeerKey, device: Pe
   const actual = revision(message);
   if (actual !== undefined) state(ctx).revisions.set(from, actual);
   if (avatar != null) ctx.track(ctx.avatars.received(device, avatar));
+  ctx.options.onChange?.();
 }
 
 export async function updateProfile(

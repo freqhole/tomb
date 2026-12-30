@@ -1,145 +1,129 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Peer, PeerResult } from "../../../peer/api.js";
+import { createMemoryDeviceOpStore } from "../../../devices/memory.js";
+import { createGenesis } from "../../../devices/statement.js";
+import { setLogSink } from "../../../log.js";
+import type { Peer } from "../../../peer/api.js";
+import { decodeWire, encodeWire } from "../../../peer/core/relay/session.js";
 import type { InviteResult } from "../../../peer/invites.js";
 import { shareFragment } from "../../../share/codec.js";
+import { cast, castSigner } from "../../../testing/peer/cast.js";
+import { buildAddressWorld } from "../../../testing/peer/world.js";
 import { createJoinInviteSource } from "./join-invite-source.js";
 
-const authority = `ed25519-v1:${"a".repeat(64)}`;
-const friendKey = `ed25519-v1:${"b".repeat(64)}`;
+const authority = cast.nancy.key;
 const code = "secret_invite_12345";
 const text = shareFragment({
   kind: "invite", nodeId: authority, resourceId: "wall", code,
-  relayHints: [friendKey], title: "freqhole", inviter: { name: "nancy", key: friendKey },
+  relayHints: [cast.agnes.key], title: "the wall", inviter: { name: "nancy", key: authority },
 });
 
-function setup(initial: InviteResult = { status: "available", role: "viewer", bound: false }) {
-  const inspect = vi.fn(async (_input: unknown): Promise<InviteResult> => initial);
-  const redeem = vi.fn(async (_input: unknown): Promise<InviteResult> => ({ status: "joined", role: "member" }));
-  const addFriend = vi.fn(async (): Promise<PeerResult> => ({ ok: true }));
-  const snapshot = vi.fn(async () => ({ friends: { groups: [] } }));
+function storage() {
   const values = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => { values.set(key, value); },
+  return {
+    getItem: vi.fn((key: string) => values.get(key) ?? null),
+    setItem: vi.fn((key: string, value: string) => { values.set(key, value); }),
   };
-  const peer = { invites: { inspect, redeem }, addFriend, snapshot } as unknown as Peer;
-  return { source: createJoinInviteSource(peer, { resourceId: "wall", storage }), inspect, redeem, addFriend, snapshot, values };
 }
 
 describe("peer invite source", () => {
-  it("inspects without consuming, never sends relay hints, and reports the granted role", async () => {
-    const { source, inspect, redeem, addFriend } = setup();
-    const preview = await source.inspect(text);
-    expect(preview).toMatchObject({ resource: "freqhole", role: "viewer", inviter: { id: friendKey, name: "nancy" } });
-    expect(inspect).toHaveBeenCalledWith({ authority, resource: "wall", code });
-    expect(redeem).not.toHaveBeenCalled();
-    expect(await preview!.join({ befriend: true })).toEqual({ status: "joined", role: "member" });
-    expect(redeem).toHaveBeenCalledWith({ authority, resource: "wall", code });
-    expect(addFriend).toHaveBeenCalledExactlyOnceWith(friendKey);
+  it.each(["joined", "revoked"] as const)("previews locally, then sends a signed redeem and reports %s", async status => {
+    const sluggo = castSigner("sluggo");
+    const genesis = await createGenesis(sluggo);
+    const ops = createMemoryDeviceOpStore();
+    await ops.put(sluggo.key, [genesis]);
+    const world = buildAddressWorld(["sluggo"], undefined, undefined, () => ({ devices: { identity: sluggo.key, ops } }));
+    const wire = world.network.tap();
+    const peer = world.peers.sluggo;
+    const store = storage();
+    const source = createJoinInviteSource(peer, { resourceId: "wall", storage: store });
+    const received: unknown[] = [];
+    const logs: string[] = [];
+    setLogSink((_level, line) => logs.push(line));
+    const stop = world.network.transportFor(authority).onStream(async (from, stream) => {
+      try {
+        for await (const frame of stream.frames()) {
+          const request = decodeWire(frame);
+          if (request?.type !== "invite-request") break;
+          received.push({ from, request });
+          await stream.send(encodeWire({
+            type: "invite-reply", v: 1, requestId: request.requestId, resourceId: request.resourceId,
+            status: request.op === "inspect" ? "unavailable" : status,
+            ...(request.op === "redeem" && status === "joined" ? { role: "viewer" } : {}),
+            bound: false,
+          }));
+          break;
+        }
+      } finally { stream.close(); }
+    });
+    try {
+      const preview = await source.inspect(text);
+      expect(preview).toMatchObject({ resource: "the wall", inviter: { id: authority, name: "nancy" } });
+      expect(preview).not.toHaveProperty("role");
+      expect(preview).not.toHaveProperty("status");
+      expect(wire).toEqual([]);
+      expect(store.getItem).not.toHaveBeenCalled();
+      expect(store.setItem).not.toHaveBeenCalled();
+      expect(await peer.apps.list()).toMatchObject({ ok: true, value: [] });
+
+      expect(await preview!.join({ befriend: false })).toEqual(status === "joined" ? { status, role: "viewer" } : { status });
+      expect(received).toEqual([{ from: sluggo.key, request: expect.objectContaining({
+        op: "redeem", resourceId: "wall", code, authority: [genesis],
+      }) }]);
+      expect(await peer.apps.list()).toMatchObject({
+        ok: true, value: status === "joined" ? [expect.objectContaining({ id: "wall" })] : [],
+      });
+      expect((await peer.snapshot()).friends.groups.flatMap(group => group.friends)).toEqual([]);
+      expect(logs.join("\n")).not.toContain(code);
+      expect(logs.join("\n")).not.toContain(text);
+    } finally {
+      stop();
+      await peer.close();
+      setLogSink(undefined);
+    }
   });
 
-  it.each([
-    ["expired", "expired"], ["used_up", "used"], ["revoked", "revoked"],
-  ] as const)("maps %s without inventing a role", async (status, expected) => {
-    const { source } = setup({ status });
-    expect(await source.inspect(text)).toMatchObject({ status: expected, role: undefined, resource: "freqhole" });
+  it("uses the invite target when the host app is not specified", async () => {
+    const redeem = vi.fn(async (): Promise<InviteResult> => ({ status: "joined", role: "member" }));
+    const peer = { invites: { redeem } } as unknown as Peer;
+    const source = createJoinInviteSource(peer, { storage: storage() });
+    expect(await (await source.inspect(text))!.join({ befriend: false })).toEqual({ status: "joined", role: "member" });
+    expect(redeem).toHaveBeenCalledExactlyOnceWith({ authority, resource: "wall", code });
   });
 
-  it("does not dial a different app or reveal a private refusal", async () => {
-    const { source, inspect } = setup({ status: "unavailable" });
-    expect(await source.inspect(text)).toBeNull();
-    const wrong = shareFragment({ kind: "invite", nodeId: authority, resourceId: "other", code, title: "skein" });
-    expect(await source.inspect(wrong)).toMatchObject({ resource: "app", otherApp: true, otherAppName: "skein" });
-    expect(inspect).toHaveBeenCalledTimes(1);
+  it.each(["skein", undefined])("blocks wrong-app links with title %s and rejects malformed text", async title => {
+    const inspect = vi.fn();
+    const redeem = vi.fn();
+    const peer = { invites: { inspect, redeem } } as unknown as Peer;
+    const source = createJoinInviteSource(peer, { resourceId: "wall" });
+    const wrong = shareFragment({ kind: "invite", nodeId: authority, resourceId: "other", code, title });
+    const preview = await source.inspect(wrong);
+    expect(preview).toMatchObject({ otherApp: true, otherAppName: title });
+    expect(await preview!.join({ befriend: false })).toBe(false);
     expect(await source.inspect("not an invite")).toBeNull();
-  });
-
-  it("uses the invite's resource when the host app is not specified", async () => {
-    const inspect = vi.fn(async (_input: unknown): Promise<InviteResult> => ({ status: "available", role: "viewer", bound: false }));
-    const redeem = vi.fn(async (_input: unknown): Promise<InviteResult> => ({ status: "joined", role: "member" }));
-    const peer = {
-      invites: { inspect, redeem },
-      snapshot: async () => ({ friends: { groups: [] } }),
-    } as unknown as Peer;
-    const source = createJoinInviteSource(peer, { storage: { getItem: () => null, setItem: () => {} } });
-    const preview = await source.inspect(text);
-
-    expect(preview).toMatchObject({ resource: "freqhole", role: "viewer" });
-    expect(inspect).toHaveBeenCalledWith({ authority, resource: "wall", code });
-    expect(await preview!.join({ befriend: false })).toEqual({ status: "joined", role: "member" });
-    expect(redeem).toHaveBeenCalledWith({ authority, resource: "wall", code });
-  });
-
-  it("does not contact the authority or redeem when the host app differs", async () => {
-    const { source, inspect, redeem } = setup();
-    const wrong = shareFragment({ kind: "invite", nodeId: authority, resourceId: "other", code, title: "private app title" });
-
-    const preview = await source.inspect(wrong);
-
-    expect(preview).toMatchObject({ resource: "app", otherApp: true, otherAppName: "private app title" });
-    expect(await preview!.join({ befriend: false })).toBe(false);
     expect(inspect).not.toHaveBeenCalled();
     expect(redeem).not.toHaveBeenCalled();
   });
 
-  it("uses the generic different-app preview without an invite title", async () => {
-    const { source, inspect, redeem } = setup();
-    const wrong = shareFragment({ kind: "invite", nodeId: authority, resourceId: "other", code });
-
-    const preview = await source.inspect(wrong);
-
-    expect(preview).toMatchObject({ resource: "app", otherApp: true });
-    expect(preview?.otherAppName).toBeUndefined();
-    expect(await preview!.join({ befriend: false })).toBe(false);
-    expect(inspect).not.toHaveBeenCalled();
-    expect(redeem).not.toHaveBeenCalled();
-  });
-
-  it("saves the opened text when unreachable and never claims waiting when storage fails", async () => {
-    const { source, redeem, values } = setup({ status: "unreachable" });
-    redeem.mockResolvedValue({ status: "unreachable" });
+  it("saves only after Join when unreachable and never claims waiting if storage fails", async () => {
+    const redeem = vi.fn(async (): Promise<InviteResult> => ({ status: "unreachable" }));
+    const peer = { invites: { redeem } } as unknown as Peer;
+    const store = storage();
+    const source = createJoinInviteSource(peer, { resourceId: "wall", storage: store });
     const preview = await source.inspect(text);
-    expect(await preview!.join({ befriend: true })).toBe("waiting");
-    expect([...values.values()].some(value => JSON.parse(value).includes(text))).toBe(true);
-    const peer = { invites: { inspect: async () => ({ status: "unreachable" }), redeem }, snapshot: async () => ({ friends: { groups: [] } }) } as unknown as Peer;
-    const failing = createJoinInviteSource(peer, { resourceId: "wall", storage: { getItem: () => null, setItem: () => { throw new Error("full"); } } });
-    await expect((await failing.inspect(text))!.join({ befriend: false })).rejects.toThrow();
+    expect(store.setItem).not.toHaveBeenCalled();
+    expect(await preview!.join({ befriend: false })).toBe("waiting");
+    expect(store.setItem).toHaveBeenCalledExactlyOnceWith("haruspex.waiting-invites", JSON.stringify([text]));
+    store.setItem.mockImplementationOnce(() => { throw new Error("full"); });
+    await expect(preview!.join({ befriend: false })).rejects.toThrow("full");
   });
 
-  it("rechecks the authority on join and does not befriend an existing friend", async () => {
-    const { source, redeem, addFriend, snapshot } = setup();
-    snapshot.mockResolvedValue({ friends: { groups: [{ friends: [{ person: { id: friendKey } }] }] } } as never);
-    const preview = await source.inspect(text);
-    expect(preview?.friend).toBe(true);
-    redeem.mockResolvedValue({ status: "revoked" });
-    expect(await preview!.join({ befriend: true })).toEqual({ status: "revoked" });
-    expect(addFriend).not.toHaveBeenCalled();
-  });
-
-  it.each(["refused", "throws"] as const)("keeps the join but reports a friend request that %s", async failure => {
-    const { source, addFriend } = setup();
-    if (failure === "refused") addFriend.mockResolvedValueOnce({ ok: false, reason: "refused", detail: code });
-    else addFriend.mockRejectedValueOnce(new Error(code));
-    const result = await (await source.inspect(text))!.join({ befriend: true });
-    expect(result).toEqual({ status: "joined", role: "member", friendRequestFailed: true });
-    expect(JSON.stringify(result)).not.toContain(code);
-  });
-
-  it("reports failed cleanup without losing the join or skipping the friend request", async () => {
-    const addFriend = vi.fn(async () => ({ ok: true as const }));
-    const peer = {
-      invites: {
-        inspect: async () => ({ status: "available", role: "viewer", bound: false }),
-        redeem: async () => ({ status: "joined", role: "viewer" }),
-      },
-      snapshot: async () => ({ friends: { groups: [] } }), addFriend,
-    } as unknown as Peer;
+  it("reports failed cleanup without losing the join", async () => {
+    const peer = { invites: { redeem: async () => ({ status: "joined", role: "viewer" }) } } as unknown as Peer;
     const source = createJoinInviteSource(peer, { resourceId: "wall", storage: {
       getItem: () => JSON.stringify([text]), setItem: () => { throw new Error(code); },
     } });
-    const result = await (await source.inspect(text))!.join({ befriend: true });
+    const result = await (await source.inspect(text))!.join({ befriend: false });
     expect(result).toEqual({ status: "joined", role: "viewer", storageCleanupFailed: true });
     expect(JSON.stringify(result)).not.toContain(code);
-    expect(addFriend).toHaveBeenCalledExactlyOnceWith(friendKey);
   });
 });

@@ -5,32 +5,29 @@ import { PeerIdScanner } from "../friends/peer-id-scanner.jsx";
 import { useT } from "../i18n/context.jsx";
 import { PersonRow } from "../people/person-row.jsx";
 import { Screen } from "../patterns/screen/index.jsx";
-import { Button, Checkbox } from "../primitives/index.js";
-import type { AppInviteStatus } from "../apps/app-directory.js";
+import { Button } from "../primitives/index.js";
 
 const log = logger("solid.request.join-invite");
 
 export interface JoinInviteSource {
-  /** reads what the pasted or scanned text offers; the person never supplies anything else. */
+  /** decodes only the pasted or scanned text, without checking with the authority. */
   inspect(text: string): Promise<{
     /** the inviter's card, when the invite carries one. */
     inviter?: PersonView;
-    resource: string;
-    role?: string;
-    /** the invite as the authority last reported it; absent reads as open. only an open invite can be used. */
-    status?: AppInviteStatus;
-    /** the inviter is already a friend, so there is nothing to offer. */
-    friend?: boolean;
+    /** the app name carried by the link, if any. */
+    resource?: string;
+    /** local app name for button and outcome copy when the link has no name. */
+    resourceName?: string;
     /** set when the host app is known and differs from the invite's app. */
     otherApp?: boolean;
     /** optional display-only title hint from the invite. */
     otherAppName?: string;
     /**
-     * `befriend` also asks the inviter to be friends; off unless the person ticks it. "waiting": the app
-     * could not be reached, so the opened text is kept on this device.
+     * joining only grants app access. "waiting": the app could not be reached,
+     * so the opened text is kept on this device.
      */
-    join(options: { befriend: boolean }): Promise<boolean | "waiting" |
-      { status: "joined"; role: string; storageCleanupFailed?: boolean; friendRequestFailed?: boolean } |
+    join(options: { befriend: false }): Promise<boolean | "waiting" |
+      { status: "joined"; role: string; storageCleanupFailed?: boolean } |
       { status: "used" | "expired" | "revoked" }>;
   } | null>;
 }
@@ -41,16 +38,17 @@ const MAX_INPUT = 8192;
 export function JoinInvite(props: { source?: JoinInviteSource; text?: string; onClose(outcome?: "joined" | "waiting", text?: string): void }) {
   const t = useT();
   const [text, setText] = createSignal(props.text ?? "");
-  const [befriend, setBefriend] = createSignal(false);
   const [preview, setPreview] = createSignal<Awaited<ReturnType<JoinInviteSource["inspect"]>>>();
   const [busy, setBusy] = createSignal(false);
   const [joining, setJoining] = createSignal(false);
   const [error, setError] = createSignal(false);
+  const [rejection, setRejection] = createSignal<"used" | "expired" | "revoked">();
   const [done, setDone] = createSignal<"joined" | "waiting">();
   const [grantedRole, setGrantedRole] = createSignal<string>();
-  const [warnings, setWarnings] = createSignal<{ storageCleanupFailed?: boolean; friendRequestFailed?: boolean }>({});
+  const [storageCleanupFailed, setStorageCleanupFailed] = createSignal(false);
   const [scanning, setScanning] = createSignal(false);
   const [camera, setCamera] = createSignal(false);
+  const resource = () => preview()?.resource ?? preview()?.resourceName ?? t("apps-kind");
   let generation = 0;
   onMount(() => setCamera(typeof navigator.mediaDevices?.getUserMedia === "function"));
   onCleanup(() => { generation++; });
@@ -58,7 +56,7 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
     generation++;
     setBusy(false);
     setPreview(undefined);
-    setBefriend(false);
+    setRejection(undefined);
     setError(false);
     update();
   };
@@ -88,19 +86,19 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
   onMount(() => { if (text() && props.source) void inspect(); });
   const join = async () => {
     const invitation = preview();
-    if (!invitation) return;
+    if (!invitation || invitation.otherApp || rejection() || busy()) return;
     const current = ++generation;
     setBusy(true);
     setJoining(true);
     setError(false);
     try {
-      const joined = await invitation.join({ befriend: befriend() });
+      const joined = await invitation.join({ befriend: false });
       if (current !== generation) return;
       if (typeof joined === "object" && joined.status !== "joined") {
-        setPreview({ ...invitation, status: joined.status });
+        setRejection(joined.status);
       } else {
-        setGrantedRole(typeof joined === "object" ? joined.role : invitation.role);
-        setWarnings(typeof joined === "object" ? joined : {});
+        setGrantedRole(typeof joined === "object" ? joined.role : undefined);
+        setStorageCleanupFailed(typeof joined === "object" && !!joined.storageCleanupFailed);
         setDone(joined === "waiting" ? "waiting" : joined ? "joined" : undefined);
         setError(!joined);
       }
@@ -130,26 +128,19 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
           <Button variant="primary" disabled={!props.source || !text().trim() || busy()} onClick={() => { void inspect(); }}>{t("invite-join-review")}</Button>
         </div>}>
           {invitation => {
-            const inviter = () => invitation().inviter?.name;
-            // only an open invite without a known app mismatch can be used.
-            const blocked = () => invitation().otherApp ? invitation().otherAppName
-              ? t("invite-join-other-app", { app: invitation().otherAppName! })
-              : t("invite-join-other-app-generic")
-              : invitation().status && invitation().status !== "open"
-                ? inviter()
-                  ? t(`invite-join-${invitation().status as "used" | "expired" | "revoked"}`, { name: inviter()! })
-                  : t(`invite-join-${invitation().status as "used" | "expired" | "revoked"}-generic`)
-                : undefined;
+            const blocked = () => {
+              const { otherApp, otherAppName } = invitation();
+              const status = rejection();
+              if (otherApp) return otherAppName ? t("invite-join-other-app", { app: otherAppName }) : t("invite-join-other-app-generic");
+              return status && t(`invite-join-${status}-generic`);
+            };
             return <div class="hx-join-invite__preview">
-              <p><i>{invitation().role
-                ? t("invite-join-preview", { resource: invitation().resource, role: invitation().role! })
-                : invitation().resource}</i></p>
+              <p class="hx-hint">{t("invite-join-unverified")}</p>
+              <Show when={invitation().resource}>{name => <p><i>{name()}</i></p>}</Show>
               <Show when={invitation().inviter}>{person => <><p>{t("invite-join-preview-from")}</p><PersonRow person={person()} /></>}</Show>
-              <Show when={blocked()} fallback={<>
-                <Show when={!invitation().friend && invitation().inviter}>{person => <Checkbox label={t("invite-join-befriend", { name: person().name })}
-                  checked={befriend()} disabled={busy()} onChange={setBefriend} />}</Show>
-                <Button variant="primary" disabled={busy()} onClick={() => { void join(); }}>{t("invite-join-confirm", { resource: invitation().resource })}</Button>
-              </>}>{reason => <p role="alert">{reason()}</p>}</Show>
+              <Show when={blocked()} fallback={
+                <Button variant="primary" disabled={busy()} onClick={() => { void join(); }}>{t("invite-join-confirm", { resource: resource() })}</Button>
+              }>{reason => <p role="alert">{reason()}</p>}</Show>
             </div>;
           }}
         </Show>
@@ -163,10 +154,10 @@ export function JoinInvite(props: { source?: JoinInviteSource; text?: string; on
       </Show>
     </>}>
       <p role="status">{done() === "waiting"
-        ? t("invite-join-waiting", { resource: preview()?.resource ?? "" })
-        : t("invite-join-success", { resource: preview()?.resource ?? "", role: grantedRole() ?? "" })}</p>
-      <Show when={warnings().friendRequestFailed}><p role="alert">{t("invite-join-friend-failed")}</p></Show>
-      <Show when={warnings().storageCleanupFailed}><p role="alert">{t("invite-join-cleanup-failed")}</p></Show>
+        ? t("invite-join-waiting", { resource: resource() })
+        : grantedRole() ? t("invite-join-success", { resource: resource(), role: grantedRole()! })
+          : t("invite-join-success-generic", { resource: resource() })}</p>
+      <Show when={storageCleanupFailed()}><p role="alert">{t("invite-join-cleanup-failed")}</p></Show>
       <Button variant="secondary" onClick={() => props.onClose(done(), text())}>{t("invite-join-close")}</Button>
     </Show>
   </Screen>;

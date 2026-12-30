@@ -196,7 +196,7 @@ export function InboxList(props: InboxListProps) {
         : translate(key, values);
     };
     return <div ref={element => { row = element; }}><Row tabIndex={props.entry ? undefined : -1} unread={entry().state === "unread"} title={summary()}
-      subtitle={<Show when={person()}>{value => <PersonProfileRef person={value()} />}</Show>}
+      subtitle={<Show when={person()}>{value => <PersonProfileRef person={value()} showDetail={!!value().profile} />}</Show>}
       detail={details()} meta={outbox() ? t("inbox-outbox-sent", { when: date(outbox()!.firstSentAt) }) : date(entry().createdAt)}
       trailing={<Show when={props.outbox && retryable()}><Button variant="secondary" onClick={retry}>
         {t("inbox-outbox-retry")}

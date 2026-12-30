@@ -1,9 +1,10 @@
 import type { z } from "zod";
 import type { IdentityRef } from "../devices/ops.js";
 import type { PeerKey } from "../identity/index.js";
+import { JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
 import type { Clock } from "../peer/ports.js";
 import { DEFAULT_RECORD_LIMITS } from "../record/extra.js";
-import type { DeltaOperation, SocialDelta, SocialSnapshot, SocialStore, SocialTransaction } from "../social/core/contracts.js";
+import type { DeltaOperation, OpaqueSocialRecord, SocialDelta, SocialSnapshot, SocialStore, SocialTransaction } from "../social/core/contracts.js";
 import { RecordIdSchema } from "../social/core/primitives.js";
 import { isJsonValue } from "../social/policy/json.js";
 import { encodeHlc, parseHlc, receive, tick, type Hlc } from "./hlc.js";
@@ -24,6 +25,7 @@ type MergedKind = FieldsKind | "chat_mute";
 const FIELDS_KINDS = ["own_profile", "peer_settings"] as const;
 const SOCIAL_KINDS = ["friend_edge", "pending_request", "outbound_request"] as const;
 const OPAQUE_KINDS = ["device_activity", "chat_read", "chat_mute", "ignored_identity", "inbox_entry_state"] as const;
+const JOINED_CLOCK = "sync_joined_app_clock";
 const noticeLimits = { ...DEFAULT_RECORD_LIMITS, maxBytes: 512 * 1024 };
 
 function socialRows({ edges, pendingRequests, outboundRequests }: SocialSnapshot): SocialSyncRecord[] {
@@ -104,7 +106,7 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
     return retainNotices(row ? noticeSchema.parse(row.value) : [], clock.now());
   }
 
-  async function all(tx: SocialTransaction) {
+  async function all(tx: SocialTransaction, captureJoined = false) {
     const social = new Map<string, SocialSyncRecord>();
     const records = new Map(socialRows(await tx.load(scope, "sync")).map((row) => {
       const projected = projectSocialRecord(row);
@@ -120,7 +122,46 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
     for (const kind of OPAQUE_KINDS) {
       for (const record of await opaqueRows(tx, kind)) records.set(rowKey(record), record);
     }
-    return { social, records };
+    let captured = false;
+    const before = local;
+    for (const row of await tx.listOpaque(JOINED_APP_KIND, DEFAULT_RECORD_LIMITS)) {
+      if (row.version !== 1) continue;
+      const { stamp, marked } = await joinedStamp(tx, row);
+      const record = projectJoined(row, stamp);
+      if (!record) continue;
+      records.set(rowKey(record), record);
+      if (captureJoined && !marked) {
+        await saveJoinedStamp(tx, record);
+        if (record.record.hlc > encodeHlc(local)) local = receive(local, stamp, clock.now());
+        captured = true;
+      }
+    }
+    if (before !== local) await putOpaque(tx, "sync_clock", encodeHlc(local), clock.now());
+    return { social, records, captured };
+  }
+
+  async function joinedStamp(tx: SocialTransaction, row: OpaqueSocialRecord) {
+    const marker = await tx.loadOpaque(JOINED_CLOCK, row.id, DEFAULT_RECORD_LIMITS);
+    const [revision, hlc] = Array.isArray(marker?.value) ? marker.value : [];
+    const previous = typeof hlc === "string" ? parseHlc(hlc) : undefined;
+    if (previous && revision === row.revision) return { stamp: previous, marked: true };
+    // legacy capture uses the stored write time, never the time of discovery.
+    const fallback: Hlc = [row.updatedAt, Number(row.deletedAt !== null), device];
+    const stamp = previous && typeof revision === "number" && revision < row.revision && encodeHlc(fallback) <= encodeHlc(previous)
+      ? tick([previous[0], previous[1], device], fallback[0]) : fallback;
+    return { stamp, marked: false };
+  }
+
+  function projectJoined(row: OpaqueSocialRecord, stamp: Hlc) {
+    return parseSyncRecord({ kind: JOINED_APP_KIND, record: {
+      id: row.id, v: row.version, rev: row.revision, updated_at: row.updatedAt, deleted_at: row.deletedAt,
+      hlc: encodeHlc(stamp), origin: stamp[2], value: row.value,
+    } });
+  }
+
+  function saveJoinedStamp(tx: SocialTransaction, { record: { id, rev, hlc } }: SyncRecord) {
+    // the opaque joined row alone owns the value and deletion; bind this HLC to its local revision.
+    return putOpaque(tx, JOINED_CLOCK, [rev, hlc], clock.now(), undefined, id);
   }
 
   async function opaqueRows(tx: SocialTransaction, kind: typeof OPAQUE_KINDS[number]): Promise<SyncRecord[]> {
@@ -247,7 +288,23 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
         return { records: [...records.values()], changed };
       }, ({ changed }) => changed);
     },
-    list: () => transact(async (tx) => [...(await all(tx)).records.values()]),
+    list: async () => {
+      const { records } = await transact((tx) => all(tx, true), ({ captured }) => captured);
+      return [...records.values()];
+    },
+    async stampJoinedApp(tx: SocialTransaction, row: OpaqueSocialRecord, previous: OpaqueSocialRecord | null) {
+      if (previous) {
+        const { stamp } = await joinedStamp(tx, previous);
+        if (encodeHlc(stamp) > encodeHlc(local)) local = [stamp[0], stamp[1], device];
+      }
+      const stamp = tick(local, row.updatedAt);
+      const next = projectJoined(row, stamp);
+      if (!next) return;
+      local = stamp;
+      await saveJoinedStamp(tx, next);
+      await putOpaque(tx, "sync_clock", encodeHlc(local), row.updatedAt);
+      return next;
+    },
     fieldRecord: (kind: FieldsKind) => transact((tx) => readFieldRecord(tx, kind)),
     writeFields: (kind: FieldsKind, change: Record<string, unknown>) => transact((tx) => updateFields(tx, kind, change), Boolean),
     /** use the verified requester identity; a device or relay key is not the requester. */
@@ -348,8 +405,19 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
         }
         if (!("record" in merged)) continue;
         result.truncated += merged.dropped ?? 0;
-        const next = merged.restamp ? mark(merged.record, now) : merged.record;
-        if (next.kind === "own_profile" || next.kind === "peer_settings" ||
+        let next = merged.restamp ? mark(merged.record, now) : merged.record;
+        if (next.kind === JOINED_APP_KIND) {
+          const { id, updated_at, deleted_at, value } = next.record;
+          const key = RecordIdSchema.parse(id);
+          const previous = await tx.loadOpaque(JOINED_APP_KIND, key, DEFAULT_RECORD_LIMITS);
+          if ((previous && previous.version !== 1) || !isJsonValue(value)) { result.ignored++; continue; }
+          const rev = (previous?.revision ?? -1) + 1;
+          await tx.compareExchangeOpaque(JOINED_APP_KIND, key, previous?.revision ?? null, {
+            id: key, recordKind: JOINED_APP_KIND, version: 1, value, updatedAt: updated_at, deletedAt: deleted_at, revision: rev,
+          }, DEFAULT_RECORD_LIMITS);
+          next = { ...next, record: { ...next.record, rev } };
+          await saveJoinedStamp(tx, next);
+        } else if (next.kind === "own_profile" || next.kind === "peer_settings" ||
             OPAQUE_KINDS.some((kind) => kind === next.kind)) {
           await putOpaque(tx, next.kind, next, now, undefined, next.record.id);
         } else {

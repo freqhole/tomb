@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::hlc::{parse_hlc, MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER};
 use super::labels;
+use super::messages::JOINED_APP_KIND;
 use crate::record::Envelope;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -49,7 +50,7 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
         "peer_settings" => &["audience", "relay_use", "requests", "notification_policy"],
         "chat_mute" => &["muted"],
         "friend_edge" | "pending_request" | "outbound_request" | "device_activity"
-        | "chat_read" | "ignored_identity" | "inbox_entry_state" => &[],
+        | "chat_read" | "ignored_identity" | "inbox_entry_state" | JOINED_APP_KIND => &[],
         _ => return invalid,
     };
     let incoming = &remote.record;
@@ -88,6 +89,14 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
     };
     let held = &local.record;
     let newer = env.hlc > held.envelope.hlc;
+    if remote.kind == JOINED_APP_KIND {
+        // the opaque store's CAS revision belongs to the device, not the shared write.
+        return if newer {
+            MergeResult::Take(remote.clone())
+        } else {
+            MergeResult::Keep
+        };
+    }
     let rev = env.rev.max(held.envelope.rev);
     if remote.kind == "ignored_identity" && env.updated_at != held.envelope.updated_at {
         // expiry advances the HLC, but cannot erase a newer ignore.

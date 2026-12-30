@@ -117,6 +117,21 @@ impl ResourceHost for FixtureResourceHost {
             .cloned())
     }
 
+    async fn register_app_requester(
+        &self,
+        resource: &Resource,
+        identity: &PeerKey,
+        _device: &PeerKey,
+        _now: i64,
+    ) -> Result<bool, StoreError> {
+        // this fixture keeps grants by peer key, so it has no separate identity rows.
+        self.policy(resource).await?;
+        Ok(!self
+            .standing(resource, identity)
+            .await?
+            .is_some_and(|row| row.role == Role::Blocked || row.removed_at.is_some()))
+    }
+
     async fn admit(
         &self,
         resource: &Resource,

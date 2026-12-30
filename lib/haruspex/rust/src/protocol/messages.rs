@@ -265,6 +265,15 @@ define_core_messages! {
             op: InviteOp => ("op", "z.enum(['inspect', 'redeem'])"),
             resource_id: String => ("resourceId", "z.string().min(1).max(256)"),
             code: String => ("code", "z.string().min(16).max(128)"),
+            #[serde(default, skip_serializing_if = "Option::is_none", with = "authority")]
+            authority: Option<Vec<DeviceOp>> => ("authority", "FriendAuthorityWireSchema.optional()"),
+            #[serde(
+                default,
+                skip_serializing_if = "Option::is_none",
+                deserialize_with = "deserialize_profile_ext",
+                serialize_with = "serialize_profile_ext"
+            )]
+            ext: Option<Ext> => ("ext", "ProfileExtSchema"),
         },
 
         /// the authority's answer to an invite request; never echoes the code.
@@ -472,6 +481,8 @@ define_core_messages! {
             scope: WireKnockScope => ("scope", "WireKnockScopeSchema"),
             #[serde(skip_serializing_if = "Option::is_none")]
             app: Option<String> => ("app", "z.string().max(256).optional()"),
+            #[serde(default, skip_serializing_if = "Option::is_none", with = "authority")]
+            authority: Option<Vec<DeviceOp>> => ("authority", "FriendAuthorityWireSchema.optional()"),
             #[serde(
                 default,
                 skip_serializing_if = "Option::is_none",

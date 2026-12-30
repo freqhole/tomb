@@ -8,23 +8,37 @@ use sqlx::SqlitePool;
 
 use crate::{
     acl::{
-        sqlite::SqliteGrantStore, GrantStore, Resource, ResourceHost, ResourcePolicy, RoleGrant,
-        Subject,
+        sqlite::SqliteGrantStore, GrantStore, Resource, ResourceHost, ResourceKnockPolicy,
+        ResourcePolicy, RoleGrant, Subject,
+    },
+    devices::{
+        create_add_key, create_genesis, create_remove_key, DeviceOp, MemoryDeviceOpStore, NewDevice,
     },
     identity::{sqlite::SqliteIdentityStore, DeviceNode, Ed25519Signer, Identity, IdentityStore},
+    inbox::{AppPatch, AppVisibility},
     invite::{
         sqlite::SqliteInviteStore, AppInviteStatus, InviteCode, InviteCodeType,
         InviteManagementError, InviteStore, ManagedInviteStore, NewResourceInvite,
     },
-    knock::{sqlite::SqliteKnockStore, KnockDirection, KnockScope, KnockStatus, KnockStore},
-    peer::{Clock, PeerCore, PeerOptions, Transport},
-    protocol::{CoreMessage, FriendzMessage, InviteOp},
-    social::{MemorySocialStore, SenderProfile, UnixMillis},
+    knock::{
+        sqlite::SqliteKnockStore, KnockDirection, KnockScope, KnockStatus, KnockStore,
+        MemoryKnockStore,
+    },
+    peer::{Clock, InviteInput, InviteResult, PeerCore, PeerDeviceOptions, PeerOptions, Transport},
+    protocol::{CoreMessage, FriendzMessage, InviteOp, WireKnockScope},
+    record::Ext,
+    social::{
+        DeltaOperation, MemorySocialStore, ProfileAudience, ProfileDisclosureRule, ProfileField,
+        Reachability, RequestId, SenderProfile, SocialDelta, SocialPolicy, SocialRecord,
+        UnixMillis, REQUEST_PROFILE_KEY,
+    },
     sqlite::admin::SqliteAdminAuthority,
     testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
 };
 
 use super::*;
+
+mod app_leave;
 
 struct Events;
 impl crate::api::knocks::KnockEvents for Events {
@@ -69,6 +83,13 @@ fn other() -> AdminResource {
     }
 }
 
+fn hub() -> AdminResource {
+    AdminResource {
+        kind: AdminResourceKind::Hub,
+        id: "wall".into(),
+    }
+}
+
 fn options(role: Role) -> AdminInviteOptions {
     AdminInviteOptions {
         role,
@@ -78,6 +99,515 @@ fn options(role: Role) -> AdminInviteOptions {
         uses: None,
         recipient: None,
     }
+}
+
+#[tokio::test]
+async fn remote_admin_uses_live_app_authority_on_the_authenticated_stream() {
+    use crate::{
+        api::wire_id,
+        peer::Stream,
+        protocol::{decode_with_registry, kinds::admin, RegisteredMessage},
+    };
+
+    fn request(command: Value) -> Value {
+        json!({
+            "type": "haruspex:admin-request", "v": 1, "method": "admin",
+            "params": { "resource": wall(), "request": command },
+        })
+    }
+
+    async fn exchange(stream: &dyn Stream, request: Value) -> Vec<u8> {
+        stream
+            .send(serde_json::to_vec(&request).unwrap())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), stream.next_frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn result(stream: &dyn Stream, command: Value) -> Value {
+        let reply = exchange(stream, request(command)).await;
+        let decoded =
+            decode_with_registry(serde_json::from_slice(&reply).unwrap(), admin::KINDS).unwrap();
+        let RegisteredMessage::Registered(admin::AdminMessage::Reply {
+            result: admin::AdminResult::Ok { value },
+            ..
+        }) = decoded
+        else {
+            panic!("expected a successful reply, got {decoded:?}");
+        };
+        value
+    }
+
+    let scenario: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/scenarios/admin/remote-admin.json"
+    ))
+    .unwrap();
+    let setup = Setup::new().await;
+    let linked = Arc::new(Ed25519Signer::from_seed(&[45; 32]));
+    let linked_node = linked.key().canonical_text().unwrap();
+    let identities = SqliteIdentityStore::new(setup.pool.clone());
+    identities
+        .add_device(DeviceNode {
+            identity_id: setup.people["nancy"].1,
+            node_id: linked_node.clone(),
+            instance_name: None,
+            created_at: 1,
+            last_seen_at: 1,
+            deleted_at: None,
+        })
+        .await
+        .unwrap();
+
+    let host = setup.host().admin(wall()).await.unwrap();
+    let nancy = wire_id(setup.people["nancy"].1);
+    let sluggo = wire_id(setup.people["sluggo"].1);
+    let grants = SqliteGrantStore::new(setup.pool.clone());
+    for resource in [Resource::app("wall"), Resource::instance()] {
+        grants
+            .grant(RoleGrant {
+                subject: Subject::Identity {
+                    identity_id: setup.people["nancy"].1,
+                },
+                resource,
+                role: Role::Admin,
+                granted_by: "seed".into(),
+                granted_at: 1,
+                expires_at: None,
+                removed_at: None,
+            })
+            .await
+            .unwrap();
+    }
+    PeerAdmin::open(
+        setup.authority.clone(),
+        linked.key().clone(),
+        setup.clock.clone(),
+        hub(),
+        None,
+    )
+    .await
+    .unwrap()
+    .list_invites(false)
+    .await
+    .unwrap();
+
+    let pending = Uuid::new_v4();
+    let requester = setup.key("fritzi");
+    SqliteKnockStore::new(setup.pool.clone())
+        .create_knock_with_id(
+            pending,
+            &requester.canonical_text().unwrap(),
+            KnockDirection::Inbound,
+            KnockScope::Resource {
+                resource_id: "wall".into(),
+                requested_role: Some(Role::Member),
+            },
+            "may i join?".into(),
+            setup.now(),
+            0,
+            Some(json!({ "app": "wall", "identity": requester })),
+        )
+        .await
+        .unwrap();
+
+    let transport = Arc::new(setup.net.transport_for(linked.key().clone()));
+    let mut remote_options = setup.peer_options("nancy", linked);
+    remote_options.transport = transport.clone();
+    let _remote = PeerCore::open(remote_options).unwrap();
+    let stream = transport.dial(&setup.key("agnes")).await.unwrap();
+    let list = json!({ "kind": "list_members" });
+    let rows = result(stream.as_ref(), list.clone()).await;
+    assert!(rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == nancy && row["role"] == "admin"));
+    let rows = result(stream.as_ref(), json!({ "kind": "list_requests" })).await;
+    assert_eq!(rows[0]["id"], pending.to_string());
+    result(
+        stream.as_ref(),
+        json!({
+            "kind": "decide", "id": pending, "decision": { "kind": "accept", "role": "member" },
+        }),
+    )
+    .await;
+    let admitted = setup.standing("fritzi").await.unwrap();
+    assert_eq!(admitted.role, Role::Member);
+    assert_eq!(admitted.granted_by, linked_node);
+    assert_eq!(
+        result(stream.as_ref(), json!({ "kind": "list_requests" })).await,
+        json!([])
+    );
+
+    let code = setup.generate(options(Role::Member)).await;
+    let invite = result(
+        stream.as_ref(),
+        json!({ "kind": "invite_payload", "code": code }),
+    )
+    .await;
+    assert_eq!(invite["nodeId"], json!(setup.key("agnes")));
+    result(
+        stream.as_ref(),
+        json!({ "kind": "change_role", "id": sluggo, "role": "viewer" }),
+    )
+    .await;
+    assert_eq!(setup.standing("sluggo").await.unwrap().role, Role::Viewer);
+
+    let mut refused = request(list.clone());
+    refused["method"] = json!("removeDevice");
+    let unavailable = exchange(stream.as_ref(), refused).await;
+    assert_eq!(
+        serde_json::from_slice::<Value>(&unavailable).unwrap(),
+        scenario["unavailable"]
+    );
+    assert_eq!(
+        exchange(
+            stream.as_ref(),
+            request(json!({
+                "kind": "change_role", "id": sluggo, "role": "root"
+            }))
+        )
+        .await,
+        unavailable
+    );
+
+    for patch in scenario["refused"].as_array().unwrap() {
+        let mut frame = request(list.clone());
+        frame
+            .as_object_mut()
+            .unwrap()
+            .extend(patch.as_object().unwrap().clone());
+        assert_eq!(
+            exchange(stream.as_ref(), frame).await,
+            unavailable,
+            "{patch}"
+        );
+    }
+    let mut nested = request(list.clone());
+    nested["params"]["authority"] = json!(setup.key("zelda"));
+    assert_eq!(exchange(stream.as_ref(), nested).await, unavailable);
+    assert_eq!(
+        setup
+            .net
+            .dial_count(&setup.key("agnes"), &setup.key("zelda")),
+        0
+    );
+
+    let nonadmin = setup
+        .net
+        .transport_for(setup.key("sluggo"))
+        .dial(&setup.key("agnes"))
+        .await
+        .unwrap();
+    let edit = request(json!({ "kind": "change_role", "id": sluggo, "role": "admin" }));
+    let mut forged = edit.clone();
+    forged["params"]["actor"] = json!(setup.key("nancy"));
+    assert_eq!(exchange(nonadmin.as_ref(), forged).await, unavailable);
+    assert_eq!(exchange(nonadmin.as_ref(), edit).await, unavailable);
+    assert_eq!(setup.standing("sluggo").await.unwrap().role, Role::Viewer);
+
+    host.change_member_role(&nancy, Role::Member, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        exchange(stream.as_ref(), request(list.clone())).await,
+        unavailable
+    );
+    host.change_member_role(&nancy, Role::Admin, None)
+        .await
+        .unwrap();
+    result(stream.as_ref(), list.clone()).await;
+    identities.remove_device(&linked_node).await.unwrap();
+    assert_eq!(
+        exchange(stream.as_ref(), request(list.clone())).await,
+        unavailable
+    );
+    let primary = setup
+        .net
+        .transport_for(setup.key("nancy"))
+        .dial(&setup.key("agnes"))
+        .await
+        .unwrap();
+    result(primary.as_ref(), list.clone()).await;
+    host.remove_member(&nancy, None).await.unwrap();
+    assert_eq!(exchange(primary.as_ref(), request(list)).await, unavailable);
+    let mut last_admin = request(json!({ "kind": "remove", "id": nancy }));
+    last_admin["params"]["resource"] = json!(other());
+    assert_eq!(exchange(primary.as_ref(), last_admin).await, unavailable);
+    assert_eq!(
+        setup
+            .authority
+            .admission()
+            .standing(&Resource::app("other"), &setup.key("nancy"))
+            .await
+            .unwrap()
+            .unwrap()
+            .role,
+        Role::Admin
+    );
+    primary.close();
+    nonadmin.close();
+    stream.close();
+}
+
+#[tokio::test]
+async fn remote_admin_bridge_routes_same_app_to_exact_hosts_as_the_phone() {
+    use crate::{api::wire_id, peer::PeerBridge};
+
+    let mut home = Setup::new().await;
+    let mut away = Setup::new().await;
+    drop(away.host.take());
+    away.net = home.net.clone();
+    away.host = Some(away.peer("nancy"));
+
+    let root = home.people["agnes"].0.clone();
+    let phone = Arc::new(Ed25519Signer::from_seed(&[45; 32]));
+    let node = phone.key().canonical_text().unwrap();
+    for site in [&home, &away] {
+        SqliteIdentityStore::new(site.pool.clone())
+            .add_device(DeviceNode {
+                identity_id: site.people["agnes"].1,
+                node_id: node.clone(),
+                instance_name: None,
+                created_at: 1,
+                last_seen_at: 1,
+                deleted_at: None,
+            })
+            .await
+            .unwrap();
+    }
+    let genesis = create_genesis(&root).unwrap();
+    let add = create_add_key(
+        root.key(),
+        &root,
+        NewDevice::Signer(&phone),
+        vec![genesis.id.clone()],
+        home.clock.now(),
+        None,
+    )
+    .unwrap();
+    let devices = device_options(root.key(), &[genesis, add]).await;
+    drop(home.host.take());
+    let mut host = home.peer_options("agnes", root.clone());
+    host.devices = Some(devices.clone());
+    home.authority.bind(&mut host);
+    home.host = Some(PeerCore::open(host).unwrap());
+
+    let mut client = home.peer_options("phone", phone.clone());
+    client.store = Arc::new(MemorySocialStore::new(root.key().clone()).unwrap());
+    client.devices = Some(devices);
+    home.authority.bind(&mut client);
+    let bridge = PeerBridge::new(PeerCore::open(client).unwrap());
+    let home_key = home.key("agnes");
+    let away_key = away.key("nancy");
+    let list = json!({"kind": "list_members"});
+    assert_eq!(
+        admin_call(&bridge, "wall", json!({"kind": "open"})).await["ok"],
+        true
+    );
+    let local = admin_call(&bridge, "wall", list.clone()).await;
+    assert_eq!(local["ok"], true);
+    assert!(bridge
+        .handle(json!({"method": "administeredResources", "params": {}}))
+        .await["value"]
+        .as_array()
+        .unwrap()
+        .contains(&json!(wall())));
+
+    let call = |params: Value| bridge.handle(json!({"method": "admin", "params": params}));
+    for (authority, resource, request) in [
+        (json!(home_key), json!(wall()), json!({"kind": "open"})),
+        (json!(home_key), json!(hub()), list.clone()),
+        (
+            json!(home_key),
+            json!({"kind": "app", "id": ""}),
+            list.clone(),
+        ),
+        (
+            json!(home_key),
+            json!(wall()),
+            json!({"kind": "administeredResources"}),
+        ),
+        (
+            json!(home_key),
+            json!(wall()),
+            json!({"kind": "list_members", "authority": away_key}),
+        ),
+        (Value::Null, json!(wall()), list.clone()),
+        (json!("bad key"), json!(wall()), list.clone()),
+    ] {
+        let reply =
+            call(json!({"authority": authority, "resource": resource, "request": request})).await;
+        assert_eq!(reply["error"]["code"], "bad_request", "{reply}");
+    }
+    assert!(home.net.dials_from(phone.key()).is_empty());
+
+    let routed = |authority: &PeerKey, request: Value| {
+        call(json!({"authority": authority, "resource": wall(), "request": request}))
+    };
+    let expiry = json!({"kind": "request_expiry"});
+    let capability = json!({"ok": true, "value": "absolute"});
+    assert_eq!(
+        admin_call(&bridge, "wall", expiry.clone()).await,
+        capability
+    );
+    assert_eq!(routed(&home_key, expiry.clone()).await, capability);
+
+    let tap = home.net.tap();
+    assert_eq!(routed(&home_key, list.clone()).await, local);
+    let remote = routed(&away_key, list.clone()).await;
+    assert_eq!(remote["ok"], true);
+    let sluggo = wire_id(away.people["sluggo"].1);
+    assert!(remote["value"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == sluggo));
+    assert_ne!(remote, local);
+
+    let change = json!({"kind": "change_role", "id": sluggo, "role": "viewer"});
+    assert_eq!(routed(&away_key, change.clone()).await["ok"], true);
+    assert_eq!(away.standing("sluggo").await.unwrap().role, Role::Viewer);
+    assert_eq!(home.standing("sluggo").await.unwrap().role, Role::Member);
+    SqliteIdentityStore::new(away.pool.clone())
+        .remove_device(&node)
+        .await
+        .unwrap();
+    assert_eq!(routed(&away_key, expiry).await["error"]["code"], "failed");
+    assert_eq!(
+        home.net.dials_from(phone.key()),
+        HashMap::from([(home_key, 2), (away_key, 3)])
+    );
+    let frames = tap.lock().unwrap();
+    let requests: Vec<Value> = frames
+        .iter()
+        .filter_map(|frame| {
+            let value: Value = serde_json::from_slice(frame).ok()?;
+            (value["type"] == "haruspex:admin-request").then_some(value)
+        })
+        .collect();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(
+        requests[2]["params"],
+        json!({"resource": wall(), "request": change})
+    );
+}
+
+#[tokio::test]
+async fn remote_admin_bridge_fails_closed_on_the_first_reply_and_does_not_retry() {
+    use crate::peer::PeerBridge;
+
+    let mut setup = Setup::new().await;
+    let bridge = PeerBridge::new(setup.host.take().unwrap());
+    let caller = setup.key("agnes");
+    let target = setup.key("zelda");
+    let transport = setup.net.transport_for(target.clone());
+    let write = json!({"kind": "change_role", "id": "target", "role": "viewer"});
+    let call = |write: Value| {
+        bridge.handle(json!({
+            "method": "admin",
+            "params": {"authority": target, "resource": wall(), "request": write}
+        }))
+    };
+    let unavailable = json!({
+        "ok": false,
+        "error": {"code": "failed", "message": "remote administration unavailable"}
+    });
+    let invoke = || tokio::time::timeout(Duration::from_secs(2), call(write.clone()));
+    assert_eq!(invoke().await.unwrap(), unavailable);
+    assert_eq!(setup.net.dial_count(&caller, &target), 1);
+
+    let oversized = "x".repeat(16 * 1024 * 1024);
+    assert_eq!(
+        call(json!({"kind": "remove", "id": oversized})).await,
+        unavailable
+    );
+    assert_eq!(setup.net.dial_count(&caller, &target), 1);
+
+    let responses = [
+        Some(b"{".to_vec()),
+        Some(
+            serde_json::to_vec(&json!({
+                "type": "haruspex:admin-reply", "v": 2, "result": {"status": "ok", "value": null}
+            }))
+            .unwrap(),
+        ),
+        Some(
+            serde_json::to_vec(&json!({
+                "type": "haruspex:admin-reply", "v": 1, "result": {"status": "unavailable"}
+            }))
+            .unwrap(),
+        ),
+        Some(vec![b' '; 16 * 1024 * 1024 + 1]),
+        None,
+    ];
+    for (index, response) in responses.into_iter().enumerate() {
+        let expected = caller.clone();
+        let registration = transport.on_stream(Arc::new(move |from, stream| {
+            let response = response.clone();
+            assert_eq!(from, expected);
+            Box::pin(async move {
+                assert!(stream.next_frame().await?.is_some());
+                if let Some(response) = response {
+                    stream.send(response).await?;
+                    assert!(stream.next_frame().await?.is_none());
+                } else {
+                    stream.close();
+                }
+                Ok(())
+            })
+        }));
+        assert_eq!(invoke().await.unwrap(), unavailable);
+        assert_eq!(setup.net.dial_count(&caller, &target), index + 2);
+        setup.net.settle().await.unwrap();
+        registration.cancel();
+    }
+
+    let received = Arc::new(tokio::sync::Notify::new());
+    let registration = transport.on_stream(Arc::new({
+        let received = received.clone();
+        move |_, stream| {
+            let received = received.clone();
+            Box::pin(async move {
+                assert!(stream.next_frame().await?.is_some());
+                received.notify_one();
+                assert!(stream.next_frame().await?.is_none());
+                Ok(())
+            })
+        }
+    }));
+    let (reply, ()) = tokio::join!(invoke(), async {
+        tokio::time::timeout(Duration::from_secs(2), received.notified())
+            .await
+            .unwrap();
+        setup.clock.advance(10_000).unwrap();
+    });
+    assert_eq!(reply.unwrap(), unavailable);
+    assert_eq!(setup.net.dial_count(&caller, &target), 7);
+    setup.net.settle().await.unwrap();
+    registration.cancel();
+
+    // the four received failures already used four slots in the shared per-device budget.
+    let registration = transport.on_stream(Arc::new(|_, stream| {
+        Box::pin(async move {
+            assert!(stream.next_frame().await?.is_some());
+            stream.send(br#"{"type":"haruspex:admin-reply","v":1,"result":{"status":"ok","value":null}}"#.to_vec()).await?;
+            assert!(stream.next_frame().await?.is_none());
+            Ok(())
+        })
+    }));
+    for _ in 0..15 {
+        assert_eq!(invoke().await.unwrap(), json!({"ok": true, "value": null}));
+    }
+    assert_eq!(call(json!({"kind": "request_expiry"})).await, unavailable);
+    assert_eq!(invoke().await.unwrap(), unavailable);
+    assert_eq!(setup.net.dial_count(&caller, &target), 24);
+    setup.net.settle().await.unwrap();
+    registration.cancel();
 }
 
 async fn admin_call(
@@ -382,6 +912,7 @@ impl Setup {
             vec![
                 wall(),
                 other(),
+                hub(),
                 AdminResource {
                     kind: AdminResourceKind::App,
                     id: "shared".into(),
@@ -419,8 +950,14 @@ impl Setup {
 
     fn peer(&self, name: &str) -> PeerCore {
         let signer = self.people[name].0.clone();
+        let mut options = self.peer_options(name, signer);
+        self.authority.bind(&mut options);
+        PeerCore::open(options).unwrap()
+    }
+
+    fn peer_options(&self, name: &str, signer: Arc<Ed25519Signer>) -> PeerOptions {
         let key = signer.key().clone();
-        let mut options = PeerOptions::new(
+        PeerOptions::new(
             SenderProfile {
                 name: name.into(),
                 bio: None,
@@ -436,9 +973,7 @@ impl Setup {
             signer,
             self.clock.clone(),
             Arc::new(SeqIds::new(name)),
-        );
-        self.authority.bind(&mut options);
-        PeerCore::open(options).unwrap()
+        )
     }
 
     fn key(&self, name: &str) -> PeerKey {
@@ -502,33 +1037,639 @@ impl Setup {
     }
 
     async fn ask_bytes(&self, name: &str, op: InviteOp, resource_id: &str, code: &str) -> Vec<u8> {
+        let reply = self
+            .ask_device(self.key(name), "agnes", op, resource_id, code, None)
+            .await;
+        let raw = String::from_utf8(reply.clone()).unwrap();
+        assert!(!raw.contains(code), "a reply must never echo the code");
+        reply
+    }
+
+    async fn ask_device(
+        &self,
+        device: PeerKey,
+        host: &str,
+        op: InviteOp,
+        resource_id: &str,
+        code: &str,
+        authority: Option<Vec<DeviceOp>>,
+    ) -> Vec<u8> {
+        let ext = authority.as_ref().map(|_| {
+            let mut ext = Ext::new();
+            ext.set(REQUEST_PROFILE_KEY, json!({"name": "unverified card"}));
+            ext
+        });
+        self.exchange(
+            device,
+            host,
+            CoreMessage::InviteRequest {
+                v: 1,
+                request_id: "r1".into(),
+                op,
+                resource_id: resource_id.into(),
+                code: code.into(),
+                authority,
+                ext,
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn exchange(&self, device: PeerKey, host: &str, message: CoreMessage) -> Option<Vec<u8>> {
         let stream = self
             .net
-            .transport_for(self.key(name))
-            .dial(&self.key("agnes"))
+            .transport_for(device)
+            .dial(&self.key(host))
             .await
             .unwrap();
-        let request = FriendzMessage::Core(CoreMessage::InviteRequest {
-            v: 1,
-            request_id: "r1".into(),
-            op,
-            resource_id: resource_id.into(),
-            code: code.into(),
-        });
         stream
-            .send(serde_json::to_vec(&request).unwrap())
+            .send(serde_json::to_vec(&FriendzMessage::Core(message)).unwrap())
             .await
             .unwrap();
         let reply = tokio::time::timeout(Duration::from_secs(2), stream.next_frame())
             .await
             .unwrap()
-            .unwrap()
             .unwrap();
         stream.close();
-        let raw = String::from_utf8(reply.clone()).unwrap();
-        assert!(!raw.contains(code), "a reply must never echo the code");
         reply
     }
+}
+
+#[tokio::test]
+async fn hosted_apps_follow_the_authenticated_friend_profile_and_knock_gate() {
+    use crate::{
+        peer::{AppRegistration, PeerBridge, ProfilePatch, PEER_CORE_APP},
+        record::{Envelope, Enveloped},
+        social::{
+            AppGrantBody, DeltaOperation, Scope, ScopedVerb, SocialDelta, SocialRecord,
+            SocialStore, Verb,
+        },
+    };
+
+    let setup = Setup::new().await;
+    let host = setup.host();
+    let sluggo = setup.peer_options("sluggo", setup.people["sluggo"].0.clone());
+    let fritzi = setup.peer_options("fritzi", setup.people["fritzi"].0.clone());
+    for store in [
+        &*setup.host_store as &dyn SocialStore,
+        &*sluggo.store,
+        &*fritzi.store,
+    ] {
+        let grant = Enveloped::new(
+            Envelope::new("peer-core-friends-grant", 1).unwrap(),
+            AppGrantBody::new(
+                PEER_CORE_APP,
+                [Verb::Read, Verb::Write]
+                    .into_iter()
+                    .map(|verb| {
+                        ScopedVerb::new(
+                            Scope::Dataset {
+                                name: "friends".into(),
+                            },
+                            verb,
+                        )
+                    })
+                    .collect(),
+                1,
+                None,
+            ),
+        )
+        .unwrap();
+        let mut tx = store.begin().await.unwrap();
+        tx.apply(SocialDelta {
+            operations: vec![DeltaOperation::Upsert {
+                record: SocialRecord::AppGrant(grant),
+            }],
+            ..SocialDelta::default()
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let sluggo = PeerCore::open(sluggo).unwrap();
+    let fritzi = PeerCore::open(fritzi).unwrap();
+    host.set_reachability(Reachability::Open).await.unwrap();
+    for (id, name, visibility) in [
+        ("wall", "the wall", AppVisibility::Public),
+        ("other", "not advertised", AppVisibility::InviteOnly),
+        ("unhosted", "local registration only", AppVisibility::Public),
+    ] {
+        let mut app = AppRegistration::new(id, name);
+        app.visibility = Some(visibility);
+        host.apps().register(app).await.unwrap();
+    }
+
+    async fn befriend(a: &PeerCore, b: &PeerCore, setup: &Setup, from: &str, to: &str) {
+        let from = setup.key(from);
+        a.add_friend(setup.key(to), None).await.unwrap();
+        setup.net.settle().await.unwrap();
+        let snapshot = b.snapshot().await.unwrap();
+        let request = snapshot
+            .social
+            .pending_requests
+            .iter()
+            .find(|request| request.body.from.key == from)
+            .unwrap();
+        b.accept_request(&from, &RequestId::new(&request.envelope.id).unwrap())
+            .await
+            .unwrap();
+        setup.net.settle().await.unwrap();
+    }
+
+    let profile = |from: &str, to: &'static str| {
+        let device = setup.key(from);
+        let setup = &setup;
+        async move {
+            let reply = setup
+                .exchange(device, to, CoreMessage::ProfileRequest { v: 1 })
+                .await
+                .unwrap();
+            let reply: Value = serde_json::from_slice(&reply).unwrap();
+            assert_eq!(reply["type"], "profile-response");
+            reply["ext"]["haruspex.hosted-apps"].clone()
+        }
+    };
+    assert!(profile("fritzi", "agnes").await.is_null());
+    befriend(&sluggo, host, &setup, "sluggo", "agnes").await;
+    let apps = json!([{ "id": "wall", "name": "the wall" }]);
+    assert_eq!(
+        profile("sluggo", "agnes").await,
+        json!({ "v": 1, "apps": apps })
+    );
+
+    let bridge = PeerBridge::new(sluggo);
+    let host_key = setup.key("agnes");
+    let host_text = host_key.canonical_text().unwrap();
+    let observe = |expected: Value| {
+        let bridge = &bridge;
+        let host = &host_text;
+        async move {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let snapshot = bridge.snapshot().await.unwrap();
+                    if snapshot["friendHostedApps"][host] == expected {
+                        assert!(
+                            snapshot["friendProfileExt"][host]["haruspex.hosted-apps"].is_null()
+                        );
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+    };
+    host.profile_update(ProfilePatch::default()).await.unwrap();
+    observe(apps).await;
+
+    let resource = Resource::app("wall");
+    setup
+        .authority
+        .admission()
+        .set_policy(
+            &resource,
+            &ResourcePolicy {
+                knock: ResourceKnockPolicy::Anyone,
+                ..ResourcePolicy::default()
+            },
+        )
+        .await
+        .unwrap();
+    host.apps()
+        .update(
+            resource.id.clone(),
+            AppPatch {
+                visibility: Some(AppVisibility::InviteOnly),
+                ..AppPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    host.profile_update(ProfilePatch::default()).await.unwrap();
+    observe(Value::Null).await;
+    assert!(profile("sluggo", "agnes").await.is_null());
+
+    for from in ["sluggo", "fritzi"] {
+        let device = setup.key(from);
+        let node_id = device.canonical_text().unwrap();
+        assert!(setup
+            .exchange(
+                device,
+                "agnes",
+                CoreMessage::KnockRequest {
+                    v: 1,
+                    knock_id: "request-wall".into(),
+                    node_id,
+                    username: None,
+                    message: "may i join?".into(),
+                    scope: WireKnockScope::from_store(KnockScope::Resource {
+                        resource_id: resource.id.clone(),
+                        requested_role: Some(Role::Member),
+                    }),
+                    app: Some(resource.id.clone()),
+                    ext: None,
+                    authority: None,
+                },
+            )
+            .await
+            .is_none());
+    }
+    assert!(host
+        .admin(wall())
+        .await
+        .unwrap()
+        .list_requests(false)
+        .await
+        .unwrap()
+        .is_empty());
+
+    let invite = setup.generate(options(Role::Member)).await;
+    assert_eq!(
+        fritzi
+            .invites()
+            .redeem(InviteInput::new(host_key, resource.id, invite))
+            .await
+            .unwrap(),
+        InviteResult::Joined { role: Role::Member },
+    );
+    assert_eq!(fritzi.joined_apps().await.unwrap()[0].app, "wall");
+    assert!(fritzi.snapshot().await.unwrap().social.edges.is_empty());
+    befriend(&fritzi, host, &setup, "fritzi", "agnes").await;
+    assert!(profile("agnes", "fritzi").await.is_null());
+}
+
+async fn device_options(identity: &PeerKey, ops: &[DeviceOp]) -> PeerDeviceOptions {
+    let options =
+        PeerDeviceOptions::new(identity.clone(), Arc::new(MemoryDeviceOpStore::default()));
+    let admission = options
+        .ops
+        .add(identity, ops, &options.limits)
+        .await
+        .unwrap();
+    assert!(admission.invalid.is_empty() && admission.refused.is_empty());
+    options
+}
+
+async fn share_request_profile(options: &mut PeerOptions, fields: Vec<ProfileField>) {
+    options.identity.bio = Some("𝄞\"\\\n".repeat(499) + "𝄞\"\\𝄞");
+    options.identity.avatar = Some(format!("blake3:{}", "ab".repeat(32)));
+    options.identity.accent = Some(23);
+    let mut policy = SocialPolicy::default();
+    policy.profile.disclosure = vec![ProfileDisclosureRule {
+        audience: ProfileAudience::Stranger,
+        fields,
+    }];
+    let mut tx = options.store.begin().await.unwrap();
+    tx.apply(SocialDelta {
+        operations: vec![DeltaOperation::Upsert {
+            record: SocialRecord::SocialPolicy(policy),
+        }],
+        ..SocialDelta::default()
+    })
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn signed_unknown_person_redeems_over_peer_admission() {
+    let setup = Setup::new().await;
+    let nancy = &setup.people["nancy"].0;
+    let mut host = setup.peer_options("nancy", nancy.clone());
+    let host_devices = device_options(nancy.key(), &[create_genesis(nancy).unwrap()]).await;
+    host.devices = Some(host_devices.clone());
+    setup.authority.bind(&mut host);
+    let host = PeerCore::open(host).unwrap();
+    let admin = host.admin(other()).await.unwrap();
+    let invite = admin
+        .generate_invites(options(Role::Member), None)
+        .await
+        .unwrap()
+        .remove(0);
+    let guest = Arc::new(Ed25519Signer::from_seed(&[41; 32]));
+    let genesis = create_genesis(&guest).unwrap();
+    let mut client = setup.peer_options("guest", guest.clone());
+    client.devices = Some(device_options(guest.key(), std::slice::from_ref(&genesis)).await);
+    use ProfileField::{Accent, Avatar, Bio, Name};
+    share_request_profile(&mut client, vec![Name, Avatar, Bio, Accent]).await;
+    let bio = client.identity.bio.clone().unwrap();
+    let client = PeerCore::open(client).unwrap();
+    let input = || InviteInput::new(nancy.key().clone(), "other".into(), invite.clone());
+    let identities = SqliteIdentityStore::new(setup.pool.clone());
+    let key = guest.key().canonical_text().unwrap();
+    assert!(identities.resolve_device(&key).await.unwrap().is_none());
+    assert_eq!(
+        client.invites().inspect(input()).await.unwrap(),
+        InviteResult::Unavailable
+    );
+
+    let mut invalid = genesis.clone();
+    invalid.signature.value.clear();
+    let unrelated = Ed25519Signer::from_seed(&[42; 32]);
+    for (carrier, op, code, proof) in [
+        (
+            guest.key(),
+            InviteOp::Inspect,
+            invite.as_str(),
+            genesis.clone(),
+        ),
+        (guest.key(), InviteOp::Redeem, invite.as_str(), invalid),
+        (
+            unrelated.key(),
+            InviteOp::Redeem,
+            invite.as_str(),
+            genesis.clone(),
+        ),
+        (guest.key(), InviteOp::Redeem, "missing_app_code", genesis),
+    ] {
+        let reply = setup
+            .ask_device(
+                carrier.clone(),
+                "nancy",
+                op,
+                "other",
+                code,
+                Some(vec![proof]),
+            )
+            .await;
+        let reply: serde_json::Value = serde_json::from_slice(&reply).unwrap();
+        assert_eq!(reply["status"], "unavailable");
+        assert!(identities.resolve_device(&key).await.unwrap().is_none());
+        assert!(host_devices.ops.list(guest.key()).await.unwrap().is_empty());
+    }
+    let mut ext = Ext::new();
+    ext.set(REQUEST_PROFILE_KEY, json!({"name": "proof-free card"}));
+    let reply = setup
+        .exchange(
+            setup.key("fritzi"),
+            "nancy",
+            CoreMessage::InviteRequest {
+                v: 1,
+                request_id: "inspect-card".into(),
+                op: InviteOp::Inspect,
+                resource_id: "other".into(),
+                code: invite.clone(),
+                authority: None,
+                ext: Some(ext),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&reply).unwrap()["status"],
+        "unavailable"
+    );
+    assert!(setup
+        .authority
+        .admission()
+        .invite_join_notifications(nancy.key(), setup.now())
+        .await
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        client.invites().redeem(input()).await.unwrap(),
+        InviteResult::Joined { role: Role::Member }
+    );
+    let member = identities.resolve_device(&key).await.unwrap().unwrap();
+    let grants = SqliteGrantStore::new(setup.pool.clone())
+        .grants_for(Subject::Identity {
+            identity_id: member.identity_id,
+        })
+        .await
+        .unwrap();
+    assert_eq!(grants.len(), 1);
+    assert_eq!(
+        (&grants[0].resource, grants[0].role),
+        (&Resource::app("other"), Role::Member)
+    );
+    let joined = client.joined_apps().await.unwrap();
+    assert_eq!(joined.len(), 1);
+    assert_eq!(
+        (&joined[0].authority, joined[0].app.as_str()),
+        (nancy.key(), "other")
+    );
+    assert!(client.snapshot().await.unwrap().social.edges.is_empty());
+    assert!(host.snapshot().await.unwrap().social.edges.is_empty());
+    let inbox = host.inbox().list(Default::default()).await.unwrap();
+    let notice = inbox
+        .items
+        .iter()
+        .find(|row| row.kind == "admin-event")
+        .unwrap();
+    let from = notice.from.as_ref().unwrap();
+    assert_eq!(&from.id, guest.key());
+    assert_eq!(from.name, "guest");
+    assert_eq!(
+        serde_json::to_value(&from.profile).unwrap(),
+        json!({
+            "name": "guest", "bio": bio,
+            "avatar": format!("blake3:{}", "ab".repeat(32)), "accent": 23,
+        })
+    );
+    assert!(setup
+        .authority
+        .admission()
+        .invite_join_notifications(&setup.key("agnes"), setup.now())
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn signed_unknown_sibling_requests_access_and_stale_proof_is_refused() {
+    let setup = Setup::new().await;
+    let nancy = &setup.people["nancy"].0;
+    let mut host = setup.peer_options("nancy", nancy.clone());
+    let host_devices = device_options(nancy.key(), &[create_genesis(nancy).unwrap()]).await;
+    host.devices = Some(host_devices.clone());
+    setup.authority.bind(&mut host);
+    let host = PeerCore::open(host).unwrap();
+    let app = Resource::app("other");
+    setup
+        .authority
+        .admission()
+        .set_policy(
+            &app,
+            &ResourcePolicy {
+                knock: ResourceKnockPolicy::Anyone,
+                ..ResourcePolicy::default()
+            },
+        )
+        .await
+        .unwrap();
+    let admin = host.admin(other()).await.unwrap();
+    let root = Ed25519Signer::from_seed(&[43; 32]);
+    let sibling = Arc::new(Ed25519Signer::from_seed(&[44; 32]));
+    let genesis = create_genesis(&root).unwrap();
+    let add = create_add_key(
+        root.key(),
+        &root,
+        NewDevice::Signer(&sibling),
+        vec![genesis.id.clone()],
+        setup.clock.now(),
+        None,
+    )
+    .unwrap();
+    let ops = [genesis, add.clone()];
+    let mut client = setup.peer_options("guest", sibling.clone());
+    client.store = Arc::new(MemorySocialStore::new(root.key().clone()).unwrap());
+    client.devices = Some(device_options(root.key(), &ops).await);
+    client.knock_store = Some(Arc::new(MemoryKnockStore::default()));
+    share_request_profile(&mut client, vec![ProfileField::Bio]).await;
+    let bio = client.identity.bio.clone().unwrap();
+    let client = PeerCore::open(client).unwrap();
+    let scope = KnockScope::Resource {
+        resource_id: app.id.clone(),
+        requested_role: Some(Role::Member),
+    };
+    let mut ext = Ext::new();
+    ext.set(REQUEST_PROFILE_KEY, json!({"name": "unverified card"}));
+    assert!(setup
+        .exchange(
+            setup.key("agnes"),
+            "nancy",
+            CoreMessage::KnockRequest {
+                v: 1,
+                knock_id: "wrong-carrier".into(),
+                node_id: root.key().canonical_text().unwrap(),
+                username: None,
+                message: "may i join?".into(),
+                scope: WireKnockScope::from_store(scope.clone()),
+                app: Some(app.id.clone()),
+                ext: Some(ext),
+                authority: Some(ops.to_vec()),
+            },
+        )
+        .await
+        .is_none());
+    assert!(admin.list_requests(false).await.unwrap().is_empty());
+    let message = "𝄞\"\\\n".repeat(249) + "𝄞\"\\𝄞";
+    assert!(client
+        .access()
+        .knock_for_app(&app.id, nancy.key(), scope.clone(), message.clone() + "x")
+        .await
+        .is_err());
+    assert!(setup
+        .exchange(
+            sibling.key().clone(),
+            "nancy",
+            CoreMessage::KnockRequest {
+                v: 1,
+                knock_id: "oversized-intro".into(),
+                node_id: root.key().canonical_text().unwrap(),
+                username: None,
+                message: message.clone() + "x",
+                scope: WireKnockScope::from_store(scope.clone()),
+                app: Some(app.id.clone()),
+                ext: None,
+                authority: Some(ops.to_vec()),
+            },
+        )
+        .await
+        .is_none());
+    client
+        .access()
+        .knock_for_app(&app.id, nancy.key(), scope, message.clone())
+        .await
+        .unwrap();
+    let pending = admin.list_requests(false).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    let request = &pending[0];
+    assert_eq!(request.name, "");
+    assert_eq!(request.message, message);
+    let expected = json!({"name": "", "bio": bio, "avatar": null, "accent": null});
+    assert_eq!(serde_json::to_value(&request.profile).unwrap(), expected);
+    let trust = request.trust.as_ref().unwrap();
+    assert_eq!(&trust.requester_identity, root.key());
+    assert!(trust.new_identity && !trust.friend);
+    assert_eq!(
+        setup
+            .authority
+            .admission()
+            .standing(&app, root.key())
+            .await
+            .unwrap(),
+        None
+    );
+    admin
+        .decide_request(
+            &request.id,
+            AdminRequestDecision::Accept {
+                role: Role::Member,
+                expires_at: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+
+    let grant = setup
+        .authority
+        .admission()
+        .standing(&app, root.key())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(grant.role, Role::Member);
+    assert_eq!(
+        setup
+            .authority
+            .admission()
+            .standing(&app, sibling.key())
+            .await
+            .unwrap(),
+        Some(grant)
+    );
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let joined = client.joined_apps().await.unwrap();
+            if let Some(joined) = joined.first() {
+                assert_eq!((&joined.authority, &joined.app), (nancy.key(), &app.id));
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(client.snapshot().await.unwrap().social.edges.is_empty());
+    assert!(host.snapshot().await.unwrap().social.edges.is_empty());
+    let available = admin
+        .generate_invites(options(Role::Member), None)
+        .await
+        .unwrap()
+        .remove(0);
+    let removed = create_remove_key(
+        root.key(),
+        &root,
+        sibling.key(),
+        vec![add.id],
+        setup.clock.now(),
+    )
+    .unwrap();
+    let stored = host_devices
+        .ops
+        .add(root.key(), &[removed], &host_devices.limits)
+        .await
+        .unwrap();
+    assert_eq!(stored.accepted.len(), 1);
+    let reply = setup
+        .ask_device(
+            sibling.key().clone(),
+            "nancy",
+            InviteOp::Redeem,
+            &app.id,
+            &available,
+            Some(ops.into()),
+        )
+        .await;
+    let reply: serde_json::Value = serde_json::from_slice(&reply).unwrap();
+    assert_eq!(reply["status"], "unavailable");
+    let bridge = crate::peer::PeerBridge::new(host);
+    let snapshot = bridge.snapshot().await.unwrap();
+    assert_eq!(snapshot["access"]["knocksIn"][0]["profile"], expected);
 }
 
 const UNAVAILABLE: (AppInviteStatus, Option<Role>, bool) =
@@ -672,6 +1813,7 @@ async fn invite_client_shared_scenarios() {
                 assert_eq!(joins.len(), 1);
                 assert_eq!(joins[0].summary.values["name"], "fritzi");
                 assert_eq!(joins[0].summary.values["role"], "viewer");
+                assert!(joins[0].from.as_ref().unwrap().profile.is_none());
                 assert!(!serde_json::to_string(&joins).unwrap().contains(&code));
                 let id = joins[0].id.clone();
                 setup

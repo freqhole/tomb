@@ -62,6 +62,8 @@ pub struct InboxPerson {
     pub initials: String,
     pub tone: String,
     pub description: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<crate::social::ContactProfile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

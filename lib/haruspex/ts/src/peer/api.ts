@@ -35,6 +35,7 @@ import type { PeerInvites } from "./invites.js";
 import type { JoinedApp } from "./joined-apps/schema.js";
 import type { KnockRecord } from "../knock/types.js";
 import type { AdminResource, PeerAdmin } from "./admin.js";
+import type { BridgeSnapshot } from "./codegen/schema.js";
 
 export type { OwnProfile, PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability };
 export type { PeerFinding };
@@ -127,6 +128,23 @@ export type PeerResult<T = void> =
   | ([T] extends [void] ? { readonly ok: true } : { readonly ok: true; readonly value: T })
   | PeerFailure;
 
+export type StorageKind = "profile" | "chat" | "apps" | "relay" | "backup" | "cache";
+
+/**
+ * the exact stored payload bytes of this peer's haruspex data in its selected local stores, per
+ * kind; `totalBytes` is their sum. stored data, not disk size: database pages, indexes, the WAL,
+ * other owners' rows and unattributed kinds are left out, and there is no capacity.
+ */
+export interface StorageReport {
+  readonly totalBytes: number;
+  readonly kinds: readonly { readonly kind: StorageKind; readonly bytes: number }[];
+}
+
+/** `peer.storage`: read-only; a store that cannot measure itself gives `not_available`, never a partial total. */
+export interface PeerStorage {
+  report(): Promise<PeerResult<StorageReport>>;
+}
+
 export type PeerDeviceLink = Pick<ExistingDeviceLink, "state" | "words" | "subscribe" | "idle" | "confirm" | "cancel">;
 
 export interface PeerLinkOffer extends Pick<OpenLinkOffer, "offer" | "text"> {
@@ -141,6 +159,11 @@ export interface PeerDevices {
   removeDevice(key: string): Promise<PeerResult>;
   /** restores a suspended key, not a permanently removed key. also used to undo a disputed removal. */
   restoreDevice(key: string): Promise<PeerResult>;
+  /**
+   * signs a new label for an active device of this identity; siblings learn it through device sync.
+   * the label is 1 to 64 characters and is not trimmed; renaming to the current label is a no-op.
+   */
+  renameDevice(key: string, label: string): Promise<PeerResult>;
   /**
    * removes this device, retracts its backup slot, tells its siblings, relays and friends within
    * `ERASE_WINDOW_MS`, closes the peer and calls the host's `wipe` once. refuses with no side
@@ -192,8 +215,6 @@ export interface PeerSettingsApi {
    * its locked value.
    */
   update(patch: Omit<SettingsPatch, "knocks">): Promise<PeerResult>;
-  /** encrypted local export; returns `not_available` when no provider is integrated. */
-  exportBackup(): Promise<PeerResult<Uint8Array>>;
 }
 
 export interface PeerSnapshot {
@@ -202,6 +223,8 @@ export interface PeerSnapshot {
   /** transport state for this peer. a transport without status reports online once started. */
   readonly connection: "online" | "connecting" | "offline";
   readonly friends: FriendListViewModel;
+  /** discoverable apps advertised by current friends; each map key is that app's authority. */
+  readonly friendHostedApps?: NonNullable<BridgeSnapshot["friendHostedApps"]>;
   /** backing rows for the open and handled request views. */
   readonly requests: FriendRequestListViewModel;
   readonly groups: PeerGroupsSnapshot;
@@ -291,9 +314,12 @@ export interface Peer {
 /** a local peer owns the delivery engine; remote support follows the Rust implementation. */
 export interface LocalPeer extends Peer {
   readonly invites: PeerInvites;
-  admin(resource: AdminResource): Promise<PeerAdmin>;
+  /** with a held app authority, binds lazily to that exact endpoint; the host authorizes each operation. */
+  admin(resource: AdminResource, authority?: string): Promise<PeerAdmin>;
   administeredResources(): Promise<AdminResource[]>;
   readonly access: PeerAccess & {
+    /** asks the exact online authority to revoke this member's grant; clears the join only on confirmation. */
+    leaveApp(authority: string, app: string): Promise<PeerResult>;
     /** removes one local membership without changing the app registry or other authorities. */
     removeJoinedApp(authority: string, app: string): Promise<PeerResult>;
   };

@@ -26,6 +26,9 @@ use crate::{
 
 use super::{relay::used_app_relay_keys as hubs, Context, PeerCore, PeerError};
 
+mod export;
+pub use export::{BackupExportSummary, BackupFile, ExportAvatar};
+
 const STATE_KIND: &str = "backup_state";
 const STATE_ID: &str = "local";
 /// the state keeps slots and the control record; larger than the default limits.
@@ -68,6 +71,14 @@ pub enum BackupReason {
     #[error("no backup hub configured")]
     #[serde(rename = "no_hub")]
     NoHub,
+    /// the export needs an active, non-frozen device of a proven, non-retired identity.
+    #[error("device not active")]
+    #[serde(rename = "device_not_active")]
+    DeviceNotActive,
+    /// the device history kept changing while the export read its snapshot.
+    #[error("snapshot changed")]
+    #[serde(rename = "snapshot_changed")]
+    SnapshotChanged,
     #[error("backup failed")]
     #[serde(rename = "failed")]
     Failed,
@@ -112,6 +123,8 @@ impl BackupReason {
             BackupReason::RecoveryCodeInvalid => "recovery_code_invalid",
             BackupReason::BundleTooLarge => "bundle_too_large",
             BackupReason::NoHub => "no_hub",
+            BackupReason::DeviceNotActive => "device_not_active",
+            BackupReason::SnapshotChanged => "snapshot_changed",
             BackupReason::Failed => "failed",
         }
     }
@@ -360,16 +373,6 @@ fn identity_id(ctx: &Context) -> Result<uuid::Uuid, PeerError> {
     let hash = blake3::hash(key.as_bytes());
     let bytes: [u8; 16] = hash.as_bytes()[..16].try_into().expect("16 of 32 bytes");
     Ok(uuid::Builder::from_random_bytes(bytes).into_uuid())
-}
-
-pub(super) async fn export(ctx: &Context) -> Result<Vec<u8>, super::BackupExportError> {
-    let (stored, _) = load(ctx).await?;
-    let key = stored
-        .dataset_key()
-        .filter(|_| !stored.slots.is_empty())
-        .ok_or(super::BackupExportError::NotAvailable)?;
-    let datasets = datasets(ctx).await?;
-    Ok(build_bundle(ctx, &stored, &key, &datasets)??)
 }
 
 fn build_bundle(
@@ -967,6 +970,8 @@ mod tests {
             BackupReason::RecoveryCodeInvalid,
             BackupReason::BundleTooLarge,
             BackupReason::NoHub,
+            BackupReason::DeviceNotActive,
+            BackupReason::SnapshotChanged,
             BackupReason::Failed,
         ];
         for reason in reasons {

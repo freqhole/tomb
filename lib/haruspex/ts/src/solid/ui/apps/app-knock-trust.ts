@@ -1,7 +1,8 @@
 import type { AdminRequest } from "../../../peer/admin.js";
+import { withRequestProfile } from "../../../panel/view-models/add-friend.js";
 import type { AppDirectory, AppKnockView } from "./app-directory.js";
 
-/** apply one administered resource's authority-projected trust to its matching requests. */
+/** apply one administered resource's authority-projected trust and cards to its matching requests. */
 export function withAdminRequestTrust(
   directory: AppDirectory,
   resourceId: string,
@@ -17,8 +18,9 @@ export function withAdminRequestTrust(
       return {
         ...app,
         knocks: app.knocks.map((knock: AppKnockView) => {
-          const { trust: _untrustedTrust, ...view } = knock;
-          const projection = trusted.get(knock.id)?.trust;
+          const { trust: _untrustedTrust, ...base } = knock;
+          const { trust: projection, profile } = trusted.get(knock.id) ?? {};
+          const view = { ...base, person: withRequestProfile(base.person, profile) };
           if (!projection) return view;
           const trust = {
             ...(projection.friend ? { friend: true } : {}),

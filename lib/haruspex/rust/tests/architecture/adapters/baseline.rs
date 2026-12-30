@@ -2,6 +2,11 @@
 
 pub(super) const BASELINE: &[(&str, &str, &str)] = &[
     (
+        "acl/sqlite.rs",
+        "identity::sqlite",
+        "app access registers verified devices with the identity adapter's writers",
+    ),
+    (
         "peer/bootstrap/sqlite.rs",
         "devices::sqlite",
         "bootstrap assembles the on-disk device store",
@@ -40,11 +45,6 @@ pub(super) const BASELINE: &[(&str, &str, &str)] = &[
         "invite/sqlite/resource.rs",
         "acl::sqlite",
         "an app invite redeem writes its grant with the same checked writer as knock acceptance",
-    ),
-    (
-        "invite/sqlite/resource.rs",
-        "identity::sqlite",
-        "an app invite redeem adds a new person's identity and device with the identity adapter's writers",
     ),
     (
         "credential/manage.rs",

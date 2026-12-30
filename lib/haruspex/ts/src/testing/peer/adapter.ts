@@ -212,8 +212,6 @@ export function createScenarioPeer<Name extends CastAddress>(
           }
           return commandResult(await peer.apps.setRelayUse(args.app, args.use), args.refused);
         }
-        case "exportBackup":
-          return commandResult(await peer.settings.exportBackup(), args.refused);
         case "updateSettings": {
           const result = await peer.settings.update(args.patch as SettingsPatch);
           const reason = result.ok ? undefined : result.reason;

@@ -3,27 +3,59 @@
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { expect, it } from "vitest";
-import { PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS, PROFILE_BIO_MAX_LINES, PROFILE_DISPLAY_NAME_MAX_CHARS } from "../../../social/profile/profile.js";
+import { PROFILE_AVATAR_MAX_BYTES, PROFILE_DISPLAY_NAME_MAX_CHARS } from "../../../social/profile/profile.js";
 import { defaultUiTranslator } from "../../../i18n/index.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
+import { PersonRow } from "../people/person-row.jsx";
 import { AvatarWithStatus, HxPresentationCard, type AvatarPresence } from "./index.js";
 import { HxPersonAbout } from "./presentation-card.jsx";
 
-it("uses the shared bounds for Unicode text and line breaks", () => {
-  const host = document.createElement("div");
-  const [bio, setBio] = createSignal("𐐷".repeat(PROFILE_BIO_MAX_CHARS + 1));
-  const dispose = render(() => <HxPresentationCard card={{ name: "𐐷".repeat(PROFILE_DISPLAY_NAME_MAX_CHARS + 1), bio: bio() }} />, host);
+it.each([false, true])("discloses long bios without losing the full text (profile reference: %s)", (profileRef) => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const full = `first\nsecond\nthird\n${"𐐷".repeat(1_981)}`;
+  const [bio, setBio] = createSignal(full);
+  const name = "𐐷".repeat(PROFILE_DISPLAY_NAME_MAX_CHARS + 1);
+  const dispose = render(() => profileRef
+    ? <PersonRow profileRef person={{ id: "nancy", name, bio: bio(), initials: "N", tone: "pink", description: "" }} />
+    : <HxPresentationCard card={{ name, bio: bio() }} />, host);
   try {
-    expect(host.querySelector("strong")?.textContent).toBe(`${"𐐷".repeat(PROFILE_DISPLAY_NAME_MAX_CHARS - 1)}…`);
+    if (!profileRef) expect(host.querySelector("strong")?.textContent).toBe(`${"𐐷".repeat(PROFILE_DISPLAY_NAME_MAX_CHARS - 1)}…`);
     const renderedBio = () => host.querySelector(".hx-person__bio")?.textContent;
-    expect(renderedBio()).toBe(`${"𐐷".repeat(PROFILE_BIO_MAX_CHARS - 1)}…`);
-    setBio(`${"line\n".repeat(PROFILE_BIO_MAX_LINES)}unshown`);
-    expect(renderedBio()?.split("\n")).toEqual([...Array(PROFILE_BIO_MAX_LINES - 1).fill("line"), "line…"]);
+    const toggle = host.querySelector<HTMLButtonElement>(".hx-person__bio-toggle")!;
+    expect(toggle.parentElement?.closest("button")).toBeNull();
+    expect(renderedBio()).toBe("first\nsecond\nthird…");
+    expect(toggle.textContent?.trim()).toBe("more");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    toggle.click();
+    expect(renderedBio()).toBe(full);
+    expect(toggle.textContent?.trim()).toBe("show less");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    toggle.click();
+    expect(renderedBio()).toBe("first\nsecond\nthird…");
+    setBio("short bio");
+    expect(host.textContent).toContain("short bio");
+    expect(host.querySelector(".hx-person__bio-toggle")).toBeNull();
   } finally {
     dispose();
+    host.remove();
   }
 });
 
+it("keeps the whole bio behind more even when it is one long line", () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const bio = "𐐷".repeat(2_000);
+  const dispose = render(() => <HxPresentationCard card={{ name: "nancy", bio }} />, host);
+  try {
+    const button = host.querySelector("button")!;
+    const text = host.querySelector(".hx-person__bio")!;
+    expect(text.textContent).toBe(`${"𐐷".repeat(239)}…`);
+    button.click();
+    expect(text.textContent).toBe(bio);
+  } finally {
+    dispose();
+    host.remove();
+  }
+});
 it("renders only bounded inline pictures and falls back when absent or undecodable", () => {
   const host = document.createElement("div");
   const data = "data:image/png;base64,AAAA";

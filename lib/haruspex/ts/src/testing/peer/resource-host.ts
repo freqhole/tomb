@@ -17,6 +17,7 @@ import { decodeWire, encodeWire } from "../../peer/core/relay/session.js";
 import type { Clock } from "../../peer/ports.js";
 import type { SocialStore } from "../../social/core/contracts.js";
 import { liveEdge } from "../../social/friend/edge.js";
+import { readRequestProfile, REQUEST_PROFILE_KEY } from "../../social/profile/contact-profile.js";
 import type { Transport } from "../../transport/ports.js";
 import { castKey } from "./cast.js";
 import type { PeerSetup } from "./declared.js";
@@ -91,10 +92,14 @@ export function createFixtureResourceHost(
             if (existing && (existing.direction !== "inbound" || existing.nodeId !== from ||
                 existing.metadata?.app !== request.app || !scopeEqual(existing.scope, request.scope) ||
                 existing.message !== request.message)) return;
-            if (!existing && !await knocks.mergeKnock({
-              id, nodeId: from, direction: "inbound", scope: request.scope, message: request.message,
-              createdAt: clock.now(), status: "pending", decisions: [], metadata: { app: request.app },
-            })) return;
+            if (!existing) {
+              const profile = readRequestProfile(request.ext?.[REQUEST_PROFILE_KEY]);
+              if (!await knocks.mergeKnock({
+                id, nodeId: from, direction: "inbound", scope: request.scope, message: request.message,
+                createdAt: clock.now(), status: "pending", decisions: [],
+                metadata: { app: request.app, ...(profile && { [REQUEST_PROFILE_KEY]: profile }) },
+              })) return;
+            }
             await stream.send(encodeWire(existing && existing.status !== "pending"
               ? encodeRequesterKnockOutcomeV1(requesterStatusReply(existing))
               : { type: "knock-ack", v: 1, knockId: id, ackerNodeId: identity }));

@@ -8,6 +8,7 @@ import type { PeerGroups, PeerGroupsSnapshot } from "../../../peer/groups.js";
 import { parseFriendInput } from "../../../share/peer-addr.js";
 import { findApp, type AppDirectory, type AppView } from "../apps/app-directory.js";
 import { AppDetail } from "../apps/app-detail.jsx";
+import type { createMemberAppDirectory } from "../apps/member-app-directory.js";
 import { AddFriendSheet } from "../friends/add-friend-sheet.jsx";
 import type { AppRowView } from "../apps/app-row.jsx";
 import type { FriendAppView } from "../friends/friend-detail.jsx";
@@ -48,6 +49,7 @@ export function FriendsTab(props: {
   appsOf?: (personId: string) => readonly FriendAppView[] | undefined;
   /** the apps the host knows; a profile's app rows open their detail. */
   appDirectory?: AppDirectory;
+  friendAppDirectory?: ReturnType<typeof createMemberAppDirectory>;
   friendIdentity?: (friend: FriendView) => string | undefined;
   self?: { id: string; name: string };
   shareUrls?: readonly string[];
@@ -102,12 +104,18 @@ export function FriendsTab(props: {
       ?.closest<HTMLElement>('[role="listitem"]')?.focus());
   };
   const appKey = (app: FriendAppView) => app.id ?? app.app;
+  const hostedApp = () => {
+    const row = openApp();
+    return row && props.friendAppDirectory?.hostedBy(opened() ?? "").find(app => app.id === row.id);
+  };
   // an app the host has no entry for still opens, showing what the profile told us.
   const appView = (): AppView | undefined => {
     const row = openApp();
     if (!row) return undefined;
-    return findApp(props.appDirectory, appKey(row)) ?? findApp(props.appDirectory, row.app) ??
-      { id: appKey(row), name: row.app, icon: row.icon, description: row.description, access: row.shared ? "member" : "none" };
+    return hostedApp() ?? (row.authority ? undefined
+      : findApp(props.appDirectory, appKey(row)) ?? findApp(props.appDirectory, row.app)) ??
+      { id: appKey(row), name: row.app, icon: row.icon, description: row.description,
+        authority: row.authority, access: row.shared ? "member" : "none" };
   };
   let detailHost: HTMLDivElement | undefined;
   const closeApp = () => {
@@ -346,7 +354,8 @@ export function FriendsTab(props: {
           manage={(action, value) => props.manage?.(friend().person.id, action, value) ?? Promise.resolve(false)} />
       )}</Show>
       <Show when={openFriend() && appView()}>{app => (
-        <AppDetail app={app()} actions={props.appDirectory} username={props.self?.name} selfId={props.self?.id}
+        <AppDetail app={app()} actions={hostedApp() ? props.friendAppDirectory
+          : app().access !== "none" ? props.appDirectory : undefined} username={props.self?.name} selfId={props.self?.id}
           friends={props.model.groups.flatMap(group => group.friends)} friendIdentity={props.friendIdentity} onBack={closeApp} />
       )}</Show>
     </div></WorkspaceDetail></Show>

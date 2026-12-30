@@ -4,14 +4,17 @@ use serde_json::{json, Value};
 
 use crate::{
     identity::PeerKey,
-    peer::core::profile::OwnRecord,
+    peer::core::{access::joined_apps, profile::OwnRecord},
     record::{Envelope, RecordLimits},
-    social::{validate_status, OrderedCursor, ProfileRules, SocialRecord, MAX_UNIX_MILLIS},
+    social::{
+        validate_status, OpaqueSocialRecord, OrderedCursor, ProfileRules, SocialRecord,
+        MAX_UNIX_MILLIS,
+    },
     sync::{
         hlc::parse_hlc,
         labels,
         merge::{SyncBody, SyncRecord},
-        messages::{SyncItem, SyncKind},
+        messages::{SyncItem, SyncKind, JOINED_APP_KIND, MAX_BYTES},
     },
 };
 
@@ -51,6 +54,7 @@ fn fields(kind: &str) -> &'static [&'static str] {
         "device_activity" => &["lastActiveAt", "app", "platform"],
         "chat_read" => &["upTo"],
         "chat_mute" => &["muted"],
+        JOINED_APP_KIND => &["value"],
         _ => &[],
     }
 }
@@ -218,8 +222,47 @@ pub(super) fn chat_marker(value: &Value) -> Option<OrderedCursor> {
         .then_some(marker)
 }
 
+pub(super) fn project_joined(row: &OpaqueSocialRecord) -> Result<SyncRecord, PeerError> {
+    let mut projected = empty(JOINED_APP_KIND, row.id.as_str(), row.updated_at)?;
+    projected.record.envelope.rev = row.revision;
+    projected.record.envelope.deleted_at = row.deleted_at;
+    projected
+        .record
+        .fields
+        .insert("value".to_owned(), row.value.clone());
+    if item(&projected)?.bounded() && valid_joined(&projected) {
+        Ok(projected)
+    } else {
+        Err(PeerError::Invalid("invalid stored joined app row"))
+    }
+}
+
+fn valid_joined(row: &SyncRecord) -> bool {
+    let body = &row.record;
+    body.field_hlc.is_empty()
+        && body.fields.get("value").is_some_and(|value| {
+            if body.envelope.is_deleted() {
+                value.is_null()
+            } else {
+                RecordLimits::DEFAULT.contains(value)
+                    && value.as_object().is_some_and(|value| {
+                        value.keys().all(|key| {
+                            matches!(key.as_str(), "authority" | "app" | "joined_at" | "title")
+                        })
+                    })
+                    && joined_apps::checked_value(&body.envelope.id, value).is_some()
+            }
+        })
+}
+
 pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
-    if !RecordLimits::DEFAULT.contains(&value) || value.as_object()?.len() != 2 {
+    // this kind carries the authority in both its key and value, without shrinking the stored row.
+    let limits = if value["kind"] == JOINED_APP_KIND {
+        RecordLimits::new(MAX_BYTES, RecordLimits::DEFAULT.max_depth + 2)
+    } else {
+        RecordLimits::DEFAULT
+    };
+    if !limits.contains(&value) || value.as_object()?.len() != 2 {
         return None;
     }
     let row: SyncRecord = serde_json::from_value(value).ok()?;
@@ -229,7 +272,7 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
     let time = |value| crate::social::UnixMillis::new(value).is_ok();
     if !item.kind.supports(version)
         || envelope.v != 1
-        || item.id.encode_utf16().count() > 256
+        || !item.bounded()
         || envelope.rev > MAX_UNIX_MILLIS as u64
         || !time(envelope.updated_at)
         || !envelope.deleted_at.is_none_or(time)
@@ -318,6 +361,7 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
                 && parse_hlc(&envelope.hlc).is_some()
                 && entry_status(&row).is_some()
         }
+        SyncKind::PeerJoinedApp => valid_joined(&row) && parse_hlc(&envelope.hlc).is_some(),
         SyncKind::FriendEdge | SyncKind::PendingRequest | SyncKind::OutboundRequest => {
             ["from", "to"].iter().all(|&party| {
                 body.fields.get(party).is_none_or(|value| {

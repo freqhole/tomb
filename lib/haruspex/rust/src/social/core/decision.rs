@@ -9,6 +9,12 @@ use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use crate::identity::PeerKey;
 use crate::social::{FriendOutcome, RecordId, RequestId, UnixMillis, MAX_UNIX_MILLIS};
 
+const REQUEST_INTRO_MAX_CHARS: usize = 1_000;
+
+pub(crate) fn valid_request_intro(message: &str) -> bool {
+    message.chars().take(REQUEST_INTRO_MAX_CHARS + 1).count() <= REQUEST_INTRO_MAX_CHARS
+}
+
 /// caller-supplied stable ids; individual map entries are checked when needed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "DecisionIdsWire")]
@@ -289,6 +295,13 @@ pub struct Introduction {
 impl Introduction {
     /// validates values that can be constructed without deserialization.
     pub fn validate(&self) -> Result<(), &'static str> {
+        if self
+            .message
+            .as_deref()
+            .is_some_and(|message| !valid_request_intro(message))
+        {
+            return Err("request introduction exceeds 1,000 characters");
+        }
         if self
             .accent
             .is_some_and(|value| !(-MAX_UNIX_MILLIS..=MAX_UNIX_MILLIS).contains(&value))

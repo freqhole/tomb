@@ -4,11 +4,12 @@
 
 use crate::{
     acl::{Resource, Role},
+    devices::{admit_device_ops, derive_device_set, proves_op, DeviceOp, DeviceSet, DeviceStatus},
     identity::PeerKey,
     invite::{AppInviteAnswer, AppInviteStatus},
     peer::{PeerCore, Stream},
-    protocol::{CoreMessage, FriendzMessage, InviteOp},
-    social::{Reachability, UnixMillis},
+    protocol::{codec::MAX_FRIEND_AUTHORITY, CoreMessage, FriendzMessage, InviteOp},
+    social::{ContactProfile, Reachability, UnixMillis, REQUEST_PROFILE_KEY},
 };
 use serde::{Deserialize, Serialize};
 use zod_gen_derive::ZodSchema;
@@ -20,6 +21,17 @@ pub(in crate::peer::core) const INVITE_FAILURES_PER_CALLER: usize = 5;
 const INVITE_FAILURES_TOTAL: usize = 100;
 const MAX_REQUEST_ID: usize = 64;
 const MAX_RESOURCE_ID: usize = 256;
+
+fn app_device_active(set: &DeviceSet, device: &PeerKey) -> bool {
+    // the sqlite identity lookup also resolves its anchor as a device.
+    // do not put an inactive anchor into that registry as a live key.
+    !set.retired
+        && [&set.identity, device].into_iter().all(|key| {
+            set.devices
+                .iter()
+                .any(|entry| &entry.key == key && entry.status == DeviceStatus::Active)
+        })
+}
 
 /// decoded invite coordinates only. relay holding belongs to JOIN-OUTBOX.
 #[derive(Clone, Deserialize, Serialize)]
@@ -104,14 +116,6 @@ pub enum InviteResult {
 
 pub struct PeerInvites<'a>(&'a PeerCore);
 
-struct CloseStream<'a>(&'a dyn Stream);
-
-impl Drop for CloseStream<'_> {
-    fn drop(&mut self) {
-        self.0.close();
-    }
-}
-
 impl PeerCore {
     pub fn invites(&self) -> PeerInvites<'_> {
         PeerInvites(self)
@@ -143,13 +147,28 @@ impl PeerInvites<'_> {
 }
 
 impl Context {
-    /// use verified device history for app admission, never the identity claimed by a request.
+    /// check blocks before taking the device-directory gate. the identity in
+    /// carried proof is only a candidate until the signed history is verified.
     pub(super) async fn app_request_identity(
         &self,
         from: &PeerKey,
         is_friend: bool,
+        device: &PeerKey,
+        proof: Option<&[DeviceOp]>,
     ) -> Result<Option<PeerKey>, PeerError> {
-        let identity = if is_friend {
+        if !self.app_peer_allowed(device).await? {
+            return Ok(None);
+        }
+        let identity = if let Some(ops) = proof {
+            let Some(first) = ops.first() else {
+                return Ok(None);
+            };
+            let identity = &first.statement.identity;
+            if is_friend && from != identity {
+                return Ok(None);
+            }
+            Some(identity.clone())
+        } else if is_friend {
             Some(from.clone())
         } else {
             self.registered_identity_for_device(from).await?
@@ -161,6 +180,96 @@ impl Context {
             (identity != *self.key() && self.app_peer_allowed(&identity).await?)
                 .then_some(identity),
         )
+    }
+
+    /// replay against held revocations, accepting only a proved live transport
+    /// device. the caller holds the directory gate through the admission write.
+    pub(super) async fn verified_app_request(
+        &self,
+        identity: &PeerKey,
+        device: &PeerKey,
+        is_friend: bool,
+        proof: Option<&[DeviceOp]>,
+    ) -> Result<Option<Vec<DeviceOp>>, PeerError> {
+        let Some(ops) = proof else {
+            let active = match self.device_set(identity).await? {
+                Some(set) => app_device_active(&set, device),
+                None => is_friend && identity == device,
+            };
+            return Ok(active.then(Vec::new));
+        };
+        let Some(options) = &self.options.devices else {
+            return Ok(None);
+        };
+        if ops.iter().any(|op| !proves_op(identity, op)) {
+            return Ok(None);
+        }
+        for known in options.ops.identities().await? {
+            if &known != identity
+                && self.device_set(&known).await?.is_some_and(|set| {
+                    set.devices
+                        .iter()
+                        .any(|entry| &entry.key == device || &entry.key == identity)
+                })
+            {
+                return Ok(None);
+            }
+        }
+        let stored = options.ops.list(identity).await?;
+        let mut held = self.held_authority(identity).await?;
+        if !held.is_empty() {
+            let set = derive_device_set(identity, &held)?;
+            if set.retired
+                || set
+                    .devices
+                    .iter()
+                    .any(|entry| &entry.key == device && entry.status == DeviceStatus::Removed)
+            {
+                return Ok(None);
+            }
+        }
+        held.extend_from_slice(ops);
+        let Ok(set) = derive_device_set(identity, &held) else {
+            return Ok(None);
+        };
+        if !app_device_active(&set, device)
+            || ops
+                .iter()
+                .any(|op| set.rejected.iter().any(|entry| entry.id == op.id))
+        {
+            return Ok(None);
+        }
+        held.retain(|op| {
+            !stored.iter().any(|entry| entry.id == op.id)
+                && !set.rejected.iter().any(|entry| entry.id == op.id)
+        });
+        let admission = admit_device_ops(identity, &stored, &held, &options.limits)?;
+        Ok((admission.invalid.is_empty() && admission.refused.is_empty()).then_some(held))
+    }
+
+    pub(super) async fn app_request_proof(&self) -> Result<Option<Vec<DeviceOp>>, PeerError> {
+        let ops = self.own_device_history().await?;
+        Ok((!ops.is_empty() && ops.len() <= MAX_FRIEND_AUTHORITY).then_some(ops))
+    }
+
+    pub(super) async fn keep_app_request_proof(
+        &self,
+        identity: &PeerKey,
+        proof: &[DeviceOp],
+    ) -> Result<(), PeerError> {
+        if proof.is_empty() {
+            return Ok(());
+        }
+        let Some(options) = &self.options.devices else {
+            return Err(PeerError::Invalid("device history is unavailable"));
+        };
+        let result = options.ops.add(identity, proof, &options.limits).await?;
+        if !result.invalid.is_empty() || !result.refused.is_empty() {
+            return Err(PeerError::Invalid(
+                "app requester device history was refused",
+            ));
+        }
+        Ok(())
     }
 
     async fn exchange_invite(
@@ -206,14 +315,16 @@ impl Context {
                         return Err(error);
                     }
                 };
-                let _close = CloseStream(stream.as_ref());
-                {
+                let _close = super::CloseStream(stream.as_ref());
+                if op == InviteOp::Redeem {
                     let state = self.state.lock().await;
                     self.announce_devices(&state, &input.authority, stream.as_ref()).await?;
                 }
                 stream.send(frame::encode(&FriendzMessage::Core(CoreMessage::InviteRequest {
                     v: 1, request_id: request_id.clone(), op,
                     resource_id: input.resource.clone(), code: input.code.clone(),
+                    authority: if op == InviteOp::Redeem { self.app_request_proof().await? } else { None },
+                    ext: if op == InviteOp::Redeem { self.request_profile(&input.authority).await? } else { None },
                 }))?).await?;
                 while let Some(bytes) = stream.next_frame().await? {
                     if !self.budget_frame(&input.authority, &bytes).await {
@@ -256,6 +367,7 @@ impl Context {
         &self,
         from: &PeerKey,
         is_friend: bool,
+        device: &PeerKey,
         message: CoreMessage,
         stream: &dyn Stream,
     ) -> Result<bool, PeerError> {
@@ -265,6 +377,8 @@ impl Context {
             op,
             resource_id,
             code,
+            authority,
+            ext,
         } = message
         else {
             return Ok(false);
@@ -276,7 +390,17 @@ impl Context {
             return Ok(false);
         }
         let answer = self
-            .answer_invite(from, is_friend, op, &resource_id, &code)
+            .answer_invite(
+                from,
+                is_friend,
+                device,
+                op,
+                &resource_id,
+                &code,
+                authority.as_deref(),
+                ext.as_ref()
+                    .and_then(|ext| ext.get_raw(REQUEST_PROFILE_KEY)),
+            )
             .await?;
         let reply = CoreMessage::InviteReply {
             v: 1,
@@ -293,18 +417,33 @@ impl Context {
         Ok(true)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn answer_invite(
         &self,
         from: &PeerKey,
         is_friend: bool,
+        device: &PeerKey,
         op: InviteOp,
         resource_id: &str,
         code: &str,
+        proof: Option<&[DeviceOp]>,
+        profile: Option<&serde_json::Value>,
     ) -> Result<AppInviteAnswer, PeerError> {
         let Some(host) = self.options.resource_host.as_deref() else {
             return Ok(AppInviteAnswer::unavailable());
         };
-        let Some(identity) = self.app_request_identity(from, is_friend).await? else {
+        if op == InviteOp::Inspect && (proof.is_some() || profile.is_some()) {
+            return Ok(AppInviteAnswer::unavailable());
+        }
+        let _knocks = if op == InviteOp::Redeem {
+            Some(self.knock_lock.lock().await)
+        } else {
+            None
+        };
+        let Some(identity) = self
+            .app_request_identity(from, is_friend, device, proof)
+            .await?
+        else {
             return Ok(AppInviteAnswer::unavailable());
         };
         let now_ms = self.options.clock.now().get();
@@ -321,9 +460,26 @@ impl Context {
         let answer = match op {
             InviteOp::Inspect => host.inspect_invite(&resource, code, &identity, now).await?,
             InviteOp::Redeem => {
-                let _knocks = self.knock_lock.lock().await;
-                let answer = host.redeem_invite(&resource, code, &identity, now).await?;
+                let _directory = self.directory.gate.lock().await;
+                let Some(verified) = self
+                    .verified_app_request(&identity, device, is_friend, proof)
+                    .await?
+                else {
+                    return Ok(AppInviteAnswer::unavailable());
+                };
+                let profile = profile.and_then(ContactProfile::from_request);
+                let answer = host
+                    .redeem_invite_with_profile(
+                        &resource,
+                        code,
+                        &identity,
+                        (proof.is_some() || device != &identity).then_some(device),
+                        profile.as_ref(),
+                        now,
+                    )
+                    .await?;
                 if answer.status == AppInviteStatus::Joined {
+                    self.keep_app_request_proof(&identity, &verified).await?;
                     self.changed();
                 }
                 answer

@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createResource, createSignal, onCleanup, Show, useContext, type JSX } from "solid-js";
 import { logger } from "../../../log.js";
-import { parsePeerKey } from "../../../identity/index.js";
+import { parsePeerKey } from "../../../identity/foundation/index.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { chatMessage } from "../../../panel/view-models/chat.js";
 import type { Peer, PeerSnapshot } from "../../../peer/api.js";

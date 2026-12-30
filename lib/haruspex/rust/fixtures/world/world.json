@@ -138,7 +138,7 @@
         "replies": ["hey! let's make a plan."],
         "commands": {
           "scope": "owner",
-          "enabled": ["/accept-next", "/decline-next", "/ignore-next", "/delay", "/status", "/offline", "/online", "/paint", "/share-wall", "/mode", "/help", "/reset", "/who", "/requests", "/approve", "/decline", "/send-request", "/state", "/cast"]
+          "enabled": ["/accept-next", "/decline-next", "/ignore-next", "/delay", "/status", "/offline", "/online", "/paint", "/share-wall", "/redeem-invite", "/ask-access", "/mode", "/help", "/reset", "/who", "/requests", "/approve", "/decline", "/send-request", "/state", "/cast"]
         },
         "triggers": [
           { "phrase": "got a minute?", "match": "exact", "reply": "always, what's up?" }
@@ -162,13 +162,13 @@
         "behavior": "cycle",
         "replies": ["hi there!", "how's your day going?"],
         "reactions": ["laughing", "heart"],
-        "commands": { "scope": "owner", "enabled": ["/help", "/who", "/requests", "/approve", "/decline", "/send-request", "/state", "/cast"] }
+        "commands": { "scope": "owner", "enabled": ["/help", "/who", "/requests", "/approve", "/decline", "/send-request", "/redeem-invite", "/ask-access", "/state", "/cast"] }
       },
       "presence": { "behavior": "flap", "onlineFor": "30s", "offlineFor": "10s" }
     },
     "rollo": {
       "friendRequest": { "answer": "decline" },
-      "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/who", "/requests", "/approve", "/decline", "/send-request", "/state", "/cast"] } },
+      "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/who", "/requests", "/approve", "/decline", "/send-request", "/redeem-invite", "/state", "/cast"] } },
       "appUse": [
         { "app": "necropolis", "action": "paint", "every": "5m" }
       ]

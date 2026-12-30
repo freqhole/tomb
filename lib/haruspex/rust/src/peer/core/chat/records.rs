@@ -100,7 +100,7 @@ pub(super) fn corrupt(id: &str, reason: &str) -> PeerError {
     .into()
 }
 
-pub(super) async fn list_threads(
+pub(in crate::peer::core) async fn list_threads(
     tx: &mut dyn SocialTransaction,
     me: &PeerKey,
 ) -> Result<Vec<ThreadRecord>, PeerError> {
@@ -311,6 +311,53 @@ async fn history_batch(
             id: entry.id.clone(),
         });
     Ok((entries, next))
+}
+
+/// every stored message of `thread` for a backup file, oldest first. deletions stay as
+/// tombstones; delivery status, extensions and reply quotes/states are dropped, and live
+/// reactions come from the marks. each message takes one from `budget`, so the whole export
+/// fails instead of truncating.
+#[cfg(feature = "backup")]
+pub(in crate::peer::core) async fn export_messages(
+    tx: &mut dyn SocialTransaction,
+    thread: &str,
+    budget: &mut usize,
+) -> Result<Vec<StoredChatMessage>, PeerError> {
+    let mut messages = Vec::new();
+    let mut cursor = None;
+    loop {
+        let (entries, next) = history_batch(tx, thread, cursor).await?;
+        for entry in entries {
+            *budget = budget.checked_sub(1).ok_or(PeerError::Invalid(
+                "too many chat messages for a backup file",
+            ))?;
+            let mut message = read_record(entry, thread)?.message;
+            message.status = None;
+            message.ext = None;
+            if message.deleted.is_some() {
+                message.reply = None;
+                message.reactions.clear();
+                message.edited = None;
+            } else {
+                if let Some((marks, _)) = load_marks(tx, &message.id).await? {
+                    if let Some(registers) = marks.reactions.get(thread) {
+                        message.reactions = super::reaction::project(registers)?;
+                    }
+                }
+                if let Some(reply) = &mut message.reply {
+                    reply.quote = None;
+                    reply.state = None;
+                }
+            }
+            messages.push(message);
+        }
+        if next.is_none() {
+            break;
+        }
+        cursor = next;
+    }
+    messages.reverse();
+    Ok(messages)
 }
 
 pub(super) async fn latest_visible(

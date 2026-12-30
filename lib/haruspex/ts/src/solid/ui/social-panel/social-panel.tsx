@@ -9,9 +9,9 @@ import type { FriendView } from "../../../panel/view-models/friend-list.js";
 import { parsePeerKey } from "../../../identity/foundation/index.js";
 import { useT } from "../i18n/context.jsx";
 import { findApp } from "../apps/app-directory.js";
-import type { AppView } from "../apps/app-directory.js";
+import type { AppDirectory, AppView } from "../apps/app-directory.js";
 import { createPeerAppDirectory, createPeerInviteDirectory } from "../apps/peer-invite-directory.js";
-import { createMemberAppDirectory } from "../apps/member-app-directory.js";
+import { createMemberAppDirectory, isMemberAppRowId } from "../apps/member-app-directory.js";
 import type { SecurityDevicesSectionProps } from "../devices/security-devices.jsx";
 import { InboxList } from "../inbox/inbox-list.jsx";
 import { PanelToolbar } from "../panel-shell/panel-toolbar.jsx";
@@ -231,8 +231,14 @@ function ConnectedPanel(props: SocialPanelProps & {
     });
   };
   const [revision, refresh] = createSignal(0);
+  const [appRevision, refreshApps] = createSignal(0);
   const [snapshot] = createResource(revision, () => props.peer.snapshot());
-  createEffect(on(open, visible => { if (visible) refresh(value => value + 1); }, { defer: true }));
+  createEffect(on(open, visible => {
+    if (visible) {
+      refresh(value => value + 1);
+      refreshApps(value => value + 1);
+    }
+  }, { defer: true }));
   const [localRoute, setLocalRoute] = createSignal<SocialPanelRoute>({ tab: "friends" });
   const route = () => props.route ?? localRoute();
   const routeTarget = () => route().screens?.at(-1);
@@ -299,16 +305,48 @@ function ConnectedPanel(props: SocialPanelProps & {
     const friends = createMemo(() => new Map(view.snapshot.friends.groups
       .flatMap(group => group.friends.map(friend => [friend.person.id, friend] as const))));
     const invitePeer = "admin" in peer && "shares" in peer ? peer as LocalPeer | RemotePeer : undefined;
-    const localApps = invitePeer && "administeredResources" in invitePeer
-      ? createPeerAppDirectory(invitePeer, () => props.appDirectory ? false : revision()) : undefined;
-    const source = () => props.appDirectory ?? localApps;
-    const inviteBinding = invitePeer
-      ? createPeerInviteDirectory(source, invitePeer, () => props.hostShareConfig, () => !!props.appDirectory) : undefined;
-    const appDirectory = createMemo(() => inviteBinding?.directory() ?? source());
-    const memberApps = createMemberAppDirectory(() => view.snapshot.access,
+    const current = () => !snapshot.loading && !snapshot.error;
+    const shareConfig = () => props.hostShareConfig;
+    const peerApps = invitePeer && "administeredResources" in invitePeer
+      ? createPeerAppDirectory(invitePeer, () => props.appDirectory ? false : revision(), {
+        snapshot: () => view.snapshot, refresh: appRevision, current, nameOf: id => friends().get(id)?.person.name,
+      }) : undefined;
+    const peerInvites = peerApps && invitePeer
+      ? createPeerInviteDirectory(() => peerApps, invitePeer, shareConfig, () => false, { current, invalidateRoute: peerApps.invalidateRoute })
+      : undefined;
+    const hostInvites = invitePeer ? createPeerInviteDirectory(() => props.appDirectory, invitePeer, shareConfig) : undefined;
+    const hostDirectory = () => hostInvites?.directory() ?? props.appDirectory;
+    const peerDirectory = (): AppDirectory | undefined => peerInvites?.directory() ?? peerApps;
+    const profileApps = createMemo(() => {
+      const host = hostDirectory();
+      const bound = peerDirectory();
+      return host ?? (bound && { ...bound, apps: bound.apps.filter(app => !app.adminRoute) });
+    });
+    const appDirectory = createMemo(() => {
+      const host = hostDirectory();
+      const bound = peerDirectory();
+      if (!host || !bound) return host ?? bound;
+      return {
+        apps: [...host.apps, ...bound.apps],
+        requestActionsFor: (id: string) => {
+          const owner = isMemberAppRowId(id) ? bound : host;
+          return owner.requestActionsFor?.(id) ?? owner;
+        },
+      };
+    });
+    const appActions = (id: string) => {
+      const bound = peerDirectory();
+      if (bound?.apps.some(app => app.adminRoute && app.id === id)) return bound;
+      return isMemberAppRowId(id) ? memberApps : hostDirectory() ?? bound;
+    };
+    const memberApps = createMemberAppDirectory(() => view.snapshot,
       "access" in peer ? peer : { apps: peer.apps },
       id => friends().get(id)?.person.name, run);
-    const listedApps = createMemo(() => ({ apps: [...(appDirectory()?.apps ?? []), ...memberApps.apps] }));
+    const listedApps = createMemo(() => {
+      const apps = appDirectory()?.apps ?? [];
+      const adminIds = new Set(apps.filter(app => app.adminRoute).map(app => app.id));
+      return { apps: [...apps, ...memberApps.apps.filter(app => !adminIds.has(app.id))] };
+    });
     const appFriends = createMemo(() => [...friends().values()]);
     // snapshot friends are projected from resolved friend-edge peer keys, not transport node ids.
     const friendIdentity = (friend: FriendView) => {
@@ -319,7 +357,7 @@ function ConnectedPanel(props: SocialPanelProps & {
     };
     const sharedGroups = createMemo(() => sharedGroupNames(view.snapshot.groups));
     const label = () => t("panel-region", { name: view.snapshot.self.name });
-    // the snapshot has no read state for requests, invitations or knocks, so mark all read is remembered here.
+    // keep the badge in sync for waiting items that may come from the host rather than peer inbox rows.
     const waiting = createMemo(() => [
       ...view.snapshot.requests.incoming.filter(request => request.status === "pending").map(request => `request:${request.id}`),
       ...view.snapshot.groups.invites.map(invitation => `invite:${invitation.id}`),
@@ -328,7 +366,17 @@ function ConnectedPanel(props: SocialPanelProps & {
       ...(view.snapshot.access?.consent ?? []).map(request => `consent:${request.id}`),
     ]);
     const [seen, setSeen] = createSignal<ReadonlySet<string>>(new Set());
-    const markAllSeen = () => setSeen(new Set(waiting()));
+    const markAllSeen = async () => {
+      const ids = new Set(waiting());
+      const peerNotifications = peer.notifications;
+      if (peerNotifications && !await run(async () => {
+        const result = await peerNotifications.markAllRead({
+          kind: ["friend-request", "request-outcome", "request-failed", "group-invite", "knock", "share"],
+        });
+        return result.ok ? result : { ok: false, reason: "failed", detail: result.detail ?? result.reason };
+      })) return;
+      setSeen(ids);
+    };
     const badges = createMemo(() => ({
       seenWaiting: waiting().filter(id => seen().has(id)).length,
       requests: view.snapshot.requests,
@@ -496,13 +544,15 @@ function ConnectedPanel(props: SocialPanelProps & {
             get apps() { return layout?.wide() ? directoryRows(listedApps()) : undefined; },
             get selectedApp() { return route().tab === "apps" ? route().screens?.at(-1)?.id : undefined; },
             onOpenApp: id => select(navigate({ kind: "app", id })),
-            get appDirectory() { return appDirectory(); },
+            get appDirectory() { return profileApps(); },
+            friendAppDirectory: memberApps,
             friendIdentity,
             get self() { return { id: view.snapshot.self.id, name: view.snapshot.self.name }; },
             get shareUrls() { return props.hostShareConfig?.shareUrls; },
             appsOf: id => {
               const friend = friends().get(id);
-              const directory = appDirectory();
+              const directory = profileApps();
+              const hosted = directoryRows({ apps: memberApps.hostedBy(id) });
               const names = [...publishedApps(friend?.person), ...props.friendApps?.(id) ?? [], ...directory?.usedBy?.(id) ?? []];
               const seen = new Set<string>();
               const entries = names.flatMap(name => {
@@ -512,13 +562,13 @@ function ConnectedPanel(props: SocialPanelProps & {
                 seen.add(key);
                 return [known ? { app: known.name, id: known.id, icon: known.icon, description: known.description } : { app: name }];
               });
-              if (!entries.length) return undefined;
+              if (!entries.length) return hosted;
               const mine = new Set([...publishedApps(view.snapshot.self),
                 ...(props.apps?.apps ?? []).flatMap(app => [app.app, app.id]),
                 ...(directory?.apps ?? []).filter(app => app.access === "admin" || app.access === "member").flatMap(app => [app.id, app.name]),
               ].map(name => name.toLocaleLowerCase()));
-              return entries.map(entry => ({ ...entry,
-                shared: mine.has(entry.app.toLocaleLowerCase()) || (entry.id !== undefined && mine.has(entry.id.toLocaleLowerCase())) }));
+              return [...hosted, ...entries.map(entry => ({ ...entry,
+                shared: mine.has(entry.app.toLocaleLowerCase()) || (entry.id !== undefined && mine.has(entry.id.toLocaleLowerCase())) }))];
             },
           },
           profile: options => <ProfileTab person={view.snapshot.self} busy={busy()} showUnavailable={props.showUnavailable}
@@ -689,7 +739,7 @@ function ConnectedPanel(props: SocialPanelProps & {
                   </Show>
                   <Show when={target()} keyed>
                     {target => <WorkspaceDetail><PanelDestination panel={mergeProps(props, {
-                      get appDirectory() { return target.screen === "app" && findApp(memberApps, target.id) ? memberApps : appDirectory(); },
+                      get appDirectory() { return target.screen === "app" ? appActions(target.id) : appDirectory(); },
                     })} target={target} groups={groupApi}
                       invites={view.snapshot.groups.invites} friends={appFriends()} friendIdentity={friendIdentity} self={view.snapshot.self} onBack={back} consent={consent} /></WorkspaceDetail>}
                   </Show>

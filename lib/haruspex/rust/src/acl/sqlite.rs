@@ -14,7 +14,10 @@ use super::{
     AdmissionReceipt, GrantStore, Resource, ResourceHost, ResourcePolicy, Role, RoleGrant, Subject,
 };
 use crate::error::StoreError;
-use crate::identity::PeerKey;
+use crate::identity::{
+    sqlite::{add_device_on, upsert_identity_on},
+    DeviceNode, Identity, PeerKey,
+};
 
 pub struct SqliteGrantStore {
     pool: SqlitePool,
@@ -66,6 +69,84 @@ pub(crate) async fn identity_id_on(
     .await?;
     Uuid::parse_str(&id.ok_or(StoreError::NotFound)?)
         .map_err(|error| StoreError::Conflict(format!("invalid identity id: {error}")))
+}
+
+/// a tombstone is not an unknown key and must never be re-registered.
+pub(crate) async fn app_identity_on(
+    connection: &mut SqliteConnection,
+    key: &PeerKey,
+) -> Result<Option<Uuid>, StoreError> {
+    match identity_id_on(connection, key).await {
+        Ok(id) => Ok(Some(id)),
+        Err(StoreError::NotFound) => {
+            let text = key.canonical_text().map_err(|_| StoreError::NotFound)?;
+            let known: bool =
+                sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM device_nodez WHERE node_id = ?1)")
+                    .bind(text)
+                    .fetch_one(connection)
+                    .await?;
+            if known {
+                return Err(StoreError::NotFound);
+            }
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) async fn register_app_identity_on(
+    connection: &mut SqliteConnection,
+    identity: &PeerKey,
+    device: &PeerKey,
+    now: i64,
+) -> Result<Uuid, StoreError> {
+    let existing = app_identity_on(connection, identity).await?;
+    let linked = if identity == device {
+        existing
+    } else {
+        app_identity_on(connection, device).await?
+    };
+    if linked.is_some() && linked != existing {
+        return Err(StoreError::NotFound);
+    }
+    let id = match existing {
+        Some(id) => id,
+        None => {
+            upsert_identity_on(
+                connection,
+                Identity {
+                    id: Uuid::new_v4(),
+                    username: None,
+                    created_at: now,
+                    metadata: None,
+                    deleted_at: None,
+                },
+            )
+            .await?
+            .id
+        }
+    };
+    for key in [
+        existing.is_none().then_some(identity),
+        (identity != device && linked.is_none()).then_some(device),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        add_device_on(
+            connection,
+            DeviceNode {
+                identity_id: id,
+                node_id: key.canonical_text().map_err(|_| StoreError::NotFound)?,
+                instance_name: None,
+                created_at: now,
+                last_seen_at: now,
+                deleted_at: None,
+            },
+        )
+        .await?;
+    }
+    Ok(id)
 }
 
 pub(crate) async fn direct_standing_on(
@@ -174,6 +255,33 @@ impl ResourceHost for SqliteResourceHost {
         direct_standing_on(&mut connection, identity_id, resource).await
     }
 
+    async fn register_app_requester(
+        &self,
+        resource: &Resource,
+        identity: &PeerKey,
+        device: &PeerKey,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let policy = policy_on(&mut tx, resource).await?;
+        if policy.knock == super::ResourceKnockPolicy::Off {
+            return Ok(false);
+        }
+        let id = match register_app_identity_on(&mut tx, identity, device, now).await {
+            Ok(id) => id,
+            Err(StoreError::NotFound) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        if direct_standing_on(&mut tx, id, resource)
+            .await?
+            .is_some_and(|row| row.role == Role::Blocked || row.removed_at.is_some())
+        {
+            return Ok(false);
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
     async fn admit(
         &self,
         resource: &Resource,
@@ -216,7 +324,35 @@ impl ResourceHost for SqliteResourceHost {
         caller: &PeerKey,
         now: i64,
     ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
-        crate::invite::sqlite::resource::redeem(&self.pool, resource, code, caller, now).await
+        self.redeem_invite_with_profile(resource, code, caller, None, None, now)
+            .await
+    }
+
+    async fn redeem_invite_for_device(
+        &self,
+        resource: &Resource,
+        code: &str,
+        caller: &PeerKey,
+        device: &PeerKey,
+        now: i64,
+    ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
+        self.redeem_invite_with_profile(resource, code, caller, Some(device), None, now)
+            .await
+    }
+
+    async fn redeem_invite_with_profile(
+        &self,
+        resource: &Resource,
+        code: &str,
+        caller: &PeerKey,
+        device: Option<&PeerKey>,
+        profile: Option<&crate::social::ContactProfile>,
+        now: i64,
+    ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
+        crate::invite::sqlite::resource::redeem(
+            &self.pool, resource, code, caller, device, profile, now,
+        )
+        .await
     }
 }
 

@@ -1,8 +1,9 @@
 use crate::protocol::codec::{DeviceOpsMessage, DEVICE_OPS_KINDS};
 use crate::protocol::{
-    decode_with_registry, encode_with_registry, kinds::avatar, CodecError, CoreMessage,
-    GroupMessage, RegisteredKind, RegisteredMessage, RelayMessage, SealTicketsMessage, GROUP_KINDS,
-    RELAY_ITEM_KINDS, SEAL_TICKETS_KINDS,
+    decode_with_registry, encode_with_registry,
+    kinds::{admin, app_leave, avatar},
+    CodecError, CoreMessage, GroupMessage, RegisteredKind, RegisteredMessage, RelayMessage,
+    SealTicketsMessage, GROUP_KINDS, RELAY_ITEM_KINDS, SEAL_TICKETS_KINDS,
 };
 use serde::Serialize;
 
@@ -15,6 +16,8 @@ pub(super) fn encode(message: &impl Serialize) -> Result<Vec<u8>, CodecError> {
 }
 
 pub(super) enum WireMessage {
+    Admin(Option<admin::AdminMessage>),
+    AppLeave(app_leave::LeaveMessage),
     Core(Box<CoreMessage>),
     Relay(RelayMessage),
     Avatar(avatar::AvatarMessage),
@@ -37,7 +40,8 @@ impl WireMessage {
             Self::Devices(message) => Some(message.message_type()),
             Self::Group(message) => Some(message.message_type()),
             Self::SealTickets(message) => Some(message.message_type()),
-            Self::App { .. } | Self::Other => None,
+            Self::AppLeave(message) => Some(message.message_type()),
+            Self::Admin(_) | Self::App { .. } | Self::Other => None,
         }
     }
 }
@@ -57,6 +61,23 @@ pub(super) fn decode_wire(frame: &[u8]) -> Result<WireMessage, CodecError> {
     {
         let app = app.to_owned();
         return Ok(super::access::app_data_decode(&app, value));
+    }
+    if let Some(kind) = admin::KINDS.iter().find(|entry| value["type"] == entry.ty) {
+        return Ok(match decode_with_registry(value, admin::KINDS) {
+            Ok(RegisteredMessage::Registered(message)) => WireMessage::Admin(Some(message)),
+            // only a recognized request kind can get an unavailable reply.
+            _ if kind.request => WireMessage::Admin(None),
+            _ => WireMessage::Other,
+        });
+    }
+    if app_leave::KINDS
+        .iter()
+        .any(|entry| value["type"] == entry.ty)
+    {
+        return Ok(match decode_with_registry(value, app_leave::KINDS)? {
+            RegisteredMessage::Registered(message) => WireMessage::AppLeave(message),
+            _ => WireMessage::Other,
+        });
     }
     if avatar::KINDS.iter().any(|entry| value["type"] == entry.ty) {
         return Ok(match decode_with_registry(value, avatar::KINDS)? {
@@ -99,6 +120,20 @@ pub(super) fn encode_avatar(message: avatar::AvatarMessage) -> Result<Vec<u8>, C
     encode(&encode_with_registry(
         &RegisteredMessage::Registered(message),
         avatar::KINDS,
+    )?)
+}
+
+pub(super) fn encode_admin(message: admin::AdminMessage) -> Result<Vec<u8>, CodecError> {
+    encode(&encode_with_registry(
+        &RegisteredMessage::Registered(message),
+        admin::KINDS,
+    )?)
+}
+
+pub(super) fn encode_app_leave(message: app_leave::LeaveMessage) -> Result<Vec<u8>, CodecError> {
+    encode(&encode_with_registry(
+        &RegisteredMessage::Registered(message),
+        app_leave::KINDS,
     )?)
 }
 

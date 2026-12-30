@@ -46,13 +46,13 @@ it("projects seal state from bridge snapshots and rejects unknown states", async
   await expect(peer.snapshot()).rejects.toThrow("invalid peer snapshot at sealed.0.state");
 });
 
-it("reports app relay use and backup export unavailable on an older bridge", async () => {
+it("reports app relay use unavailable on an older bridge", async () => {
   const call = vi.fn((): BridgeReply => ({
     ok: false, error: { code: "unknown_method", message: "unknown method" },
   }));
   const peer = createRemotePeer(createLoopbackChannel(call));
   expect(await peer.apps.setRelayUse("garden", "off")).toMatchObject({ ok: false, reason: "failed" });
-  expect(await peer.settings.exportBackup()).toMatchObject({ ok: false, reason: "not_available" });
+  expect(await peer.backup.exportFile("small")).toMatchObject({ ok: false, reason: "failed" });
 });
 
 it("binds remote admin calls to the opened resource without an actor argument", async () => {
@@ -64,6 +64,7 @@ it("binds remote admin calls to the opened resource without an actor argument", 
       case "open": return { ok: true, value: null };
       case "list_members": return { ok: true, value: [{ id: "member", name: "member", role: "blocked", status: "active" }] };
       case "remove": return { ok: false, error: { code: "last_admin", message: "cannot remove the last admin" } };
+      case "restore": return { ok: true, value: { status: "unavailable" } };
       default: throw new Error("unexpected admin call");
     }
   });
@@ -73,15 +74,59 @@ it("binds remote admin calls to the opened resource without an actor argument", 
   expect(await admin.members.list()).toEqual([{ id: "member", name: "member", role: "blocked", status: "active" }]);
   await expect(admin.members.remove("member")).rejects.toMatchObject({ reason: "last_admin" });
   expect(call).toHaveBeenLastCalledWith({ method: "admin", params: { resource, request: { kind: "remove", id: "member" } } });
+  await expect(admin.members.restore("member")).rejects.toThrow();
 });
 
-it("decodes backup bytes and calls the advertised lifecycle bridge methods", async () => {
+it("routes shell admin operations lazily to the exact app endpoint without fallback", async () => {
+  const resource = { kind: "app", id: "necropolis" } as const;
+  const call = vi.fn()
+    .mockResolvedValueOnce({ ok: true, value: [] })
+    .mockResolvedValueOnce({ ok: false, error: { code: "failed", message: "remote administration unavailable" } });
+  const peer = createRemotePeer(createLoopbackChannel(call));
+  const nancy = await peer.admin(resource, KEYS.nancy);
+  const sluggo = await peer.admin(resource, KEYS.sluggo);
+  await expect(peer.admin({ kind: "hub", id: "hub" }, KEYS.nancy)).rejects.toMatchObject({ reason: "failed" });
+  await expect(peer.admin(resource, "not-a-key")).rejects.toMatchObject({ reason: "failed" });
+  expect(call).not.toHaveBeenCalled();
+
+  await expect(nancy.requests.list()).resolves.toEqual([]);
+  await expect(sluggo.requests.decide("request", { kind: "deny" })).rejects.toMatchObject({ reason: "failed" });
+  expect(call.mock.calls).toEqual([
+    [{ method: "admin", params: { resource, authority: KEYS.nancy, request: { kind: "list_requests" } } }],
+    [{ method: "admin", params: { resource, authority: KEYS.sluggo, request: { kind: "decide", id: "request", decision: { kind: "deny" } } } }],
+  ]);
+});
+
+it("validates an inventory as a whole against the explicitly queried device", async () => {
+  const row = { authority: KEYS.sluggo, app: "wall" };
+  const call = vi.fn()
+    .mockResolvedValueOnce({ ok: true, value: null })
+    .mockResolvedValueOnce({ ok: true, value: [] })
+    .mockResolvedValueOnce({ ok: true, value: [row] })
+    .mockResolvedValueOnce({ ok: true, value: [row, { ...row, authority: KEYS.fritzi, app: "garden" }] })
+    .mockResolvedValueOnce({ ok: true, value: [{ ...row, app: "" }] })
+    .mockResolvedValueOnce({ ok: true, value: [row, row] })
+    .mockResolvedValueOnce({ ok: false, error: { code: "unknown_method", message: "unknown method" } });
+  const peer = createRemotePeer(createLoopbackChannel(call));
+  const read = () => peer.linkedHostedApps(KEYS.sluggo as PeerKey);
+  await expect(read()).resolves.toBeNull();
+  await expect(read()).resolves.toEqual([]);
+  await expect(read()).resolves.toEqual([row]);
+  for (let i = 0; i < 4; i++) await expect(read()).rejects.toThrow();
+  expect(call.mock.calls).toEqual(Array.from({ length: 7 }, () => [{
+    method: "linkedHostedApps", params: { device: KEYS.sluggo },
+  }]));
+});
+
+it("decodes a backup file and calls the advertised lifecycle bridge methods", async () => {
   const report = { notified: [], backup: [], wiped: true };
+  const summary = { deviceOps: 1, friends: 2, apps: 0, groups: 0, threads: 0, messages: 0, avatar: "missing" };
+  const exported = { file: "AID_", recoveryCode: "code", scope: "small", summary };
   const call = vi.fn(({ method, params }: BridgeRequest): BridgeReply => {
-    expect(params).toEqual({});
+    expect(params).toEqual(method === "backup_export_file" ? { scope: "small" } : {});
     switch (method) {
       case "snapshot": return { ok: true, value: { ...fixture("device-snapshot.json") as object, wipe: true } };
-      case "settings_export_backup": return { ok: true, value: [0, 128, 255] };
+      case "backup_export_file": return { ok: true, value: exported };
       case "destroyIdentity":
       case "wipeLocal": return { ok: true, value: report };
       default: throw new Error(`unexpected method: ${method}`);
@@ -91,10 +136,22 @@ it("decodes backup bytes and calls the advertised lifecycle bridge methods", asy
   expect(peer.capabilities().has("wipe")).toBe(false);
   await peer.snapshot();
   expect(peer.capabilities().has("wipe")).toBe(true);
-  expect(await peer.settings.exportBackup()).toEqual({ ok: true, value: Uint8Array.of(0, 128, 255) });
+  expect(await peer.backup.exportFile("small")).toEqual({
+    ok: true, value: { bytes: Uint8Array.of(0, 128, 255), recoveryCode: "code", scope: "small", summary },
+  });
   expect(await peer.devices.destroyIdentity()).toEqual({ ok: true, value: report });
   expect(await peer.devices.wipeLocal()).toEqual({ ok: true, value: report });
-  expect(call.mock.calls.map(([request]) => request.method)).toEqual(["snapshot", "settings_export_backup", "destroyIdentity", "wipeLocal"]);
+  expect(call.mock.calls.map(([request]) => request.method)).toEqual(["snapshot", "backup_export_file", "destroyIdentity", "wipeLocal"]);
+});
+
+it("rejects backup file bytes that are noncanonical or over the scope cap", async () => {
+  const summary = { deviceOps: 1, friends: 0, apps: 0, groups: 0, threads: 0, messages: 0, avatar: "none" };
+  for (const file of ["AID=", "AID/", "A".repeat(Math.ceil(6 * 1_048_576 * 4 / 3) + 4)]) {
+    const call = vi.fn((): BridgeReply => ({ ok: true, value: { file, recoveryCode: "code", scope: "small", summary } }));
+    const peer = createRemotePeer(createLoopbackChannel(call));
+    const result = await peer.backup.exportFile("small");
+    expect(result).toMatchObject({ ok: false, reason: "failed" });
+  }
 });
 
 it("advertises bridge relay support and projects settings results", async () => {
@@ -104,8 +161,6 @@ it("advertises bridge relay support and projects settings results", async () => 
       case "apps_set_relay_use":
         expect(params).toEqual({ app: "garden", use: "off" });
         return { ok: true, value: null };
-      case "settings_export_backup":
-        return { ok: false, error: { code: "not_available", message: "backup export is not configured" } };
       default: throw new Error(`unexpected method: ${method}`);
     }
   });
@@ -185,6 +240,8 @@ it("projects access state and preserves a privileged knock refusal over the brid
     requesterIdentity: KEYS.sluggo, friend: false,
     otherApps: [{ app: "shared", role: "viewer" }], newIdentity: false,
   };
+  const profile = { name: "sluggo", bio: "draws comics", avatar: `blake3:${"a".repeat(64)}`, accent: 0 };
+  const request = { id: "request", nodeId: KEYS.fritzi, name: "sluggo", message: "", status: "pending", createdAt: 1, trust };
   const call = vi.fn(({ method, params }: BridgeRequest): BridgeReply => {
     switch (method) {
       case "snapshot": return { ok: true, value: {
@@ -192,16 +249,17 @@ it("projects access state and preserves a privileged knock refusal over the brid
         online: [], audience: "friends", reachability: "open", findings: [],
         settings: { presence: "friends", requests: "allowed", reachability: "open", knocks: "off", locks: {} },
         access: { knocksIn: [{
-          id: "request", nodeId: KEYS.fritzi, direction: "inbound", message: "",
+          id: "request", nodeId: KEYS.fritzi, direction: "inbound", message: "", profile,
           scope: { kind: "resource", resourceId: "notes", requestedRole: "admin" },
           status: "pending", createdAt: 1, processedAt: null, processedBy: null, decisions: [], trust,
         }], knocksOut: [], consent: [], appGrants: [] },
       } };
       case "admin":
         if ((params?.request as { kind: string }).kind === "open") return { ok: true, value: null };
-        return { ok: true, value: [{
-          id: "request", nodeId: KEYS.fritzi, name: "sluggo", message: "", status: "pending", createdAt: 1, trust,
-        }] };
+        return { ok: true, value: [
+          { ...request, profile },
+          { ...request, id: "invalid-card", profile: { ...profile, from: KEYS.nancy } },
+        ] };
       case "access_answer":
         expect(params).toEqual({ id: "request", decision: "accept" });
         return { ok: true, value: { ok: false, reason: "strong_required", detail: "strong authorization required" } };
@@ -221,10 +279,10 @@ it("projects access state and preserves a privileged knock refusal over the brid
   const snapshot = await remote.snapshot();
   expect(snapshot.settings.knocks).toBe("off");
   expect(snapshot.access?.knocksIn[0]).toMatchObject({
-    id: "request", nodeId: KEYS.fritzi, scope: { requestedRole: "admin" }, trust,
+    id: "request", nodeId: KEYS.fritzi, scope: { requestedRole: "admin" }, trust, profile,
   });
   const admin = await remote.admin({ kind: "app", id: "notes" });
-  expect(await admin.requests.list()).toMatchObject([{ id: "request", nodeId: KEYS.fritzi, trust }]);
+  expect(await admin.requests.list()).toEqual([{ ...request, profile }, { ...request, id: "invalid-card" }]);
   await expect(remote.access.respondToKnock("request", "accept")).resolves.toMatchObject({
     ok: false, reason: "strong_required",
   });
@@ -553,6 +611,34 @@ it("normalizes bare peer keys in remote notification projections", async () => {
   stop();
 });
 
+it("projects a private join receipt contact card through inbox paging and notification events", async () => {
+  const { entry, notification } = notificationFixture.bridge;
+  const profile = { name: "", bio: "paints comics", avatar: `blake3:${"ab".repeat(32)}`, accent: 0 };
+  const from = { id: KEYS.sluggo, name: "sluggo", initials: "S", description: "", tone: "pink", profile };
+  const kind = "admin-event";
+  const target = { id: "receipt", kind };
+  const summary = { key: "inbox-notification-member-joined", values: { name: "sluggo", app: "wall", role: "viewer" } };
+  const receipt = { ...entry, id: "admin-event:receipt", kind, target, from, summary };
+  const wire = { ...notification, kind, target, actor: from, title: summary, body: summary };
+  const channel = createLoopbackChannel(({ method }) => ({
+    ok: true, value: method === "inbox_list" ? { items: [receipt], next: null, total: 1 } : [wire],
+  }));
+  const remote = createRemotePeer(channel);
+  const list = remote.inbox.list({ kind });
+  await list.loadMore("end");
+  const person = { ...from, bio: profile.bio, picture: profile.avatar, accent: 0 };
+  expect(list.items()[0]?.from).toMatchObject(person);
+  const listener = vi.fn();
+  const stop = remote.notifications.subscribe(listener);
+  try {
+    channel.emit({ type: "notification", notification: wire });
+    expect(listener).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ actor: expect.objectContaining(person) }));
+    expect((await remote.notifications.list())[0]?.actor).toMatchObject(person);
+  } finally {
+    stop();
+  }
+});
+
 it("mirrors shared notification entries, caller-side filtering, and one-shot undo replies", async () => {
   const { entry, notification, open, undoMs } = notificationFixture.bridge;
   const policy = notificationFixture.sync.policyWrite.record.notification_policy;
@@ -704,6 +790,21 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
     const progress = vi.fn();
     expect(await peer.devices.eraseDevice(progress)).toEqual({ ok: true, value: report });
     expect(progress.mock.calls).toEqual(report.notified.map((notice) => [notice]));
+  });
+
+  it("renames over the bridge with the shared fixture requests and replies", async () => {
+    const devices = fixture("device-calls.json") as Record<"unconfiguredCalls" | "calls", { request: BridgeRequest; reply: BridgeReply }[]>;
+    const renames = [...devices.unconfiguredCalls, ...devices.calls].filter(({ request }) => request.method === "renameDevice");
+    const replies = renames.map(({ reply }) => reply);
+    const call = vi.fn((_: BridgeRequest): BridgeReply => replies.shift()!);
+    const peer = createRemotePeer(createLoopbackChannel(call));
+    const results = [];
+    for (const { request } of renames) {
+      const { key, label } = request.params as { key: string; label: string };
+      results.push(await peer.devices.renameDevice(key, label));
+    }
+    expect(call.mock.calls.map(([request]) => request)).toEqual(renames.map(({ request }) => request));
+    expect(results.map((result) => result.ok || result.reason)).toEqual(["not_implemented", true, "refused", "not_active"]);
   });
 
   it("projects a frozen history when device rules are too new", async () => {

@@ -25,6 +25,6 @@
     { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "target": "sluggo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:mls", "suite": "mls-1", "app": "garden", "payload": "YQ" } } },
     { "peer": "nancy", "expect": { "relayReply": { "result": "stored", "granted_ttl_ms": 2592000000 } } },
     { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-info", "v": 2 } } },
-    { "peer": "nancy", "expect": { "relayReply": { "type": "haruspex:relay-limits", "class": "friend", "relay_version": 2, "kinds": { "haruspex:mls": { "allowed": true, "suites": ["mls-1", "mls-pq-1"] }, "haruspex:backup": { "slots": true } } } } }
+    { "peer": "nancy", "expect": { "relayReply": { "type": "haruspex:relay-limits", "class": "hub", "relay_version": 2, "kinds": { "haruspex:mls": { "allowed": true, "suites": ["mls-1", "mls-pq-1"] }, "haruspex:backup": { "slots": true } } } } }
   ]
 }

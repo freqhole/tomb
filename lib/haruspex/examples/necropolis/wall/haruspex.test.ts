@@ -7,12 +7,23 @@ import { WallClient, type WallTransport } from "./client.ts";
 import { connectWall, followWallInvite } from "./haruspex.ts";
 import { createWallSession, selectWall, wallTargets } from "./local.ts";
 
+async function wallTestServer(t: { after(cleanup: () => Promise<void>): void }) {
+  const { createServer } = await import("../../../ts/node_modules/vite/dist/node/index.js");
+  const server = await createServer({
+    root: fileURLToPath(new URL("../../../ts/", import.meta.url)), configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true, ws: false, watch: null },
+  });
+  t.after(() => server.close());
+  return server;
+}
+
 test("only a reported local host uses the verified identity; joined walls remain selectable", () => {
   const [self, alice, carol] = ["11", "22", "33"].map(byte => `ed25519-v1:${byte.repeat(32)}` as PeerKey);
   const targets = (localAppHosts?: string[], authorities: PeerKey[] = []) => wallTargets({
     self: { id: self }, localAppHosts,
     access: {
-      joinedApps: authorities.map(authority => ({ authority, app: "wall" })),
+      joinedApps: authorities.map(authority => ({ authority, app: "necropolis" })),
     },
   });
   for (const hosts of [undefined, [], ["chat"]]) {
@@ -22,16 +33,35 @@ test("only a reported local host uses the verified identity; joined walls remain
   assert.equal(targets().length, 0);
   assert.equal(targets([], [alice]).length, 1);
   assert.equal(targets([], [alice, carol, alice]).length, 2);
-  assert.deepEqual(selectWall(targets(["wall"])), { authority: self, hosted: true });
-  assert.deepEqual(selectWall(targets(["wall"], [alice, carol]), carol), { authority: carol, hosted: false });
-  assert.deepEqual(selectWall(targets(["wall"], [alice]), carol), { authority: self, hosted: true });
+  assert.deepEqual(selectWall(targets(["necropolis"])), { authority: self, hosted: true });
+  assert.deepEqual(selectWall(targets(["necropolis"], [alice, carol]), carol), { authority: carol, hosted: false });
+  assert.deepEqual(selectWall(targets(["necropolis"], [alice]), carol), { authority: self, hosted: true });
   assert.deepEqual(selectWall(targets([], [alice]), carol), { authority: alice, hosted: false });
   assert.equal(selectWall(targets(), carol, alice), undefined);
   assert.deepEqual(selectWall(targets(), alice, alice), { authority: alice, hosted: false });
 });
 
+test("legacy wall standing is not treated as necropolis standing", () => {
+  assert.deepEqual(wallTargets({
+    self: { id: "self" }, localAppHosts: ["wall"],
+    access: { joinedApps: [{ authority: "other", app: "wall" }] },
+  }), []);
+});
+
+test("the cast link reader only uses the necropolis manifest entry", async t => {
+  const server = await wallTestServer(t);
+  const { castWallLink } = await server.ssrLoadModule(fileURLToPath(new URL("./link.ts", import.meta.url))) as typeof import("./link.ts");
+  const link = `ed25519-v1:${"22".repeat(32)}`;
+  const legacy = { link: `ed25519-v1:${"11".repeat(32)}` };
+  let apps: Record<string, { link: string }> = { wall: legacy };
+  t.mock.method(globalThis, "fetch", async () => Response.json({ v: 1, apps }));
+  assert.equal(await castWallLink(), undefined);
+  apps = { ...apps, necropolis: { link } };
+  assert.equal(await castWallLink(), link);
+});
+
 test("an explicit viewer join selects the admitted wall over the viewer's own wall", async () => {
-  const snapshot = { self: { id: "self" }, localAppHosts: ["wall"], access: {
+  const snapshot = { self: { id: "self" }, localAppHosts: ["necropolis"], access: {
     joinedApps: [] as { authority: string; app: string }[],
   } };
   let preferred: string | undefined;
@@ -39,11 +69,11 @@ test("an explicit viewer join selects the admitted wall over the viewer's own wa
     async inspect(text) {
       if (text === "malformed") return null;
       return {
-        resource: "wall", role: "viewer",
+        resource: "necropolis", role: "viewer",
         async join({ befriend }) {
           assert.equal(befriend, false);
           if (text === "used") return { status: "used" };
-          snapshot.access.joinedApps.push({ authority: text, app: "wall" });
+          snapshot.access.joinedApps.push({ authority: text, app: "necropolis" });
           return { status: "joined", role: "viewer" };
         },
       };
@@ -84,7 +114,7 @@ test("a hosted wall calls the local bridge directly and refreshes on changes", a
   changed?.();
   await Promise.resolve();
   assert.equal(client.current?.revision, 1);
-  assert.deepEqual(calls, [{ app: "wall", op: "view" }, { app: "wall", op: "view" }]);
+  assert.deepEqual(calls, [{ app: "necropolis", op: "view" }, { app: "necropolis", op: "view" }]);
   client.close();
   assert.equal(changed, undefined);
 });
@@ -114,7 +144,7 @@ test("painting asks for status consent once and sets the status only after conse
       },
     }),
     apps: {
-      async register(app) { asked.push(app.id); return { ok: true }; },
+      async register(app) { asked.push(app); return { ok: true }; },
       async request(app, scopes, reason) {
         asked.push({ app, scopes, reason });
         return { ok: true, value: { id: "consent-1", status: "pending" } };
@@ -131,7 +161,7 @@ test("painting asks for status consent once and sets the status only after conse
   assert.equal(writes.length, 0);
   await paint();
   await paint();
-  assert.deepEqual(asked, ["wall", { app: "wall", scopes: { read: [], write: [{ kind: "action", name: "status:write" }] },
+  assert.deepEqual(asked, [{ id: "necropolis", name: "necropolis" }, { app: "necropolis", scopes: { read: [], write: [{ kind: "action", name: "status:write" }] },
     reason: "show \"painting the wall\" as your status while you paint" }]);
   core.granted = true;
   await paint();
@@ -153,13 +183,7 @@ test("painting asks for status consent once and sets the status only after conse
 });
 
 test("the bridge forwards for the next selected wall only after teardown", async t => {
-  const { createServer } = await import("../../../ts/node_modules/vite/dist/node/index.js");
-  const server = await createServer({
-    root: fileURLToPath(new URL("../../../ts/", import.meta.url)), configFile: false,
-    optimizeDeps: { noDiscovery: true },
-    server: { middlewareMode: true, ws: false, watch: null },
-  });
-  t.after(() => server.close());
+  const server = await wallTestServer(t);
   const { createRemotePeer } = await server.ssrLoadModule("/src/peer/remote.ts") as typeof import("../../../ts/src/peer/remote.js");
   const calls: string[] = [];
   let finish!: () => void;
@@ -179,7 +203,7 @@ test("the bridge forwards for the next selected wall only after teardown", async
     onEvent: () => () => {},
   });
   assert.deepEqual(wallTargets(await peer.snapshot()), []);
-  localAppHosts = ["wall"];
+  localAppHosts = ["necropolis"];
   assert.deepEqual(wallTargets(await peer.snapshot()), [{ authority: key, hosted: true }]);
   const first = await connectWall(peer, { authority: "first", hosted: false }, "me");
   first.close();
@@ -248,7 +272,7 @@ test("clients batch optimistic paints, reject spoofed updates and resynchronize"
   let board = createBoard("black");
   let revision = 0;
   const emit = (to: PeerKey, body: unknown, from = authority) =>
-    listeners.get(to)?.({ app: "wall", from, body });
+    listeners.get(to)?.({ app: "necropolis", from, body });
   const snapshot = (to: PeerKey, id?: string) => ({
     kind: "snapshot", board: packSnapshot(board), revision, name: "test wall",
     canPaint: to === member, canReset: false, canShare: false, notice: null,
@@ -257,7 +281,7 @@ test("clients batch optimistic paints, reject spoofed updates and resynchronize"
   const transport = (from: PeerKey): WallTransport => ({
     async subscribe(listener) {
       listeners.set(from, message => {
-        if (message.from === authority && message.app === "wall") listener(message.body);
+        if (message.from === authority && message.app === "necropolis") listener(message.body);
       });
       return () => { listeners.delete(from); };
     },

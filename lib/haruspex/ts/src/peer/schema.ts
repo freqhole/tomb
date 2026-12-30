@@ -2,12 +2,14 @@ import { z } from "zod";
 import { peerKeyInput } from "../identity/foundation/schema.js";
 import type { PeerKey } from "../identity/foundation/types.js";
 import { appRelaySchema } from "../inbox/schema.js";
+import { withRequestProfile } from "../panel/view-models/add-friend.js";
 import { WireKnockScopeSchema } from "../protocol/schema.js";
 import { appGrantRecordFromWire } from "../social/access/grant.js";
+import { requestProfileField } from "../social/profile/contact-profile.js";
 import { joinedAppSchema } from "./joined-apps/schema.js";
 import {
   AppRegistrationSchema, BridgeAccessSchema, BridgeConsentPendingSchema, BridgeConsentRequestSchema,
-  BridgeKnockDecisionSchema, BridgeKnockRecordSchema, BridgeRegisteredAppSchema, KnockErrorCodeSchema,
+  BridgeKnockDecisionSchema, BridgeKnockRecordSchema, BridgeRegisteredAppSchema, KnockErrorCodeSchema, LinkedHostedAppSchema,
 } from "./codegen/schema.js";
 
 export function bridgePeerKey(text: string): PeerKey {
@@ -66,7 +68,12 @@ export const knockRecordSchema = BridgeKnockRecordSchema.extend({
   decisions: z.array(knockDecisionSchema),
   trust: omitted(BridgeKnockRecordSchema.shape.trust),
   app: omitted(BridgeKnockRecordSchema.shape.app),
-}).transform(({ app, ...row }) => ({ ...row, ...(app === undefined ? {} : { metadata: { app } }) }));
+  profile: requestProfileField,
+}).transform(({ app, profile, ...row }) => ({
+  ...row,
+  ...(app === undefined ? {} : { metadata: { app } }),
+  ...(row.direction === "inbound" && profile ? { profile } : {}),
+}));
 
 export const bridgeAccessSchema = BridgeAccessSchema.extend({
   knocksIn: z.array(knockRecordSchema),
@@ -82,6 +89,16 @@ export const bridgeAccessSchema = BridgeAccessSchema.extend({
     }
   })),
 });
+
+export const linkedHostedAppsSchema = z.array(LinkedHostedAppSchema.extend({
+  authority: peerKeyInput,
+  app: joinedAppSchema.shape.app,
+}).strict())
+  .max(128).refine(rows => {
+    const apps = rows.map(row => row.app);
+    return new Set(apps).size === apps.length && new TextEncoder().encode(JSON.stringify(apps)).length <= 16 * 1024;
+  }).nullable();
+export type LinkedHostedApp = NonNullable<z.output<typeof linkedHostedAppsSchema>>[number];
 
 export const bridgeAppSchema = AppRegistrationSchema.extend({
   description: omitted(AppRegistrationSchema.shape.description),
@@ -138,7 +155,8 @@ const inboxPerson = InboxEntrySchema.shape.from.unwrap().unwrap().extend({
     return z.NEVER;
   }),
   tone: z.enum(ACCENT_TONES),
-});
+  profile: requestProfileField,
+}).transform(({ profile, ...person }) => withRequestProfile(person, profile));
 const inboxTarget = InboxEntrySchema.shape.target.extend({ kind: inboxKind });
 const inboxTimestamp = z.int().nonnegative();
 
@@ -181,12 +199,25 @@ export const inboxCountsSchema = InboxCountsSchema;
 export const inboxActionResultSchema = InboxActionResultSchema.extend({ open: omitted(InboxActionResultSchema.shape.open) });
 export const undoTokenSchema = BridgeUndoTokenSchema.extend({ token: z.string().min(1), undoMs: z.int().nonnegative() });
 
+import { RecordIdSchema } from "../social/core/primitives.js";
+import type { SendShareOutput } from "../inbox/share.js";
+
+// the bridge only returns SendShareOutput when every direct delivery was acknowledged.
+export const sendShareOutputSchema = z.object({
+  itemId: RecordIdSchema,
+  recipientCount: z.int().positive(),
+  expiresAt: UnixMillisSchema,
+  delivery: z.object({ delivered: z.array(peerKeyInput), deferred: z.tuple([]), failed: z.tuple([]) }),
+}).refine(({ recipientCount, delivery: { delivered } }) =>
+  delivered.length === recipientCount && new Set(delivered).size === recipientCount) satisfies z.ZodType<SendShareOutput>;
+
 // area: backup (backup-remote.ts)
 // imports for this area sit here so concurrent area edits do not touch the shared import block.
 import {
   BackupDatasetUsageSchema, BackupEnabledSchema, BackupHubUsageSchema, BackupStatusSchema, BackupUsageSchema,
-  BridgeBackupRestoredSchema,
+  BridgeBackupFileSchema, BridgeBackupRestoredSchema,
 } from "./codegen/schema.js";
+import { fromBase64url } from "../identity/foundation/base64url.js";
 
 const backupCount = z.number().int().nonnegative();
 // backup hub keys stay lenient, with their own error text.
@@ -224,15 +255,45 @@ export const backupHubUsageSchema = BackupHubUsageSchema.extend({
   datasets: z.array(backupDatasetUsageSchema),
 });
 export const backupUsageSchema = BackupUsageSchema.extend({ hubs: z.array(backupHubUsageSchema) });
+// the on-disk caps of docs/haruspex-backup-file-spec.md: 6 MiB small, 44 MiB full.
+const backupFileCap = { small: 6 * 1_048_576, full: 44 * 1_048_576 } as const;
+export const backupFileSchema = BridgeBackupFileSchema.extend({
+  file: z.string().max(Math.ceil(backupFileCap.full * 4 / 3)),
+  recoveryCode: z.string().min(1).max(128),
+  summary: BridgeBackupFileSchema.shape.summary.extend({
+    deviceOps: backupCount, friends: backupCount, apps: backupCount,
+    groups: backupCount, threads: backupCount, messages: backupCount,
+  }),
+}).transform(({ file, ...rest }, ctx) => {
+  const bytes = file.length <= Math.ceil(backupFileCap[rest.scope] * 4 / 3) ? fromBase64url(file) : undefined;
+  if (bytes === undefined || bytes.length > backupFileCap[rest.scope]) {
+    ctx.addIssue({ code: "custom", message: "invalid backup file bytes" });
+    return z.NEVER;
+  }
+  return { bytes, ...rest };
+});
+
+// area: storage (storage-remote.ts)
+// imports for this area sit here so concurrent area edits do not touch the shared import block.
+import { StorageKindUsageSchema, StorageReportSchema } from "./codegen/schema.js";
+import type { StorageReport } from "./api.js";
+
+const storedBytes = z.number().int().nonnegative();
+export const storageReportSchema = StorageReportSchema.extend({
+  totalBytes: storedBytes,
+  kinds: z.array(StorageKindUsageSchema.extend({ bytes: storedBytes })),
+}) satisfies z.ZodType<StorageReport>;
 
 // area: chat and app data (chat-remote.ts, app-data-remote.ts)
 // imports for this area sit here so concurrent area edits do not touch the shared import block.
 import { peerKeyText } from "../devices/schema.js";
+import { DEFAULT_RECORD_LIMITS, measureJson } from "../record/extra.js";
+import { SOCIAL_LIMIT_BOUNDS } from "../social/core/limits.js";
 import { OrderedCursorSchema } from "../social/core/ordered.js";
-import type { ChatPage, StoredChatMessage, ThreadSummary } from "./chat.js";
-import { chatMessageSchema } from "./core/chat/records.js";
+import { CHAT_CONTENT_TYPE, CHAT_EDIT_MAX, CHAT_EXT_MAX, type ChatPage, type StoredChatMessage, type ThreadSummary } from "./chat.js";
 import {
   AppDataSchema, AppSendSchema, BridgeChatThreadSchema, ChatMessageStatusSchema, ChatPageSchema,
+  ChatDeletionSchema, ChatEditedSchema, ChatReactionSchema, ChatReplySchema, ChatReplyStateSchema, StoredChatMessageSchema,
 } from "./codegen/schema.js";
 
 /** one ts-owned bridge item event: `{ type, item }`; `app.data` is the generated `PeerEvent` variant. */
@@ -256,17 +317,44 @@ export const chatEventSchema = z.discriminatedUnion("type", [
   bridgeItemEvent("chat.status", chatEventItem.extend({ status: chatMessageStatusSchema })),
 ]);
 
+export const chatIdSchema = z.string().min(1).max(128);
+export const chatTimestampSchema = z.int().nonnegative();
+export const chatEditRevisionSchema = z.int().min(1).max(CHAT_EDIT_MAX);
+
+/** characters as a person counts them: code points, not utf-16 units. */
+export const textLength = (text: string): number => [...text].length;
+
+const chatExt = z.record(z.string(), z.unknown()).refine((ext) => {
+  const size = measureJson(ext);
+  return size.bytes <= CHAT_EXT_MAX && size.depth <= DEFAULT_RECORD_LIMITS.maxDepth;
+});
+
+// rust's `StoredChatMessage` with shared bounds; every optional field is omitted, never null.
+export const chatMessageSchema = StoredChatMessageSchema.extend({
+  id: chatIdSchema,
+  threadId: chatIdSchema,
+  author: peerKeyText,
+  sentAt: chatTimestampSchema,
+  text: z.string().refine((text) => textLength(text) <= SOCIAL_LIMIT_BOUNDS.chatText.max),
+  contentType: z.literal(CHAT_CONTENT_TYPE),
+  reply: ChatReplySchema.extend({ to: chatIdSchema, quote: z.string().optional(), state: ChatReplyStateSchema.optional() }).strict().optional(),
+  reactions: z.array(ChatReactionSchema.extend({ by: z.array(peerKeyText) }).strict()).optional(),
+  ext: chatExt.optional(),
+  edited: ChatEditedSchema.extend({ at: chatTimestampSchema, count: chatEditRevisionSchema }).strict().optional(),
+  deleted: ChatDeletionSchema.extend({ at: chatTimestampSchema }).strict().optional(),
+  status: chatMessageStatusSchema.optional(),
+}).strict();
+
 const chatMessage = chatMessageSchema.transform((value) => value as StoredChatMessage);
-const counter = z.int().nonnegative();
 
 // the cursor keeps the strict, bounded social cursor schema; absent optionals are dropped.
 export const chatThreadSchema = BridgeChatThreadSchema.extend({
   members: z.array(peerKeyText),
-  createdAt: counter,
+  createdAt: chatTimestampSchema,
   lastMessage: chatMessage.optional(),
-  lastActivityAt: counter,
+  lastActivityAt: chatTimestampSchema,
   readUpTo: OrderedCursorSchema.optional(),
-  unread: counter,
+  unread: chatTimestampSchema,
 }).transform(({ lastMessage, readUpTo, ...thread }): ThreadSummary =>
   ({ ...thread, ...(lastMessage && { lastMessage }), ...(readUpTo && { readUpTo }) }));
 
@@ -415,9 +503,6 @@ export const peerSettingsSchema = PeerSettingsSchema.extend({
   }),
 });
 
-
-// rust answers the backup as `Vec<u8>`, which has no generated schema.
-export const backupBytesSchema = z.array(z.int().min(0).max(255)).transform(bytes => Uint8Array.from(bytes));
 
 export const eraseReportSchema = EraseReportSchema.extend({
   notified: z.array(EraseReportSchema.shape.notified.element.extend({ peer: bridgeKey })),

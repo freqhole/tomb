@@ -841,6 +841,17 @@ async fn owner_scope_and_injected_host_actions() {
     assert!(response.contains("i can't verify who the admin is, so i won't run that command."));
     assert!(response.contains(&friend.canonical_text().unwrap()));
     assert!(response.contains("start the cast with OWNER=<your key>"));
+    let target = friend.canonical_text().unwrap();
+    let redeem = format!("/redeem-invite {target} wall synthetic-invite-secret");
+    let ask = format!("/ask-access {target} wall");
+    for command in [&redeem, &ask] {
+        assert!(engine
+            .command_handle()
+            .run_command(friend.clone(), command)
+            .await
+            .unwrap()
+            .contains("won't run"));
+    }
     engine.close().await.unwrap();
 
     let unavailable = start_persona(
@@ -870,6 +881,15 @@ async fn owner_scope_and_injected_host_actions() {
         .last()
         .unwrap()
         .contains("painting is not available yet"));
+    let handle = unavailable.command_handle();
+    let reply = handle.run_command(friend.clone(), redeem).await.unwrap();
+    assert!(reply.ends_with("i couldn't redeem that invite."));
+    assert!(!reply.contains("synthetic-invite-secret"));
+    assert!(handle
+        .run_command(friend.clone(), ask)
+        .await
+        .unwrap()
+        .ends_with("i couldn't ask for app access."));
     unavailable.close().await.unwrap();
 
     let calls = Arc::new(Mutex::new(Vec::new()));

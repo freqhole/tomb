@@ -36,7 +36,7 @@ export function FirstRunProfile(props: {
     return {
       name: nameTouched() && !nameValid() ? t("first-run-error-invalid-name") : undefined,
       bio: result.ok ? undefined : result.error === "bio_too_long" ? t("profile-error-bio-too-long")
-        : result.error === "bio_too_many_lines" ? t("profile-error-bio-too-many-lines") : t("profile-error-bio-forbidden-character"),
+        : t("profile-error-bio-forbidden-character"),
     };
   };
   const pickAvatar = async (file: File) => {

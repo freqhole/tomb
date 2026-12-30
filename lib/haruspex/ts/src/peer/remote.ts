@@ -18,7 +18,7 @@ import type { GroupResult } from "./groups.js";
 import type { OutboxCounts, OutboxResult } from "./outbox.js";
 import type { ShareCounts } from "./shares.js";
 import type {
-  EraseNotice, LocalPeer, Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerResult, PeerSnapshot,
+  EraseNotice, LocalPeer, Peer, PeerCapability, PeerDeviceLink, PeerFailure, PeerResult, PeerSnapshot, PeerStorage,
 } from "./api.js";
 const log = logger("peer.remote");
 import type { BridgeReply, Cancel, Channel } from "./ports.js";
@@ -30,8 +30,9 @@ import { createRemoteInvites } from "./invites.js";
 import { createRemoteAppData } from "./app-data-remote.js";
 import { createRemoteAdmin } from "./admin-remote.js";
 import { createRemoteBackup } from "./backup-remote.js";
+import { createRemoteStorage } from "./storage-remote.js";
 import {
-  appFailureSchema, backupBytesSchema, bridgeAppSchema, bridgeDone, bridgeSuccess, bridgePeerKey as peerKey,
+  appFailureSchema, bridgeAppSchema, bridgeDone, bridgeSuccess, bridgePeerKey as peerKey,
   deviceFailureSchema, deviceLinkViewSchema, eraseReportSchema, groupErrorSchema,
   limitReachedSchema, outboxFailureSchema, outboxItemSchema, outboxPageSchema,
   peerProfileSchema, peerSettingsSchema, profileErrorSchema,
@@ -45,6 +46,10 @@ export type RemotePeer = Pick<Peer,
   "subscribe" | "addFriend" | "respondToRequest" | "manageFriend" | "unblock" |
   "setReachability" | "setPresenceAudience" | "profile" | "devices" | "groups" | "chat" | "capabilities"> &
   Pick<LocalPeer, "outbox" | "inbox" | "shares" | "backup" | "notifications" | "subscribeEvents" | "access" | "invites" | "admin" | "administeredResources"> & {
+    /** live inventory from one explicitly selected active sibling; null means unavailable. */
+    linkedHostedApps: ReturnType<typeof createRemoteAdmin>["linkedHostedApps"];
+    /** what the host's haruspex data takes in its selected local stores: stored data, not disk size. */
+    readonly storage: PeerStorage;
     readonly apps: Peer["apps"] & AppConsent;
     readonly settings: Peer["settings"] & { update(patch: Omit<SettingsPatch, "knocks"> & { knocks?: "friends" | "off" }): Promise<PeerResult> };
     snapshot(): Promise<PeerSnapshot & { readonly outbox: OutboxCounts; readonly inbox: InboxCounts; readonly shares: ShareCounts }>;
@@ -278,6 +283,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     ...createRemoteNotifications(channel, limitReached),
     ...createRemoteAdmin(channel),
     backup: createRemoteBackup(channel),
+    storage: createRemoteStorage(channel),
     access,
     async snapshot() {
       const parsed = snapshotSchema.safeParse(await read("snapshot"));
@@ -314,6 +320,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         profiles: {
           own: wire.profile ?? { name: wire.name, bio: null, avatar: null, accent: null, ext: {}, status: null },
           friends: new Map(Object.entries(wire.friendProfileExt ?? {}).map(([key, ext]) => [peerKey(key), ext])),
+          hostedApps: wire.friendHostedApps ?? undefined,
           statuses: new Map(Object.entries(wire.friendStatus ?? {}).map(([key, status]) => [peerKey(key), status])),
         },
         identity: { key },
@@ -392,7 +399,6 @@ export function createRemotePeer(channel: Channel): RemotePeer {
     settings: {
       get: async () => peerSettingsSchema.parse(await read("settings_get")),
       update: (patch) => command("settings_update", { patch }),
-      exportBackup: () => settingsCall("settings_export_backup", {}, backupBytesSchema),
     },
     apps: {
       ...consent,
@@ -424,6 +430,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       },
       removeDevice: (key) => command("removeDevice", { key }),
       restoreDevice: (key) => command("restoreDevice", { key }),
+      renameDevice: (key, label) => command("renameDevice", { key, label }),
       eraseDevice: progress => erase("eraseDevice", progress),
       destroyIdentity: progress => erase("destroyIdentity", progress),
       wipeLocal: () => erase("wipeLocal"),

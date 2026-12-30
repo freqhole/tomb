@@ -13,7 +13,7 @@ export interface JoinInviteSourceOptions {
   storage?: Pick<Storage, "getItem" | "setItem">;
 }
 
-/** binds the existing join screen to the peer's authority-backed invite operations. */
+/** previews local link hints; only Join contacts the authority. */
 export function createJoinInviteSource(peer: Peer | RemotePeer, options: JoinInviteSourceOptions = {}): JoinInviteSource {
   const storage = () => options.storage ?? globalThis.localStorage;
   const waiting = (text: string, add: boolean) => {
@@ -33,7 +33,6 @@ export function createJoinInviteSource(peer: Peer | RemotePeer, options: JoinInv
       if (!text || text.length > MAX_INPUT || !("invites" in peer)) return null;
       const payload = decodeShareToken(text);
       if (payload?.kind !== "invite") return null;
-      const resource = payload.title ?? options.resourceName ?? "app";
       const inviter = payload.inviter && {
         id: payload.inviter.key, name: payload.inviter.name,
         initials: payload.inviter.name.split(/\s+/).slice(0, 2).map(word => [...word][0] ?? "").join("").toUpperCase(),
@@ -41,7 +40,6 @@ export function createJoinInviteSource(peer: Peer | RemotePeer, options: JoinInv
       };
       if (options.resourceId !== undefined && payload.resourceId !== options.resourceId) {
         return {
-          resource: options.resourceName ?? "app",
           inviter,
           otherApp: true,
           otherAppName: payload.title || undefined,
@@ -49,16 +47,9 @@ export function createJoinInviteSource(peer: Peer | RemotePeer, options: JoinInv
         };
       }
       const input = { authority: payload.nodeId, resource: payload.resourceId, code: payload.code };
-      const result = await peer.invites.inspect(input);
-      if (result.status === "unavailable") return null;
-      const snapshot = inviter ? await peer.snapshot() : undefined;
-      const friend = !!inviter && !!snapshot?.friends.groups.some(group => group.friends.some(row => row.person.id === inviter.id));
-      const status = result.status === "used_up" ? "used"
-        : result.status === "expired" || result.status === "revoked" ? result.status : undefined;
       return {
-        resource, inviter, friend, status,
-        role: result.status === "available" || result.status === "joined" ? result.role : undefined,
-        join: async ({ befriend }) => {
+        resource: payload.title, resourceName: options.resourceName, inviter,
+        join: async () => {
           const outcome = await peer.invites.redeem(input);
           if (outcome.status === "unreachable") {
             waiting(text, true);
@@ -66,15 +57,10 @@ export function createJoinInviteSource(peer: Peer | RemotePeer, options: JoinInv
           }
           if (outcome.status === "joined") {
             let storageCleanupFailed = false;
-            let friendRequestFailed = false;
             try { waiting(text, false); } catch { storageCleanupFailed = true; }
-            if (befriend && inviter && !friend) {
-              try { friendRequestFailed = !(await peer.addFriend(inviter.id)).ok; } catch { friendRequestFailed = true; }
-            }
             return {
               status: "joined", role: outcome.role,
               ...(storageCleanupFailed && { storageCleanupFailed: true }),
-              ...(friendRequestFailed && { friendRequestFailed: true }),
             };
           }
           if (outcome.status === "used_up") return { status: "used" };

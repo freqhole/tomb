@@ -4,6 +4,7 @@ import type { ConnectedAppView } from "../../../panel/view-models/consent.js";
 import { FREQHOLE_ROLE_HIERARCHY, type RoleHierarchy } from "../../../permissions/role-table.js";
 import type { StorageUsage } from "../relays/storage-usage.jsx";
 import type { ShareFailure } from "../../../peer/shares.js";
+import type { LinkedHostedApp } from "../../../peer/schema.js";
 
 /** how the person using the panel relates to an app. */
 export type AppAccess = "admin" | "member" | "pending" | "none";
@@ -110,6 +111,8 @@ export interface AppView {
   description?: string;
   /** the authority's display name or canonical key for requester-side rows. */
   authority?: string;
+  /** exact endpoint for routed admin rows, not a display label or an admin grant. */
+  adminRoute?: LinkedHostedApp;
   access: AppAccess;
   /** admins only. */
   members?: readonly AppMemberView[];
@@ -157,7 +160,9 @@ export interface AppDirectory {
   onRelayHolding?: (appId: string, holdsForMembers: boolean) => void;
   /** `role` is what an approval grants; the host picks its default when absent. `lifetime` is sent only with `canSetLifetime`. */
   onKnockDecision?: (appId: string, knockId: string, decision: AppKnockDecision, role?: AppRole, lifetime?: GrantLifetime) => void;
-  /** the host can end an approved person's access after a while; app hosts cannot take an expiry yet. */
+  /** selects the existing request controls for a row when directories are combined. */
+  requestActionsFor?: (appId: string) => Pick<AppDirectory, "onKnockDecision" | "canSetLifetime"> | undefined;
+  /** the host enforces an absolute end date on approvals; no inactivity expiry. a directory may answer per row through `requestActionsFor`. */
   canSetLifetime?: boolean;
   onUpdate?: (appId: string, patch: AppDetailsPatch) => void;
   onMemberRole?: (appId: string, personId: string, role: AppRole) => void;

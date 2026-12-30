@@ -1,4 +1,5 @@
-import { createUniqueId, Match, Switch, type JSX } from "solid-js";
+import { createSignal, createUniqueId, Match, Show, Switch, type JSX } from "solid-js";
+import { REQUEST_INTRO_MAX_CHARS, validRequestIntro } from "../../../social/request/wire.js";
 import { HxKnockRequestFields } from "./knock-request-fields.jsx";
 import { useT } from "../i18n/context.jsx";
 
@@ -13,6 +14,7 @@ export function AccessRequest(props: {
 }) {
   const id = createUniqueId();
   const t = useT();
+  const [introInvalid, setIntroInvalid] = createSignal(false);
   const label = () => t(props.scope === "group" ? "directory-ask-to-join" : "access-knock-label");
   return (
     <section class="hx-flow" aria-label={label()}>
@@ -22,11 +24,17 @@ export function AccessRequest(props: {
           <form onSubmit={event => {
             event.preventDefault();
             const data = new FormData(event.currentTarget);
-            props.onSubmit(String(data.get("username") ?? ""), String(data.get("message") ?? ""));
+            const message = String(data.get("message") ?? "");
+            setIntroInvalid(!validRequestIntro(message));
+            if (!introInvalid()) props.onSubmit(String(data.get("username") ?? ""), message);
           }}>
-            <HxKnockRequestFields idPrefix={id} initialUsername={props.name} scope={props.scope} resource={props.resource} />
+            <HxKnockRequestFields idPrefix={id} initialUsername={props.name} scope={props.scope} resource={props.resource}
+              onMessageChange={message => setIntroInvalid(!validRequestIntro(message))} />
+            <Show when={introInvalid()}>
+              <p role="alert">{t("request-intro-too-long", { count: REQUEST_INTRO_MAX_CHARS })}</p>
+            </Show>
             {props.children}
-            <button type="submit" class="hx-button hx-button--primary">{label()}</button>
+            <button type="submit" class="hx-button hx-button--primary" disabled={introInvalid()}>{label()}</button>
           </form>
         </Match>
         <Match when={props.status !== "draft" && props.status}>{status => (

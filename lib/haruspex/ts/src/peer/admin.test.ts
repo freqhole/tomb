@@ -2,11 +2,16 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { AdminInviteInfo, AdminUserSummary } from "../admin/users.js";
 import type { KnockRow } from "../admin/knocks.js";
+import { createMemoryDeviceOpStore } from "../devices/memory.js";
+import { createAddKey, createGenesis } from "../devices/statement.js";
 import type { FreqholeRole } from "../permissions/index.js";
 import type { StrongAuthorizer } from "../knock/types.js";
-import { castKey } from "../testing/peer/cast.js";
+import { RemoteAdminRequestSchema } from "../protocol/codegen/schema.js";
+import { UnixMillisSchema } from "../social/core/primitives.js";
+import { castAddressSigner, castKey, castSigner } from "../testing/peer/cast.js";
 import { buildAddressWorld, countingTransport } from "../testing/peer/world.js";
-import { PeerAdminError, type AdminRequest, type AdminRequestDecision, type AdminResource, type LocalAdminAuthority } from "./admin.js";
+import { PeerAdminError, type AdminRequest, type AdminRequestDecision, type AdminRequestExpiry, type AdminResource, type LocalAdminAuthority } from "./admin.js";
+import { writeJoinedApp } from "./core/joined-apps.js";
 
 interface Fixture {
   resource: AdminResource;
@@ -22,7 +27,7 @@ function fixture<T>(name: string): Fixture & { expected: T } {
 }
 
 const names = ["agnes", "nancy", "sluggo", "fritzi", "butch"] as const;
-function setup(seed: Fixture, strongAuthorizer?: StrongAuthorizer) {
+function setup(seed: Fixture, strongAuthorizer?: StrongAuthorizer, requestExpiry?: () => Promise<AdminRequestExpiry>) {
   const accounts = new Map<string, AdminUserSummary>(seed.members.map(({ id, role }) =>
     [id, { id, username: id, role, created_at: 0, updated_at: 0, haruspex_user_id: "not-in-public-projection" }]));
   const knocks = new Map<string, KnockRow>(seed.requests?.map(({ id, status, createdAt }) =>
@@ -82,6 +87,7 @@ function setup(seed: Fixture, strongAuthorizer?: StrongAuthorizer) {
           },
           dispatch: { dispatchOrThrow },
           strongAuthorizer,
+          requestExpiry,
         }));
         tail = next.catch(() => undefined);
         return next;
@@ -91,6 +97,130 @@ function setup(seed: Fixture, strongAuthorizer?: StrongAuthorizer) {
   });
   return { ...world, dispatchOrThrow, dials, accounts };
 }
+
+const replyFrame = (result: unknown, v = 1) =>
+  new TextEncoder().encode(JSON.stringify({ type: "haruspex:admin-reply", v, result }));
+const refused = { reason: "failed", message: "remote administration unavailable" };
+
+describe("exact routed app administration", () => {
+  it("uses the explicitly held app and endpoint without an open, discovery, or local fallback", async () => {
+    const phone = castAddressSigner("nancy.phone");
+    const identity = castSigner("nancy");
+    const ops = createMemoryDeviceOpStore();
+    const genesis = await createGenesis(identity);
+    await ops.put(identity.key, [genesis, await createAddKey(identity.key, identity, phone, [genesis.id], UnixMillisSchema.parse(0))]);
+    const dials: string[] = [];
+    const { peers: { "nancy.phone": peer }, stores, network, clock } = buildAddressWorld(["nancy.phone"],
+      transport => countingTransport(transport, dials), undefined, () => ({ devices: { identity: identity.key, ops } }));
+    const app = { kind: "app", id: "wall" } as const;
+    const authorities = [castKey("agnes"), castAddressSigner("fritzi.phone").key];
+    const received = vi.fn();
+    const stopped = authorities.map((authority) => network.transportFor(authority).onStream(async (from, stream) => {
+      for await (const frame of stream.frames()) {
+        const envelope = RemoteAdminRequestSchema.parse(JSON.parse(new TextDecoder().decode(frame)));
+        received(authority, from, envelope.params);
+        await stream.send(replyFrame({ status: "ok", value: [{ id: authority, name: "member", role: "member", status: "active" }] }));
+      }
+    }));
+    try {
+      for (const authority of authorities) await writeJoinedApp({ store: stores["nancy.phone"], clock }, authority, app.id, true);
+      const joined = (await peer.snapshot()).access.joinedApps ?? [];
+      expect(joined).toHaveLength(2);
+      const admins = await Promise.all(joined.map(({ app, authority }) => peer.admin({ kind: "app", id: app }, authority)));
+      await expect(peer.admin(app)).rejects.toMatchObject({ reason: "not_admin" });
+      await expect(peer.administeredResources()).resolves.toEqual([]);
+      await expect(peer.admin({ ...app, kind: "hub" }, authorities[0])).rejects.toMatchObject(refused);
+      await expect(peer.admin(app, "")).rejects.toMatchObject(refused);
+      expect(dials).toEqual([]);
+      expect(received).not.toHaveBeenCalled();
+
+      for (const [index, admin] of admins.entries()) {
+        const { authority } = joined[index];
+        await expect(admin.members.list()).resolves.toMatchObject([{ id: authority }]);
+        expect(received).toHaveBeenLastCalledWith(authority, phone.key, { resource: app, request: { kind: "list_members" } });
+      }
+      expect(dials).toEqual(joined.map(({ authority }) => authority));
+      expect(received).toHaveBeenCalledTimes(2);
+    } finally {
+      stopped.forEach(stop => stop());
+      await peer.close();
+      await network.settle();
+    }
+  });
+
+  it("checks the first same-stream reply and never resends a refused, malformed, or unanswered write", async () => {
+    const dials: string[] = [];
+    const { peers: { nancy: peer }, network, clock } = buildAddressWorld(["nancy"], transport => countingTransport(transport, dials));
+    const authority = castKey("agnes");
+    const app = { kind: "app", id: "wall" } as const;
+    const frames = [
+      replyFrame({ status: "ok", value: null }),
+      replyFrame({ status: "unavailable" }),
+      replyFrame({ status: "ok", value: { not: "a null write result" } }),
+      replyFrame({ status: "ok", value: null }, 2),
+      new TextEncoder().encode("{broken"),
+      null, // close without a reply
+      undefined, // keep the stream open until timeout
+    ];
+    let streams = 0;
+    let closed = 0;
+    const seen = vi.fn();
+    const stop = network.transportFor(authority).onStream(async (_, stream) => {
+      const response = frames[streams++];
+      for await (const frame of stream.frames()) {
+        seen(RemoteAdminRequestSchema.parse(JSON.parse(new TextDecoder().decode(frame))).params);
+        if (response === null) stream.close();
+        else if (response !== undefined) {
+          const sending = [stream.send(response)];
+          if (response === frames[3]) sending.push(stream.send(frames[0]!));
+          await Promise.all(sending);
+        }
+      }
+      closed++;
+    });
+    try {
+      const admin = await peer.admin(app, authority);
+      await expect(admin.members.remove("member")).resolves.toBeUndefined();
+      for (let index = 1; index < frames.length - 1; index++) {
+        await expect(admin.members.remove("member")).rejects.toMatchObject(refused);
+      }
+      const attempt = expect(admin.members.remove("member")).rejects.toMatchObject(refused);
+      await vi.waitFor(() => expect(seen).toHaveBeenCalledTimes(frames.length));
+      clock.advance(10_000);
+      await attempt;
+      await network.settle();
+      expect(closed).toBe(frames.length);
+      expect(dials).toEqual(frames.map(() => authority));
+      expect(seen.mock.calls).toEqual(frames.map(() => [{ resource: app, request: { kind: "remove", id: "member" } }]));
+    } finally {
+      stop();
+      await peer.close();
+    }
+  });
+
+  it("reads request expiry only from the exact route and refuses a reply that is not absolute", async () => {
+    const { peers: { nancy: peer }, network } = buildAddressWorld(["nancy"]);
+    const authority = castKey("agnes");
+    const app = { kind: "app", id: "wall" } as const;
+    const replies = ["absolute", null, false, "inactive"];
+    const seen = vi.fn();
+    const stop = network.transportFor(authority).onStream(async (_, stream) => {
+      for await (const frame of stream.frames()) {
+        seen(RemoteAdminRequestSchema.parse(JSON.parse(new TextDecoder().decode(frame))).params);
+        await stream.send(replyFrame({ status: "ok", value: replies[seen.mock.calls.length - 1] }));
+      }
+    });
+    try {
+      const admin = await peer.admin(app, authority);
+      await expect(admin.requests.expiry()).resolves.toBe("absolute");
+      for (let index = 1; index < replies.length; index++) await expect(admin.requests.expiry()).rejects.toMatchObject(refused);
+      expect(seen.mock.calls).toEqual(replies.map(() => [{ resource: app, request: { kind: "request_expiry" } }]));
+    } finally {
+      stop();
+      await peer.close();
+    }
+  });
+});
 
 describe("shared local administration fixtures", () => {
   it("rechecks the authenticated identity and protects root and the last admin", async () => {
@@ -199,6 +329,29 @@ describe("shared local administration fixtures", () => {
       ]);
     } finally {
       await Promise.all(Object.values(peers).map((peer) => peer.close()));
+    }
+  });
+
+  it("reports enforced expiry only for an opted-in app session, never a hub or a stale admin", async () => {
+    const seed = fixture<unknown>("requests-and-invites");
+    const { resource, requests } = seed.app!;
+    const answer = vi.fn(async (): Promise<AdminRequestExpiry> => "absolute");
+    const app = setup({ ...seed, resource, requests }, undefined, answer);
+    const hub = setup(seed, undefined, answer);
+    const plain = setup({ ...seed, resource, requests });
+    try {
+      const admin = await app.peers.agnes.admin(resource);
+      await expect(admin.requests.expiry()).resolves.toBe("absolute");
+      await expect((await plain.peers.agnes.admin(resource)).requests.expiry()).rejects.toMatchObject({ reason: "not_implemented" });
+      await expect((await hub.peers.agnes.admin(seed.resource)).requests.expiry()).rejects.toMatchObject({ reason: "not_implemented" });
+      answer.mockResolvedValueOnce("inactive" as never);
+      await expect(admin.requests.expiry()).rejects.toMatchObject({ reason: "failed" });
+      app.accounts.get("agnes")!.role = "viewer";
+      await expect(admin.requests.expiry()).rejects.toMatchObject({ reason: "not_admin" });
+      expect(answer).toHaveBeenCalledTimes(2);
+      expect([app, hub, plain].flatMap(({ dispatchOrThrow }) => dispatchOrThrow.mock.calls)).toEqual([]);
+    } finally {
+      await Promise.all([app, hub, plain].flatMap(({ peers }) => Object.values(peers).map((peer) => peer.close())));
     }
   });
 

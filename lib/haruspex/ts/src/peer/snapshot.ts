@@ -13,7 +13,7 @@ import { projectGroups } from "./core/groups/view.js";
 import { projectChat } from "./core/chat/view.js";
 import { countLimits } from "./core/limits/count.js";
 import { extVersions } from "./core/profile/rules.js";
-import { personView, projectDevices } from "./projections.js";
+import { isFriend, personView, projectDevices } from "./projections.js";
 
 export interface PeerDirectory {
   nameOf(key: PeerKey): string | undefined;
@@ -23,7 +23,8 @@ export interface PeerDirectory {
 export type ProjectionInput = Omit<CoreSnapshot, "snapshot" | "identity" | "groups" | "groupAvatars" | "limits" | "profiles" | "registeredApps" | "outbox" | "chat" | "sealStatus" | "inbox" | "shares" | "access"> & {
   readonly chat?: CoreSnapshot["chat"];
   readonly sealStatus?: "ready" | "loading" | "unavailable";
-  readonly profiles: Omit<CoreSnapshot["profiles"], "statuses"> & Partial<Pick<CoreSnapshot["profiles"], "statuses">>;
+  readonly profiles: Omit<CoreSnapshot["profiles"], "statuses" | "hostedApps"> &
+    Partial<Pick<CoreSnapshot["profiles"], "statuses">> & { hostedApps?: PeerSnapshot["friendHostedApps"] };
   readonly identity: Pick<CoreSnapshot["identity"], "key">;
   readonly snapshot: Pick<SocialSnapshot, "edges" | "pendingRequests" | "outboundRequests">;
   readonly groups?: CoreSnapshot["groups"];
@@ -72,6 +73,16 @@ function commonRequestStatus(status: string): "pending" | "accepted" | "declined
   }
 }
 
+function validHostedApps(apps: NonNullable<PeerSnapshot["friendHostedApps"]>[PeerKey]) {
+  const seen = new Set<string>();
+  const utf8 = new TextEncoder();
+  return apps.filter(({ id, name }) => {
+    if (!id.trim() || utf8.encode(id).length > 256 || !name.trim() || seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
 export function projectSnapshot(
   { snapshot, avatars, profiles, identity, online, groups, groupAvatars, chat, sealed, sealStatus, registeredApps = [], audience, reachability, settings, limits, findings, devices, versionNotices, connection, requestOutbox = [] }: ProjectionInput,
   directory?: PeerDirectory,
@@ -87,13 +98,19 @@ export function projectSnapshot(
   cards.set(identity.key, profiles.own.name);
   const person = (key: PeerKey) => personView(key, directory?.nameOf(key)?.trim() || cards.get(key));
   const friends: FriendView[] = [];
+  const friendHostedApps: NonNullable<PeerSnapshot["friendHostedApps"]> = {};
   const blocked: { person: PersonView; at: number }[] = [];
   for (const edge of snapshot.edges) {
     if (edge.deleted_at != null || edge.peer_key === null) continue;
     const key = edge.peer_key;
     if (edge.status === "blocked") {
       blocked.push({ person: person(key), at: edge.updated_at });
-    } else if (edge.status === "accepted" || edge.status === "allowed") {
+    } else if (isFriend(edge.status)) {
+      const hosted = profiles.hostedApps?.[key];
+      if (hosted) {
+        const apps = validHostedApps(hosted);
+        if (apps.length) friendHostedApps[key] = apps;
+      }
       friends.push({
         person: {
           ...(edge.card ? personView(key, edge.card.name, edge.card.bio ?? "") : person(key)),
@@ -178,6 +195,7 @@ export function projectSnapshot(
       heading: "friends",
       friends: friends.sort((a, b) => a.person.name.localeCompare(b.person.name)),
     }] },
+    ...(Object.keys(friendHostedApps).length ? { friendHostedApps } : {}),
     requests: { incoming, outgoing, pendingCount: incoming.filter((request) => request.status === "pending").length },
     groups: projectGroups(groups, identity.key, (key) => friendCards.get(key) ?? person(key), groupAvatars),
     chat: projectChat(chat, (key) => friendCards.get(key) ?? person(key), sealed, sealStatus),

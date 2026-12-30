@@ -44,6 +44,29 @@
         "additionalProperties": false
       }
     },
+    "/redeem-invite": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "authority": { "type": "string" },
+          "app": { "type": "string" },
+          "code": { "type": "string" }
+        },
+        "required": ["authority", "app", "code"],
+        "additionalProperties": false
+      }
+    },
+    "/ask-access": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "authority": { "type": "string" },
+          "app": { "type": "string" }
+        },
+        "required": ["authority", "app"],
+        "additionalProperties": false
+      }
+    },
     "/mode": {
       "args": {
         "type": "object",

@@ -48,6 +48,14 @@
     {"n": 15, "proof": "single", "source": ["g", "out:single"], "target": ["ge", "in:single"], "expected": "device_rules_too_new"},
     {"n": 16, "proof": "single", "source": ["g"], "target": ["ge"], "now": 101, "expected": "not_finalized"},
     {"n": 16, "proof": "single", "source": ["g", "out:single"], "target": ["ge"], "now": 101, "expected": "not_finalized"},
-    {"n": 16, "proof": "single", "source": ["g", "out:single"], "target": ["ge", "in:single"], "now": 101, "expected": "accepted"}
+    {"n": 16, "proof": "single", "source": ["g", "out:single"], "target": ["ge", "in:single"], "now": 101, "expected": "accepted"},
+    {"n": 17, "proof": "single", "source": ["g", "out:single"], "target": ["ge", "in:single", "retire_target"], "expected": "signer_not_active"},
+    {"n": 17, "proof": "single", "source": ["g", "out:single"], "target": ["ge", "in:single", "retire_target", "out:cycle"], "expected": "succession_conflict"},
+    {"n": 17, "proof": "single", "source": ["g", "out:single"], "target": ["ge", "in:single", "rotate_add", "rotate_remove"], "expected": "accepted"},
+    {"n": 18, "proof": "single", "source": ["g", "out:single", "out:offline"], "target": ["ge", "in:single"], "expected": "frontier_behind"},
+    {"n": 18, "proof": "cycle", "source": ["ge", "out:cycle"], "target": ["g", "in:cycle", "out:offline"], "expected": "frontier_behind"},
+    {"n": 18, "proof": "cycle", "source": ["ge", "out:cycle"], "target": ["g", "b", "in:cycle", "out:offline"], "expected": "succession_conflict"},
+    {"n": 18, "proof": "single", "source": ["g", "out:single", "out:other", "out:offline"], "target": ["ge", "in:single"], "expected": "succession_conflict"},
+    {"n": 18, "proof": "single", "source": ["g", "out:single"], "target": ["ge", "in:single", "rotate_remove"], "expected": "accepted"}
   ]
 }

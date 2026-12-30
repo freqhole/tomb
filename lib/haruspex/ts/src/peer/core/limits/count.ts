@@ -4,7 +4,7 @@
 import type { SocialSnapshot } from "../../../social/core/contracts.js";
 import type { SocialLimitCounts } from "../../../social/core/limits.js";
 import type { GroupPort } from "../../groups.js";
-import { isFriend } from "../devices/directory.js";
+import { isFriend } from "../../projections.js";
 
 type Groups = Awaited<ReturnType<GroupPort["read"]>>;
 

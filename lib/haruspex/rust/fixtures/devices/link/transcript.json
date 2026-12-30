@@ -121,8 +121,8 @@
           },
           "profileRules": {
             "displayNameMaxChars": 64,
-            "bioMaxChars": 500,
-            "bioMaxLines": 8,
+            "bioMaxChars": 2000,
+            "bioMaxLines": 2000,
             "avatarMaxBytes": 1474560
           },
           "relay": {
@@ -162,8 +162,8 @@
             "allowedProfileFields": ["name", "avatar", "bio", "accent", "apps", "ext:presentation"],
             "profileRules": {
               "displayNameMaxChars": 64,
-              "bioMaxChars": 500,
-              "bioMaxLines": 8,
+              "bioMaxChars": 2000,
+              "bioMaxLines": 2000,
               "avatarMaxBytes": 1474560
             },
             "relayScope": { "friends": true, "groups": { "mode": "any" } },

@@ -6,7 +6,8 @@ import { notificationPolicy } from "../inbox/read-model/schema.js";
 import type { LimitReached } from "../social/core/limits.js";
 import type { BridgeReply, Channel } from "./ports.js";
 import {
-  inboxActionResultSchema, inboxCursorSchema, inboxPageSchema, notificationSchema, peerEventSchema, undoTokenSchema,
+  inboxActionResultSchema, inboxCursorSchema, inboxPageSchema, notificationSchema, peerEventSchema, sendShareOutputSchema,
+  undoTokenSchema,
 } from "./schema.js";
 import type { PeerShares } from "./shares.js";
 
@@ -128,7 +129,11 @@ export function createRemoteNotifications(channel: Channel,
       async send(draft) {
         try {
           const reply = await channel.call({ method: "shares_send", params: { draft } });
-          if (reply.ok) return { ok: false, reason: "failed", detail: "unexpected share delivery reply" };
+          if (reply.ok) {
+            const parsed = sendShareOutputSchema.safeParse(reply.value);
+            return parsed.success ? { ok: true, value: parsed.data }
+              : { ok: false, reason: "failed", detail: "unexpected share delivery reply" };
+          }
           const reason = shareFailure.safeParse(reply.error.code);
           return limitReached(reply.error)
             ?? { ok: false, reason: reason.success ? reason.data : "failed", detail: reply.error.message };

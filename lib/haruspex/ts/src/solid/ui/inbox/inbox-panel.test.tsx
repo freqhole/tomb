@@ -4,8 +4,31 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import { createUiTranslator, defaultUiTranslator, ENGLISH_CATALOG } from "../../../i18n/index.js";
+import { withRequestProfile } from "../../../panel/view-models/add-friend.js";
+import { memorySource } from "../list/source.js";
+import { InboxList } from "./inbox-list.jsx";
 import { HxInboxPanel } from "./inbox-panel.jsx";
 import { UiI18nProvider } from "../i18n/context.jsx";
+
+it("renders the supplied private join card on the existing inbox detail row", () => {
+  const host = document.createElement("div");
+  const dispose = render(() => <InboxList
+    entry={{
+      id: "admin-event:receipt", kind: "admin-event", category: "incoming", createdAt: 1, state: "read",
+      from: withRequestProfile({ id: "sluggo", name: "sluggo", initials: "S", tone: "pink", description: "not shared" },
+        { name: "", bio: "paints comics", avatar: null, accent: null }),
+      summary: { key: "inbox-notification-member-joined", values: { name: "sluggo", app: "wall", role: "viewer" } },
+    }}
+    actionable={0} list={() => memorySource([])}
+    onOpen={() => {}} act={() => {}} setState={() => {}} dismissAll={() => ({ undo: () => {}, undoMs: 0 })}
+  />, host);
+  try {
+    expect(host.textContent).toContain("paints comics");
+    expect(host.textContent).not.toContain("not shared");
+  } finally {
+    dispose();
+  }
+});
 
 describe("inbox panel ui classes", () => {
   it("wraps the inbox panel in a classed root", () => {

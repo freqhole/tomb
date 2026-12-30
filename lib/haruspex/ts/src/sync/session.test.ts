@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { peerCoreSnapshot } from "../peer/core/ids.js";
+import { JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
 import { decodeMessageWithRegistry, encodeMessageWithRegistry } from "../protocol/codec.js";
 import { createMemorySocialStore } from "../social/store/memory.js";
 import { cast } from "../testing/peer/cast.js";
@@ -23,6 +24,42 @@ const edge = (wall: number, tags: string[]) => parseSyncRecord({
 }) as SyncRecord;
 const hello = (version: number): Hello => ({
   type: "hello", v: 1, nodeId: sluggo, capabilities: { browse: "knock", features: { [DEVICE_SYNC_FEATURE]: version } },
+});
+
+it.each([["inbox_entry_state", 6, "entry"], ["chat_mute", 7, "thread"],
+  [JOINED_APP_KIND, 8, `future-v1:${"ab".repeat((65_536 - 12) / 2)}/a`]] as const)(
+  "only negotiates %s items starting at version %i", (kind, version, id) => {
+    const types = [
+      { type: "haruspex:sync-summary", identity: nancy, page: 0, items: [{ kind, id, hlc: at(0) }] },
+      { type: "haruspex:sync-want", items: [{ kind, id }] },
+      { type: "haruspex:sync-skew", items: [{ kind, id, ahead: 86_400_001 }] },
+    ] as const;
+    for (const { type, ...body } of types) {
+      const decode = (version: number, value: unknown) => syncMessageKinds(version).find(({ ty }) => ty === type)!.decode(value);
+      expect(decode(version, { type, ...body })).toMatchObject({ type, ...body });
+      expect(() => decode(version - 1, { type, ...body })).toThrow();
+      expect(() => decode(8, { type, ...body, items: [{ ...body.items[0], id: id.length > 256 ? `${id}é` : "x".repeat(257) }] })).toThrow();
+    }
+  },
+);
+
+it("validates the v8 joined envelope and stored value separately", () => {
+  const authority = `future-v1:${"ab".repeat(20_000)}`;
+  const app = `${"🎵".repeat(254)}/a`;
+  const value = { authority, app, joined_at: 0, title: "wall" };
+  const kind = JOINED_APP_KIND;
+  const record = { id: `${authority}/${app}`, v: 1, rev: 0, updated_at: 0, deleted_at: null, hlc: at(0), origin: sluggo, value };
+  expect(parseSyncRecord({ kind, record })).toEqual({ kind, record });
+  const tombstone = { ...record, deleted_at: 0, value: null };
+  expect(parseSyncRecord({ kind, record: tombstone })).toEqual({ kind, record: tombstone });
+  for (const bad of [
+    { id: `${authority}/${"🎵".repeat(257)}` },
+    { id: `${authority}/\uD800` },
+    { id: record.id.replace("ab", "AB") },
+    { value: { ...value, app: "other" } }, { value: { ...value, extra: true } },
+    { value: { ...value, title: "x".repeat(65_536) } },
+    { value: null }, { deleted_at: 0 }, { hlc: "" }, { origin: nancy }, { field_hlc: { title: at(0) } },
+  ]) expect(parseSyncRecord({ kind, record: { ...record, ...bad } })).toBeUndefined();
 });
 
 it("holds a tolerant marker as one value and does not let expiry erase a later ignore", async () => {

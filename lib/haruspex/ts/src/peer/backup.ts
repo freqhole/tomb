@@ -20,6 +20,8 @@ export type BackupReasonCode =
   | "recovery_code_invalid"
   | "bundle_too_large"
   | "no_hub"
+  | "device_not_active"
+  | "snapshot_changed"
   | "failed";
 
 export type BackupReason =
@@ -76,6 +78,28 @@ export interface BackupUsage {
   readonly hubs: readonly BackupHubUsage[];
 }
 
+/** `small` is identity, profile, settings and friends; `full` adds apps, groups and chat. */
+export type BackupScope = "small" | "full";
+
+/** counts for the export screen; `avatar: "missing"` means the picture was not saved. */
+export interface BackupExportSummary {
+  readonly deviceOps: number;
+  readonly friends: number;
+  readonly apps: number;
+  readonly groups: number;
+  readonly threads: number;
+  readonly messages: number;
+  readonly avatar: "none" | "included" | "missing";
+}
+
+/** a sealed `.haruspex-backup` file; its own recovery code is shown once, never stored. */
+export interface BackupFile {
+  readonly bytes: Uint8Array;
+  readonly recoveryCode: string;
+  readonly scope: BackupScope;
+  readonly summary: BackupExportSummary;
+}
+
 export type BackupResult<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly reason: BackupReasonCode; readonly detail: string; readonly prf?: PrfUnavailable };
@@ -95,6 +119,11 @@ export interface PeerBackup {
   restore(code: string): Promise<BackupResult<BackupRestored>>;
   /** per-hub backup dataset sizes and any quota the hub reports. */
   usage(): Promise<BackupResult<BackupUsage>>;
+  /**
+   * seals one consistent local snapshot into a `.haruspex-backup` file under a fresh recovery
+   * code, without a relay. the rust peer implements it; the TS core answers `failed` for now.
+   */
+  exportFile(scope: BackupScope): Promise<BackupResult<BackupFile>>;
 }
 
 export const backupFailure = (reason: BackupReason, detail?: string): BackupResult<never> => ({

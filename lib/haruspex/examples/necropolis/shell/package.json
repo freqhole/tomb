@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "npm --prefix ../web run dev -- --host 127.0.0.1",
-    "build": "npm --prefix ../web run build"
+    "dev": "npm --prefix ../web run dev -- --config ../shell/vite.config.ts",
+    "build": "npm --prefix ../web run build -- --config ../shell/vite.config.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"

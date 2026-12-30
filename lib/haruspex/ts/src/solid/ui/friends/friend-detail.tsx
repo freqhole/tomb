@@ -15,7 +15,7 @@ import { PeerKeyDisplay } from "../shared/peer-key-display.jsx";
 
 export type FriendDetailRemoveStep = "idle" | "confirming" | "removing";
 
-/** an app the friend has connected; shared marks one you have connected too. */
+/** an app the friend hosts or has connected; shared marks an app you both use. */
 export type FriendAppView = AppRowView;
 
 export interface FriendDetailClasses {
@@ -48,7 +48,7 @@ export interface FriendDetailProps {
   tagsFull?: boolean;
   tagLimits?: FriendDetailView["limits"];
   sharedGroups?: readonly SharedGroupView[];
-  /** apps the friend shares with you; the row is hidden when undefined. */
+  /** apps the friend hosts or shares with you. */
   apps?: readonly FriendAppView[];
   /** opens an app's detail from its row; rows are inert without it. */
   onOpenApp?: (app: FriendAppView) => void;

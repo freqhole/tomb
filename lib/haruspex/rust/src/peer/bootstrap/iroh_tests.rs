@@ -32,6 +32,9 @@ use crate::{
 
 use super::*;
 
+#[path = "iroh_tests/share_send_tests.rs"]
+mod share_send;
+
 #[test]
 fn shared_persona_contract_parses_and_rejects_unknown_behavior_commands_and_durations() {
     use std::collections::BTreeSet;
@@ -489,6 +492,27 @@ async fn seeded_peer_with(
     sync: bool,
     configure: impl FnOnce(&mut PeerOptions),
 ) -> PeerCore {
+    seeded_peer_with_store(
+        name,
+        network,
+        clock,
+        messages,
+        sync,
+        |key| Arc::new(MemorySocialStore::new(key.clone()).unwrap()),
+        configure,
+    )
+    .await
+}
+
+async fn seeded_peer_with_store(
+    name: &str,
+    network: &LoopbackNetwork,
+    clock: Arc<ManualClock>,
+    messages: Arc<Mutex<Vec<String>>>,
+    sync: bool,
+    store: impl FnOnce(&PeerKey) -> Arc<dyn crate::social::SocialStore>,
+    configure: impl FnOnce(&mut PeerOptions),
+) -> PeerCore {
     let seed = CastSeed::load(name.to_owned()).unwrap();
     let person = &seed.world.people[name];
     let settings = seed.world.settings[name];
@@ -500,7 +524,7 @@ async fn seeded_peer_with(
         requests: None,
     });
     let material = BootstrapMaterial::created(cast_secret(&person.seed), profile).unwrap();
-    let social = Arc::new(MemorySocialStore::new(material.identity.clone()).unwrap());
+    let social = store(&material.identity);
     grant_peer_core(social.as_ref()).await.unwrap();
     let identity = SenderProfile {
         name: person.name.clone(),
@@ -626,12 +650,14 @@ async fn shared_seed_and_share_intake_match_the_inbox() {
     };
     let shares = nancy.shares();
     let before = messages.lock().unwrap().len();
+    network.set_online(&key("sluggo"), false);
     let no_wire = shares
         .send(draft(vec![group.clone(), friend("sluggo")]))
         .await
         .unwrap_err();
     assert_eq!(no_wire.code(), fixture["send"]["noWire"]);
     assert_eq!(messages.lock().unwrap().len(), before);
+    network.set_online(&key("sluggo"), true);
     assert_eq!(
         sluggo
             .shares()

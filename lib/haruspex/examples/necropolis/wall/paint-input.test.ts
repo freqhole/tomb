@@ -26,7 +26,7 @@ test("paint batches coalesce cells and leave room below the app-data budget", ()
   }
   const first = batcher.take(16_000);
   assert.equal(first?.cells.length, 512);
-  assert.ok(Buffer.byteLength(JSON.stringify({ type: "wall:data", v: 1, body: first })) < 64 * 1024);
+  assert.ok(Buffer.byteLength(JSON.stringify({ type: "necropolis:data", v: 1, body: first })) < 64 * 1024);
   assert.equal(batcher.take(24_000)?.cells.length, 1);
   assert.throws(() => batcher.add(1, { x: 64, y: 0, color: "#000000" }), /invalid paint/);
 });

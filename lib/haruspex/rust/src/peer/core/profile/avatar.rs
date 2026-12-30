@@ -110,6 +110,30 @@ impl Context {
         Ok(())
     }
 
+    /// the held pictures this peer references: its own (when held) and every other one the sweep
+    /// keeps (friends' and groups' pictures), each hash once and never both.
+    pub(in crate::peer::core) async fn avatar_holdings(
+        &self,
+        state: &State,
+    ) -> Result<(Option<String>, HashSet<String>), PeerError> {
+        let snapshot = self.read(self.scope(state.known.iter())).await?;
+        let own_profile = self.own_contact().await?;
+        let own = reference(own_profile.avatar.as_deref());
+        let mut others: HashSet<_> = groups::pictures(self, None)
+            .await?
+            .into_iter()
+            .chain(
+                self.avatar_references(&snapshot, &own_profile)
+                    .map(|(_, hash)| hash),
+            )
+            .chain(state.verified_avatars.values().cloned())
+            .collect();
+        if let Some(own) = &own {
+            others.remove(own);
+        }
+        Ok((own, others))
+    }
+
     fn avatar_references<'a>(
         &'a self,
         snapshot: &'a SocialSnapshot,

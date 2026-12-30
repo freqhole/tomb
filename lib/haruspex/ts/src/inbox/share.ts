@@ -66,7 +66,10 @@ export type InboxDeliveryError =
   | { kind: "too-large" }
   | { kind: "unsupported-feature" }
   | { kind: "transport-unavailable" }
-  | { kind: "serialization" };
+  | { kind: "serialization" }
+  | { kind: "expired" }
+  | { kind: "not-friend" }
+  | { kind: "receive-failed" };
 
 export type ShareError =
   | { kind: "invalid-recipient" }
@@ -154,6 +157,7 @@ export async function sendShare(
   assertion: StrongAssertion | undefined,
   app: ShareApp,
   delivery: InboxDeliveryPort,
+  { requireDelivery = false } = {},
 ): Promise<Result<SendShareOutput, ShareError>> {
   if (typeof input !== "object" || input === null
     || !Array.isArray(input.recipients)
@@ -256,6 +260,7 @@ export async function sendShare(
     if (!sent.ok) report.failed.push({ peer: recipient, error: sent.error });
     else if (sent.value === "delivered") report.delivered.push(recipient);
     else report.deferred.push(recipient);
+    if (requireDelivery && (!sent.ok || sent.value !== "delivered")) break;
   }
   return {
     ok: true,

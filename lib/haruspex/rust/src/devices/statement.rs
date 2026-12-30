@@ -142,6 +142,27 @@ pub fn create_restore_key(
     change_key(identity, signer, key, deps, at, DeviceOpKind::RestoreKey)
 }
 
+/// sets the label of an active device of the identity; any active device may sign it.
+pub fn create_rename_key(
+    identity: &IdentityRef,
+    signer: &Ed25519Signer,
+    key: &PeerKey,
+    deps: Vec<String>,
+    at: UnixMillis,
+    label: String,
+) -> Result<DeviceOp, DeviceOpError> {
+    let mut statement = DeviceOpStatement::key_change(
+        identity,
+        signer.key(),
+        key,
+        deps,
+        at,
+        DeviceOpKind::RenameKey,
+    );
+    statement.label = Some(label);
+    sign(statement, signer, |_| None)
+}
+
 fn change_key(
     identity: &IdentityRef,
     signer: &Ed25519Signer,

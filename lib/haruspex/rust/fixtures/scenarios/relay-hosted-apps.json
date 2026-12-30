@@ -11,6 +11,6 @@
     { "peer": "nancy", "do": "probeRelay", "args": { "to": "sluggo", "message": { "type": "haruspex:relay-info", "v": 2 } } },
     { "peer": "nancy", "expect": { "relayReply": { "type": "haruspex:relay-limits", "apps": [] } } },
     { "peer": "rollo", "do": "probeRelay", "args": { "to": "nancy", "message": { "type": "haruspex:relay-info", "v": 2 } } },
-    { "peer": "rollo", "expect": { "relayReply": { "type": "haruspex:relay-limits", "apps": "any" } } }
+    { "peer": "rollo", "expect": { "relayReply": { "type": "haruspex:relay-limits", "apps": [] } } }
   ]
 }

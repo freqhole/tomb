@@ -1,12 +1,18 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { avatarHash } from "../../avatar/value.js";
+import { createMemoryDeviceOpStore } from "../../devices/memory.js";
+import { createGenesis } from "../../devices/statement.js";
 import { setLogSink } from "../../log.js";
-import { cast } from "../../testing/peer/cast.js";
-import { buildWorld } from "../../testing/peer/world.js";
+import { claimlessDecision } from "../../social/core/decide-shared.js";
+import { REQUEST_PROFILE_KEY } from "../../social/profile/contact-profile.js";
+import { cast, castSigner } from "../../testing/peer/cast.js";
+import { buildAddressWorld, buildWorld } from "../../testing/peer/world.js";
 import { createLoopbackChannel } from "../../testing/peer/bridge-channel.js";
 import { createRemotePeer } from "../remote.js";
 import type { BridgeRequest } from "../ports.js";
+import { scopeFor } from "./ids.js";
 import { decodeWire, encodeWire } from "./relay/session.js";
 
 const scenarios = z.array(z.object({
@@ -71,24 +77,52 @@ it.each(scenarios)("runs the shared invite client scenario: $name", async (scena
   }
 });
 
-it("keeps local app metadata when redemption refreshes an existing registration", async () => {
-  const world = buildWorld(["nancy"]);
-  const stop = world.network.transportFor(cast.sluggo.key).onStream(async (_from, stream) => {
+it("carries signed device history and the disclosed card only on redeem", async () => {
+  const nancy = castSigner("nancy");
+  const genesis = await createGenesis(nancy);
+  const ops = createMemoryDeviceOpStore();
+  await ops.put(nancy.key, [genesis]);
+  const world = buildAddressWorld(["nancy"], undefined, undefined, () => ({ devices: { identity: nancy.key, ops } }));
+  const observed: unknown[] = [];
+  const stop = world.network.transportFor(cast.sluggo.key).onStream(async (from, stream) => {
     for await (const frame of stream.frames()) {
       const request = decodeWire(frame);
       if (request?.type === "invite-request") {
+        observed.push([from, request.op, request.authority, request.ext]);
         await stream.send(encodeWire({
           type: "invite-reply", v: 1, requestId: request.requestId,
-          resourceId: request.resourceId, status: "joined", role: "member", bound: false,
+          resourceId: request.resourceId, status: request.op === "inspect" ? "available" : "joined",
+          role: "member", bound: false,
         }));
       }
       stream.close();
     }
   });
   try {
-    await world.peers.nancy.apps.register({ id: "wall", name: "our wall", description: "kept" });
-    expect(await world.peers.nancy.invites.redeem(input)).toMatchObject({ status: "joined", role: "member" });
-    expect(await world.peers.nancy.apps.list()).toMatchObject({
+    const peer = world.peers.nancy;
+    const tx = await world.stores.nancy.begin();
+    const { policy } = await tx.load(scopeFor(nancy.key, []));
+    await tx.apply(claimlessDecision([{
+      op: "upsert", record: { kind: "social_policy", record: {
+        ...policy, rev: policy.rev + 1, profile: { disclosure: [{ audience: "stranger", fields: ["bio", "avatar"] }] },
+      } },
+    }]).delta);
+    await tx.commit();
+    const picture = "data:image/png;base64,AA==";
+    const bio = `${"𝄞\n".repeat(999)}𝄞𝄞`;
+    expect(await peer.profile.update({ name: "private name", bio, avatar: picture, accent: 4 })).toEqual({ ok: true });
+    await peer.apps.register({ id: "wall", name: "our wall", description: "kept" });
+    expect(await peer.invites.inspect(input)).toMatchObject({ status: "available" });
+    expect((await peer.snapshot()).access.joinedApps).toEqual([]);
+    expect(await peer.invites.redeem(input)).toMatchObject({ status: "joined", role: "member" });
+    expect(observed).toEqual([
+      [nancy.key, "inspect", undefined, undefined],
+      [nancy.key, "redeem", [genesis], {
+        [REQUEST_PROFILE_KEY]: { name: "", bio, avatar: avatarHash(picture), accent: null },
+      }],
+    ]);
+    expect((await peer.snapshot()).friends.groups.flatMap(({ friends }) => friends)).toEqual([]);
+    expect(await peer.apps.list()).toMatchObject({
       ok: true, value: [{ id: "wall", name: "our wall", description: "kept" }],
     });
   } finally {

@@ -26,6 +26,7 @@ const VISIBLE: Record<SyncKind, readonly string[]> = {
   chat_mute: [],
   ignored_identity: [],
   inbox_entry_state: [],
+  peer_joined_app: [],
 };
 
 const NOTICE_MAX_VALUE_BYTES = 4096;

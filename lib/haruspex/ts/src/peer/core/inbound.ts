@@ -37,6 +37,7 @@ import { admitAppData, admitFrame, reachabilityFor } from "./reachability/inboun
 import { frameClass, frameType, messageClass } from "./reachability/frame.js";
 import { hold, isRelayRequest, serve } from "./relay/hold.js";
 import { agreesSealed, isSealTickets, MLS_KIND } from "./sealed/service.js";
+import { answerDirectShare, directInboxHello, offersOnlyInbox } from "./shares.js";
 import { refuses } from "./version/boundary.js";
 import { FRIEND_OUTCOME_KIND, FRIEND_REQUEST_KIND, readFriendPayload } from "./relay/payload.js";
 import {
@@ -279,6 +280,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
   let avatarArrival = false;
   let bareHeartbeat = false;
   let relayAppInfo = false;
+  let inboxPeer: PeerKey | undefined;
   let arrived: PeerKey | undefined;
   let firstFrame = true;
   let handedOff = false;
@@ -294,9 +296,11 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
       }
       if (frame.byteLength > MAX_FRAME_BYTES) {
         ctx.inboundBudget.drop(device, "frame_oversize");
+        if (inboxPeer !== undefined) return;
         continue;
       }
       const type = frameType(frame);
+      if (inboxPeer !== undefined && (typeof type !== "string" || !type.startsWith("haruspex:relay-"))) return;
       const app = addressedApp(type);
       if (app !== undefined && frame.byteLength > APP_DATA_MAX_BYTES) {
         ctx.inboundBudget.drop(device, "app_data_oversize");
@@ -357,6 +361,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         if (sibling && kind !== "device_ops" && kind !== "hello" && kind !== "profile"
             && kind !== "other" && kind !== "relay_items") return;
         if (resolved?.kind === "friend") from = resolved.identity;
+        if (inboxPeer !== undefined && (sibling || from !== inboxPeer)) return;
         if (app !== undefined) {
           if (sibling) from = ctx.key;
           if (!await admitAppData(ctx, app, from, device, sibling)) {
@@ -417,7 +422,12 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         }
         if (message !== undefined && !sibling && await refuses(ctx, from, message.type, stream, admission.quiet,
           "requestId" in message ? message.requestId ?? null : null)) return;
-        if (message === undefined) {
+        if (inboxPeer !== undefined) {
+          if (!admission.silent && message !== undefined && isRelayMessage(message)) {
+            await answerDirectShare(ctx, inboxPeer, stream, message);
+          }
+          return;
+        } else if (message === undefined) {
           ctx.emergent("unsupported_message", "a frame that is not a supported core message was ignored", from);
         } else if (message.type === "haruspex:device-ops") {
           if (resolved !== undefined) {
@@ -430,6 +440,12 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           }
         } else if (message.type === "hello") {
           const features = message.capabilities.features;
+          if (openingHello && !sibling && !admission.silent && message.v === 1 && offersOnlyInbox(features)) {
+            inboxPeer = from;
+            ctx.versions.observe(from, message.capabilities);
+            await stream.send(encodeWire(directInboxHello(ctx, "hello-ok")));
+            continue;
+          }
           agreed = agrees(ctx, features);
           sealedAgreed = ctx.sealed !== undefined && agreesSealed(features);
           avatarAgreed = agreesOnAvatar(features);
@@ -442,7 +458,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           if (avatarAgreed) ctx.track(ctx.avatars.observe(device, message));
           if (sealedAgreed && (!admission.silent || sibling)) ctx.sealed?.startSync(sibling ? ctx.key : from);
           if (!admission.silent) ctx.track(observeProfileRevision(ctx, device, message.capabilities.profileRevision));
-          // discovery greetings must not trigger delivery or advance friend-request retries.
+          // a discovery greeting alone is not an arrival.
           if (!sibling && !wantsRelayInfo && (message.capabilities.profileRevision === undefined ||
               answer.capabilities.profileRevision !== undefined)) arrived = from;
           if (!sibling && agreed && features?.[RELAY_PULL_FEATURE] === 1) {
@@ -487,6 +503,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           if (admission.silent && !(relayAppInfo && message.type === "haruspex:relay-info")) continue;
           const reply = await serve(ctx, from, device, message);
           if (reply !== undefined) await stream.send(encodeWire(reply));
+          // provider discovery is not an arrival: it must not push held items or retry anything.
           if (message.type !== "haruspex:relay-info") arrived = from;
         }
       } catch (error) {
@@ -494,6 +511,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           if (!counted) ctx.inboundBudget.drop(device, kind);
         }
         else reportError(ctx, error, from, item);
+        if (inboxPeer !== undefined) return;
       } finally {
         release?.();
       }

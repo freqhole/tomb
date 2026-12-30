@@ -10,6 +10,7 @@ import { createRemotePeer } from "../../../peer/remote.js";
 import { SettingsTab } from "./settings-tab.jsx";
 import { stubListLayout } from "../list/test-layout.js";
 import { SocialPanel } from "./social-panel.jsx";
+import { defaultUiTranslator as t } from "../../../i18n/index.js";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -104,6 +105,12 @@ it("lists devices, confirms removal, and accepts a link offer", async () => {
     await vi.waitFor(() => expect(host.textContent).toContain(phone));
     Array.from(host.querySelectorAll<HTMLButtonElement>("[data-row-trigger]"))
       .find(element => element.closest("li")?.textContent?.includes(phone))!.click();
+    const name = host.querySelector<HTMLInputElement>(".hx-security-device__name input")!;
+    name.value = "studio";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    name.dispatchEvent(new Event("blur"));
+    await vi.waitFor(async () => expect((await world.peers.nancy.snapshot()).devices.entries.find(entry => entry.key === phone)?.label).toBe("studio"));
+    await vi.waitFor(() => expect(host.textContent).toContain("studio"));
     button(host, "remove").click();
     button(host, "continue").click();
     host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
@@ -239,5 +246,45 @@ it("uses remote consent when access is reported and hides missing device data", 
   } finally {
     dispose();
     host.remove();
+  }
+});
+
+it("opens a read-only stored data report only for a peer that has storage", async () => {
+  const call = vi.fn(({ method }: { method: string }) => {
+    if (method === "snapshot") return { ok: true as const, value: {
+      key: castAddressSigner("nancy").key, name: "nancy", edges: [], pendingRequests: [], outboundRequests: [],
+      online: [], audience: "friends", reachability: "friends", findings: [],
+    } };
+    if (method === "storage_report") return { ok: true as const, value: {
+      totalBytes: 2048, kinds: [{ kind: "profile", bytes: 1024 }, { kind: "chat", bytes: 1024 }],
+    } };
+    throw new Error(`unexpected method ${method}`);
+  });
+  const peer = createRemotePeer(createLoopbackChannel(call));
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SocialPanel peer={peer} open route={{ tab: "settings" }} />, host);
+  const { peers: { nancy } } = buildWorld(["nancy"]);
+  const local = document.body.appendChild(document.createElement("div"));
+  const disposeLocal = render(() => <SocialPanel peer={nancy} open route={{ tab: "settings" }} />, local);
+  try {
+    const row = await vi.waitFor(() => {
+      const found = host.querySelector<HTMLButtonElement>('[data-settings-row="storage"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    expect(call).not.toHaveBeenCalledWith(expect.objectContaining({ method: "storage_report" }));
+    row.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("haruspex data stored on this device"));
+    expect(host.textContent).toContain(t("storage-size-kib", { value: 2 }));
+    expect(host.textContent).toContain("not the disk space");
+    expect(host.querySelectorAll('.hx-storage button')).toHaveLength(0);
+    await vi.waitFor(() => expect(local.querySelector('[data-settings-row="profile"]')).not.toBeNull());
+    expect(local.querySelector('[data-settings-row="storage"]')).toBeNull();
+  } finally {
+    dispose();
+    disposeLocal();
+    host.remove();
+    local.remove();
+    await nancy.close();
   }
 });

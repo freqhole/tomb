@@ -54,12 +54,14 @@ it.each(["create", "link"] as const)("resumes a real peer invite after reload an
     } else button("link to an existing identity").click();
     await vi.waitFor(() => expect(button("join wall"), host.textContent ?? "").toBeDefined());
     expect(host.querySelector("textarea")?.value).toBe(fragment);
-    expect(inspect).toHaveBeenCalledWith({
-      authority: `ed25519-v1:${"a".repeat(64)}`, resource: "wall", code: "invite_secret_12345",
-    });
+    expect(host.textContent).toContain("not yet checked");
+    expect(inspect).not.toHaveBeenCalled();
     expect(redeem).not.toHaveBeenCalled();
     button("join wall").click();
     await vi.waitFor(() => expect(normalize(host.textContent ?? "")).toContain("your request is saved on this device"));
+    expect(redeem).toHaveBeenCalledExactlyOnceWith({
+      authority: `ed25519-v1:${"a".repeat(64)}`, resource: "wall", code: "invite_secret_12345",
+    });
     button("done").click();
     dispose();
     online = true;
@@ -116,10 +118,9 @@ it("uses the real peer source by default when the host has no resource", async (
   const mount = () => render(() => <FirstRunFlow bootstrap={bootstrap}>{() => <p>ready</p>}</FirstRunFlow>, host);
   let dispose = mount();
   try {
-    await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(fragment));
-    expect(peer.invites.inspect).toHaveBeenCalledWith({
-      authority: `ed25519-v1:${"a".repeat(64)}`, resource: "wall", code: "invite_secret_12345",
-    });
+    await vi.waitFor(() => expect(host.textContent).toContain("not yet checked"));
+    expect(host.querySelector("textarea")?.value).toBe(fragment);
+    expect(peer.invites.inspect).not.toHaveBeenCalled();
     host.querySelector<HTMLButtonElement>("button[data-back]")!.click();
     dispose();
     dispose = mount();

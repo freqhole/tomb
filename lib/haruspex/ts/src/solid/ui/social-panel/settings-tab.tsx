@@ -13,6 +13,7 @@ import { Loading } from "../primitives/loading/index.jsx";
 import { BlockedPeople } from "../policy/audience-policy.jsx";
 import { createHostBack, HostBackProvider, useHostBack } from "../shared/host-back.jsx";
 import { SettingsHub, type SettingsHubProps, type SettingsHubScreen } from "../settings/hub/settings-hub.jsx";
+import { StorageSettings } from "../settings/storage/storage-settings.jsx";
 import { WorkspaceDetail, WorkspaceLayout } from "./workspace-layout.jsx";
 
 const log = logger("solid.social.settings");
@@ -138,6 +139,9 @@ export function SettingsTab(props: {
     return result;
   });
   const privacy = createMemo(() => privacySettingsView(props.view.settings, props.update));
+  const storage = "storage" in peer ? peer.storage : undefined;
+  // read afresh each time the section opens; the report never offers deletion.
+  const [storageReport] = createResource(() => section() === "storage" && storage, source => source.report());
   const reach = () => {
     const value = privacy().reachability.value;
     return value === "open" ? "everyone" : value;
@@ -163,6 +167,12 @@ export function SettingsTab(props: {
             onActivity={consent ? changeActivity : undefined} />
       </Show>
     </>, enabled: () => !!props.panel.apps || !!consent && !!props.view.access },
+    { id: "storage", label: "storage-title", content: () => <>
+      <Show when={storageReport.loading}><Loading variant="skeleton" /></Show>
+      <Show when={!storageReport.loading && storageReport()} keyed>{result => result.ok
+        ? <StorageSettings report={result.value} />
+        : <p role="alert">{t("panel-load-failed")}</p>}</Show>
+    </>, enabled: () => !!storage },
   ] as const;
   const active = () => sections.find(tab => tab.id === section() && tab.enabled());
   const open = (id: string) => {
@@ -290,6 +300,10 @@ function PeerDevices(props: {
   });
   return <Show when={linking()} fallback={<SecurityDevicesSection devices={list().devices.map(item)} removed={list().removedDevices?.map(item)}
     onLinkDevice={() => setLinking(true)}
+    onEdit={(id, { name }) => {
+      // a signed label cannot be cleared, and icons are not stored yet, so only a non-empty name is sent.
+      if (name) void props.run(() => props.peer.devices.renameDevice(id, name));
+    }}
     onRemove={id => {
       const device = props.view.entries.find(entry => entry.key === id);
       void props.run(() => device ? props.peer.devices.removeDevice(device.key)

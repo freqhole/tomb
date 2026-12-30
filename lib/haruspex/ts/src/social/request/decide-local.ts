@@ -29,7 +29,7 @@ import {
 import { liveEdge, removeEdge, upsertEdge } from "../friend/edge.js";
 import { outboundRequestFromWire } from "../core/model.js";
 import { RecordIdSchema, RequestIdSchema, UnixMillisSchema, type UnixMillis } from "../core/primitives.js";
-import { friendRequestBody, REQUEST_INTRODUCTION_KEY } from "./wire.js";
+import { friendRequestBody, REQUEST_INTRODUCTION_KEY, validRequestIntro } from "./wire.js";
 
 export interface SendFriendRequestEvent {
   readonly to: PeerKey;
@@ -60,6 +60,9 @@ export function decideSendFriendRequest(
   now: UnixMillis,
   ids: DecisionIds,
 ): Result<Decision, SocialError> {
+  if (event.introduction.message != null && !validRequestIntro(event.introduction.message)) {
+    return invalidRecord("introduction.message", "invalid request introduction");
+  }
   const parsedIds = DecisionIdsSchema.safeParse({ event_key: ids?.eventKey, values: ids?.values });
   if (!parsedIds.success) return invalidRecord("decision_ids", "invalid decision ids");
   const requestKey = requestIdLookupKey(parsedIds.data.eventKey);

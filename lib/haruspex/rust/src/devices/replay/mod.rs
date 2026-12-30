@@ -33,6 +33,7 @@ fn validate(statement: &DeviceOpStatement, statuses: &Statuses<'_>) -> Result<()
     match statement.kind {
         AddKey if target.is_some() => Err(KeyAlreadyKnown),
         RestoreKey if target != Some(Suspended) => Err(Malformed),
+        RenameKey if target != Some(Active) => Err(Malformed),
         RemoveKey if !matches!(target, Some(Active | Suspended)) => Err(Malformed),
         RemoveKey
             if !statuses
@@ -218,6 +219,7 @@ fn replay(
     let mut devices = Vec::<DeviceEntry>::new();
     let mut positions = HashMap::new();
     let mut degraded = BTreeSet::new();
+    let mut renames = HashMap::<_, Vec<&Event<'_>>>::new();
     let mut retired = false;
     for event in valid
         .iter()
@@ -260,7 +262,18 @@ fn replay(
                     }
                 }
             }
+            DeviceOpKind::RenameKey if stands => renames.entry(key).or_default().push(event),
             _ => {}
+        }
+    }
+    // the newest rename wins: one that saw another always does, concurrent ones by clock then id.
+    for (key, events) in renames {
+        let latest = events
+            .iter()
+            .filter(|event| !events.iter().any(|other| saw(&other.past, event.index)))
+            .max_by_key(|event| (event.statement.at, event.id));
+        if let (Some(event), Some(&index)) = (latest, positions.get(key)) {
+            devices[index].label.clone_from(&event.statement.label);
         }
     }
     Ok(DeviceSet {

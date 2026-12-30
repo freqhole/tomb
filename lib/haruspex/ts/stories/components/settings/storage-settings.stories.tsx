@@ -31,7 +31,7 @@ const report: StorageReport = {
 function Demo() {
   const [current, setCurrent] = createSignal(report);
   const remove = async (id: string) => {
-    const chunk = current().kinds.flatMap(entry => entry.chunks).find(item => item.id === id);
+    const chunk = current().kinds.flatMap(entry => entry.chunks ?? []).find(item => item.id === id);
     if (!chunk) throw new Error("storage chunk not found");
     const bytes = id === "avatars" ? 6 * mib : chunk.bytes;
     setCurrent(previous => ({
@@ -39,8 +39,8 @@ function Demo() {
       totalBytes: previous.totalBytes - bytes,
       kinds: previous.kinds.map(entry => ({
         ...entry,
-        bytes: entry.bytes - (entry.chunks.some(chunk => chunk.id === id) ? bytes : 0),
-        chunks: entry.chunks.filter(chunk => chunk.id !== id),
+        bytes: entry.bytes - (entry.chunks?.some(chunk => chunk.id === id) ? bytes : 0),
+        chunks: entry.chunks?.filter(chunk => chunk.id !== id),
       })),
     }));
     return bytes;

@@ -7,16 +7,19 @@ import { decodeRequesterKnockOutcomeV1, encodeRequesterKnockOutcomeV1 } from "..
 import { WireKnockScopeSchema } from "../../protocol/schema.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import { liveEdge } from "../../social/friend/edge.js";
+import { readRequestProfile, REQUEST_PROFILE_KEY } from "../../social/profile/contact-profile.js";
+import { validRequestIntro } from "../../social/request/wire.js";
 import type { KnockFailure, KnockService, PeerAccess } from "../access.js";
 import type { CoreContext } from "./context.js";
 import { dialIdentity, targets } from "./devices/dial.js";
 import { isFriend } from "./devices/directory.js";
+import { appRequestProof } from "./invites.js";
+import { requestProfile } from "./profile/index.js";
 import { decodeWire, encodeWire } from "./relay/session.js";
 import { acceptAppAccess } from "./app-access.js";
 import { appPeerAllowed } from "./reachability/inbound.js";
 
 const failure = (reason: KnockFailure["reason"], detail: string): KnockFailure => ({ ok: false, reason, detail });
-const MESSAGE_LIMIT = 280;
 const PENDING_LIMIT = 256;
 const PER_PEER_LIMIT = 8;
 const REPLY_TIMEOUT_MS = 5_000;
@@ -72,7 +75,9 @@ export function createKnocks(ctx: CoreContext): KnockService {
       if (!await allowed()) throw new Error("peer is not reachable");
       await stream.send(encodeWire({
         type: "knock-request", v: 1, nodeId: ctx.key, knockId: request.knockId,
-        message: request.message ?? "", scope, ...(request.app === undefined ? {} : { app: request.app }), ext: {},
+        message: request.message ?? "", scope, app: request.app,
+        ext: request.app === undefined ? undefined : await requestProfile(ctx, authority),
+        authority: request.app === undefined ? undefined : await appRequestProof(ctx),
       }));
       for await (const frame of stream.frames()) {
         if (!ctx.inboundBudget.allow(device) || !await allowed() || !(await targets(ctx, authority)).includes(device)) break;
@@ -109,7 +114,7 @@ export function createKnocks(ctx: CoreContext): KnockService {
     if (!store) return failure("unavailable", "no knock store configured");
     const key = parsePeerKey(text);
     if (!key.ok || key.peer_key === ctx.key || !WireKnockScopeSchema.safeParse(scope).success ||
-        typeof message !== "string" || [...message].length > MESSAGE_LIMIT || !validAppScope(app, scope)) {
+        !validRequestIntro(message) || !validAppScope(app, scope)) {
       return failure("refused", "invalid knock");
     }
     const to = key.peer_key;
@@ -185,7 +190,11 @@ export function createKnocks(ctx: CoreContext): KnockService {
       if (!store) return [];
       const records = (await store.listAll()).filter(({ dismissedAt }) => dismissedAt === undefined);
       return ["inbound", "outbound"].flatMap((direction) =>
-        records.filter((row) => row.direction === direction).slice(0, PENDING_LIMIT));
+        records.filter((row) => row.direction === direction).slice(0, PENDING_LIMIT).map(row => {
+          const profile = row.direction === "inbound" && typeof row.metadata?.app === "string"
+            ? readRequestProfile(row.metadata[REQUEST_PROFILE_KEY]) : undefined;
+          return profile ? { ...row, profile } : row;
+        }));
     },
     async receive(from, message, stream) {
       if (!store) return false;
@@ -193,7 +202,7 @@ export function createKnocks(ctx: CoreContext): KnockService {
         if (message.type === "knock-outcome") return applyOutcome(from, decodeRequesterKnockOutcomeV1(message));
         if (message.app !== undefined || !await admit(from, true)) return false;
         const { knockId: id, scope, message: text } = message;
-        if (message.nodeId !== from || !id || id.length > 256 || [...text].length > MESSAGE_LIMIT) return false;
+        if (message.nodeId !== from || !id || id.length > 256 || !validRequestIntro(text)) return false;
         const existing = await store.getKnock(id);
         if (existing && (existing.direction !== "inbound" || existing.nodeId !== from ||
           !scopeEqual(existing.scope, scope) || existing.message !== text ||

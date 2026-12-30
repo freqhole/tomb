@@ -152,11 +152,20 @@ pub(super) async fn invite_joins(ctx: &Context) -> Result<Vec<InboxEntry>, PeerE
     Ok(receipts
         .into_iter()
         .map(|receipt| {
+            let name = receipt
+                .profile
+                .as_ref()
+                .map(|card| card.name.as_str())
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&receipt.name);
+            let mut redeemer = person(&receipt.redeemer, Some(name));
+            let name = json!(name);
+            redeemer.profile = receipt.profile;
             let mut row = entry(
                 "admin-event",
                 &receipt.id,
                 receipt.created_at.saturating_mul(1000),
-                Some(person(&receipt.redeemer, Some(&receipt.name))),
+                Some(redeemer),
                 "inbox-notification-member-joined",
             );
             let title = apps
@@ -165,7 +174,7 @@ pub(super) async fn invite_joins(ctx: &Context) -> Result<Vec<InboxEntry>, PeerE
                 .map(|app| app.name.as_str())
                 .unwrap_or(&receipt.app);
             row.summary.values = [
-                ("name".into(), json!(receipt.name)),
+                ("name".into(), name),
                 ("app".into(), json!(title)),
                 ("role".into(), json!(receipt.role.as_str())),
             ]

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { validRequestIntro } from "../request/wire.js";
 
 import {
   validateAvatar,
@@ -35,6 +36,18 @@ describe("shared profile rules fixtures", () => {
     if (testCase.accepted && testCase.normalized !== null) {
       expect(result.ok).toBe(true);
       if (result.ok) expect(result.value).toBe(testCase.normalized);
+    }
+  });
+
+  const textLimits = JSON.parse(readFileSync(
+    new URL("../../../../rust/fixtures/profile/text-limits.json", import.meta.url), "utf8",
+  )) as Array<{ name: string; kind: "bio" | "intro"; unit: string; repeat: number; suffix: string; accepted: boolean }>;
+  it.each(textLimits)("$name", ({ kind, unit, repeat, suffix, accepted }) => {
+    const text = unit.repeat(repeat) + suffix;
+    if (kind === "bio") {
+      expect(new ProfileRules().validateBio(text)).toMatchObject(accepted ? { ok: true, value: text } : { ok: false });
+    } else {
+      expect(validRequestIntro(text)).toBe(accepted);
     }
   });
 
@@ -89,6 +102,7 @@ describe("shared profile rules fixtures", () => {
     expect(validateDisplayName("\ud800").ok).toBe(false);
     expect(validateBio("\udc00").ok).toBe(false);
     expect(validateAvatar("data:\ud800;base64,AA==").ok).toBe(false);
+    expect(validRequestIntro("\ud800")).toBe(false);
     expect(new ProfileRules(1).validateDisplayName("\ud83d\ude00").ok).toBe(true);
   });
 

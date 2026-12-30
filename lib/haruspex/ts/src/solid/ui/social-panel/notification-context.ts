@@ -1,4 +1,4 @@
-import { createContext, createEffect, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
+import { batch, createContext, createEffect, createSignal, onCleanup, onMount, type Accessor } from "solid-js";
 import { logger } from "../../../log.js";
 import type { PeerNotifications } from "../../../inbox/read-model/contracts.js";
 
@@ -14,18 +14,23 @@ export function useNotificationContext(
   thread: Accessor<string | undefined>,
   hostFocused?: Accessor<boolean | undefined>,
 ) {
+  const [visible, setVisible] = createSignal(false);
   const [focused, setFocused] = createSignal(false);
   onMount(() => {
-    const focus = () => setFocused(document.visibilityState !== "hidden" && document.hasFocus());
+    const focus = () => setFocused(document.hasFocus());
     const blur = () => setFocused(false);
-    focus();
+    const sync = () => batch(() => {
+      setVisible(document.visibilityState !== "hidden");
+      focus();
+    });
+    sync();
     window.addEventListener("focus", focus);
     window.addEventListener("blur", blur);
-    document.addEventListener("visibilitychange", focus);
+    document.addEventListener("visibilitychange", sync);
     onCleanup(() => {
       window.removeEventListener("focus", focus);
       window.removeEventListener("blur", blur);
-      document.removeEventListener("visibilitychange", focus);
+      document.removeEventListener("visibilitychange", sync);
     });
   });
   const report = (context: { focused: boolean; thread?: string }) => {
@@ -35,7 +40,7 @@ export function useNotificationContext(
       }).catch(() => log.error("context-failed", "notification context failed"));
     } catch { log.error("context-threw", "notification context failed"); }
   };
-  const currentFocus = () => hostFocused?.() ?? focused();
+  const currentFocus = () => visible() && (hostFocused?.() ?? focused());
   createEffect(() => report({ focused: currentFocus(), thread: thread() }));
   onCleanup(() => report({ focused: false }));
   return currentFocus;

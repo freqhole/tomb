@@ -37,7 +37,7 @@ export const saw = (past: Uint32Array, index: number): boolean =>
 const concurrent = (a: Event, b: Event): boolean =>
   a !== b && !saw(a.past, b.index) && !saw(b.past, a.index);
 
-function group(map: Map<IdentityRef, Event[]>, key: IdentityRef, event: Event) {
+export function group(map: Map<IdentityRef, Event[]>, key: IdentityRef, event: Event) {
   const events = map.get(key);
   if (events) events.push(event);
   else map.set(key, [event]);

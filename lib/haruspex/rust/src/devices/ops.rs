@@ -24,18 +24,22 @@ pub enum DeviceOpKind {
     RestoreKey,
     #[serde(rename = "identity_retired")]
     IdentityRetired,
+    /// sets an active device's label. noncritical: older rules keep it with no effect.
+    #[serde(rename = "rename_key")]
+    RenameKey,
     /// a kind from newer rules; the statement keeps its name so the signed bytes round-trip.
     #[serde(skip)]
     Unknown,
 }
 
 impl DeviceOpKind {
-    const KNOWN: [(&str, Self); 5] = [
+    const KNOWN: [(&str, Self); 6] = [
         ("genesis", Self::Genesis),
         ("add_key", Self::AddKey),
         ("remove_key", Self::RemoveKey),
         ("restore_key", Self::RestoreKey),
         ("identity_retired", Self::IdentityRetired),
+        ("rename_key", Self::RenameKey),
     ];
 }
 
@@ -174,8 +178,10 @@ impl DeviceOpStatement {
         if self.rules.is_some_and(|rules| !(2..=1000).contains(&rules))
             || (self.kind == DeviceOpKind::Unknown) != unknown_name
             || self.label.as_ref().is_some_and(|label| {
-                !matches!(self.kind, DeviceOpKind::AddKey | DeviceOpKind::Unknown)
-                    || label.chars().count() > 64
+                !matches!(
+                    self.kind,
+                    DeviceOpKind::AddKey | DeviceOpKind::RenameKey | DeviceOpKind::Unknown
+                ) || label.chars().count() > 64
             })
             || self
                 .extensions
@@ -200,6 +206,9 @@ impl DeviceOpStatement {
             | DeviceOpKind::RestoreKey
             | DeviceOpKind::Unknown => !self.deps.is_empty(),
             DeviceOpKind::IdentityRetired => self.key == self.identity && !self.deps.is_empty(),
+            DeviceOpKind::RenameKey => {
+                !self.deps.is_empty() && self.label.as_ref().is_some_and(|label| !label.is_empty())
+            }
         }
     }
 }

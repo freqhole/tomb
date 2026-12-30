@@ -1,0 +1,229 @@
+{
+  "about": "JOIN-OUTBOX decision vectors for RELAY-REVIEW, not wire, crypto, or runnable scenario fixtures. each case starts independently with defaults overlaid by given; input applies to that step, expect asserts only named effects. time starts at createdAtMs; an omitted atMs keeps the current time. names are synthetic and authenticated-boundary results are review inputs, not proofs.",
+  "version": 1,
+  "limits": {
+    "sealedBytes": 4096,
+    "lifetimeMs": 2592000000,
+    "heldPerApp": 200,
+    "heldPerApplicantPerApp": 4
+  },
+  "defaults": {
+    "createdAtMs": 1700000000000,
+    "deadlineMs": 1702592000000,
+    "authority": "george",
+    "target": "george-device-1",
+    "app": "wall",
+    "applicant": "nancy",
+    "applicantDevice": "nancy-device-1",
+    "operation": "redeem",
+    "requestId": "00000000-0000-4000-8000-000000000001"
+  },
+  "cases": [
+    {
+      "id": "inspect-is-direct-and-read-only",
+      "phase": "direct_only_plan",
+      "given": { "relayHint": "wall-relay-east" },
+      "steps": [
+        { "event": "open_link", "expect": { "outboxRows": 0, "relayLookups": 0, "relayPuts": 0, "inviteUses": 0 } },
+        { "event": "inspect_direct", "input": { "authorityReply": "available" }, "expect": { "result": "available", "outboxRows": 0, "relayLookups": 0, "relayPuts": 0, "inviteUses": 0 } },
+        { "event": "inspect_direct", "input": { "transport": "unreachable" }, "expect": { "result": "unreachable", "outboxRows": 0, "relayLookups": 0, "relayPuts": 0, "inviteUses": 0 } }
+      ]
+    },
+    {
+      "id": "first-contact-without-verified-seal-retries-direct",
+      "phase": "direct_only_plan",
+      "given": { "relayHint": "wall-relay-east", "recipientSealBindingVerified": false },
+      "steps": [
+        { "event": "submit_and_try_direct", "input": { "transport": "unreachable" }, "expect": { "route": "direct_only", "outboxRows": 1, "outboxStatus": "waiting", "relayPuts": 0, "newGrants": 0 } },
+        { "event": "restart_and_retry", "atMs": 1700000005000, "input": { "authorityReply": "joined" }, "expect": { "attemptOrder": ["direct"], "outboxRows": 1, "requestId": "00000000-0000-4000-8000-000000000001", "deadlineMs": 1702592000000, "outboxStatus": "delivered", "relayPuts": 0, "newGrants": 1 } }
+      ]
+    },
+    {
+      "id": "terminal-and-unauthenticated-direct-results-do-not-fall-back",
+      "phase": "post_review_oracle",
+      "given": { "applicantAuthenticated": true, "recipientSealBindingVerified": true, "delegationVerified": true },
+      "steps": [
+        { "event": "classify_direct_result", "input": { "result": "expired", "authenticatedAuthorityReply": true }, "expect": { "route": "terminal", "relayPuts": 0 } },
+        { "event": "classify_direct_result", "input": { "result": "used_up", "authenticatedAuthorityReply": true }, "expect": { "route": "terminal", "relayPuts": 0 } },
+        { "event": "classify_direct_result", "input": { "result": "revoked", "authenticatedAuthorityReply": true }, "expect": { "route": "terminal", "relayPuts": 0 } },
+        { "event": "classify_direct_result", "input": { "result": "unavailable", "authenticatedAuthorityReply": true }, "expect": { "route": "terminal", "relayPuts": 0 } },
+        { "event": "classify_direct_result", "input": { "operation": "app_knock", "result": "refused", "authenticatedAuthorityReply": true }, "expect": { "route": "terminal", "relayPuts": 0 } },
+        { "event": "classify_direct_result", "input": { "operation": "app_knock", "result": "ambiguous_close" }, "expect": { "route": "direct_only", "relayPuts": 0 } },
+        { "event": "classify_direct_result", "input": { "result": "authority_authentication_failed" }, "expect": { "route": "direct_only", "relayPuts": 0 } }
+      ]
+    },
+    {
+      "id": "only-delegated-app-relay-is-eligible",
+      "phase": "post_review_oracle",
+      "given": { "directResult": "transport_unreachable", "applicantAuthenticated": true, "recipientSealBindingVerified": true, "applicantIsFriend": false, "applicantAppRole": null },
+      "steps": [
+        { "event": "consider_relay", "input": { "relay": "other-relay", "hintPresent": true, "delegationVerified": false }, "expect": { "route": "direct_only", "relayPuts": 0 } },
+        { "event": "consider_relay", "input": { "relay": "wall-relay-east", "delegationVerified": true, "relayUse": "off" }, "expect": { "route": "direct_only", "relayPuts": 0 } },
+        { "event": "consider_relay", "input": { "relay": "wall-relay-east", "delegationVerified": true, "recipientSealBindingVerified": false }, "expect": { "route": "direct_only", "relayPuts": 0 } },
+        { "event": "consider_relay", "input": { "relay": "wall-relay-east", "delegationVerified": true, "holding": "nobody" }, "expect": { "route": "direct_only", "relayPuts": 0 } },
+        { "event": "consider_relay", "input": { "relay": "wall-relay-east", "delegationVerified": true, "holding": "enabled", "relayUse": "use" }, "expect": { "route": "authority_admission_only", "relayPuts": 1, "newGrants": 0, "newFriendships": 0 } }
+      ]
+    },
+    {
+      "id": "holding-rechecks-binding-and-nobody",
+      "phase": "post_review_oracle",
+      "given": { "relay": "wall-relay-east", "delegationVerified": true, "applicantAuthenticated": true, "sealedBytes": 4096 },
+      "steps": [
+        { "event": "try_store", "input": { "holding": "nobody" }, "expect": { "result": "policy_off", "deltaHeld": 0 } },
+        { "event": "try_store", "input": { "app": "other-app", "holding": "enabled" }, "expect": { "result": "app_not_allowed", "deltaHeld": 0 } },
+        { "event": "try_store", "input": { "target": "zelda-device-1", "holding": "enabled" }, "expect": { "result": "target_not_allowed", "deltaHeld": 0 } },
+        { "event": "try_store", "input": { "applicantAuthenticated": false, "holding": "enabled" }, "expect": { "result": "authentication_failed", "deltaHeld": 0 } },
+        { "event": "try_store", "input": { "operation": "ordinary_notice", "holding": "enabled" }, "expect": { "result": "not_admission", "deltaHeld": 0 } },
+        { "event": "try_store", "input": { "holding": "enabled" }, "expect": { "result": "stored", "deltaHeld": 1 } }
+      ]
+    },
+    {
+      "id": "target-must-prove-the-bound-live-authority-device",
+      "phase": "post_review_oracle",
+      "given": { "relay": "wall-relay-east", "heldCopies": 1 },
+      "steps": [
+        { "event": "pull", "input": { "puller": "zelda", "pullingDevice": "zelda-device-1", "deviceProof": "valid" }, "expect": { "copiesReturned": 0, "copiesRemoved": 0 } },
+        { "event": "pull", "input": { "puller": "george", "pullingDevice": "george-device-1", "deviceProof": "removed" }, "expect": { "copiesReturned": 0, "copiesRemoved": 0 } },
+        { "event": "pull", "input": { "puller": "george", "pullingDevice": "george-device-1", "deviceProof": "valid" }, "expect": { "copiesReturned": 1, "copiesRemoved": 0 } },
+        { "event": "take", "input": { "puller": "george", "deviceProof": "valid", "idInServedBatch": false }, "expect": { "copiesRemoved": 0 } }
+      ]
+    },
+    {
+      "id": "authority-rejects-unbound-or-unauthenticated-copies",
+      "phase": "post_review_oracle",
+      "given": { "pullTargetAuthenticated": true, "authorityProcessed": false },
+      "steps": [
+        { "event": "validate_opened_candidate", "input": { "originProof": "invalid" }, "expect": { "disposition": "permanent_refusal", "takeAllowed": true, "newGrants": 0, "inviteUses": 0 } },
+        { "event": "validate_opened_candidate", "input": { "originProof": "valid", "applicantDeviceStanding": "removed" }, "expect": { "disposition": "permanent_refusal", "takeAllowed": true, "newGrants": 0, "inviteUses": 0 } },
+        { "event": "validate_opened_candidate", "input": { "originProof": "temporarily_unresolved" }, "expect": { "disposition": "retry", "takeAllowed": false, "newGrants": 0, "inviteUses": 0 } },
+        { "event": "validate_opened_candidate", "input": { "originProof": "valid", "bindingMismatch": "authority" }, "expect": { "disposition": "permanent_refusal", "takeAllowed": true, "newGrants": 0, "inviteUses": 0 } },
+        { "event": "validate_opened_candidate", "input": { "originProof": "valid", "bindingMismatch": "app_resource" }, "expect": { "disposition": "permanent_refusal", "takeAllowed": true, "newGrants": 0, "inviteUses": 0 } },
+        { "event": "validate_opened_candidate", "input": { "originProof": "valid", "bindingMismatch": "operation" }, "expect": { "disposition": "permanent_refusal", "takeAllowed": true, "newGrants": 0, "inviteUses": 0 } }
+      ]
+    },
+    {
+      "id": "absolute-deadline-and-four-kib-boundary",
+      "phase": "post_review_oracle",
+      "given": { "relay": "wall-relay-east", "delegationVerified": true, "applicantAuthenticated": true },
+      "steps": [
+        { "event": "try_store", "atMs": 1700000000000, "input": { "sealedBytes": 4097 }, "expect": { "result": "too_large", "deltaHeld": 0 } },
+        { "event": "try_store", "atMs": 1702591999999, "input": { "sealedBytes": 4096, "relayTtlMs": 60000 }, "expect": { "result": "stored", "deltaHeld": 1, "heldUntilMs": 1702592000000 } },
+        { "event": "authority_process", "atMs": 1702592000000, "input": { "receivedEarlier": true, "relayRemainingTtlMs": 59999, "originProof": "valid" }, "expect": { "disposition": "expired", "newGrants": 0, "inviteUses": 0 } },
+        { "event": "try_store", "atMs": 1702592000000, "input": { "sealedBytes": 4096, "relayTtlMs": 60000 }, "expect": { "result": "expired", "deltaHeld": 0 } }
+      ]
+    },
+    {
+      "id": "actual-invite-expiry-wins-at-authority",
+      "phase": "post_review_oracle",
+      "given": { "originProof": "valid", "actualInviteExpirySeconds": 1700000001, "existingGrant": false },
+      "steps": [
+        { "event": "evaluate_redeem", "atMs": 1700000001000, "expect": { "result": "available_under_invite_clock" } },
+        { "event": "authority_process", "atMs": 1700000002000, "input": { "relayRemainingTtlMs": 5000 }, "expect": { "disposition": "expired", "takeAllowed": true, "newGrants": 0, "inviteUses": 0, "newAdminReceipts": 0 } }
+      ]
+    },
+    {
+      "id": "authority-refusals-retain-invite-privacy",
+      "phase": "post_review_oracle",
+      "given": { "originProof": "valid" },
+      "steps": [
+        { "event": "evaluate_redeem", "input": { "authorityState": "wrong_resource" }, "expect": { "result": "unavailable", "newGrants": 0, "inviteUses": 0 } },
+        { "event": "evaluate_redeem", "input": { "authorityState": "recipient_mismatch" }, "expect": { "result": "unavailable", "newGrants": 0, "inviteUses": 0 } },
+        { "event": "evaluate_redeem", "input": { "authorityState": "blocked_applicant" }, "expect": { "result": "unavailable", "newGrants": 0, "inviteUses": 0 } },
+        { "event": "evaluate_redeem", "input": { "authorityState": "removed_applicant" }, "expect": { "result": "unavailable", "newGrants": 0, "inviteUses": 0 } }
+      ]
+    },
+    {
+      "id": "budgets-count-live-copies-across-devices-and-relays",
+      "phase": "post_review_oracle",
+      "given": { "appHeld": 198, "applicantHeld": 3, "selectedRelays": ["wall-relay-east", "wall-relay-west"], "hostRoom": true, "admissionChecksPass": true },
+      "steps": [
+        { "event": "try_store", "input": { "relay": "wall-relay-east", "copy": "nancy-copy-4" }, "expect": { "result": "stored", "appHeld": 199, "applicantHeld": 4 } },
+        { "event": "try_store", "atMs": 1700000001000, "input": { "relay": "wall-relay-east", "copy": "nancy-copy-4", "exactDuplicate": true }, "expect": { "result": "duplicate", "appHeld": 199, "applicantHeld": 4, "expiryChanged": false } },
+        { "event": "try_store", "input": { "relay": "wall-relay-east", "applicantDevice": "nancy-device-2", "operation": "app_knock", "copy": "nancy-copy-5" }, "expect": { "result": "applicant_budget_exhausted", "appHeld": 199, "applicantHeld": 4 } },
+        { "event": "try_store", "input": { "relay": "wall-relay-west", "copy": "nancy-copy-4" }, "expect": { "result": "applicant_budget_exhausted", "appHeld": 199, "applicantHeld": 4 } },
+        { "event": "try_store", "input": { "relay": "wall-relay-west", "applicant": "zelda", "applicantDevice": "zelda-device-1", "copy": "zelda-copy-1" }, "expect": { "result": "stored", "appHeld": 200 } },
+        { "event": "try_store", "input": { "relay": "wall-relay-west", "applicant": "zelda", "applicantDevice": "zelda-device-1", "copy": "zelda-copy-2" }, "expect": { "result": "app_budget_exhausted", "appHeld": 200, "existingCopiesEvicted": 0 } },
+        { "event": "expire_copy", "atMs": 1700000010000, "input": { "copy": "nancy-earlier-copy", "heldUntilMs": 1700000010000 }, "expect": { "appHeld": 199, "applicantHeld": 3 } },
+        { "event": "try_store", "atMs": 1700000010001, "input": { "relay": "wall-relay-west", "copy": "nancy-copy-4" }, "expect": { "result": "stored", "appHeld": 200, "applicantHeld": 4 } }
+      ]
+    },
+    {
+      "id": "host-limits-can-only-tighten",
+      "phase": "post_review_oracle",
+      "given": { "appHeld": 1, "applicantHeld": 1, "admissionChecksPass": true, "hostHeldBytes": 4096, "hostByteCap": 8192, "hostTtlCapMs": 1000 },
+      "steps": [
+        { "event": "try_store", "input": { "sealedBytes": 4096, "hostItemRoom": false }, "expect": { "result": "host_cap_exhausted", "appHeld": 1, "existingCopiesEvicted": 0 } },
+        { "event": "try_store", "input": { "sealedBytes": 4096, "hostItemRoom": true }, "expect": { "result": "stored", "appHeld": 2, "hostHeldBytes": 8192, "heldUntilMs": 1700000001000 } },
+        { "event": "try_store", "input": { "sealedBytes": 1, "hostItemRoom": true }, "expect": { "result": "host_cap_exhausted", "appHeld": 2, "existingCopiesEvicted": 0 } }
+      ]
+    },
+    {
+      "id": "relay-ack-is-waiting-not-a-knock-or-a-grant",
+      "phase": "post_review_oracle",
+      "given": { "operation": "app_knock", "outboxRows": 1, "appAudience": "open", "applicantIsFriend": false },
+      "steps": [
+        { "event": "relay_ack", "input": { "result": "stored", "authenticatedSelectedRelay": true, "expectedCopyId": true }, "expect": { "outboxStatus": "waiting", "delivered": false, "joined": false, "pendingKnocks": 0, "newGrants": 0 } },
+        { "event": "relay_ack", "input": { "result": "duplicate", "authenticatedSelectedRelay": true, "expectedCopyId": true }, "expect": { "outboxStatus": "waiting", "delivered": false, "joined": false, "pendingKnocks": 0, "newGrants": 0 } },
+        { "event": "authority_process", "input": { "originProof": "valid", "store": "temporarily_unavailable" }, "expect": { "pendingKnocks": 0, "takeAllowed": false, "newGrants": 0 } },
+        { "event": "authority_process", "input": { "originProof": "valid", "store": "committed" }, "expect": { "pendingKnocks": 1, "takeAllowed": true, "joined": false, "newGrants": 0, "newAdminReceipts": 0 } },
+        { "event": "restart_and_retry", "input": { "authorityReply": "knock_ack" }, "expect": { "pendingKnocks": 1, "joined": false, "newGrants": 0, "outboxStatus": "delivered" } }
+      ]
+    },
+    {
+      "id": "redemption-storage-ack-never-joins-or-consumes",
+      "phase": "post_review_oracle",
+      "given": { "operation": "redeem", "outboxRows": 1, "outboxStatus": "waiting" },
+      "steps": [
+        { "event": "relay_ack", "input": { "result": "stored", "authenticatedSelectedRelay": false, "expectedCopyId": true }, "expect": { "ackRecognized": false, "delivered": false, "joined": false, "newGrants": 0, "inviteUses": 0 } },
+        { "event": "relay_ack", "input": { "result": "stored", "authenticatedSelectedRelay": true, "expectedCopyId": false }, "expect": { "ackRecognized": false, "delivered": false, "joined": false, "newGrants": 0, "inviteUses": 0 } },
+        { "event": "relay_ack", "input": { "result": "stored", "authenticatedSelectedRelay": true, "expectedCopyId": true }, "expect": { "ackRecognized": true, "outboxStatus": "waiting", "delivered": false, "joined": false, "newGrants": 0, "inviteUses": 0, "newAdminReceipts": 0 } }
+      ]
+    },
+    {
+      "id": "durable-dedupe-over-direct-restart-and-multiple-relays",
+      "phase": "post_review_oracle",
+      "given": { "applicantIsFriend": false, "originProof": "valid", "liveAdminRecipients": ["george", "zelda"], "deliveryRoutes": ["direct", "wall-relay-east", "wall-relay-west"] },
+      "steps": [
+        { "event": "authority_process", "input": { "store": "receipt_write_failed" }, "expect": { "takeAllowed": false, "grantsTotal": 0, "inviteUses": 0, "adminReceiptsTotal": 0 } },
+        { "event": "authority_process", "input": { "route": "direct", "store": "committed", "reply": "lost" }, "expect": { "disposition": "joined", "grantsTotal": 1, "inviteUses": 1, "adminReceiptsTotal": 1, "committedReceipt": "receipt-1", "newFriendships": 0 } },
+        { "event": "restart_and_process_copy", "input": { "relay": "wall-relay-east", "taken": "lost" }, "expect": { "disposition": "reused", "takeAllowed": true, "grantsTotal": 1, "inviteUses": 1, "adminReceiptsTotal": 1, "committedReceipt": "receipt-1" } },
+        { "event": "authority_process", "input": { "relay": "wall-relay-west", "applicantDevice": "nancy-device-2" }, "expect": { "disposition": "reused", "takeAllowed": true, "grantsTotal": 1, "inviteUses": 1, "adminReceiptsTotal": 1, "committedReceipt": "receipt-1" } },
+        { "event": "authority_process", "input": { "relay": "wall-relay-east", "requestBodyMatches": false }, "expect": { "disposition": "permanent_refusal", "takeAllowed": true, "grantsTotal": 1, "inviteUses": 1, "adminReceiptsTotal": 1 } }
+      ]
+    },
+    {
+      "id": "dedupe-lookup-uses-the-full-authenticated-scope",
+      "phase": "post_review_oracle",
+      "given": { "committedReceipt": "receipt-1", "lookupOnly": true },
+      "steps": [
+        { "event": "lookup_disposition", "expect": { "disposition": "found", "committedReceipt": "receipt-1" } },
+        { "event": "lookup_disposition", "input": { "authority": "rollo" }, "expect": { "disposition": "not_found" } },
+        { "event": "lookup_disposition", "input": { "app": "other-app" }, "expect": { "disposition": "not_found" } },
+        { "event": "lookup_disposition", "input": { "applicant": "zelda" }, "expect": { "disposition": "not_found" } },
+        { "event": "lookup_disposition", "input": { "operation": "app_knock" }, "expect": { "disposition": "not_found" } },
+        { "event": "lookup_disposition", "input": { "requestId": "00000000-0000-4000-8000-000000000002" }, "expect": { "disposition": "not_found" } }
+      ]
+    },
+    {
+      "id": "lost-storage-ack-or-copy-does-not-complete-the-item",
+      "phase": "post_review_oracle",
+      "given": { "outboxRows": 1, "recipientSealBindingVerified": true, "selectedRelays": ["wall-relay-east", "wall-relay-west"] },
+      "steps": [
+        { "event": "attempt", "input": { "directResult": "transport_unreachable", "relay": "wall-relay-east", "storageAck": "lost" }, "expect": { "attemptOrder": ["direct", "wall-relay-east"], "outboxRows": 1, "outboxStatus": "waiting", "delivered": false, "joined": false } },
+        { "event": "attempt", "atMs": 1700000005000, "input": { "directResult": "transport_unreachable", "firstRelay": "unreachable", "relay": "wall-relay-west", "storageAck": "stored", "budgetRoom": true }, "expect": { "attemptOrder": ["direct", "wall-relay-west"], "outboxRows": 1, "requestId": "00000000-0000-4000-8000-000000000001", "deadlineMs": 1702592000000, "outboxStatus": "waiting", "delivered": false, "joined": false } },
+        { "event": "relay_copy_lost", "atMs": 1700000006000, "input": { "relay": "wall-relay-west", "authorityReplySeen": false }, "expect": { "outboxRows": 1, "outboxStatus": "waiting", "delivered": false, "joined": false } },
+        { "event": "deadline", "atMs": 1702592000000, "input": { "authorityReplySeen": false }, "expect": { "outboxStatus": "failed", "nextAttempt": null, "delivered": false, "joined": false, "authorityCommitInferred": false } }
+      ]
+    },
+    {
+      "id": "committed-notice-has-no-self-or-inverse-route",
+      "phase": "post_review_oracle",
+      "given": { "committedReceipt": "receipt-1", "recipientSnapshot": ["george", "zelda"], "currentAdmins": ["george", "zelda", "rollo"] },
+      "steps": [
+        { "event": "project_admin_notice", "expect": { "localReceiptProjection": "receipt-1", "networkRecipients": ["zelda"], "route": "ordinary_shared_app", "inverseMailbox": false } },
+        { "event": "replay_admin_notice", "expect": { "newReceipts": 0, "additionalRecipientNotices": 0, "selfSends": 0 } },
+        { "event": "read_admin_notice", "input": { "recipient": "zelda", "isCurrentAdmin": false }, "expect": { "visible": false } }
+      ]
+    }
+  ]
+}

@@ -21,7 +21,7 @@ import { appCard } from "./app-row.jsx";
 
 const INVITE_STATUSES: readonly AppInviteStatus[] = ["open", "used", "expired", "revoked"];
 
-export type AppDetailActions = Pick<AppDirectory, "onKnock" | "onKnockDecision" | "onUpdate" | "onMemberRole" | "onRemoveMember" | "onCreateInvite" | "onRevokeInvite" | "onChangeInviteRole" | "onSendInvite" | "onRelayUse" | "onRelayHolding" | "onRemoveJoinedApp" | "canClearIcon" | "canSetLifetime">;
+export type AppDetailActions = Pick<AppDirectory, "onKnock" | "onKnockDecision" | "onUpdate" | "onMemberRole" | "onRemoveMember" | "onCreateInvite" | "onRevokeInvite" | "onChangeInviteRole" | "onSendInvite" | "onRelayUse" | "onRelayHolding" | "onRemoveJoinedApp" | "canClearIcon" | "canSetLifetime" | "requestActionsFor">;
 
 export interface AppDetailProps {
   app: AppView;
@@ -84,7 +84,7 @@ export function AppDetail(props: AppDetailProps) {
     </Show>
     <For each={knocks()} fallback={<p class="hx-app-detail__empty">{t("apps-requests-none")}</p>}>{knock => (
       <AppKnockCard app={props.app.name} knock={knock}
-        roles={[...memberRoles(props.app.roles)].reverse()} lifetime={props.actions?.canSetLifetime}
+        roles={[...memberRoles(props.app.roles)].reverse()} lifetime={(props.actions?.requestActionsFor?.(props.app.id) ?? props.actions)?.canSetLifetime}
         onDecision={props.actions?.onKnockDecision && ((...decision) => props.actions?.onKnockDecision?.(props.app.id, knock.id, ...decision))} />
     )}</For>
   </>;

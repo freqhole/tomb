@@ -766,6 +766,7 @@ pub(super) fn person(key: &PeerKey, name: Option<&str>) -> InboxPerson {
         initials,
         tone,
         description: String::new(),
+        profile: None,
     }
 }
 

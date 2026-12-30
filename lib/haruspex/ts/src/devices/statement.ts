@@ -8,7 +8,7 @@ import { canonicalJson } from "../record/canonical.js";
 import { UnixMillisSchema, type UnixMillis } from "../social/core/primitives.js";
 import type { DeviceOp, DeviceOpStatement, IdentityRef } from "./ops.js";
 
-const KNOWN_KINDS: readonly string[] = ["genesis", "add_key", "remove_key", "restore_key", "identity_retired"];
+const KNOWN_KINDS: readonly string[] = ["genesis", "add_key", "remove_key", "restore_key", "identity_retired", "rename_key"];
 const SIGNED_FIELDS = new Set(["domain", "identity", "kind", "key", "by", "deps", "at", "label", "rules"]);
 const MAX_DEVICE_OP_EXTENSION_BYTES = 4096;
 
@@ -49,7 +49,7 @@ export function validDeviceOpStatement(statement: DeviceOpStatement): boolean {
       (rules !== undefined && (!Number.isSafeInteger(rules) || rules < 2 || rules > 1000)) ||
       !Array.isArray(deps) || [...deps].some((dep) => typeof dep !== "string") ||
       (!known && !/^[a-z0-9_]{1,64}$/.test(kind)) ||
-      (label !== undefined && ((known && kind !== "add_key") ||
+      (label !== undefined && ((known && kind !== "add_key" && kind !== "rename_key") ||
         typeof label !== "string" || [...label].length > 64)) ||
       extra.some((name) => SIGNED_FIELDS.has(name)) ||
       (extra.length > 0 && !withinExtensionBytes(extensions(statement)))) return false;
@@ -58,6 +58,8 @@ export function validDeviceOpStatement(statement: DeviceOpStatement): boolean {
       return identity === key && key === by && deps.length === 0 && extra.length === 0;
     case "identity_retired":
       return key === identity && deps.length > 0;
+    case "rename_key":
+      return deps.length > 0 && !!label;
     default:
       return deps.length > 0;
   }
@@ -125,6 +127,13 @@ export function createRestoreKey(
   identity: IdentityRef, signer: Signer, key: PeerKey, deps: readonly string[], at: UnixMillis,
 ): Promise<DeviceOp> {
   return sign(signer, { identity, kind: "restore_key", key, by: signer.key, deps, at });
+}
+
+/** sets the label of an active device of the identity; any active device may sign it. */
+export function createRenameKey(
+  identity: IdentityRef, signer: Signer, key: PeerKey, deps: readonly string[], at: UnixMillis, label: string,
+): Promise<DeviceOp> {
+  return sign(signer, { identity, kind: "rename_key", key, by: signer.key, deps, at, label });
 }
 
 export function createIdentityRetired(

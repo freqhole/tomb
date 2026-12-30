@@ -266,6 +266,7 @@ pub struct InviteJoinNotification {
     pub app: String,
     pub redeemer: crate::identity::PeerKey,
     pub name: String,
+    pub profile: Option<crate::social::ContactProfile>,
     pub role: Role,
     /// unix seconds.
     pub created_at: i64,

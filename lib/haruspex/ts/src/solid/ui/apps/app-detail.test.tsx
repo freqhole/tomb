@@ -26,14 +26,20 @@ function mount(app: AppView, actions: AppDetailActions, friends?: AppDetailProps
 const button = (host: HTMLElement, label: string) =>
   Array.from(host.querySelectorAll("button")).find(node => node.textContent?.trim() === label || node.getAttribute("aria-label") === label);
 
-it("sends an access request for an app you cannot get into", () => {
+it("sends the full access request at the scalar limit and refuses one code point more", () => {
   const onKnock = vi.fn();
   const host = mount({ id: "playlistz", name: "playlistz", access: "none" }, { onKnock });
   const message = host.querySelector("textarea")!;
-  message.value = "sluggo said to ask";
+  const intro = `${"𝄞\n".repeat(499)}𝄞𝄞`;
+  message.value = `${intro}𝄞`;
   message.dispatchEvent(new Event("input", { bubbles: true }));
   host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-  expect(onKnock).toHaveBeenCalledWith("playlistz", { username: "nancy", message: "sluggo said to ask" });
+  expect(onKnock).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe("request-intro-too-long:1000");
+  message.value = intro;
+  message.dispatchEvent(new Event("input", { bubbles: true }));
+  host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  expect(onKnock).toHaveBeenCalledExactlyOnceWith("playlistz", { username: "nancy", message: intro });
 });
 
 it("lets an admin decide pending requests and hides admin sections from members", () => {
@@ -73,7 +79,7 @@ it("requires confirmation before blocking an app member and hides the action fro
   expect(button(viewer, "requests-action-block")).toBeUndefined();
 });
 
-it("shows authority trust on the app page without guessing that an identity is new", () => {
+it("shows the admitted contact card and authority trust on the app page", () => {
   const knock = {
     id: "k1",
     person: { id: "node-agnes", name: "agnes", initials: "A", tone: "pink" as const, description: "" },
@@ -89,11 +95,14 @@ it("shows authority trust on the app page without guessing that an identity is n
     status: "pending",
     createdAt: 1,
     trust: { requesterIdentity: "verified-agnes", friend: false, otherApps: [{ app: "skein", role: "viewer" }], newIdentity: false },
+    profile: { name: "agnes ritz", bio: "paints comics", avatar: null, accent: 0 },
   }]);
   const host = mount(directory.apps[0]!, {});
 
   expect(host.textContent).toContain("apps-knock-other-apps:skein");
   expect(host.textContent).not.toContain("apps-knock-new");
+  expect(host.querySelector(".hx-app-knock .hx-person__name")?.textContent).toBe("agnes ritz");
+  expect(host.querySelector(".hx-app-knock .hx-person__bio")?.textContent).toBe("paints comics");
 });
 
 it("shows an invite loading error on the app detail", () => {

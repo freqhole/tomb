@@ -36,6 +36,15 @@ pub trait DeviceOpStore: Send + Sync {
     async fn list(&self, identity: &IdentityRef) -> Result<Vec<DeviceOp>, StoreError>;
     /// returns the identities with evidence, in canonical key text order.
     async fn identities(&self) -> Result<Vec<IdentityRef>, StoreError>;
+    /// the stored payload bytes of one identity's evidence. the default counts the JSON each
+    /// operation is written as; adapters that keep that text count what they hold.
+    async fn stored_bytes(&self, identity: &IdentityRef) -> Result<u64, StoreError> {
+        let mut bytes = 0;
+        for op in self.list(identity).await? {
+            bytes += serde_json::to_string(&op)?.len() as u64;
+        }
+        Ok(bytes)
+    }
 }
 
 pub(crate) fn check_batch(identity: &IdentityRef, ops: &[DeviceOp]) -> Result<(), StoreError> {

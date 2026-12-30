@@ -1,4 +1,4 @@
-use std::{collections::HashSet, convert::Infallible};
+use std::collections::HashSet;
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -6,15 +6,18 @@ use serde::{Deserialize, Serialize};
 use crate::{
     identity::PeerKey,
     inbox::{
-        read_model::*, receive_delivery, InboxAction, InboxError, InboxItemBody, InboxItemDelivery,
-        InboxStoreError, InboxSummary, InsertResult, OpenLink, OwnKeyStore, SharePolicy,
-        ShareRecipient,
+        inbox_deterministic_id, read_model::*, receive_delivery, DeliveryReport, DeliveryStatus,
+        InboxAction, InboxDeliveryError, InboxDeliveryPort, InboxError, InboxItemBody,
+        InboxItemDelivery, InboxStoreError, InboxSummary, InsertResult, OpenLink, OwnKeyStore,
+        SendShareOutput, SharePolicy, ShareRecipient,
     },
     record::RecordBody,
     social::{LimitReached, OrderedCursor, RecordId, SocialLimitName, UnixMillis},
 };
 
 use super::{groups, limits, Context, PeerCore, PeerError};
+
+mod direct;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -56,9 +59,7 @@ pub enum ShareFailure {
     LimitReached(#[from] LimitReached),
     #[error("shares require active friends")]
     NotAFriend,
-    #[error(
-        "direct share delivery is not negotiated; relay-held shares require a sealed relay path"
-    )]
+    #[error("direct share delivery is unavailable")]
     Unreachable,
 }
 
@@ -85,8 +86,9 @@ impl PeerCore {
 }
 
 impl PeerShares<'_> {
-    /// validate locally without dialing, enqueueing, or reporting delivery.
-    pub async fn send(&self, draft: ShareDraft) -> Result<Infallible, ShareFailure> {
+    /// deliver directly to active friends, returning success only after all acknowledge intake.
+    /// a failure on a later recipient does not undo an earlier recipient's intake.
+    pub async fn send(&self, draft: ShareDraft) -> Result<SendShareOutput, ShareFailure> {
         let ctx = &self.0.inner;
         if draft.recipients.is_empty() || !has_url(&draft.payload_ref) {
             return Err(ShareFailure::InvalidShare);
@@ -102,7 +104,7 @@ impl PeerShares<'_> {
         {
             return Err(ShareFailure::Expired);
         }
-        InboxItemBody::from_delivery(&InboxItemDelivery {
+        let mut item = InboxItemDelivery {
             source_item_id: String::new(),
             kind: "share".into(),
             app: draft.app_id,
@@ -111,13 +113,14 @@ impl PeerShares<'_> {
             summary: draft.summary,
             offer: None,
             open: vec![draft.payload_ref],
-            actions: Vec::new(),
+            actions: vec![InboxAction::Dismiss, InboxAction::Open],
             expires_at,
             ext: Default::default(),
             extra: Default::default(),
-        })
-        .validate()
-        .map_err(|_| ShareFailure::InvalidShare)?;
+        };
+        InboxItemBody::from_delivery(&item)
+            .validate()
+            .map_err(|_| ShareFailure::InvalidShare)?;
 
         ctx.ensure_hydrated()
             .await
@@ -158,53 +161,37 @@ impl PeerShares<'_> {
         if !all_friends(ctx, &recipients).await? {
             return Err(ShareFailure::NotAFriend);
         }
-        Err(ShareFailure::Unreachable)
+        item.source_item_id = ctx.options.ids.next("share");
+        RecordId::new(item.source_item_id.clone()).map_err(|_| ShareFailure::Failed)?;
+        let item_id = inbox_deterministic_id(&item.from, &item.kind, &item.source_item_id)
+            .map_err(|_| ShareFailure::InvalidShare)?;
+        let mut delivery = DeliveryReport::default();
+        let mut recipients: Vec<_> = recipients.into_iter().collect();
+        recipients.sort_by_key(|peer| peer.canonical_text().ok());
+        let port = direct::DirectInboxDelivery(ctx);
+        for recipient in recipients {
+            item.to = vec![recipient.clone()];
+            match port.deliver(&item, &recipient).await {
+                Ok(DeliveryStatus::Delivered) => delivery.delivered.push(recipient),
+                Ok(DeliveryStatus::Deferred) => return Err(ShareFailure::Unreachable),
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(SendShareOutput {
+            item_id,
+            recipient_count: delivery.delivered.len() as u32,
+            expires_at,
+            delivery,
+        })
     }
 
     /// host-only intake. `from` must already be authenticated by the caller; this is not a wire handler.
     pub async fn receive(
         &self,
         from: &PeerKey,
-        mut item: InboxItemDelivery,
+        item: InboxItemDelivery,
     ) -> Result<InsertResult, ShareFailure> {
-        let ctx = &self.0.inner;
-        let now = ctx.options.clock.now().get();
-        let from = canonical(from).ok_or(ShareFailure::InvalidShare)?;
-        if item.kind != "share"
-            || item.offer.is_some()
-            || RecordId::new(item.source_item_id.clone()).is_err()
-            || canonical(&item.from).as_ref() != Some(&from)
-            || !matches!(item.to.as_slice(), [to] if canonical(to).as_ref() == Some(ctx.key()))
-            || !matches!(item.open.as_slice(), [link] if has_url(link))
-            || !item
-                .actions
-                .iter()
-                .all(|action| matches!(action, InboxAction::Open | InboxAction::Dismiss))
-        {
-            return Err(ShareFailure::InvalidShare);
-        }
-        ctx.ensure_hydrated()
-            .await
-            .map_err(|_| ShareFailure::Failed)?;
-        if !all_friends(ctx, &HashSet::from([from.clone()])).await? {
-            return Err(ShareFailure::NotAFriend);
-        }
-        UnixMillis::new(item.expires_at).map_err(|_| ShareFailure::InvalidShare)?;
-        if item.expires_at <= now {
-            return Err(ShareFailure::Expired);
-        }
-        item.from = from;
-        item.to = vec![ctx.key().clone()];
-        let result = receive_local(&item, now, &ctx.inbox(), ctx.key())
-            .await
-            .map_err(|error| match error {
-                InboxError::Store(InboxStoreError::Unavailable) => ShareFailure::Failed,
-                _ => ShareFailure::InvalidShare,
-            })?;
-        if result == InsertResult::Inserted {
-            self.0.inbox().refresh();
-        }
-        Ok(result)
+        self.0.inner.receive_share(from, item).await
     }
 
     pub async fn list(&self, filter: ShareFilter) -> Result<InboxPage, PeerError> {
@@ -251,6 +238,66 @@ impl PeerShares<'_> {
             .inbox()
             .set_share_state(id, InboxEntryState::Read, true)
             .await
+    }
+}
+
+impl Context {
+    async fn receive_share(
+        &self,
+        from: &PeerKey,
+        mut item: InboxItemDelivery,
+    ) -> Result<InsertResult, ShareFailure> {
+        let from = canonical(from).ok_or(ShareFailure::InvalidShare)?;
+        if item.kind != "share"
+            || item.offer.is_some()
+            || RecordId::new(item.source_item_id.clone()).is_err()
+            || canonical(&item.from).as_ref() != Some(&from)
+            || !matches!(item.to.as_slice(), [to] if canonical(to).as_ref() == Some(self.key()))
+            || !matches!(item.open.as_slice(), [link] if has_url(link))
+            || !item
+                .actions
+                .iter()
+                .all(|action| matches!(action, InboxAction::Open | InboxAction::Dismiss))
+        {
+            return Err(ShareFailure::InvalidShare);
+        }
+        self.ensure_hydrated()
+            .await
+            .map_err(|_| ShareFailure::Failed)?;
+        if !all_friends(self, &HashSet::from([from.clone()])).await? {
+            return Err(ShareFailure::NotAFriend);
+        }
+        UnixMillis::new(item.expires_at).map_err(|_| ShareFailure::InvalidShare)?;
+        let now = self.options.clock.now().get();
+        if item.expires_at <= now {
+            return Err(ShareFailure::Expired);
+        }
+        item.from = from;
+        item.to = vec![self.key().clone()];
+        let result = receive_local(&item, now, &self.inbox(), self.key())
+            .await
+            .map_err(|error| match error {
+                InboxError::Store(InboxStoreError::Unavailable) => ShareFailure::Failed,
+                _ => ShareFailure::InvalidShare,
+            })?;
+        if result == InsertResult::Inserted {
+            self.changed();
+        }
+        Ok(result)
+    }
+}
+
+impl From<InboxDeliveryError> for ShareFailure {
+    fn from(error: InboxDeliveryError) -> Self {
+        match error {
+            InboxDeliveryError::Expired => Self::Expired,
+            InboxDeliveryError::NotAFriend => Self::NotAFriend,
+            InboxDeliveryError::InvalidItem | InboxDeliveryError::TooLarge => Self::InvalidShare,
+            InboxDeliveryError::UnsupportedFeature | InboxDeliveryError::TransportUnavailable => {
+                Self::Unreachable
+            }
+            InboxDeliveryError::Serialization | InboxDeliveryError::ReceiveFailed => Self::Failed,
+        }
     }
 }
 

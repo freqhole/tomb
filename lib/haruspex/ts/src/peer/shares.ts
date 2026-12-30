@@ -33,7 +33,7 @@ export type ShareFailure = LimitReached | {
 export type ShareSendResult = ShareFailure | { readonly ok: true; readonly value: SendShareOutput };
 
 export interface PeerShares {
-  /** validates the draft but returns `unreachable` until a direct share protocol is available. */
+  /** succeeds after every recipient confirms direct inbox storage; offline or unsupported peers are unreachable. */
   send(draft: ShareDraft): Promise<ShareSendResult>;
   /** lists active shares by default; ids are inbox entry ids. */
   list(filter?: ShareFilter): InboxListSource;

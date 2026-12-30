@@ -1,5 +1,5 @@
-//! backup scenario commands: `enableBackup`, `disableBackup`, `rotateBackup`, `restoreBackup` and
-//! `backupUsage`. the recovery code an enable shows once is kept by cast name, so another peer can
+//! backup scenario commands: `enableBackup`, `disableBackup`, `rotateBackup`, `restoreBackup`,
+//! `backupUsage` and `exportBackup` (a relay-free file, `scope` small or full). the recovery code an enable shows once is kept by cast name, so another peer can
 //! restore with `codeFrom`; the view reports the status, usage and the last restore.
 
 use std::{
@@ -10,6 +10,7 @@ use std::{
 use serde_json::{json, Value};
 
 use crate::{
+    backup::BackupScope,
     identity::PeerKey,
     peer::{BackupState, PeerBackupError, PeerCore},
     testing::peer::{cast_key, CastName, Fields},
@@ -23,6 +24,7 @@ const COMMANDS: &[&str] = &[
     "rotateBackup",
     "restoreBackup",
     "backupUsage",
+    "exportBackup",
 ];
 
 pub(super) fn is_backup_command(command: &str) -> bool {
@@ -152,6 +154,14 @@ pub(super) async fn command(
             Ok(())
         }
         "disableBackup" => backup.disable().await.map(|_| ()).map_err(display),
+        "exportBackup" => {
+            let scope = match args.get("scope").and_then(Value::as_str) {
+                None | Some("small") => BackupScope::Small,
+                Some("full") => BackupScope::Full,
+                Some(_) => return Err("exportBackup scope is small or full".into()),
+            };
+            check(backup.export_file(scope).await, args).map(|_| ())
+        }
         "restoreBackup" => {
             let code = match (args.get("code"), args.get("codeFrom")) {
                 (Some(code), _) => code.as_str().ok_or("code is text")?.to_owned(),

@@ -11,7 +11,7 @@ import { createIndexedDbDeviceOpStore } from "./idb.js";
 import { createMemoryDeviceOpStore } from "./memory.js";
 import type { DeviceEntry, DeviceOp, DeviceOpStatement, DeviceOpStore, IdentityRef, OpRejection } from "./ops.js";
 import { DEVICE_RULES, DeviceRulesTooNew, deriveDeviceSet } from "./replay/index.js";
-import { acceptAddKey, createAddKey, createGenesis, createIdentityRetired, createRemoveKey, deviceOpId, deviceOpStatementBytes } from "./statement.js";
+import { acceptAddKey, createAddKey, createGenesis, createIdentityRetired, createRemoveKey, createRenameKey, deviceOpId, deviceOpStatementBytes } from "./statement.js";
 import { DEFAULT_DEVICE_LIMITS } from "./store.js";
 import { DeviceOpsMessageSchema, DeviceOpWireSchema, MAX_DEVICE_OP_DEPS } from "./schema.js";
 import { admitDeviceOps } from "./store.js";
@@ -30,6 +30,12 @@ const fixture = readFixture("ops") as {
   } }[];
   batches: { name: string; ops: string[] }[];
 };
+// renames ship in their own file, merged the way the rust conformance loader does.
+const rename = readFixture("rename") as Pick<typeof fixture, "ops" | "variants" | "entries" | "cases">;
+Object.assign(fixture.ops, rename.ops);
+Object.assign(fixture.variants, rename.variants);
+Object.assign(fixture.entries, rename.entries);
+fixture.cases.push(...rename.cases);
 const peer = (name: string) => fixture.keys[name].key;
 const signer = (name: string) => ed25519Signer(new Uint8Array(32).fill(fixture.keys[name].seedByte));
 const id = (name: string) => fixture.ops[name].id;
@@ -146,6 +152,20 @@ it("rejects oversized labels before signing and counts Unicode code points", asy
   expect(sign).not.toHaveBeenCalled();
   const add = await createAddKey(a.key, a, b, deps, at, symbol.repeat(64));
   expect((await deriveDeviceSet(a.key, [op("g"), add])).devices[1]?.label).toBe(symbol.repeat(64));
+});
+
+it("builds renames that match the vectors and refuses empty or oversized labels before signing", async () => {
+  const a = signer("a");
+  const at = UnixMillisSchema.parse(50);
+  expect(await createRenameKey(peer("a"), a, peer("b"), [id("b")], at, "studio")).toEqual(op("rename_b"));
+  const symbol = String.fromCodePoint(0x1f3a7);
+  const sign = vi.fn(a.sign);
+  for (const label of ["", symbol.repeat(65)]) {
+    await expect(createRenameKey(peer("a"), { ...a, sign }, peer("b"), [id("b")], at, label)).rejects.toThrow("invalid rename_key");
+  }
+  expect(sign).not.toHaveBeenCalled();
+  const renamed = await createRenameKey(peer("a"), a, peer("b"), [id("b")], at, ` ${symbol.repeat(62)} `);
+  expect((await deriveDeviceSet(peer("a"), [op("g"), op("b"), renamed])).devices[1]?.label).toBe(` ${symbol.repeat(62)} `);
 });
 
 it("verifies via the supplied async verifier and rejects an id that does not bind the statement", async () => {

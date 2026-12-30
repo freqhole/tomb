@@ -81,4 +81,14 @@ impl DeviceOpStore for SqliteDeviceOpStore {
             })
             .collect()
     }
+
+    async fn stored_bytes(&self, identity: &IdentityRef) -> Result<u64, StoreError> {
+        let bytes = sqlx::query_scalar::<_, i64>(
+            "SELECT COALESCE(SUM(length(CAST(op AS BLOB))), 0) FROM device_ops WHERE identity = ?",
+        )
+        .bind(identity_text(identity)?)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(bytes.unsigned_abs())
+    }
 }

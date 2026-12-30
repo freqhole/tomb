@@ -404,6 +404,15 @@ impl SealPort for ManagedSeal {
         self.step(now, |inner| inner.seal.tick(now)).await.0
     }
 
+    async fn stored_bytes(&self) -> Result<Option<u64>, String> {
+        let state = self
+            .store
+            .load(&self.device)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(Some(state.map_or(0, |state| state.len() as u64)))
+    }
+
     async fn threads(&self) -> Vec<SealedThread> {
         let inner = self.inner.lock().await;
         let view = inner.seal.snapshot();

@@ -698,8 +698,13 @@ async fn catchup_retries_once_and_preserves_the_introduction() {
     seed(remote_store.as_ref(), case, local.key()).await;
     let sender =
         PeerCore::open(options(local_store, &network, local.clone(), clock.clone())).unwrap();
+    let introduction = "𝄞\"\\\n".repeat(249) + "𝄞\"\\𝄞";
+    assert!(sender
+        .add_friend(remote.key().clone(), Some(introduction.clone() + "x"))
+        .await
+        .is_err());
     sender
-        .add_friend(remote.key().clone(), Some("hello again".into()))
+        .add_friend(remote.key().clone(), Some(introduction.clone()))
         .await
         .unwrap();
     assert_eq!(network.dial_count(local.key(), remote.key()), 1);
@@ -750,7 +755,7 @@ async fn catchup_retries_once_and_preserves_the_introduction() {
     let snapshot = receiver.snapshot().await.unwrap().social;
     assert_eq!(
         snapshot.pending_requests[0].body.message.as_deref(),
-        Some("hello again")
+        Some(introduction.as_str())
     );
     let page = sender.outbox().list(Default::default()).await.unwrap();
     assert_eq!(page.items[0].status, crate::peer::OutboxStatus::Waiting);

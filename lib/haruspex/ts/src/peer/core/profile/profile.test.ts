@@ -5,8 +5,46 @@ import { RecordIdSchema } from "../../../social/core/primitives.js";
 import { settleScenario } from "../../../testing/peer/scenario.js";
 import { buildWorld } from "../../../testing/peer/world.js";
 import { decodeWire, encodeWire } from "../relay/session.js";
+import { HOSTED_APPS_NAMESPACE } from "./rules.js";
 
 const picture = "data:image/png;base64,AA==";
+
+it("projects only the current authenticated friend's bounded hosted apps", async () => {
+  const { peers: { nancy, sluggo, butch }, env, network } = buildWorld(["nancy", "sluggo", "butch"]);
+  const advertise = async (sender: typeof nancy, v: number) => {
+    const dial = await network.transportFor(sender.key).dial(sluggo.key);
+    if (!dial.ok) throw new Error("profile stream unavailable");
+    await dial.stream.send(encodeWire({
+      type: "profile-response", v: 1, username: sender.key, bio: "", avatarDataUrl: "",
+      ext: { [HOSTED_APPS_NAMESPACE]: { v, apps: [
+        { id: "wall", name: "Necropolis" },
+        { id: "wall", name: "duplicate" },
+        { id: "é".repeat(129), name: "invalid id" },
+      ] } },
+    }));
+    dial.stream.close();
+    await settleScenario(env);
+  };
+  try {
+    expect(await nancy.profile.update({ ext: { [HOSTED_APPS_NAMESPACE]: { v: 1, apps: [] } } }))
+      .toMatchObject({ ok: false, error: "ext_invalid" });
+    await nancy.addFriend(sluggo.key);
+    await settleScenario(env);
+    await sluggo.respondToRequest((await sluggo.snapshot()).requests.incoming[0].id, "accept");
+    await settleScenario(env);
+    await advertise(butch, 1);
+    expect((await sluggo.snapshot()).friendHostedApps).toBeUndefined();
+    await advertise(nancy, 1);
+    expect((await sluggo.snapshot()).friendHostedApps).toEqual({
+      [nancy.key]: [{ id: "wall", name: "Necropolis" }],
+    });
+    await advertise(nancy, 2);
+    expect((await sluggo.snapshot()).friendHostedApps).toBeUndefined();
+    expect((await sluggo.snapshot()).friends.groups[0].friends[0].person.ext).toBeUndefined();
+  } finally {
+    await Promise.all([nancy.close(), sluggo.close(), butch.close()]);
+  }
+});
 
 it("reads, changes and keeps the own profile, and shows it in the snapshot", async () => {
   const { peers } = buildWorld(["nancy"]);
@@ -17,7 +55,7 @@ it("reads, changes and keeps the own profile, and shows it in the snapshot", asy
   nancy.subscribe(changed);
   expect(await nancy.profile.update({ name: "nancy ritz", bio: "draws comics", accent: 3, avatar: picture,
     ext: { game: { v: 1, level: 3 } } })).toEqual({ ok: true });
-  expect(await nancy.profile.update({ bio: "b".repeat(501) })).toEqual(
+  expect(await nancy.profile.update({ bio: "𝄞".repeat(2_001) })).toEqual(
     { ok: false, reason: "invalid_profile", error: "bio_too_long", detail: "profile not changed: bio_too_long" });
   const expected = { name: "nancy ritz", bio: "draws comics", avatar: avatarHash(picture), accent: 3, ext: { game: { v: 1, level: 3 } }, status: null };
   expect(await nancy.profile.get()).toEqual(expected);

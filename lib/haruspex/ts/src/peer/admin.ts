@@ -5,10 +5,10 @@ import { adminUserOps } from "../admin/users.js";
 import { UnavailableStrongAuthorizer, type PeerKey } from "../identity/index.js";
 import type { StrongAssertion, StrongAuthorizer } from "../knock/types.js";
 import { FREQHOLE_ROLE_HIERARCHY, hasAtLeastRole, type FreqholeRole } from "../permissions/index.js";
-import type { AdminInvitePayload, AdminRequestTrust } from "./codegen/schema.js";
+import { AdminRequestExpirySchema, type AdminInvitePayload, type AdminRequestExpiry } from "./codegen/schema.js";
 import type { Clock } from "./ports.js";
 
-export type { AdminInvitePayload, AdminRequestTrust } from "./codegen/schema.js";
+export type { AdminInvitePayload, AdminRequestExpiry, AdminRequestTrust } from "./codegen/schema.js";
 
 export interface AdminResource {
   readonly kind: "app" | "hub";
@@ -36,6 +36,11 @@ export interface LocalAdminSession {
   /** existing dispatch, scoped to this resource and bound to the authenticated identity. */
   readonly dispatch: AdminDispatch;
   readonly strongAuthorizer?: StrongAuthorizer;
+  /**
+   * opt in only if this exact app's request approvals accept an absolute expiry and the host
+   * enforces it on the resulting grant. absent means unsupported.
+   */
+  requestExpiry?(): Promise<AdminRequestExpiry>;
 }
 
 export interface LocalAdminAuthority {
@@ -64,15 +69,7 @@ export interface AdminMemberListOptions {
   readonly offset?: number;
 }
 
-export interface AdminRequest {
-  readonly id: string;
-  readonly name: string;
-  readonly message: string;
-  readonly status: "pending" | "accepted" | "rejected";
-  readonly createdAt: number; // unix milliseconds
-  readonly nodeId?: string;
-  readonly trust?: AdminRequestTrust;
-}
+export type AdminRequest = Readonly<z.output<typeof adminRequestSchema>>;
 
 export interface AdminInvite {
   readonly code: string;
@@ -118,6 +115,8 @@ export interface PeerAdmin {
     list(includeResolved?: boolean): Promise<AdminRequest[]>;
     decide(id: string, decision: AdminRequestDecision, proof?: StrongAssertion): Promise<void>;
     decideAll(filter: AdminRequestFilter, decision: AdminResolvableRequest): Promise<AdminRequestOutcome[]>;
+    /** the exact app's live capability, not a grant; only `"absolute"` confirms enforced `expiresAt`. */
+    expiry(): Promise<AdminRequestExpiry>;
   };
   readonly invites: {
     list(activeOnly?: boolean): Promise<AdminInvite[]>;
@@ -333,6 +332,9 @@ export function bindPeerAdmin(actor: PeerKey, clock: Clock, authority?: LocalAdm
             return outcomes;
           });
         },
+        expiry: () => authorized(async (session) => resource.kind === "app" && session.requestExpiry
+          ? AdminRequestExpirySchema.parse(await session.requestExpiry())
+          : reject("not_implemented", "this resource does not enforce request expiry")),
       },
       invites: {
         list: (activeOnly) => authorized((_session, _role, ops) => listInvites(ops, activeOnly)),

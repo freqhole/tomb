@@ -1,4 +1,6 @@
 pub(crate) mod acl;
+pub(crate) mod admin;
+pub(crate) mod app_leave;
 pub(crate) mod avatar;
 pub(crate) mod blob;
 pub(crate) mod core;

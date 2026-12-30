@@ -1,8 +1,19 @@
 import { z } from "zod";
 import { adminRequestSchema } from "../admin/dispatch.js";
+import { parsePeerKey, type PeerKey } from "../identity/index.js";
+import { decodeMessageWithRegistry, encodeMessageWithRegistry, MAX_FRAME_BYTES } from "../protocol/codec.js";
+import {
+  RemoteAdminReplySchema, RemoteAdminRequestSchema, type RemoteAdminReply, type RemoteAdminRequest,
+} from "../protocol/codegen/schema.js";
+import type { KindEntry } from "../protocol/messages.js";
+import { reserveHaruspexKinds } from "../protocol/registry.js";
+import { UnixMillisSchema } from "../social/core/primitives.js";
+import type { Stream } from "../transport/ports.js";
 import { PeerAdminError, type AdminResource, type PeerAdmin } from "./admin.js";
-import { AdminInvitePayloadSchema, AdminInviteSchema } from "./codegen/schema.js";
+import { AdminInvitePayloadSchema, AdminInviteSchema, AdminRequestExpirySchema } from "./codegen/schema.js";
+import type { CoreContext } from "./core/context.js";
 import type { Channel } from "./ports.js";
+import { linkedHostedAppsSchema } from "./schema.js";
 
 const reason = z.enum([
   "not_admin", "not_implemented", "not_found", "invalid_role", "invalid_options",
@@ -28,6 +39,99 @@ const invite = AdminInviteSchema.extend({
   status: z.enum(["available", "expired", "used_up", "revoked"]).optional(),
 }).strict();
 
+type AdminCall = <T>(request: Record<string, unknown>, schema: z.ZodType<T>) => Promise<T>;
+
+function bindAdminOperations(call: AdminCall): PeerAdmin {
+  const write = async (request: Record<string, unknown>) => { await call(request, z.null()); };
+  return {
+    members: {
+      list: (options) => call({ kind: "list_members", options }, z.array(member)),
+      changeRole: (id, role, proof) => write({ kind: "change_role", id, role, proof }),
+      remove: (id, proof) => write({ kind: "remove", id, proof }),
+      restore: (id, proof) => write({ kind: "restore", id, proof }),
+    },
+    requests: {
+      list: (includeResolved) => call({ kind: "list_requests", includeResolved }, z.array(adminRequestSchema)),
+      decide: (id, decision, proof) => write({ kind: "decide", id, decision, proof }),
+      decideAll: (filter, decision) => call({ kind: "decide_all", filter, decision }, z.array(outcome)),
+      expiry: () => call({ kind: "request_expiry" }, AdminRequestExpirySchema),
+    },
+    invites: {
+      list: (activeOnly) => call({ kind: "list_invites", activeOnly }, z.array(invite)),
+      generate: (options, proof) => call({ kind: "generate_invites", options, proof }, z.array(z.string())),
+      revoke: (code, proof) => write({ kind: "revoke_invite", code, proof }),
+      changeRole: (code, role, proof) => write({ kind: "change_invite_role", code, role, proof }),
+      shareText: (code) => call({ kind: "share_invite_text", code }, z.string()),
+      payload: (code) => call({ kind: "invite_payload", code }, AdminInvitePayloadSchema),
+    },
+  };
+}
+
+const adminKinds = reserveHaruspexKinds<KindEntry<RemoteAdminRequest | RemoteAdminReply>>([
+  { ty: "haruspex:admin-request", request: true, max_v: 1, encode: RemoteAdminRequestSchema.parse, decode: RemoteAdminRequestSchema.parse },
+  { ty: "haruspex:admin-reply", request: false, max_v: 1, encode: RemoteAdminReplySchema.parse, decode: RemoteAdminReplySchema.parse },
+]);
+const unavailable = () => new PeerAdminError("failed", "remote administration unavailable");
+
+export function bindRoutedAdmin(
+  input: AdminResource, authority: string, getContext: () => Promise<CoreContext>,
+  dial: (ctx: CoreContext, device: PeerKey) => Promise<Stream | undefined>,
+): PeerAdmin {
+  const bound = resource.safeParse(input);
+  const endpoint = parsePeerKey(authority);
+  if (!bound.success || bound.data.kind !== "app" || !endpoint.ok) throw unavailable();
+  const device = endpoint.peer_key;
+
+  const call: AdminCall = async (request, schema) => {
+    let stream: Stream | undefined;
+    let cancel = () => {};
+    let expired = false;
+    try {
+      const ctx = await getContext();
+      if (await ctx.freezeIfRetired() || ctx.reachability === "nobody" ||
+          (ctx.devices && !(await ctx.devices.active(ctx.key)).includes(ctx.options.transport.self))) throw unavailable();
+      const timeout = new Promise<never>((_, reject) => {
+        cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + 10_000), () => {
+          expired = true;
+          reject(unavailable());
+        });
+      });
+      const exchange = async () => {
+        const opened = await dial(ctx, device);
+        if (!opened) throw unavailable();
+        if (expired) {
+          opened.close();
+          throw unavailable();
+        }
+        stream = opened;
+        if (ctx.retired || ctx.reachability === "nobody") throw unavailable();
+        const frame = encodeMessageWithRegistry({ kind: "core", message: {
+          type: "haruspex:admin-request", v: 1, method: "admin", params: { resource: bound.data, request },
+        } }, adminKinds);
+        if (frame.byteLength > MAX_FRAME_BYTES) throw unavailable();
+        await opened.send(frame);
+        for await (const reply of opened.frames()) {
+          if (expired || !ctx.inboundBudget.allow(device) || reply.byteLength > MAX_FRAME_BYTES) break;
+          const decoded = decodeMessageWithRegistry(reply, adminKinds);
+          if (decoded.kind !== "message" || decoded.message.kind !== "core" ||
+              decoded.message.message.type !== "haruspex:admin-reply") break;
+          const { result } = decoded.message.message;
+          if (result.status === "ok") return schema.parse(result.value);
+          break;
+        }
+        throw unavailable();
+      };
+      return await Promise.race([exchange(), timeout]);
+    } catch {
+      throw unavailable();
+    } finally {
+      cancel();
+      stream?.close();
+    }
+  };
+  return bindAdminOperations(call);
+}
+
 export function createRemoteAdmin(channel: Channel) {
   async function read<T>(method: string, params: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
     const reply = await channel.call({ method, params });
@@ -40,33 +144,24 @@ export function createRemoteAdmin(channel: Channel) {
 
   return {
     administeredResources: () => read("administeredResources", {}, z.array(resource)),
-    async admin(input: AdminResource): Promise<PeerAdmin> {
+    async linkedHostedApps(device: PeerKey) {
+      const endpoint = parsePeerKey(device);
+      if (!endpoint.ok) throw unavailable();
+      const rows = await read("linkedHostedApps", { device: endpoint.peer_key }, linkedHostedAppsSchema);
+      if (rows?.some(row => row.authority !== endpoint.peer_key)) throw unavailable();
+      return rows;
+    },
+    async admin(input: AdminResource, authority?: string): Promise<PeerAdmin> {
       const bound = resource.parse(input);
-      const call = <T>(request: Record<string, unknown>, schema: z.ZodType<T>) =>
-        read("admin", { resource: bound, request }, schema);
-      const write = async (request: Record<string, unknown>) => { await call(request, z.null()); };
-      await write({ kind: "open" });
-      return {
-        members: {
-          list: (options) => call({ kind: "list_members", options }, z.array(member)),
-          changeRole: (id, role, proof) => write({ kind: "change_role", id, role, proof }),
-          remove: (id, proof) => write({ kind: "remove", id, proof }),
-          restore: (id, proof) => write({ kind: "restore", id, proof }),
-        },
-        requests: {
-          list: (includeResolved) => call({ kind: "list_requests", includeResolved }, z.array(adminRequestSchema)),
-          decide: (id, decision, proof) => write({ kind: "decide", id, decision, proof }),
-          decideAll: (filter, decision) => call({ kind: "decide_all", filter, decision }, z.array(outcome)),
-        },
-        invites: {
-          list: (activeOnly) => call({ kind: "list_invites", activeOnly }, z.array(invite)),
-          generate: (options, proof) => call({ kind: "generate_invites", options, proof }, z.array(z.string())),
-          revoke: (code, proof) => write({ kind: "revoke_invite", code, proof }),
-          changeRole: (code, role, proof) => write({ kind: "change_invite_role", code, role, proof }),
-          shareText: (code) => call({ kind: "share_invite_text", code }, z.string()),
-          payload: (code) => call({ kind: "invite_payload", code }, AdminInvitePayloadSchema),
-        },
-      };
+      if (authority !== undefined) {
+        const endpoint = parsePeerKey(authority);
+        if (bound.kind !== "app" || !endpoint.ok) throw unavailable();
+        return bindAdminOperations((request, schema) =>
+          read("admin", { resource: bound, authority: endpoint.peer_key, request }, schema));
+      }
+      const call: AdminCall = (request, schema) => read("admin", { resource: bound, request }, schema);
+      await call({ kind: "open" }, z.null());
+      return bindAdminOperations(call);
     },
   };
 }

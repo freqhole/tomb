@@ -12,6 +12,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    acl::Resource,
     friend::{FriendEdge, FriendStatus},
     identity::PeerKey,
     peer::Stream,
@@ -22,7 +23,7 @@ use crate::{
         Admission, AppGrantBody, AuthorizationDecision, AuthorizationPolicy, Caller,
         ContactCardEvent, ContactProfile, ProfileAudience, ProfileAudienceFacts, ProfileField,
         ProfileStatus, Reachability, RecordId, Scope, SocialSnapshot, SocialTransaction, Verb,
-        PROFILE_PRESENTATION_NAMESPACE,
+        PROFILE_PRESENTATION_NAMESPACE, REQUEST_PROFILE_KEY,
     },
 };
 
@@ -38,7 +39,28 @@ pub(super) const OWN_PROFILE_KIND: &str = "own_profile";
 const OWN_EXT: &str = "peer_core_own_ext";
 const FRIEND_EXT: &str = "peer_core_friend_ext";
 const FRIEND_STATUS: &str = "peer_core_friend_status";
+const HOSTED_APPS: &str = "haruspex.hosted-apps";
 type ExtVersions = BTreeMap<String, u64>;
+
+/// a hosted app advertised by the authenticated friend who is its request authority.
+#[derive(Debug, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
+#[non_exhaustive]
+pub struct FriendHostedApp {
+    pub id: String,
+    pub name: String,
+}
+
+impl FriendHostedApp {
+    fn valid(&self) -> bool {
+        !self.id.is_empty() && self.id.len() <= 256 && !self.name.is_empty()
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct HostedApps {
+    v: u8,
+    apps: Vec<FriendHostedApp>,
+}
 
 /// the stored own profile: the card, with the status beside it so a contact card never carries one.
 #[derive(Serialize, Deserialize)]
@@ -73,6 +95,26 @@ fn friends(snapshot: &SocialSnapshot) -> impl Iterator<Item = &FriendEdge> {
         edge.deleted_at.is_none()
             && matches!(edge.status, FriendStatus::Accepted | FriendStatus::Allowed)
     })
+}
+
+fn disclosed_card(card: &ContactProfile, fields: &[ProfileField]) -> ContactProfile {
+    use ProfileField::{Accent, Avatar, Bio, Ext, Name};
+    ContactProfile {
+        name: if fields.contains(&Name) {
+            card.name.clone()
+        } else {
+            String::new()
+        },
+        bio: card.bio.as_ref().filter(|_| fields.contains(&Bio)).cloned(),
+        avatar: card
+            .avatar
+            .as_ref()
+            .filter(|_| fields.contains(&Avatar))
+            .cloned(),
+        accent: card.accent.filter(|_| {
+            fields.contains(&Accent) || fields.contains(&Ext(PROFILE_PRESENTATION_NAMESPACE.into()))
+        }),
+    }
 }
 
 fn revision(message: &CoreMessage) -> Result<String, PeerError> {
@@ -147,7 +189,7 @@ impl Context {
             // an interrupted profile write can leave an orphan, never a reference to a missing picture.
             profile.card.avatar = Some(ctx.put_avatar(&picture).await?);
         }
-        let message = serde_json::to_value(ctx.profile_response(&profile, &snapshot, true)?)?;
+        let message = serde_json::to_value(ctx.profile_response(&profile, &snapshot, true).await?)?;
         let mut tx = ctx.options.store.begin().await?;
         ctx.write_profile_record(
             tx.as_mut(),
@@ -369,13 +411,31 @@ impl Context {
         Ok(found)
     }
 
-    pub(super) async fn friend_ext_versions(
+    pub(super) async fn friend_profile_ext(
         &self,
         snapshot: &SocialSnapshot,
-    ) -> Result<HashMap<PeerKey, ExtVersions>, PeerError> {
+    ) -> Result<
+        (
+            HashMap<PeerKey, ExtVersions>,
+            HashMap<PeerKey, Vec<FriendHostedApp>>,
+        ),
+        PeerError,
+    > {
         let mut ext = HashMap::new();
+        let mut hosted = HashMap::new();
         for (peer, value) in self.friend_rows(FRIEND_EXT, snapshot).await? {
-            let ext_values: BTreeMap<String, Value> = serde_json::from_value(value)?;
+            let mut ext_values: BTreeMap<String, Value> = serde_json::from_value(value)?;
+            if let Some(HostedApps { v: 1, mut apps }) = ext_values
+                .remove(HOSTED_APPS)
+                .and_then(|value| serde_json::from_value(value).ok())
+            {
+                apps.retain(FriendHostedApp::valid);
+                apps.sort_by(|left, right| left.id.cmp(&right.id));
+                apps.dedup_by(|left, right| left.id == right.id);
+                if !apps.is_empty() {
+                    hosted.insert(peer.clone(), apps);
+                }
+            }
             ext.insert(
                 peer,
                 ext_values
@@ -386,7 +446,7 @@ impl Context {
                     .collect(),
             );
         }
-        Ok(ext)
+        Ok((ext, hosted))
     }
 
     /// each current friend's status while it has not passed its `clearAt`.
@@ -454,44 +514,101 @@ impl Context {
         Ok(fields)
     }
 
-    fn profile_response(
+    pub(super) async fn request_profile(
+        &self,
+        recipient: &PeerKey,
+    ) -> Result<Option<Ext>, PeerError> {
+        let mut tx = self.options.store.begin().await?;
+        let card = async {
+            let snapshot = tx.load(&self.scope([recipient])).await?;
+            let friend = friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(recipient));
+            let fields = self.disclosed_fields(&snapshot, friend)?;
+            Ok::<_, PeerError>(
+                disclosed_card(&self.read_own(tx.as_mut()).await?.card, &fields).for_request(),
+            )
+        }
+        .await;
+        tx.rollback().await;
+        let Some(card) = card? else {
+            return Ok(None);
+        };
+        let mut ext = Ext::new();
+        ext.set_typed(REQUEST_PROFILE_KEY, &card)?;
+        Ok(Some(ext))
+    }
+
+    async fn hosted_apps_for_profile(&self) -> Vec<FriendHostedApp> {
+        use crate::peer::admin::AdminResourceKind;
+
+        let (Some(authority), Some(host)) = (
+            self.options.admin_authority.as_ref(),
+            self.options.resource_host.as_ref(),
+        ) else {
+            return Vec::new();
+        };
+        let mut apps = Vec::new();
+        for entry in self.registered_apps().await {
+            if !entry.is_discoverable()
+                || !authority.resources().iter().any(|resource| {
+                    resource.kind == AdminResourceKind::App && resource.id == entry.app
+                })
+            {
+                continue;
+            }
+            let app = FriendHostedApp {
+                id: entry.app,
+                name: entry.name,
+            };
+            if app.valid()
+                && host
+                    .policy(&Resource::app(&app.id))
+                    .await
+                    .is_ok_and(|policy| policy.validate().is_ok())
+            {
+                apps.push(app);
+            }
+        }
+        apps.sort_by(|left, right| left.id.cmp(&right.id));
+        apps
+    }
+
+    async fn profile_response(
         &self,
         profile: &PeerProfile,
         snapshot: &SocialSnapshot,
         friend: bool,
     ) -> Result<CoreMessage, PeerError> {
-        use ProfileField::{Accent, Avatar, Bio, Name};
+        use ProfileField::{Apps, Bio};
         let fields = self.disclosed_fields(snapshot, friend)?;
-        let card = &profile.card;
+        let card = disclosed_card(&profile.card, &fields);
         let mut ext = Ext::new();
         for field in &fields {
             if let ProfileField::Ext(namespace) = field {
-                if let Some(value) = profile.ext.get(namespace) {
+                if let Some(value) = profile
+                    .ext
+                    .get(namespace)
+                    .filter(|_| namespace != HOSTED_APPS)
+                {
                     ext.set(namespace, value.clone());
                 }
             }
         }
-        let has_accent = fields.contains(&Accent)
-            || fields.contains(&ProfileField::Ext(PROFILE_PRESENTATION_NAMESPACE.into()));
+        if friend && fields.contains(&Apps) {
+            let apps = self.hosted_apps_for_profile().await;
+            if !apps.is_empty() {
+                ext.set_typed(HOSTED_APPS, &HostedApps { v: 1, apps })?;
+                if !ext.is_valid() {
+                    ext.remove(HOSTED_APPS);
+                }
+            }
+        }
         let has_ext = ext.namespaces().next().is_some();
         Ok(CoreMessage::ProfileResponse {
             v: 1,
-            username: if fields.contains(&Name) {
-                card.name.clone()
-            } else {
-                String::new()
-            },
-            bio: if fields.contains(&Bio) {
-                card.bio.clone().unwrap_or_default()
-            } else {
-                String::new()
-            },
-            avatar_data_url: if fields.contains(&Avatar) {
-                card.avatar.clone().unwrap_or_default()
-            } else {
-                String::new()
-            },
-            accent_color: card.accent.filter(|_| has_accent),
+            username: card.name,
+            bio: card.bio.unwrap_or_default(),
+            avatar_data_url: card.avatar.unwrap_or_default(),
+            accent_color: card.accent,
             profile_doc_id: None,
             profile_updated_at: None,
             is_hub: None,
@@ -521,7 +638,9 @@ impl Context {
             return Ok(());
         }
         let friend = friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer));
-        let reply = self.profile_response(&self.own_profile().await?, &snapshot, friend)?;
+        let reply = self
+            .profile_response(&self.own_profile().await?, &snapshot, friend)
+            .await?;
         stream.send(frame::encode(&reply)?).await?;
         Ok(())
     }
@@ -542,7 +661,9 @@ impl Context {
             if reachability != Reachability::Nobody
                 && friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer))
             {
-                let reply = self.profile_response(&self.own_profile().await?, &snapshot, true)?;
+                let reply = self
+                    .profile_response(&self.own_profile().await?, &snapshot, true)
+                    .await?;
                 local.profile_revision = Some(revision(&reply)?);
             }
         }

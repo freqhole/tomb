@@ -172,8 +172,8 @@ export type ProfileCard = z.infer<typeof ProfileCardSchema>;
 
 export const ProfileRulesSchema = z.object({
   display_name_max_chars: z.number().int().nonnegative().max(64).optional(),
-  bio_max_chars: z.number().int().nonnegative().max(500).optional(),
-  bio_max_lines: z.number().int().nonnegative().max(8).optional(),
+  bio_max_chars: z.number().int().nonnegative().max(2000).optional(),
+  bio_max_lines: z.number().int().nonnegative().max(2000).optional(),
   avatar_max_bytes: z.number().int().nonnegative().max(1474560).optional()
 }).strict();
 export type ProfileRules = z.infer<typeof ProfileRulesSchema>;
@@ -346,8 +346,8 @@ export const SocialPolicyBodySchema = z.object({
 }).strict().optional(),
   profile_rules: z.object({
   display_name_max_chars: z.number().int().nonnegative().max(64).optional(),
-  bio_max_chars: z.number().int().nonnegative().max(500).optional(),
-  bio_max_lines: z.number().int().nonnegative().max(8).optional(),
+  bio_max_chars: z.number().int().nonnegative().max(2000).optional(),
+  bio_max_lines: z.number().int().nonnegative().max(2000).optional(),
   avatar_max_bytes: z.number().int().nonnegative().max(1474560).optional()
 }).strict().optional(),
   relay: z.object({
@@ -395,8 +395,8 @@ export const SocialPolicyBodySchema = z.object({
   allowed_profile_fields: z.array(z.union([z.enum(['name', 'avatar', 'bio', 'accent', 'apps']), z.string().startsWith('ext:').min(5)])).optional(),
   profile_rules: z.object({
   display_name_max_chars: z.number().int().nonnegative().max(64).optional(),
-  bio_max_chars: z.number().int().nonnegative().max(500).optional(),
-  bio_max_lines: z.number().int().nonnegative().max(8).optional(),
+  bio_max_chars: z.number().int().nonnegative().max(2000).optional(),
+  bio_max_lines: z.number().int().nonnegative().max(2000).optional(),
   avatar_max_bytes: z.number().int().nonnegative().max(1474560).optional()
 }).strict().optional(),
   relay_scope: z.object({
@@ -481,8 +481,8 @@ export const SocialPolicyRecordSchema = z.intersection(z.intersection(z.object({
 }).strict().optional(),
   profile_rules: z.object({
   display_name_max_chars: z.number().int().nonnegative().max(64).optional(),
-  bio_max_chars: z.number().int().nonnegative().max(500).optional(),
-  bio_max_lines: z.number().int().nonnegative().max(8).optional(),
+  bio_max_chars: z.number().int().nonnegative().max(2000).optional(),
+  bio_max_lines: z.number().int().nonnegative().max(2000).optional(),
   avatar_max_bytes: z.number().int().nonnegative().max(1474560).optional()
 }).strict().optional(),
   relay: z.object({
@@ -530,8 +530,8 @@ export const SocialPolicyRecordSchema = z.intersection(z.intersection(z.object({
   allowed_profile_fields: z.array(z.union([z.enum(['name', 'avatar', 'bio', 'accent', 'apps']), z.string().startsWith('ext:').min(5)])).optional(),
   profile_rules: z.object({
   display_name_max_chars: z.number().int().nonnegative().max(64).optional(),
-  bio_max_chars: z.number().int().nonnegative().max(500).optional(),
-  bio_max_lines: z.number().int().nonnegative().max(8).optional(),
+  bio_max_chars: z.number().int().nonnegative().max(2000).optional(),
+  bio_max_lines: z.number().int().nonnegative().max(2000).optional(),
   avatar_max_bytes: z.number().int().nonnegative().max(1474560).optional()
 }).strict().optional(),
   relay_scope: z.object({

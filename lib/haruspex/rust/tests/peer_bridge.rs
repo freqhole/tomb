@@ -104,6 +104,31 @@ async fn app_relay_registration_round_trips_over_bridge() {
 }
 
 #[tokio::test]
+async fn leave_app_bridge_decodes_exact_route_and_preserves_failure() {
+    let scenario =
+        parse_scenario(r#"{"name":"leave-app-bridge","cast":["nancy","sluggo"],"steps":[]}"#)
+            .unwrap();
+    let world = build_peer_world(&scenario).await.unwrap();
+    let nancy = world.peer(CastName::Nancy).unwrap();
+    let call = |params| nancy.bridge(json!({ "method": "access_leave_app", "params": params }));
+    let authority = cast_key(CastName::Sluggo);
+    for invalid in [
+        json!({"authority":authority}),
+        json!({"authority":"not a peer key","app":"wall"}),
+        json!({"app":"wall"}),
+    ] {
+        let response = call(invalid).await.unwrap();
+        assert_eq!(response["ok"], false, "{response}");
+        assert_eq!(response["error"]["code"], "bad_request", "{response}");
+    }
+    let response = call(json!({"authority":authority,"app":"wall"}))
+        .await
+        .unwrap();
+    assert_eq!(response["ok"], false, "{response}");
+    assert_eq!(response["error"]["code"], "refused", "{response}");
+}
+
+#[tokio::test]
 async fn access_commands_expose_consent_but_no_app_principal_on_the_bridge() {
     let scenario =
         parse_scenario(r#"{"name":"access-bridge","cast":["nancy","sluggo"],"steps":[]}"#).unwrap();
@@ -1169,8 +1194,9 @@ async fn configured_device_calls_use_the_device_directory() {
 
 #[cfg(feature = "backup")]
 #[tokio::test]
-async fn bridge_exports_configured_encrypted_bytes_and_retracts_the_slot_on_destroy() {
-    use haruspex::backup::{EncryptedBundle, BUNDLE_V};
+async fn bridge_exports_a_backup_file_and_retracts_the_slot_on_destroy() {
+    use haruspex::backup::{open_file, BackupScope, RecoveryCode};
+    let base64url_decode = |text: &str| data_encoding::BASE64URL_NOPAD.decode(text.as_bytes()).ok();
 
     let scenario = parse_scenario(
             r#"{"name":"destroy-backup","cast":["nancy","nancy.phone","rollo"],
@@ -1192,18 +1218,25 @@ async fn bridge_exports_configured_encrypted_bytes_and_retracts_the_slot_on_dest
     let nancy = world.peer(CastName::Nancy).unwrap();
     let phone = world.peer(CastName::NancyPhone).unwrap();
     let export = nancy
-        .bridge(json!({"method":"settings_export_backup"}))
+        .bridge(json!({"method":"backup_export_file","params":{"scope":"full"}}))
         .await
         .unwrap();
     assert_eq!(export["ok"], true, "{export}");
-    let bytes: Vec<u8> = serde_json::from_value(export["value"].clone()).unwrap();
-    let bundle: EncryptedBundle = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(bundle.v, BUNDLE_V);
-    assert!(!bundle.slots.is_empty());
-    assert!(bundle
-        .records
-        .iter()
-        .any(|record| record.dataset == "friends" && !record.ciphertext.is_empty()));
+    let value = &export["value"];
+    assert_eq!(value["scope"], "full");
+    assert_eq!(value["summary"]["friends"], 1);
+    let bytes = base64url_decode(value["file"].as_str().unwrap()).unwrap();
+    let code = RecoveryCode::parse(value["recoveryCode"].as_str().unwrap()).unwrap();
+    let (scope, payload) = open_file(&bytes, &code).unwrap();
+    assert_eq!(scope, BackupScope::Full);
+    assert_eq!(
+        payload["friends"],
+        json!([{"peer":cast_key(CastName::Rollo),"status":"accepted"}])
+    );
+    assert_eq!(payload["identity"], json!(cast_key(CastName::Nancy)));
+    for field in ["device_ops", "apps", "groups", "chat"] {
+        assert!(payload[field].is_array(), "{field}");
+    }
     assert_eq!(
         phone.bridge(json!({"method":"wipeLocal"})).await.unwrap()["error"]["code"],
         "not_active"

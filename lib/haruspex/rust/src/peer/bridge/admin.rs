@@ -3,6 +3,7 @@ use serde_json::Value;
 
 use crate::{
     acl::Role,
+    identity::PeerKey,
     knock::{KnockRecord, StrongAssertion},
     peer::{admin::*, PeerCore},
 };
@@ -14,6 +15,30 @@ use super::{params, wire::BridgeKnockRecord, BridgeError};
 struct Input {
     resource: AdminResource,
     request: Request,
+}
+
+impl Input {
+    fn allows_remote(&self) -> bool {
+        self.resource.kind == AdminResourceKind::App
+            && !self.resource.id.is_empty()
+            && matches!(
+                &self.request,
+                Request::ListMembers { .. }
+                    | Request::ChangeRole { .. }
+                    | Request::Remove { .. }
+                    | Request::Restore { .. }
+                    | Request::ListRequests { .. }
+                    | Request::Expiry
+                    | Request::Decide { .. }
+                    | Request::DecideAll { .. }
+                    | Request::ListInvites { .. }
+                    | Request::GenerateInvites { .. }
+                    | Request::RevokeInvite { .. }
+                    | Request::ChangeInviteRole { .. }
+                    | Request::ShareInviteText { .. }
+                    | Request::InvitePayload { .. }
+            )
+    }
 }
 
 #[derive(Deserialize)]
@@ -46,6 +71,8 @@ enum Request {
         #[serde(default)]
         include_resolved: bool,
     },
+    #[serde(rename = "request_expiry")]
+    Expiry,
     Decide {
         id: String,
         decision: AdminRequestDecision,
@@ -98,6 +125,19 @@ pub(super) async fn list(core: &PeerCore, input: Value) -> Result<Value, BridgeE
     encode(core.administered_resources().await)
 }
 
+pub(super) async fn linked_hosted_apps(
+    core: &PeerCore,
+    input: Value,
+) -> Result<Value, BridgeError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        device: PeerKey,
+    }
+    let Input { device } = params(input)?;
+    super::json_value(core.linked_hosted_apps(&device).await?)
+}
+
 pub(super) async fn snapshot_knocks(
     core: &PeerCore,
     inbound: &[KnockRecord],
@@ -109,7 +149,7 @@ pub(super) async fn snapshot_knocks(
     }
     let mut rows: std::collections::HashMap<_, _> = inbound
         .iter()
-        .map(|row| (row.id, (row.clone(), None)))
+        .map(|row| (row.id, (row.clone(), None, None)))
         .collect();
     for resource in resources {
         let admin = match core.admin(resource).await {
@@ -118,27 +158,69 @@ pub(super) async fn snapshot_knocks(
             Err(error) => return Err(error),
         };
         match admin.request_rows(true, MAX_KNOCKS).await {
-            Ok(projected) => rows.extend(projected.into_iter().map(|pair| (pair.0.id, pair))),
+            Ok(projected) => rows.extend(projected.into_iter().map(|(row, trust)| {
+                let profile = row.requester_profile();
+                (row.id, (row, trust, profile))
+            })),
             Err(AdminError::NotAdmin) => continue,
             Err(error) => return Err(error),
         }
     }
     let mut rows: Vec<_> = rows.into_values().collect();
-    rows.sort_unstable_by_key(|(row, _)| (std::cmp::Reverse(row.created_at), row.id));
+    rows.sort_unstable_by_key(|(row, ..)| (std::cmp::Reverse(row.created_at), row.id));
     Ok(rows
         .into_iter()
         .take(MAX_KNOCKS)
-        .map(|(row, trust)| {
+        .map(|(row, trust, profile)| {
             let mut wire = BridgeKnockRecord::from(&row);
             wire.trust = trust;
+            wire.profile = profile;
             wire
         })
         .collect())
 }
 
-pub(super) async fn call(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
+pub(super) async fn call(core: &PeerCore, mut input: Value) -> Result<Value, BridgeError> {
+    // only the shell can supply a route; peer ingress decodes the strict Input directly.
+    if let Some(authority) = input
+        .as_object_mut()
+        .and_then(|map| map.remove("authority"))
+    {
+        let authority = params::<PeerKey>(authority)?;
+        let operation =
+            Input::deserialize(&input).map_err(|error| BridgeError::new("bad_request", error))?;
+        if !operation.allows_remote() {
+            return Err(BridgeError::new(
+                "bad_request",
+                "invalid remote admin operation",
+            ));
+        }
+        let checks_expiry = matches!(operation.request, Request::Expiry);
+        return core
+            .admin_via(&authority, input)
+            .await
+            .filter(|value| !checks_expiry || AdminRequestExpiry::deserialize(value).is_ok())
+            .ok_or_else(|| BridgeError::new("failed", "remote administration unavailable"));
+    }
     let Input { resource, request } = params(input)?;
-    let admin = core.admin(resource).await?;
+    dispatch(core.admin(resource).await?, request).await
+}
+
+pub(in crate::peer) async fn remote(
+    context: &crate::peer::core::Context,
+    device: &PeerKey,
+    input: Value,
+) -> Option<Value> {
+    let input: Input = params(input).ok()?;
+    if !input.allows_remote() {
+        return None;
+    }
+    let Input { resource, request } = input;
+    let admin = context.admin_for(device, resource).await.ok()?;
+    dispatch(admin, request).await.ok()
+}
+
+async fn dispatch(admin: PeerAdmin<'_>, request: Request) -> Result<Value, BridgeError> {
     match request {
         Request::Open => Ok(Value::Null),
         Request::ListMembers { options } => encode(admin.list_members(options).await),
@@ -150,6 +232,7 @@ pub(super) async fn call(core: &PeerCore, input: Value) -> Result<Value, BridgeE
         Request::ListRequests { include_resolved } => {
             encode(admin.list_requests(include_resolved).await)
         }
+        Request::Expiry => encode(admin.request_expiry().await),
         Request::Decide {
             id,
             decision,

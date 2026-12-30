@@ -1,4 +1,4 @@
-//! requester-side app memberships, kept in local social storage rather than the sync datasets.
+//! requester-side app inventory; sharing it with an own device does not grant app access.
 
 use serde::{Deserialize, Serialize};
 
@@ -6,12 +6,12 @@ use crate::{
     identity::PeerKey,
     record::RecordLimits,
     social::{OpaqueSocialRecord, RecordId, SocialStore, SocialStoreError, UnixMillis},
+    sync::messages::JOINED_APP_KIND as KIND,
 };
 
 use super::super::{Context, PeerCore, PeerError};
 
-const KIND: &str = "peer_joined_app";
-const VERSION: u32 = 1;
+pub(in crate::peer::core) const VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, zod_gen_derive::ZodSchema)]
 #[non_exhaustive]
@@ -24,7 +24,7 @@ pub struct JoinedApp {
 }
 
 fn key(authority: &PeerKey, app: &str) -> Result<RecordId, PeerError> {
-    if app.is_empty() || app.chars().count() > 256 {
+    if app.is_empty() || app.chars().count() > crate::protocol::kinds::app_leave::MAX_APP_ID_CHARS {
         return Err(PeerError::Invalid("invalid joined app id"));
     }
     let authority = authority
@@ -37,8 +37,15 @@ fn decode(row: OpaqueSocialRecord) -> Option<JoinedApp> {
     if row.v != VERSION || row.deleted_at.is_some() {
         return None;
     }
-    let app: JoinedApp = serde_json::from_value(row.value).ok()?;
-    (key(&app.authority, &app.app).ok()? == row.id).then_some(app)
+    checked_value(row.id.as_str(), &row.value)
+}
+
+pub(in crate::peer::core) fn checked_value(
+    id: &str,
+    value: &serde_json::Value,
+) -> Option<JoinedApp> {
+    let app = JoinedApp::deserialize(value).ok()?;
+    (key(&app.authority, &app.app).ok()?.as_str() == id).then_some(app)
 }
 
 async fn list(store: &dyn SocialStore) -> Result<Vec<JoinedApp>, PeerError> {
@@ -46,6 +53,27 @@ async fn list(store: &dyn SocialStore) -> Result<Vec<JoinedApp>, PeerError> {
     let rows = tx.list_opaque(KIND, RecordLimits::DEFAULT).await;
     tx.rollback_checked().await?;
     Ok(rows?.into_iter().filter_map(decode).collect())
+}
+
+/// the live joined apps inside the caller's transaction, strictly: a retained tombstone is
+/// skipped, but a live row of another version or with an invalid value is an error, so a
+/// backup cannot pass off a partial inventory as complete.
+#[cfg(feature = "backup")]
+pub(in crate::peer::core) async fn list_in(
+    tx: &mut dyn crate::social::SocialTransaction,
+) -> Result<Vec<JoinedApp>, PeerError> {
+    let mut apps = Vec::new();
+    for row in tx.list_opaque(KIND, RecordLimits::DEFAULT).await? {
+        if row.deleted_at.is_some() {
+            continue;
+        }
+        let app = (row.v == VERSION)
+            .then(|| checked_value(row.id.as_str(), &row.value))
+            .flatten()
+            .ok_or(PeerError::Invalid("unreadable joined app record"))?;
+        apps.push(app);
+    }
+    Ok(apps)
 }
 
 pub(super) async fn contains(
@@ -66,6 +94,7 @@ async fn change(
     app: &str,
     now: UnixMillis,
     join: bool,
+    sync: Option<&Context>,
 ) -> Result<bool, PeerError> {
     let id = key(authority, app)?;
     let limits = RecordLimits::DEFAULT;
@@ -81,7 +110,7 @@ async fn change(
                 .is_some_and(|row| row.deleted_at.is_none())
                 == join
             {
-                return Ok(false);
+                return Ok((false, None));
             }
             let revision = previous.as_ref().map(|row| row.revision);
             let now_ms = now.get();
@@ -105,16 +134,32 @@ async fn change(
                 value,
             )
             .map_err(PeerError::Invalid)?;
+            let stamp = match sync {
+                Some(ctx) if ctx.sync_options().is_some() => Some(
+                    ctx.stamp_joined_app(tx.as_mut(), previous.as_ref(), &row, now)
+                        .await?,
+                ),
+                _ => None,
+            };
             tx.compare_exchange_opaque(KIND, &id, revision, row, limits)
                 .await?;
-            Ok(true)
+            Ok((true, stamp))
         }
         .await;
         let outcome = match result {
-            Ok(true) => tx.commit().await.map(|()| true).map_err(PeerError::from),
+            Ok((true, stamp)) => tx
+                .commit()
+                .await
+                .map(|()| {
+                    if let (Some(ctx), Some(stamp)) = (sync, stamp) {
+                        ctx.queue_sync(vec![stamp]);
+                    }
+                    true
+                })
+                .map_err(PeerError::from),
             otherwise => {
                 tx.rollback_checked().await?;
-                otherwise
+                otherwise.map(|_| false)
             }
         };
         if !matches!(
@@ -140,6 +185,7 @@ pub(in crate::peer::core) async fn accept(
         app,
         ctx.options.clock.now(),
         true,
+        Some(ctx),
     )
     .await
 }
@@ -157,6 +203,7 @@ impl PeerCore {
             app,
             self.inner.options.clock.now(),
             false,
+            Some(&self.inner),
         )
         .await?
         {
@@ -182,16 +229,18 @@ mod tests {
         let store = open();
         for app in &fixture {
             assert!(
-                change(&store, &app.authority, &app.app, app.joined_at, true)
+                change(&store, &app.authority, &app.app, app.joined_at, true, None)
                     .await
                     .unwrap()
             );
         }
         let alice = &fixture[0];
         let later = UnixMillis::new(alice.joined_at.get() + 30).unwrap();
-        assert!(!change(&store, &alice.authority, &alice.app, later, true)
-            .await
-            .unwrap());
+        assert!(
+            !change(&store, &alice.authority, &alice.app, later, true, None)
+                .await
+                .unwrap()
+        );
         drop(store);
         let store = open();
         assert_eq!(list(&store).await.unwrap(), fixture);
@@ -199,9 +248,11 @@ mod tests {
             .await
             .unwrap());
         assert!(!contains(&store, &alice.authority, "other").await.unwrap());
-        assert!(change(&store, &alice.authority, &alice.app, later, false)
-            .await
-            .unwrap());
+        assert!(
+            change(&store, &alice.authority, &alice.app, later, false, None)
+                .await
+                .unwrap()
+        );
         assert!(!contains(&store, &alice.authority, &alice.app)
             .await
             .unwrap());

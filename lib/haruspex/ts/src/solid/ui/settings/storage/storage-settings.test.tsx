@@ -94,4 +94,16 @@ describe("storage settings", () => {
       await vi.waitFor(() => expect(view.host.querySelector('[role="status"]')?.textContent).toMatch(/freed.*0/));
     } finally { view.dispose(); }
   });
+
+  it("reads as stored data with no deletion when no delete handler is given", () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => <StorageSettings report={report} />, host);
+    try {
+      expect(host.querySelectorAll("button")).toHaveLength(0);
+      expect(host.textContent).toContain(t("storage-used-on-device"));
+      expect(host.textContent).toContain(t("storage-stored-data-note"));
+      expect(host.textContent).not.toContain(t("storage-chunk-old-chat"));
+    } finally { dispose(); host.remove(); }
+  });
 });

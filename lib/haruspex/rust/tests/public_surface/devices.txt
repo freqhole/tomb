@@ -24,6 +24,7 @@ use admit_device_ops
 use create_add_key
 use create_genesis
 use create_remove_key
+use create_rename_key
 use create_restore_key
 use derive_device_set
 use device_op_id

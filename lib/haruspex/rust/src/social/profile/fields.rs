@@ -4,8 +4,9 @@
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
 pub const PROFILE_DISPLAY_NAME_MAX_CHARS: usize = 64;
-pub const PROFILE_BIO_MAX_CHARS: usize = 500;
-pub const PROFILE_BIO_MAX_LINES: usize = 8;
+pub const PROFILE_BIO_MAX_CHARS: usize = 2_000;
+/// default application bounds do not limit lines beyond the character cap.
+pub const PROFILE_BIO_MAX_LINES: usize = PROFILE_BIO_MAX_CHARS;
 pub const PROFILE_AVATAR_MAX_BYTES: usize = 1_474_560;
 pub const PROFILE_HANDLE_MIN_CHARS: usize = 2;
 pub const PROFILE_HANDLE_MAX_CHARS: usize = 32;
@@ -226,9 +227,6 @@ pub fn validate_bio(value: &str) -> Result<String, ProfileRulesError> {
     let normalized = value.trim();
     if normalized.chars().count() > PROFILE_BIO_MAX_CHARS {
         return Err(ProfileRulesError::BioTooLong);
-    }
-    if normalized.split('\n').count() > PROFILE_BIO_MAX_LINES {
-        return Err(ProfileRulesError::BioTooManyLines);
     }
     Ok(normalized.to_owned())
 }

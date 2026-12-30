@@ -7,7 +7,7 @@
 
 import { z } from "zod";
 import { peerKeyText } from "../../../devices/schema.js";
-import { DEFAULT_RECORD_LIMITS, measureJson } from "../../../record/extra.js";
+import { DEFAULT_RECORD_LIMITS } from "../../../record/extra.js";
 import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../../../social/core/contracts.js";
 import type { JsonValue } from "../../../social/policy/validate.js";
 import { SOCIAL_LIMIT_BOUNDS } from "../../../social/core/limits.js";
@@ -19,23 +19,18 @@ import {
   CHAT_CONTENT_TYPE, ciphertextFromSealed, type ChatCarrierEnvelope, type ChatCursor, type ChatMessageStatus,
   type StoredChatMessage,
 } from "../../chat.js";
+import { ChatMessageStatusSchema } from "../../codegen/schema.js";
 import {
-  ChatDeletionSchema, ChatEditedSchema, ChatMessageStatusSchema, ChatReactionSchema, ChatReplySchema,
-  ChatReplyStateSchema, StoredChatMessageSchema,
-} from "../../codegen/schema.js";
-import { CHAT_EDIT_MAX, CHAT_EXT_MAX, hexId, pairThread, parse, type ChatContent, type Reply } from "./content.js";
+  chatEditRevisionSchema as editRevision, chatIdSchema as chatId, chatMessageSchema, chatTimestampSchema as at,
+} from "../../schema.js";
+import { hexId, pairThread, parse, type ChatContent, type Reply } from "./content.js";
 import { hide, projectReactions, reaction, type ChatHistoryEntry, type ReactionRegister } from "./apply.js";
+
+export { textLength } from "../../schema.js";
 
 export const CHAT_OUTBOX = "chat-message";
 export const THREAD_KIND = "chat_thread";
 export const MESSAGE_KIND = "chat_message";
-
-const chatId = z.string().min(1).max(128);
-const at = z.int().nonnegative();
-const editRevision = z.int().min(1).max(CHAT_EDIT_MAX);
-
-/** characters as a person counts them: code points, not utf-16 units. */
-export const textLength = (text: string): number => [...text].length;
 
 const threadBody = z.strictObject({
   threadId: chatId,
@@ -51,27 +46,6 @@ export function pairPeer({ members }: ThreadRecord, me: PeerKey): PeerKey | unde
   if (members.length !== 2) return undefined;
   return a === me && b !== me ? b : b === me && a !== me ? a : undefined;
 }
-
-const extBody = z.record(z.string(), z.unknown()).refine((ext) => {
-  const size = measureJson(ext);
-  return size.bytes <= CHAT_EXT_MAX && size.depth <= DEFAULT_RECORD_LIMITS.maxDepth;
-});
-
-// rust's `StoredChatMessage` with this store's bounds; every optional field is omitted, never null.
-export const chatMessageSchema = StoredChatMessageSchema.extend({
-  id: chatId,
-  threadId: chatId,
-  author: peerKeyText,
-  sentAt: at,
-  text: z.string().refine((text) => textLength(text) <= SOCIAL_LIMIT_BOUNDS.chatText.max),
-  contentType: z.literal(CHAT_CONTENT_TYPE),
-  reply: ChatReplySchema.extend({ to: chatId, quote: z.string().optional(), state: ChatReplyStateSchema.optional() }).strict().optional(),
-  reactions: z.array(ChatReactionSchema.extend({ by: z.array(peerKeyText) }).strict()).optional(),
-  ext: extBody.optional(),
-  edited: ChatEditedSchema.extend({ at, count: editRevision }).strict().optional(),
-  deleted: ChatDeletionSchema.extend({ at }).strict().optional(),
-  status: ChatMessageStatusSchema.optional(),
-}).strict();
 
 const historyBody = z.strictObject({
   message: chatMessageSchema,

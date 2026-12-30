@@ -17,6 +17,7 @@ use haruspex::{
         AppData, AppSend, Clock, PeerCore, PeerSnapshot, RandomIds, SystemClock, TransportStatus,
     },
     social::{Reachability, UnixMillis},
+    sqlite::{self, admin::SqliteAdminAuthority},
     testing::{
         peer::{
             load_persona, parse_duration, start_persona, ActionFuture, AppAction, HostAction,
@@ -86,7 +87,7 @@ pub(crate) fn register_cast_actions(actions: &mut AppActions, authority: PeerKey
         }) as ActionFuture
     });
     actions
-        .entry("necropolis".to_owned())
+        .entry(APP.to_owned())
         .or_default()
         .insert("paint".to_owned(), paint);
 }
@@ -155,7 +156,7 @@ impl CastApps {
         let dir = root.join("apps/wall");
         let mut options = BootstrapOptions::new(&dir);
         let wall = Arc::new(WallHost::prepare(&mut options, &dir.join("authority")).await?);
-        let wall_peer = open_peer(options, CreateIdentityInput::new("necropolis wall")).await?;
+        let wall_peer = open_peer(options, CreateIdentityInput::new(APP)).await?;
         let snapshot = wall_peer.snapshot().await?;
         wall.seed(
             &snapshot.social.local_peer,
@@ -279,7 +280,7 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
     let mut members = JoinSet::new();
     let mut wall_friendships = JoinSet::new();
     let result = async {
-        let wall_link = describe_link("wall", &wait_online(&apps.wall_peer).await?)?;
+        let wall_link = describe_link(APP, &wait_online(&apps.wall_peer).await?)?;
         let mut lines = Vec::new();
         let mut cast_links = Vec::new();
         for name in selected {
@@ -293,15 +294,13 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
                 routes.clone(),
             )
             .await?;
-            let role = match name {
-                "sluggo" => Role::Viewer,
-                "fritzi" => Role::Blocked,
-                _ => Role::Member,
-            };
             let member_peer = member.peer.as_ref().ok_or("cast member has no peer")?.clone();
-            let member_key = wall
-                .seed_cast_member(&member_peer, &owners.keys, role)
-                .await?;
+            let member_key = member_peer.snapshot().await?.social.local_peer;
+            // fritzi starts as a friend without app access so she can ask for it.
+            if name != "fritzi" || owners.keys.contains(&member_key) {
+                let role = if name == "sluggo" { Role::Viewer } else { Role::Member };
+                wall.seed_cast_member(&member_peer, &owners.keys, role).await?;
+            }
             wall_allowed.lock().await.insert(member_key);
             let wall_peer = apps.wall_peer.clone();
             let member_name = name.to_owned();
@@ -321,8 +320,7 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
             });
         }
         // the necropolis apps read this file in local development to find the wall.
-        let links_json =
-            serde_json::json!({ "v": 1, "cast": cast_links, "apps": { "wall": wall_link.json } });
+        let links_json = cast_manifest(cast_links, wall_link.json);
         fs::write(root.join("links.json"), format!("{links_json:#}\n"))?;
         if links {
             println!("{}\napps\n{}", lines.join("\n"), wall_link.line);
@@ -330,7 +328,7 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
             for line in lines {
                 tracing::info!("{line}");
             }
-            tracing::info!(app = "wall", "{}", wall_link.line);
+            tracing::info!(app = APP, "{}", wall_link.line);
         }
         tokio::select! {
             result = tokio::signal::ctrl_c() => result?,
@@ -487,6 +485,15 @@ impl Member {
         let mut options = BootstrapOptions::new(&self.data_dir);
         options.clock = Some(self.clock.clone());
         options.ids = Some(self.ids.clone());
+        // use the bootstrap request store without hosting any app on a cast member.
+        options.admin_authority = Some(Arc::new(SqliteAdminAuthority::new(
+            sqlite::open(&self.data_dir).await?,
+            Vec::new(),
+            self.clock.clone(),
+            Arc::new(crate::wall::WallKnockEvents),
+            None,
+            Vec::new(),
+        )));
         let peer = open_peer(options, self.profile.clone()).await?;
         let snapshot = wait_online(&peer).await?;
         self.cast
@@ -524,7 +531,7 @@ impl Member {
         let director: PersonaDirector = Arc::new(move |author, target, command| {
             let routes = routes.clone();
             Box::pin(async move {
-                if target == "wall" {
+                if target == APP {
                     return match routes.wall {
                         Some(wall) => wall.run(&author, &command).await.map(Some),
                         None => Ok(None),
@@ -675,6 +682,10 @@ async fn open_peer(
 struct Link {
     line: String,
     json: Value,
+}
+
+fn cast_manifest(cast: Vec<Value>, wall_link: Value) -> Value {
+    json!({ "v": 1, "cast": cast, "apps": { (APP): wall_link } })
 }
 
 fn describe_link(name: &str, snapshot: &PeerSnapshot) -> Result<Link, Error> {

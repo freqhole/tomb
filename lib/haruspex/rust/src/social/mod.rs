@@ -22,6 +22,7 @@ pub use self::core::contract::{
     RelayQueueItem, SocialDelta, SocialError, SocialRecord, SocialScope, SocialServiceResult,
     SocialSnapshot, SocialStore, SocialStoreError, SocialTransaction,
 };
+pub(crate) use self::core::contract::{STORED_DECISION_CLAIMS, STORED_RATE_WINDOWS};
 pub use self::core::decision::{
     claim_id_for_target, claim_id_lookup_key, decision_ids_for, lock_target_for,
     record_id_lookup_key, request_id_lookup_key, DecisionClaim, DecisionIds, FriendOutcomeProfile,
@@ -48,6 +49,7 @@ pub use access::scope::{
     grants_from_records, grants_from_records_with_policy, AppGrantBody, Caller, Scope, ScopedVerb,
     Verb,
 };
+pub(crate) use core::decision::valid_request_intro;
 pub use friend::blocked::{
     list_blocked, BlockedCursor, BlockedPage, BlockedPeer, BlockedQuery, DEFAULT_BLOCKED_LIMIT,
     MAX_BLOCKED_LIMIT,
@@ -65,6 +67,7 @@ pub use policy::{
 };
 pub use profile::contact::Contact;
 pub use profile::contact_profile::ContactProfile;
+pub(crate) use profile::contact_profile::REQUEST_PROFILE_KEY;
 pub(crate) use profile::fields::is_avatar_reference;
 pub use profile::fields::{
     default_profile_policy, evaluate_profile_disclosure, validate_avatar, validate_bio,

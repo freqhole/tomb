@@ -453,14 +453,8 @@ impl PeerAdmin<'_> {
             return Err(AdminError::NotFound);
         }
         let access = self.access.as_ref().ok_or(AdminError::NotImplemented)?;
-        let (title, relay_hints, inviter) = access.admin_invite_metadata(&self.resource.id).await?;
-        Ok(AdminInvitePayload::Invite {
-            node_id: self.actor.clone(),
-            resource_id: self.resource.id.clone(),
-            code: row.code,
-            title,
-            relay_hints,
-            inviter,
-        })
+        access
+            .admin_invite_payload(&self.resource.id, row.code)
+            .await
     }
 }

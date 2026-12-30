@@ -1,6 +1,6 @@
 // a peer's relay loops: handing undelivered friend statements to relays, pushing held items and
-// the outcome outbox to a peer that proved reachable, and announcing itself on start and after a
-// long gap so relays push what waits for it. every exchange is one negotiated session.
+// the outcome outbox to a peer that proved reachable, and announcing itself on start, on coming back
+// online and after a long gap so relays push what waits for it. every exchange is one negotiated session.
 
 import { base64url, fromBase64url } from "../../../identity/foundation/base64url.js";
 import type { PeerKey } from "../../../identity/index.js";
@@ -120,6 +120,9 @@ export function createRelay(ctx: CoreContext): Relay {
   const pushing = new Set<string>();
   const pulls = new Set<() => void>();
   let watcher: Cancel | undefined;
+  let online: Cancel | undefined;
+  /** the transport came back online since the last watch tick. */
+  let rejoined = false;
   let closed = false;
   let refreshing: Promise<void> | undefined;
   const visible = () => !closed && ctx.reachability !== "nobody";
@@ -304,7 +307,8 @@ export function createRelay(ctx: CoreContext): Relay {
     await refreshAppProviders(relay, [app], true);
   }
 
-  async function discover(): Promise<void> {
+  /** with `strangersOnly`, a visible peer skips friend relays: they hear our presence and push then. */
+  async function discover(strangersOnly = false): Promise<void> {
     const configured = await relays();
     if (!visible()) {
       for (const peer of configured) {
@@ -318,6 +322,7 @@ export function createRelay(ctx: CoreContext): Relay {
     for (const peer of configured) {
       if (!visible()) break;
       if (peer === ctx.key) continue;
+      if (strangersOnly && liveEdge(await ctx.readSender(peer), peer)?.status === "accepted") continue;
       const session = await openSession(ctx, peer);
       if (session === "silent") silent.add(peer);
       if (typeof session === "string") continue;
@@ -338,8 +343,13 @@ export function createRelay(ctx: CoreContext): Relay {
       ctx.track(Promise.resolve().then(async () => {
         if (closed) return;
         watch();
+        const announce = rejoined;
+        rejoined = false;
         if (ctx.clock.now() - due > LONG_GAP_MS) await refresh();
-        else await refreshRegisteredAppProviders();
+        else {
+          if (announce) await discover(true);
+          await refreshRegisteredAppProviders();
+        }
         await ctx.sealed?.tick();
       }));
     });
@@ -473,10 +483,13 @@ export function createRelay(ctx: CoreContext): Relay {
     start() {
       ctx.track(refresh());
       watch();
+      // the next watch tick announces to relays that are not friends, so they push what waits for us.
+      online = ctx.options.transport.subscribeStatus?.(status => { rejoined ||= status === "online"; });
     },
     close() {
       closed = true;
       watcher?.();
+      online?.();
       for (const cancel of pulls) cancel();
     },
   };

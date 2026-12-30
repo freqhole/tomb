@@ -13,7 +13,7 @@
       "script": "npm run build",
       "cwd": "../../shell"
     },
-    "frontendDist": "../../web/dist"
+    "frontendDist": "../dist"
   },
   "app": {
     "windows": [

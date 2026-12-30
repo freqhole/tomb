@@ -20,6 +20,19 @@ export interface PersonView extends PresentationCard {
   ext?: Readonly<Record<string, number>>;
   /** the status line a friend shows us (or our own), while it has not been cleared. */
   status?: ProfileStatus;
+  /** a contact card shown only in this request or receipt, not the person's directory profile. */
+  profile?: ContactProfile;
+}
+
+export function withRequestProfile(person: PersonView, profile?: ContactProfile): PersonView {
+  if (!profile) return person;
+  const name = profile.name || person.name;
+  return {
+    ...person, profile, name,
+    initials: profile.name ? name.split(/\s+/).slice(0, 2).map(word => [...word][0] ?? "").join("").toUpperCase() : person.initials,
+    bio: profile.bio, avatar: profile.avatar ?? undefined, picture: profile.avatar,
+    accent: profile.accent, description: "", status: undefined,
+  };
 }
 
 export interface AddFriendViewModel {

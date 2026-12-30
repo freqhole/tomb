@@ -21,8 +21,8 @@ const ownedGroup = {
   ],
   pendingInvites: [],
 };
-const invite = { id: "invite-one", group: { ...groupCard, role: "member" as const } };
-const secondInvite = { id: "invite-two", group: { ...groupCard, name: "neighbors", role: "member" as const } };
+const invite = { id: "invite-one", group: { ...groupCard, role: "member" as const }, receivedAt: Date.UTC(2026, 8, 1) };
+const secondInvite = { id: "invite-two", group: { ...groupCard, name: "neighbors", role: "member" as const }, receivedAt: Date.UTC(2026, 8, 2) };
 const friendList = {
   groups: [{ id: "all", heading: "all", friends: [
     { person: sluggo, presence: "online" },
@@ -223,6 +223,9 @@ it("accepts or declines invitations from the inbox card", async () => {
     <GroupInvitations invitations={snapshot([], [], [invite, secondInvite]).invites} groups={groups} />
   </UiI18nProvider>, host);
   try {
+    expect(Array.from(host.querySelectorAll("time"), time => time.dateTime)).toEqual([
+      "2026-09-01T00:00:00.000Z", "2026-09-02T00:00:00.000Z",
+    ]);
     const accept = host.querySelector<HTMLButtonElement>('[data-tour="group-invitation-accept"]')!;
     const decline = host.querySelectorAll<HTMLButtonElement>('[data-variant="secondary"]')[1];
     accept.click();

@@ -4,20 +4,36 @@ use serde_json::Value;
 use super::hlc::{parse_hlc, MAX_CLOCK_SKEW_MS};
 use crate::devices::DeviceOp;
 use crate::identity::PeerKey;
-use crate::protocol::{KindEntry, RegisteredKind};
+use crate::protocol::{kinds::app_leave::MAX_APP_ID_CHARS, KindEntry, RegisteredKind};
+use crate::record::RecordLimits;
 
 pub const DEVICE_SYNC_FEATURE: &str = "device-sync";
 /// 3 adds per-label clocks on friend edges (`alias_hlc`, `tag_hlc`) and the answer side sending back
 /// what its merge changed; a session below 3 sends the old shape.
 /// 4 adds chat read markers (`chat_read`, one per thread). 5 adds requester ignore markers.
 /// 6 adds per-entry inbox state; notification policy is an additive settings field.
-/// 7 adds per-thread chat mute state.
-pub const DEVICE_SYNC_VERSION: u32 = 7;
+/// 7 adds per-thread chat mute state. 8 adds joined-app rows and tombstones.
+pub const DEVICE_SYNC_VERSION: u32 = JOINED_APP_VERSION;
+pub(crate) const JOINED_APP_VERSION: u32 = 8;
+pub(crate) const JOINED_APP_KIND: &str = "peer_joined_app";
 pub(crate) const LABEL_CLOCKS_VERSION: u32 = 3;
 pub(crate) const MAX_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_ITEMS: usize = 500;
 pub(crate) const MAX_RECORDS: usize = 200;
+pub(crate) const MAX_HOSTED_APPS: usize = 128;
+pub(crate) const MAX_HOSTED_APPS_BYTES: usize = 16 * 1024;
 const MAX_OPS: usize = 1000;
+
+pub(crate) fn valid_hosted_app(app: &str) -> bool {
+    !app.is_empty() && app.chars().count() <= 256
+}
+
+pub(crate) fn valid_hosted_apps(apps: &[String]) -> bool {
+    apps.len() <= MAX_HOSTED_APPS
+        && apps.iter().all(|app| valid_hosted_app(app))
+        && apps.windows(2).all(|pair| pair[0] < pair[1])
+        && serde_json::to_vec(apps).is_ok_and(|bytes| bytes.len() <= MAX_HOSTED_APPS_BYTES)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +49,7 @@ pub enum SyncKind {
     ChatMute,
     IgnoredIdentity,
     InboxEntryState,
+    PeerJoinedApp,
 }
 
 impl SyncKind {
@@ -43,6 +60,7 @@ impl SyncKind {
             Self::ChatMute => version >= 7,
             Self::IgnoredIdentity => version >= 5,
             Self::InboxEntryState => version >= 6,
+            Self::PeerJoinedApp => version >= JOINED_APP_VERSION,
             _ => true,
         }
     }
@@ -54,7 +72,17 @@ pub struct SyncItem {
 }
 
 impl SyncItem {
-    fn bounded(&self) -> bool {
+    pub(crate) fn bounded(&self) -> bool {
+        if self.kind == SyncKind::PeerJoinedApp {
+            return self.id.len() <= RecordLimits::DEFAULT.max_bytes
+                && self.id.split_once('/').is_some_and(|(authority, app)| {
+                    !app.is_empty()
+                        && app.chars().count() <= MAX_APP_ID_CHARS
+                        && PeerKey::parse(authority)
+                            .and_then(|key| key.canonical_text())
+                            .is_ok_and(|key| key == authority)
+                });
+        }
         !self.id.is_empty() && self.id.encode_utf16().count() <= 256
     }
 }
@@ -95,6 +123,8 @@ pub enum SyncMessageBody {
         #[serde(skip_serializing_if = "Option::is_none")]
         more: Option<bool>,
         page: u64,
+        #[serde(rename = "hostedApps", skip_serializing_if = "Option::is_none")]
+        hosted_apps: Option<Vec<String>>,
     },
     #[serde(rename = "haruspex:sync-want")]
     Want { items: Vec<SyncItem> },
@@ -130,12 +160,20 @@ fn within_bounds(message: &SyncMessage) -> bool {
     let fits_frame = || serde_json::to_vec(message).is_ok_and(|bytes| bytes.len() <= MAX_BYTES);
     message.v == 1
         && match &message.body {
-            SyncMessageBody::Summary { items, page, .. } => {
+            SyncMessageBody::Summary {
+                items,
+                page,
+                hosted_apps,
+                ..
+            } => {
                 *page < (1 << 53)
                     && items.len() <= MAX_ITEMS
                     && items.iter().all(|row| {
                         row.item.bounded() && (row.hlc.is_empty() || parse_hlc(&row.hlc).is_some())
                     })
+                    && hosted_apps
+                        .as_ref()
+                        .is_none_or(|apps| *page == 0 && valid_hosted_apps(apps))
             }
             SyncMessageBody::Want { items } => {
                 items.len() <= MAX_ITEMS && items.iter().all(SyncItem::bounded)
@@ -248,3 +286,36 @@ pub(crate) static SYNC_MESSAGE_KINDS_V2: &[KindEntry<SyncMessage>] = &registry::
 pub(crate) static SYNC_MESSAGE_KINDS_V4: &[KindEntry<SyncMessage>] = &registry::<4>();
 pub(crate) static SYNC_MESSAGE_KINDS_V5: &[KindEntry<SyncMessage>] = &registry::<5>();
 pub(crate) static SYNC_MESSAGE_KINDS_V6: &[KindEntry<SyncMessage>] = &registry::<6>();
+pub(crate) static SYNC_MESSAGE_KINDS_V7: &[KindEntry<SyncMessage>] = &registry::<7>();
+pub(crate) static SYNC_MESSAGE_KINDS_V8: &[KindEntry<SyncMessage>] =
+    &registry::<JOINED_APP_VERSION>();
+
+#[cfg(test)]
+#[test]
+fn linked_hosted_apps_summary_bounds() {
+    use crate::identity::Ed25519Signer;
+    use serde_json::json;
+
+    let claimant = Ed25519Signer::from_seed(&[15; 32]);
+    let mut body = json!({
+        "type": "haruspex:sync-summary", "identity": claimant.key(), "items": [],
+        "page": 0, "more": false, "hostedApps": ["app-a", "app-b"],
+    });
+    assert!(decode::<6>(body.clone()).is_ok());
+    body["page"] = json!(1);
+    assert!(decode::<6>(body.clone()).is_err());
+    body["page"] = json!(0);
+    for apps in [
+        json!(["app-a", "app-a"]),
+        json!([""]),
+        json!((0..=MAX_HOSTED_APPS)
+            .map(|i| format!("{i:03}"))
+            .collect::<Vec<_>>()),
+        json!((0..MAX_HOSTED_APPS)
+            .map(|i| format!("{i:03}{}", "x".repeat(200)))
+            .collect::<Vec<_>>()),
+    ] {
+        body["hostedApps"] = apps;
+        assert!(decode::<6>(body.clone()).is_err());
+    }
+}

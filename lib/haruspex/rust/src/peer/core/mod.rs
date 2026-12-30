@@ -37,6 +37,7 @@ pub(crate) mod seed_support {
 }
 mod settings;
 pub(super) mod shares;
+mod storage;
 #[cfg(test)]
 mod tests;
 mod timers;
@@ -88,8 +89,9 @@ pub use access::{
 pub use apps::{AppError, AppRegistration, PeerApps};
 #[cfg(feature = "backup")]
 pub use backup::{
-    BackupDatasetUsage, BackupEnabled, BackupHubUsage, BackupReason, BackupRestored, BackupState,
-    BackupStatus, BackupUsage, PeerBackup, PeerBackupError, PrfUnavailable,
+    BackupDatasetUsage, BackupEnabled, BackupExportSummary, BackupFile, BackupHubUsage,
+    BackupReason, BackupRestored, BackupState, BackupStatus, BackupUsage, ExportAvatar, PeerBackup,
+    PeerBackupError, PrfUnavailable,
 };
 #[cfg(feature = "test-utils")]
 pub(crate) use chat::chat_id;
@@ -114,19 +116,20 @@ pub use devices::link::host::{
 };
 pub(super) use devices::link::words as link_words;
 pub use devices::link::{DeviceLinkApproval, DeviceLinkError, PeerDeviceLink};
-pub use devices::sync::{DevicePlatform, PeerSyncOptions};
+pub use devices::sync::{DevicePlatform, LinkedHostedApp, PeerSyncOptions};
 pub(super) use devices::BridgeDeviceSnapshot;
 pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};
 pub use groups::{GroupCreateOptions, GroupError, GroupErrorCode, PeerGroupsSnapshot};
 pub use notifications::{InboxUndo, PeerInbox, PeerNotifications};
-pub use profile::{AvatarView, PeerProfile, ProfilePatch, ProfileUpdateError};
+pub use profile::{AvatarView, FriendHostedApp, PeerProfile, ProfilePatch, ProfileUpdateError};
 pub use reachability::version::VersionNotice;
 pub use relay::PreparedItem;
 pub use settings::{
-    BackupExportError, KnockAudience, PeerSettings, RelayUse, RequestsAnswer, SettingLock,
-    SettingLocks, SettingName, SettingsPatch,
+    KnockAudience, PeerSettings, RelayUse, RequestsAnswer, SettingLock, SettingLocks, SettingName,
+    SettingsPatch,
 };
 pub use shares::{PeerShares, ShareCounts, ShareDraft, ShareFailure, ShareFilter};
+pub use storage::{StorageKind, StorageKindUsage, StorageReport, StorageReportError};
 
 pub const PEER_CORE_APP: &str = "haruspex.peer-core";
 
@@ -339,6 +342,8 @@ pub struct PeerSnapshot {
     pub group_avatars: HashMap<String, AvatarView>,
     pub profile: PeerProfile,
     pub friend_profile_ext: HashMap<PeerKey, std::collections::BTreeMap<String, u64>>,
+    /// friend-visible hosted apps by authenticated request authority.
+    pub friend_hosted_apps: HashMap<PeerKey, Vec<FriendHostedApp>>,
     /// each friend's status while it has not passed its `clearAt`.
     pub friend_status: HashMap<PeerKey, crate::social::ProfileStatus>,
     pub version_notices: HashMap<PeerKey, VersionNotice>,
@@ -370,7 +375,7 @@ pub struct PeerCore {
     inner: Arc<Context>,
 }
 
-struct Context {
+pub(super) struct Context {
     options: PeerOptions,
     runtime: Handle,
     // settle each command before an eager reply can read its still-unapplied outbound record.
@@ -466,19 +471,9 @@ impl PeerCore {
         &self,
         resource: crate::peer::admin::AdminResource,
     ) -> Result<crate::peer::admin::PeerAdmin<'_>, crate::peer::admin::AdminError> {
-        use crate::peer::admin::{AdminError, PeerAdmin};
-        let options = &self.inner.options;
-        PeerAdmin::open(
-            options
-                .admin_authority
-                .clone()
-                .ok_or(AdminError::NotAdmin)?,
-            options.signer.key().clone(),
-            options.clock.clone(),
-            resource,
-            Some(self.access()),
-        )
-        .await
+        self.inner
+            .admin_for(self.inner.options.signer.key(), resource)
+            .await
     }
 
     pub fn open(options: PeerOptions) -> Result<Self, PeerError> {
@@ -667,6 +662,8 @@ impl PeerCore {
         };
         let (inbox, shares) = self.inner.inbox_counts(&social).await?;
         let (knocks_in, knocks_out) = self.inner.knock_records().await?;
+        let (friend_profile_ext, friend_hosted_apps) =
+            self.inner.friend_profile_ext(&social).await?;
         let snapshot = PeerSnapshot {
             name: profile.card.name.clone(),
             connection: if retired {
@@ -679,7 +676,8 @@ impl PeerCore {
                 .avatar_views(&state, &social, &profile.card)
                 .await?,
             group_avatars: self.inner.group_avatar_views().await?,
-            friend_profile_ext: self.inner.friend_ext_versions(&social).await?,
+            friend_profile_ext,
+            friend_hosted_apps,
             friend_status: self.inner.friend_statuses(&social).await?,
             version_notices: self.inner.versions.notices(),
             groups,
@@ -875,7 +873,7 @@ impl Context {
         Ok(())
     }
 
-    pub(super) async fn remember(&self, state: &mut State, peer: PeerKey) -> Result<(), PeerError> {
+    async fn remember(&self, state: &mut State, peer: PeerKey) -> Result<(), PeerError> {
         if state.known.contains(&peer) {
             return Ok(());
         }
@@ -895,6 +893,25 @@ impl Context {
             .devices
             .as_ref()
             .map_or_else(|| self.options.signer.key(), |devices| &devices.identity)
+    }
+
+    pub(super) async fn admin_for(
+        &self,
+        device: &PeerKey,
+        resource: crate::peer::admin::AdminResource,
+    ) -> Result<crate::peer::admin::PeerAdmin<'_>, crate::peer::admin::AdminError> {
+        use crate::peer::admin::{AdminError, PeerAdmin};
+        PeerAdmin::open(
+            self.options
+                .admin_authority
+                .clone()
+                .ok_or(AdminError::NotAdmin)?,
+            device.clone(),
+            self.options.clock.clone(),
+            resource,
+            Some(PeerAccess(self)),
+        )
+        .await
     }
 
     fn scope<'a>(&self, peers: impl IntoIterator<Item = &'a PeerKey>) -> SocialScope {

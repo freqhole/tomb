@@ -15,6 +15,23 @@ export const AclChangeSchema = z.object({
 });
 export type AclChange = z.infer<typeof AclChangeSchema>;
 
+export const AppLeaveReplySchema = z.object({
+  type: z.literal('haruspex:app-leave-reply'),
+  v: z.literal(1),
+  requestId: z.string().refine(s => [...s].length >= 1 && [...s].length <= 128),
+  app: z.string().refine(s => [...s].length >= 1 && [...s].length <= 256),
+  left: z.boolean()
+}).strict();
+export type AppLeaveReply = z.infer<typeof AppLeaveReplySchema>;
+
+export const AppLeaveRequestSchema = z.object({
+  type: z.literal('haruspex:app-leave-request'),
+  v: z.literal(1),
+  requestId: z.string().refine(s => [...s].length >= 1 && [...s].length <= 128),
+  app: z.string().refine(s => [...s].length >= 1 && [...s].length <= 256)
+}).strict();
+export type AppLeaveRequest = z.infer<typeof AppLeaveRequestSchema>;
+
 export const BlobOfferSchema = z.object({
   type: z.literal('blob-offer'),
   v: z.number().int().nonnegative().max(1).default(1),
@@ -247,7 +264,9 @@ export const InviteRequestSchema = z.object({
   requestId: z.string().max(64),
   op: z.enum(['inspect', 'redeem']),
   resourceId: z.string().min(1).max(256),
-  code: z.string().min(16).max(128)
+  code: z.string().min(16).max(128),
+  authority: FriendAuthorityWireSchema.optional(),
+  ext: ProfileExtSchema
 });
 export type InviteRequest = z.infer<typeof InviteRequestSchema>;
 
@@ -281,6 +300,7 @@ export const KnockRequestSchema = z.object({
   message: z.string(),
   scope: WireKnockScopeSchema,
   app: z.string().max(256).optional(),
+  authority: FriendAuthorityWireSchema.optional(),
   ext: ProfileExtSchema
 });
 export type KnockRequest = z.infer<typeof KnockRequestSchema>;
@@ -465,6 +485,21 @@ export const RelayTakenSchema = z.object({
   ids: z.array(z.string().min(1).max(128)).max(20)
 });
 export type RelayTaken = z.infer<typeof RelayTakenSchema>;
+
+export const RemoteAdminReplySchema = z.object({
+  type: z.literal('haruspex:admin-reply'),
+  v: z.literal(1),
+  result: z.discriminatedUnion('status', [z.object({ status: z.literal('ok'), value: z.unknown() }).strict(), z.object({ status: z.literal('unavailable') }).strict()])
+}).strict();
+export type RemoteAdminReply = z.infer<typeof RemoteAdminReplySchema>;
+
+export const RemoteAdminRequestSchema = z.object({
+  type: z.literal('haruspex:admin-request'),
+  v: z.literal(1),
+  method: z.literal('admin'),
+  params: z.record(z.string(), z.unknown())
+}).strict();
+export type RemoteAdminRequest = z.infer<typeof RemoteAdminRequestSchema>;
 
 export const SealTicketsOfferSchema = z.object({
   type: z.literal('haruspex:seal-tickets'),
