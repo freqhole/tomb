@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "hello haruspex",
+  "productName": "haruspex",
   "version": "0.1.0",
   "identifier": "dev.freqhole.haruspex-hello-tauri",
   "build": {
@@ -18,7 +18,7 @@
   "app": {
     "windows": [
       {
-        "title": "hello haruspex",
+        "title": "haruspex",
         "width": 1080,
         "height": 760
       }

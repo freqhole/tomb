@@ -5,11 +5,14 @@
 use serde_json::{json, Map, Value};
 
 use super::super::service::relay::{RelayEvent, RelayOriginBinding, RelayOriginVerifier};
+use crate::identity::PeerKey;
+use crate::protocol::codec::FriendSignature;
 
 mod authority;
 
 pub const FRIEND_REQUEST_DOMAIN: &str = "haruspex/friend-request/v1";
 pub const FRIEND_OUTCOME_DOMAIN: &str = "haruspex/friend-outcome/v1";
+pub const FRIEND_REMOVE_DOMAIN: &str = "haruspex/friend-remove/v1";
 
 fn pick(object: &Value, fields: &[&str]) -> Value {
     Value::Object(
@@ -54,6 +57,35 @@ pub fn statement_bytes(binding: &RelayOriginBinding) -> Result<Vec<u8>, serde_js
         }
     };
     crate::record::canonical_json(&statement).map(String::into_bytes)
+}
+
+/// RFC 8785 bytes of the statement `from` signs when it ends the friendship with `to`.
+pub fn removal_statement_bytes(
+    from: &PeerKey,
+    to: &PeerKey,
+    removed_at: i64,
+) -> Result<Vec<u8>, serde_json::Error> {
+    crate::record::canonical_json(&json!({
+        "domain": FRIEND_REMOVE_DOMAIN,
+        "from": from,
+        "to": to,
+        "removed_at": removed_at,
+    }))
+    .map(String::into_bytes)
+}
+
+/// a removal is taken only from the device that signed it, on its own stream.
+pub fn verify_removal(
+    signature: &FriendSignature,
+    from: &PeerKey,
+    to: &PeerKey,
+    removed_at: i64,
+    device: &PeerKey,
+) -> bool {
+    signature.by().unwrap_or(from) == device
+        && removal_statement_bytes(from, to, removed_at).is_ok_and(|bytes| {
+            crate::identity::verify_signature(device, &bytes, signature.signature())
+        })
 }
 
 /// verifies a friend statement's signature and any accompanying device authority.

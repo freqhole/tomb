@@ -55,6 +55,7 @@ fn fields(kind: &str) -> &'static [&'static str] {
         DEVICE_APPEARANCE => &["label", "icon"],
         "chat_read" => &["upTo"],
         "chat_mute" => &["muted"],
+        "chat_clear" => &["at"],
         JOINED_APP_KIND => &["value"],
         _ => &[],
     }
@@ -368,6 +369,16 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
                 && envelope.deleted_at.is_none()
                 && body.fields.get("muted").is_some_and(Value::is_boolean)
                 && body.field_hlc.contains_key("muted")
+        }
+        SyncKind::ChatClear => {
+            (1..=128).contains(&item.id.chars().count())
+                && envelope.deleted_at.is_none()
+                && body
+                    .fields
+                    .get("at")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|at| crate::social::UnixMillis::new(at).is_ok())
+                && body.field_hlc.contains_key("at")
         }
         SyncKind::InboxEntryState => {
             valid_inbox_id(&item.id)

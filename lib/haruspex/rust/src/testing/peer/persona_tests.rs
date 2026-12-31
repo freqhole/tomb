@@ -407,8 +407,8 @@ async fn shared_commands_manage_requests_and_route_director_calls() {
     // finish nancy's automatic answer to the seeded request before resetting the pair.
     flush(&source).await;
     network.settle().await.unwrap();
-    nancy.remove_friend(&fritzi_key).await.unwrap();
-    fritzi.remove_friend(&nancy_key).await.unwrap();
+    nancy.remove_friend(&fritzi_key, true).await.unwrap();
+    fritzi.remove_friend(&nancy_key, true).await.unwrap();
     network.settle().await.unwrap();
     first.add_friend(fritzi_key.clone(), None).await.unwrap();
     second.add_friend(fritzi_key.clone(), None).await.unwrap();

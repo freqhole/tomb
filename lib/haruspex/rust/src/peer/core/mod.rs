@@ -519,6 +519,7 @@ impl PeerCore {
                     outbound::FRIEND_OUTBOX,
                     Arc::new(outbound::FriendOutbox) as Arc<dyn outbox::OutboxHandler>,
                 ),
+                (outbound::REMOVE_OUTBOX, Arc::new(outbound::RemoveOutbox)),
                 (groups::GROUP_OUTBOX, Arc::new(groups::GroupOutbox)),
                 (relay::RELAY_OUTBOX, Arc::new(relay::RelayOutbox)),
                 (chat::CHAT_OUTBOX, Arc::new(chat::ChatOutbox)),

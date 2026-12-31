@@ -22,7 +22,7 @@ use super::{
     apply::ReactionRegister,
     content::{pair_thread, ChatContent, EditState, Reply, CHAT_EDIT_MAX, CHAT_EXT_MAX},
     ChatCarrierEnvelope, ChatCursor, ChatMessageStatus, ChatReplyState, Ciphertext,
-    StoredChatMessage, CHAT_CONTENT_TYPE,
+    StoredChatMessage, CHAT_CONTENT_TYPE, FRIENDSHIP_CONTENT_TYPE,
 };
 use crate::peer::core::{groups, PeerError};
 
@@ -63,11 +63,18 @@ fn valid_thread(body: &ThreadRecord) -> bool {
 }
 
 fn valid_message(message: &StoredChatMessage) -> bool {
+    let line = message.content_type == FRIENDSHIP_CONTENT_TYPE;
     chat_id(&message.id)
         && chat_id(&message.thread_id)
         && UnixMillis::new(message.sent_at).is_ok()
         && message.text.chars().count() <= SocialLimitName::ChatText.bounds().1
-        && message.content_type == CHAT_CONTENT_TYPE
+        && (message.content_type == CHAT_CONTENT_TYPE || line)
+        && (!line
+            || (message.deleted.is_some() || matches!(message.text.as_str(), "ended" | "again"))
+                && message.reply.is_none()
+                && message.ext.is_none()
+                && message.edited.is_none()
+                && message.status.is_none())
         && message.edited.as_ref().is_none_or(|edited| {
             (1..=u32::from(CHAT_EDIT_MAX)).contains(&edited.count)
                 && UnixMillis::new(edited.at).is_ok()
@@ -332,6 +339,9 @@ pub(in crate::peer::core) async fn export_messages(
                 "too many chat messages for a backup file",
             ))?;
             let mut message = read_record(entry, thread)?.message;
+            if message.content_type != CHAT_CONTENT_TYPE {
+                continue;
+            }
             message.status = None;
             message.ext = None;
             if message.deleted.is_some() {
@@ -364,7 +374,11 @@ pub(super) async fn latest_visible(
     tx: &mut dyn SocialTransaction,
     thread: &str,
 ) -> Result<Option<StoredChatMessage>, PeerError> {
-    match latest_record(tx, thread, |record| record.message.deleted.is_none()).await? {
+    match latest_record(tx, thread, |record| {
+        record.message.deleted.is_none() && record.message.content_type == CHAT_CONTENT_TYPE
+    })
+    .await?
+    {
         Some(record) => {
             let read = recipient_read(tx, thread).await?;
             project_message(tx, record.message, read.as_ref())
@@ -375,10 +389,12 @@ pub(super) async fn latest_visible(
     }
 }
 
-pub(super) async fn clear_history(
+/// hides every message, or only those sent at or before `until`.
+pub(in crate::peer::core) async fn clear_history(
     tx: &mut dyn SocialTransaction,
     thread: &str,
     now: UnixMillis,
+    until: Option<i64>,
 ) -> Result<Vec<String>, PeerError> {
     let mut changed = Vec::new();
     let mut cursor = None;
@@ -386,7 +402,7 @@ pub(super) async fn clear_history(
         let (entries, next) = history_batch(tx, thread, cursor).await?;
         for entry in entries {
             let mut record = read_record(entry, thread)?;
-            if record.hide(now) {
+            if until.is_none_or(|until| record.message.sent_at <= until) && record.hide(now) {
                 if !replace_message(tx, &record).await? {
                     return Err(PeerError::Invalid("chat message disappeared during clear"));
                 }
@@ -416,7 +432,8 @@ pub(super) async fn find_message(
 ) -> Result<Option<StoredChatMessage>, PeerError> {
     Ok(find_record(tx, thread, id)
         .await?
-        .map(|record| record.message))
+        .map(|record| record.message)
+        .filter(|message| message.content_type == CHAT_CONTENT_TYPE))
 }
 
 fn quote_key(thread: &str, reply: &str) -> String {

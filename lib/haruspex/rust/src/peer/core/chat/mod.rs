@@ -90,6 +90,8 @@ pub(super) use send::carry_all;
 pub(super) use send::{watch, ChatOutbox, CHAT_OUTBOX};
 
 pub const CHAT_CONTENT_TYPE: &str = "haruspex:chat";
+/// a quiet local line about the friendship (`ended` or `again`); never sent, edited or exported.
+pub const FRIENDSHIP_CONTENT_TYPE: &str = "haruspex:friendship";
 /// how many messages after the read marker are looked at to count unread ones.
 pub const CHAT_UNREAD_SCAN: usize = 100;
 
@@ -858,6 +860,7 @@ fn validate(
     mutation: &Mutation,
 ) -> Result<(), ChatError> {
     if record.message.author != *ctx.key()
+        || record.message.content_type != CHAT_CONTENT_TYPE
         || record.message.deleted.as_ref().is_some_and(|deleted| {
             deleted.scope == ChatDeleteScope::Me || matches!(mutation, Mutation::Edit(_))
         })

@@ -11,10 +11,16 @@ use crate::social::{
 
 use super::{
     apply::cursor_key,
-    records::{clear_history, latest_visible, list_threads, load_thread, page_messages},
+    content::{friendship_id, pair_thread},
+    records::{
+        clear_history, latest_record, latest_visible, list_threads, load_thread, page_messages,
+        put_record, ChatHistoryEntry,
+    },
     ChatCursor, ChatError, ChatErrorCode, ChatEvent, ChatPage, Context, PeerChat, PeerChatSnapshot,
     PeerError, SealStatus, StoredChatMessage, ThreadSummary, CHAT_UNREAD_SCAN,
+    FRIENDSHIP_CONTENT_TYPE,
 };
+use crate::{identity::PeerKey, social::UnixMillis};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 #[serde(deny_unknown_fields)]
@@ -154,6 +160,97 @@ pub(super) async fn known_thread(ctx: &Context, thread: &str) -> Result<(), Chat
 }
 
 impl Context {
+    /// clears the conversation with a removed friend up to `until`, as a sibling's removal asked.
+    pub(in crate::peer::core) async fn clear_chat_until(
+        &self,
+        thread: &str,
+        until: UnixMillis,
+    ) -> Result<(), PeerError> {
+        let notifications = self.notification_guard().await;
+        let mutation = self.chat.mutation.lock().await;
+        let now = self.options.clock.now();
+        let messages = in_tx!(self, |tx| {
+            if load_thread(tx, thread).await?.is_none() {
+                return Ok(Vec::new());
+            }
+            clear_history(tx, thread, now, Some(until.get())).await
+        })?;
+        let notices = self.clear_chat_notices(thread);
+        drop(notifications);
+        drop(mutation);
+        if notices || !messages.is_empty() {
+            for message in messages {
+                self.chat_emit(ChatEvent::Changed {
+                    thread: thread.to_owned(),
+                    message,
+                });
+            }
+            self.changed();
+        }
+        Ok(())
+    }
+
+    /// on removal: clears the conversation (and tells this identity's other devices) when
+    /// `delete`, otherwise marks where the friendship ended.
+    pub(in crate::peer::core) async fn end_conversation(
+        &self,
+        peer: &PeerKey,
+        delete: bool,
+    ) -> Result<(), PeerError> {
+        if !delete {
+            return self.friendship_line(peer, "ended").await;
+        }
+        let thread = pair_thread(self.key(), peer)?;
+        let now = self.options.clock.now();
+        self.clear_chat_until(&thread, now).await?;
+        if self.options.devices.is_some() {
+            self.write_chat_clear(&thread, now).await?;
+        }
+        Ok(())
+    }
+
+    /// a quiet local line (`ended` or `again`) in the conversation with `peer`, only when the
+    /// conversation still shows something and its last line is not already this one.
+    pub(in crate::peer::core) async fn friendship_line(
+        &self,
+        peer: &PeerKey,
+        text: &'static str,
+    ) -> Result<(), PeerError> {
+        let thread = pair_thread(self.key(), peer)?;
+        let now = self.options.clock.now();
+        let id = friendship_id(&thread, text, now);
+        let mutation = self.chat.mutation.lock().await;
+        let written = in_tx!(self, |tx| {
+            let last = latest_record(tx, &thread, |record| record.message.deleted.is_none()).await?;
+            if last.as_ref().is_none_or(|record| {
+                record.message.content_type == FRIENDSHIP_CONTENT_TYPE && record.message.text == text
+            }) {
+                return Ok(false);
+            }
+            let mut message =
+                StoredChatMessage::new(&id, &thread, self.key().clone(), now.get(), text);
+            message.content_type = FRIENDSHIP_CONTENT_TYPE.to_owned();
+            put_record(
+                tx,
+                &ChatHistoryEntry {
+                    message,
+                    nonce: id.clone(),
+                    edit: None,
+                },
+            )
+            .await
+        })?;
+        drop(mutation);
+        if written {
+            self.chat_emit(ChatEvent::Message {
+                thread,
+                message: id,
+            });
+            self.changed();
+        }
+        Ok(())
+    }
+
     pub(in crate::peer::core) async fn mark_viewed_thread(
         &self,
         thread: &str,
@@ -190,7 +287,7 @@ impl PeerChat<'_> {
             {
                 return Err(ChatError::not_found());
             }
-            Ok(clear_history(tx, thread, now).await?)
+            Ok(clear_history(tx, thread, now, None).await?)
         })?;
         let notices = ctx.clear_chat_notices(thread);
         drop(notifications);

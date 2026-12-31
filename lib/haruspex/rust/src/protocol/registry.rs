@@ -83,6 +83,7 @@ define_kinds![
     kinds::friend::FRIEND_ACCEPT,
     kinds::friend::FRIEND_ACCEPT_ACK,
     kinds::friend::FRIEND_REJECT,
+    kinds::friend::FRIEND_REMOVE,
     kinds::core::HEARTBEAT,
     kinds::core::OFFLINE_ANNOUNCEMENT,
     kinds::core::HELLO,

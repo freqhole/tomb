@@ -47,6 +47,15 @@ pub(crate) fn pair_thread(a: &PeerKey, b: &PeerKey) -> Result<String, PeerError>
     Ok(derived("haruspex/chat-thread/v1", &first, &second))
 }
 
+/// the id of a local friendship line: one per thread, line and moment.
+pub(super) fn friendship_id(thread: &str, text: &str, at: crate::social::UnixMillis) -> String {
+    derived(
+        "haruspex/chat-friendship/v1",
+        thread,
+        &format!("{text}:{}", at.get()),
+    )
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct ChatContent {
     v: u64,

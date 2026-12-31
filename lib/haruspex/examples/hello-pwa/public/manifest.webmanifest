@@ -1,7 +1,7 @@
 {
   "id": "/?app=hello-pwa",
-  "name": "hello pwa",
-  "short_name": "hello pwa",
+  "name": "haruspex",
+  "short_name": "haruspex",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#000000",

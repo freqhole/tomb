@@ -24,7 +24,7 @@ export interface Imported {
  * assumption (CHAT): json the platform parses but serde_json refuses (a lone surrogate escape,
  * nesting past 128, a duplicate key, `1.0` for an integer) is not refused here.
  */
-function parseJson(input: Uint8Array, failure: BackupError): unknown {
+export function parseJson(input: Uint8Array, failure: BackupError): unknown {
   try {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(input));
   } catch {

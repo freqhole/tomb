@@ -1,7 +1,7 @@
 use super::*;
 use crate::identity::Ed25519Signer;
 
-mod budget;
+mod request;
 
 const NOW: u64 = 100;
 const DEADLINE: u64 = 200;

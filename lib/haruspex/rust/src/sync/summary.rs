@@ -12,6 +12,7 @@ fn ahead(local: &[SummaryItem], remote: &[SummaryItem]) -> Vec<SyncItem> {
                 SyncKind::OwnProfile
                     | SyncKind::PeerSettings
                     | SyncKind::ChatMute
+                    | SyncKind::ChatClear
                     | SyncKind::DeviceAppearance
             ) || held.get(&row.item).is_none_or(|other| &row.hlc > *other)
         })

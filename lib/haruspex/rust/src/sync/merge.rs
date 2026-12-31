@@ -49,6 +49,7 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
         "own_profile" => &["name", "bio", "accent", "avatar", "status"],
         "peer_settings" => &["audience", "relay_use", "requests", "notification_policy"],
         "chat_mute" => &["muted"],
+        "chat_clear" => &["at"],
         DEVICE_APPEARANCE => &["label", "icon"],
         "friend_edge" | "pending_request" | "outbound_request" | "device_activity"
         | "chat_read" | "ignored_identity" | "inbox_entry_state" | JOINED_APP_KIND => &[],

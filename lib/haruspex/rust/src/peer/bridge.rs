@@ -1184,7 +1184,7 @@ async fn manage(core: &PeerCore, value: Value) -> Result<Value, BridgeError> {
         Action::Tag => core.add_tag(&peer, value.unwrap_or_default()).await,
         Action::Untag => core.remove_tag(&peer, value.unwrap_or_default()).await,
         Action::Block => core.block(&peer).await,
-        Action::Remove => core.remove_friend(&peer).await,
+        Action::Remove => core.remove_friend(&peer, value != Some("keep-chat")).await,
     })
 }
 

@@ -13,7 +13,7 @@ use crate::{
         EffectReport, EffectStatus, FriendOutcome, FriendRequestStatus, Introduction,
         PresenceAudience, Reachability, RecordId, RequestId, SendFriendRequestEvent,
         SendFriendRequestOutcome, SocialDelta, SocialLimitName, SocialRecord, SocialRecordKind,
-        SocialTransaction, REQUEST_INTRODUCTION_KEY,
+        SocialTransaction, UnixMillis, REQUEST_INTRODUCTION_KEY,
     },
 };
 
@@ -25,6 +25,25 @@ use super::{
 
 pub(super) const FRIEND_OUTBOX: &str = "friend-request";
 pub(super) struct FriendOutbox;
+pub(super) const REMOVE_OUTBOX: &str = "friend-remove";
+pub(super) struct RemoveOutbox;
+
+#[async_trait]
+impl OutboxHandler for RemoveOutbox {
+    async fn send(&self, ctx: &Context, item: &OutboxItem) -> OutboxDelivery {
+        use OutboxDelivery::*;
+        let body = match ctx.removal_notice(item).await {
+            Ok(Some(body)) => body,
+            Ok(None) => return Cancelled,
+            Err(error) => return Retry(error.to_string()),
+        };
+        match ctx.send(&item.target, body).await {
+            Ok(()) => Accepted,
+            Err(PeerError::Dial(_) | PeerError::Io(_)) => Retry(OUTBOX_UNREACHABLE.into()),
+            Err(error) => Retry(error.to_string()),
+        }
+    }
+}
 
 enum SendDelivery {
     Direct,
@@ -185,6 +204,7 @@ impl PeerCore {
         if accepted {
             #[cfg(feature = "seal")]
             super::sealed::start_sync(ctx, from);
+            ctx.friendship_line(from, "again").await?;
             if let Err(error) = ctx.beat_to(&mut state, from).await {
                 ctx.finding("presence_send_failed", error);
             }
@@ -194,9 +214,11 @@ impl PeerCore {
 
     pub async fn block(&self, peer: &PeerKey) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        ctx.outbox_start().await?;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
+        let was_friend = ctx.removal_time(peer).await?;
         let event_key = ctx.options.ids.next("event");
         let target = peer
             .canonical_text()
@@ -228,7 +250,13 @@ impl PeerCore {
         ctx.remember(&mut state, peer.clone()).await?;
         ctx.capture_local_change(&state).await;
         ctx.sweep_avatars(&mut state).await?;
-        ctx.reconcile(&mut state).await
+        ctx.reconcile(&mut state).await?;
+        drop(state);
+        if let Some(at) = was_friend {
+            ctx.end_conversation(peer, false).await?;
+            ctx.notify_removal(peer, at).await?;
+        }
+        Ok(())
     }
 
     pub async fn unblock(&self, peer: &PeerKey) -> Result<(), PeerError> {
@@ -244,12 +272,16 @@ impl PeerCore {
     }
 
     /// removes a friend through the social service's existing removal; a request still waiting for
-    /// them is cancelled with its outbox item, so a late answer is dropped.
-    pub async fn remove_friend(&self, peer: &PeerKey) -> Result<(), PeerError> {
+    /// them is cancelled with its outbox item, so a late answer is dropped. a friend is told
+    /// quietly; `delete_chat` clears the conversation here and on this identity's other devices,
+    /// otherwise it keeps a line saying where the friendship ended.
+    pub async fn remove_friend(&self, peer: &PeerKey, delete_chat: bool) -> Result<(), PeerError> {
         let ctx = &self.inner;
+        ctx.outbox_start().await?;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
         let mut state = ctx.state.lock().await;
+        let was_friend = ctx.removal_time(peer).await?;
         let decision = ctx
             .social()
             .remove_friend(peer, &ctx.scope([peer]), ctx.options.clock.now())
@@ -267,7 +299,13 @@ impl PeerCore {
         }
         ctx.capture_local_change(&state).await;
         ctx.sweep_avatars(&mut state).await?;
-        ctx.reconcile(&mut state).await
+        ctx.reconcile(&mut state).await?;
+        drop(state);
+        if let Some(at) = was_friend {
+            ctx.end_conversation(peer, delete_chat).await?;
+            ctx.notify_removal(peer, at).await?;
+        }
+        Ok(())
     }
 
     pub async fn set_alias(&self, peer: &PeerKey, alias: Option<&str>) -> Result<(), PeerError> {
@@ -561,6 +599,91 @@ impl OutboxHandler for FriendOutbox {
 }
 
 impl Context {
+    /// now, when `peer` is still a friend that a removal or block should tell.
+    async fn removal_time(&self, peer: &PeerKey) -> Result<Option<UnixMillis>, PeerError> {
+        let social = self.read(self.scope([peer])).await?;
+        Ok(limits::live_edge(&social, peer)
+            .is_some_and(limits::is_friend)
+            .then(|| self.options.clock.now()))
+    }
+
+    /// queues the signed notice that tells `peer` the friendship ended at `at`.
+    async fn notify_removal(self: &Arc<Self>, peer: &PeerKey, at: UnixMillis) -> Result<(), PeerError> {
+        let mut tx = self.options.store.begin().await?;
+        let draft = OutboxDraft {
+            id: self.options.ids.next(REMOVE_OUTBOX),
+            kind: REMOVE_OUTBOX.into(),
+            target: peer.clone(),
+            payload_ref: at.get().to_string(),
+            expires_at: None,
+        };
+        match self.outbox_insert(tx.as_mut(), draft).await {
+            Ok(item) => {
+                tx.commit().await?;
+                self.outbox_committed(item).await?;
+            }
+            Err(error) => {
+                tx.rollback().await;
+                self.finding("friend_remove_queue_failed", error);
+            }
+        }
+        Ok(())
+    }
+
+    /// a friend should only ever hear of a removal it can still act on.
+    async fn removal_notice(&self, item: &OutboxItem) -> Result<Option<Value>, PeerError> {
+        let Ok(removed_at) = item.payload_ref.parse::<i64>() else {
+            return Ok(None);
+        };
+        if self.removal_time(&item.target).await?.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::to_value(FriendzMessage::Core(
+            CoreMessage::FriendRemove {
+                v: 1,
+                from_node_id: self
+                    .key()
+                    .canonical_text()
+                    .map_err(|_| PeerError::Invalid("invalid local key"))?,
+                removed_at,
+                signature: None,
+            },
+        ))?))
+    }
+
+    /// a friend that ended the friendship told this identity: end it here too, quietly.
+    pub(super) async fn receive_removal(
+        self: &Arc<Self>,
+        from: &PeerKey,
+        device: &PeerKey,
+        removed_at: i64,
+        signature: Option<&crate::protocol::codec::FriendSignature>,
+    ) -> Result<bool, PeerError> {
+        if !signature.is_some_and(|signature| {
+            crate::social::verify_removal(signature, from, self.key(), removed_at, device)
+        }) {
+            self.finding(
+                "friend_remove_invalid",
+                "a friend removal without a valid signature was dropped",
+            );
+            return Ok(false);
+        }
+        let mut state = self.state.lock().await;
+        if self.removal_time(from).await?.is_none() {
+            return Ok(false);
+        }
+        self.social()
+            .remove_friend(from, &self.scope([from]), self.options.clock.now())
+            .await?;
+        self.capture_local_change(&state).await;
+        self.sweep_avatars(&mut state).await?;
+        self.reconcile(&mut state).await?;
+        drop(state);
+        self.friendship_line(from, "ended").await?;
+        self.changed();
+        Ok(true)
+    }
+
     /// a new friend past the friends limit is refused; a peer that already has a live friend edge
     /// is left to the engine.
     async fn friend_limit(&self, state: &State, peer: &PeerKey) -> Result<(), PeerError> {

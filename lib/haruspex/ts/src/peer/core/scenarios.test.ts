@@ -19,7 +19,9 @@ const retry = "devices/unverified-duplicate-gets-no-reply.json";
 const groupDevices = "groups/group-device-authority.json";
 const backupDevices = "backup/erase-device-retracts-backup.json";
 const relayProfile = "relay/shared-app-learned-from-profile.json";
-const rustOnlyRelayScenarios = new Set(["relay/refuses-non-member.json", "relay/hold-for-nobody.json"]);
+const rustOnlyRelayScenarios = new Set([
+  "relay/backup-needs-a-role.json", "relay/refuses-non-member.json", "relay/hold-for-nobody.json",
+]);
 const needsDeviceWorld = ({ cast, peers }: DeclaredScenario<CastAddress>) =>
   cast.some(name => name.includes(".") || hasResourceSetup(peers?.[name]));
 

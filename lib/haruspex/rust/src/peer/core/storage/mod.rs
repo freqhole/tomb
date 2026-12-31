@@ -90,6 +90,7 @@ const SOCIAL_KINDS: &[(&str, StorageKind)] = &[
     ("chat_unknown", StorageKind::Chat),
     ("chat_read", StorageKind::Chat),
     ("chat_mute", StorageKind::Chat),
+    ("chat_clear", StorageKind::Chat),
     ("app_grant", StorageKind::Apps),
     ("peer_joined_app", StorageKind::Apps),
     ("inbox_app", StorageKind::Apps),

@@ -30,6 +30,7 @@ const SETTINGS: &str = "peer_settings";
 const ACTIVITY: &str = "device_activity";
 const CHAT_READ: &str = "chat_read";
 const CHAT_MUTE: &str = "chat_mute";
+const CHAT_CLEAR: &str = "chat_clear";
 const IGNORED: &str = "ignored_identity";
 const INBOX_STATE: &str = "inbox_entry_state";
 const NOTICE_TTL: u64 = 7 * 86_400_000;
@@ -826,6 +827,20 @@ impl Context {
         Ok(())
     }
 
+    /// tells this identity's other devices to clear `thread` up to `at`.
+    pub(in crate::peer::core) async fn write_chat_clear(
+        &self,
+        thread: &str,
+        at: UnixMillis,
+    ) -> Result<(), PeerError> {
+        self.write_private_fields(
+            CHAT_CLEAR,
+            thread,
+            BTreeMap::from([("at".into(), json!(at.get()))]),
+        )
+        .await
+    }
+
     pub(in crate::peer::core::devices) async fn read_device_appearances(
         &self,
     ) -> Result<HashMap<String, DeviceAppearance>, PeerError> {
@@ -1048,11 +1063,12 @@ impl Context {
         }
         .await;
         match result {
-            Ok((staged, remembered, skew, joined_changed)) => {
+            Ok((mut staged, remembered, skew, joined_changed)) => {
                 tx.commit().await?;
                 let new_peer = remembered != state.known;
                 state.known = remembered;
                 let avatars_changed = staged.avatars_changed;
+                let chat_clears = std::mem::take(&mut staged.chat_clears);
                 staged.install(self, &mut state);
                 if avatars_changed {
                     self.sweep_avatars(&mut state).await?;
@@ -1064,6 +1080,9 @@ impl Context {
                 }
                 drop(directory_gate);
                 drop(state);
+                for (thread, at) in chat_clears {
+                    self.clear_chat_until(&thread, at).await?;
+                }
                 if joined_changed {
                     self.changed();
                 }
@@ -1195,6 +1214,7 @@ struct Stage {
     knocks: Option<settings::KnockAudience>,
     status: Option<Option<crate::social::ProfileStatus>>,
     avatars_changed: bool,
+    chat_clears: Vec<(String, UnixMillis)>,
 }
 
 impl Stage {
@@ -1304,6 +1324,19 @@ async fn stage_row(
                         .map_or(answer, |lock| lock.value)
                 });
             settings::put_values(tx, ctx.options.clock.now(), values).await?;
+        }
+        CHAT_CLEAR => {
+            if let Some(at) = next
+                .record
+                .fields
+                .get("at")
+                .and_then(Value::as_i64)
+                .and_then(|at| UnixMillis::new(at).ok())
+            {
+                staged
+                    .chat_clears
+                    .push((next.record.envelope.id.clone(), at));
+            }
         }
         ACTIVITY | DEVICE_APPEARANCE | CHAT_READ | CHAT_MUTE | IGNORED | INBOX_STATE => {}
         _ => {

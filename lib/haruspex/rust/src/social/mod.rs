@@ -93,7 +93,8 @@ pub use request::deadline::{
 };
 pub use request::decide_local::SendFriendRequestEvent;
 pub use request::origin::{
-    statement_bytes, SignedOriginVerifier, FRIEND_OUTCOME_DOMAIN, FRIEND_REQUEST_DOMAIN,
+    removal_statement_bytes, statement_bytes, verify_removal, SignedOriginVerifier,
+    FRIEND_OUTCOME_DOMAIN, FRIEND_REMOVE_DOMAIN, FRIEND_REQUEST_DOMAIN,
 };
 pub use request::rate::{record_friend_request_attempt, RequestRateDecision, RequestRateError};
 pub use request::tickets::{

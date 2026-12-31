@@ -181,6 +181,17 @@ define_core_messages! {
             authority: Option<Vec<DeviceOp>> => ("authority", ZOD_OPTIONAL_AUTHORITY),
         },
 
+        /// tells a friend this identity ended the friendship; signed so it cannot be forged.
+        #[serde(rename_all = "camelCase")]
+        FriendRemove => FriendRemoveWire ("friend-remove") {
+            #[serde(default = "default_version")]
+            v: u8 => ("v", "z.number().int().nonnegative().max(1).default(1)"),
+            from_node_id: String => ("fromNodeId", "z.string()"),
+            removed_at: i64 => ("removedAt", "z.number().int()"),
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            signature: Option<FriendSignature> => ("signature", ZOD_OPTIONAL_SIGNATURE),
+        },
+
         /// periodic presence ping with optional app-specific activity.
         #[serde(rename_all = "camelCase")]
         Heartbeat => HeartbeatWire ("heartbeat") {
@@ -517,7 +528,8 @@ impl CoreMessage {
         match self {
             Self::FriendRequest { signature, .. }
             | Self::FriendAccept { signature, .. }
-            | Self::FriendReject { signature, .. } => signature.as_ref(),
+            | Self::FriendReject { signature, .. }
+            | Self::FriendRemove { signature, .. } => signature.as_ref(),
             _ => None,
         }
     }
@@ -526,7 +538,8 @@ impl CoreMessage {
         match self {
             Self::FriendRequest { signature, .. }
             | Self::FriendAccept { signature, .. }
-            | Self::FriendReject { signature, .. } => *signature = Some(proof.into()),
+            | Self::FriendReject { signature, .. }
+            | Self::FriendRemove { signature, .. } => *signature = Some(proof.into()),
             _ => {}
         }
     }
@@ -548,6 +561,7 @@ impl CoreMessage {
             CoreMessage::FriendAccept { .. } => "friend-accept",
             CoreMessage::FriendAcceptAck { .. } => "friend-accept-ack",
             CoreMessage::FriendReject { .. } => "friend-reject",
+            CoreMessage::FriendRemove { .. } => "friend-remove",
             CoreMessage::Heartbeat { .. } => "heartbeat",
             CoreMessage::OfflineAnnouncement { .. } => "offline-announcement",
             CoreMessage::Hello { .. } => "hello",

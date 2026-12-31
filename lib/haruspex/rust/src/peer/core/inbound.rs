@@ -638,6 +638,17 @@ impl Context {
                     "a friend outcome without a request id was dropped",
                 );
             }
+            CoreMessage::FriendRemove {
+                removed_at,
+                signature,
+                ..
+            } => {
+                if friend {
+                    return self
+                        .receive_removal(from, device, removed_at, signature.as_ref())
+                        .await;
+                }
+            }
             _ => {
                 let now = self.options.clock.now();
                 if let Some(event) = proof::event(from, &message, now)? {
@@ -741,6 +752,7 @@ impl Context {
                                 self.adopt_authority(from).await?;
                                 #[cfg(feature = "seal")]
                                 super::sealed::start_sync(self, from);
+                                self.friendship_line(from, "again").await?;
                             }
                             if !silent && replayed && kind == "incoming_friend_request" {
                                 if let Some(body) =

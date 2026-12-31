@@ -17,6 +17,7 @@ const LOCATOR_INFO = "haruspex/backup/locator/v1";
 const PASSKEY_WRAP_INFO = "haruspex/dataset-key/v1/passkey-wrap";
 const RECOVERY_WRAP_INFO = "haruspex/dataset-key/v1/recovery-wrap";
 const RECOVERY_SEED_INFO = "haruspex/backup/recovery-seed/v1";
+const BACKUP_KEY_WRAP_INFO = "haruspex/backup/backup-key-wrap/v1";
 const SLOT_AAD = "haruspex-key-slot";
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_CHARS = 52;
@@ -98,25 +99,45 @@ export const locator = async (unlock: Unlock) =>
 const kek = async (unlock: Unlock) =>
   hkdf32(await seed(unlock), unlock.kind === "passkey" ? PASSKEY_WRAP_INFO : RECOVERY_WRAP_INFO);
 
+/** the recovery slot's wrap key for `code`: what a device keeps to seal new files without the code. */
+export const recoveryWrapKey = (code: Uint8Array<ArrayBuffer>) => kek({ kind: "recovery_code", code });
+
+/** the key that seals the backup key's signer seed into `backup_key.wrapped`. */
+export const backupKeyWrapKey = async (code: Uint8Array<ArrayBuffer>) =>
+  hkdf32(await seed({ kind: "recovery_code", code }), BACKUP_KEY_WRAP_INFO);
+
 const slotAad = (slotId: string, kind: string, generation: number) =>
   tuple([SLOT_AAD, slotId, kind, String(generation), suiteText(suite(AES_GCM))]);
+
+async function wrap(
+  wrapping: Uint8Array<ArrayBuffer>, kind: Unlock["kind"], generation: number, key: Uint8Array<ArrayBuffer>,
+  rng: BackupRng,
+) {
+  const slot_id = uuidFrom(rng.draw(16));
+  const nonce = rng.draw(12);
+  return {
+    slot_id, generation, wrap_suite: suite(AES_GCM), nonce: base64url(nonce),
+    wrapped_key: base64url(await seal(wrapping, nonce, key, slotAad(slot_id, kind, generation))),
+  };
+}
+
+/** a recovery-code slot from the stored wrap key; draws the slot id then the nonce, as `addSlot`. */
+export const recoverySlot = async (
+  wrapKey: Uint8Array<ArrayBuffer>, generation: number, key: Uint8Array<ArrayBuffer>, rng: BackupRng,
+): Promise<KeySlot> => ({
+  kind: "recovery_code", ...await wrap(wrapKey, "recovery_code", generation, key, rng),
+  kdf_suite: suite(HKDF_SHA256), salt: PRF_SALT_TEXT,
+});
 
 /** wraps `key` for `unlock`. draws the slot id (16 bytes, as a v4 uuid) then the nonce. */
 export async function addSlot(
   unlock: Unlock, generation: number, key: Uint8Array<ArrayBuffer>, rng: BackupRng,
 ): Promise<KeySlot> {
-  const slot_id = uuidFrom(rng.draw(16));
-  const nonce = rng.draw(12);
-  const sealed = {
-    slot_id, generation, wrap_suite: suite(AES_GCM), nonce: base64url(nonce),
-    wrapped_key: base64url(await seal(await kek(unlock), nonce, key, slotAad(slot_id, unlock.kind, generation))),
+  if (unlock.kind === "recovery_code") return recoverySlot(await kek(unlock), generation, key, rng);
+  return {
+    kind: "passkey", ...await wrap(await kek(unlock), unlock.kind, generation, key, rng),
+    credential_id: unlock.credential_id, rp_id: unlock.rp_id, prf_suite: suite(HKDF_SHA256), prf_salt: PRF_SALT_TEXT,
   };
-  return unlock.kind === "passkey"
-    ? {
-      kind: "passkey", ...sealed, credential_id: unlock.credential_id, rp_id: unlock.rp_id,
-      prf_suite: suite(HKDF_SHA256), prf_salt: PRF_SALT_TEXT,
-    }
-    : { kind: "recovery_code", ...sealed, kdf_suite: suite(HKDF_SHA256), salt: PRF_SALT_TEXT };
 }
 
 /** unwraps the dataset key from the first slot of `slots` that `unlock` opens. */

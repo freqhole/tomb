@@ -1072,7 +1072,13 @@ pub(super) async fn exchange(
     relay: &PeerKey,
     message: &RelayMessage,
 ) -> Option<RelayMessage> {
-    let stream = ctx.dial_identity(relay).await.ok()?;
+    let stream = match ctx.dial_identity(relay).await {
+        Ok(stream) => stream,
+        Err(error) => {
+            eprintln!("DEBUGX dial failed {error:?}");
+            return None;
+        }
+    };
     let result = async {
         let hello = CoreMessage::Hello {
             v: 1,

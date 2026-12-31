@@ -1,0 +1,29 @@
+{
+  "name": "three-friends-ask-one-host",
+  "cast": ["nancy", "sluggo", "fritzi", "butch"],
+  "steps": [
+    {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+    {"peer":"sluggo","do":"acceptRequest","args":{"from":"nancy"}},
+    {"peer":"nancy","do":"addFriend","args":{"to":"fritzi"}},
+    {"peer":"fritzi","do":"acceptRequest","args":{"from":"nancy"}},
+    {"peer":"nancy","do":"addFriend","args":{"to":"butch"}},
+    {"peer":"butch","do":"acceptRequest","args":{"from":"nancy"}},
+    {"peer":"sluggo","do":"knock","args":{"to":"nancy","scope":{"kind":"browse"}}},
+    {"peer":"nancy","expect":{"access":{"knocksIn":["pending"],"inboxKnocks":1}}},
+    {"peer":"nancy","do":"answerKnock","args":{"decision":"accept"}},
+    {"peer":"sluggo","expect":{"access":{"knocksOut":["accepted"],"inboxOutcomes":1}}},
+    {"peer":"fritzi","do":"knock","args":{"to":"nancy","scope":{"kind":"browse"}}},
+    {"peer":"nancy","do":"answerKnock","args":{"decision":"deny"}},
+    {"peer":"fritzi","expect":{"access":{"knocksOut":["denied"],"inboxOutcomes":1}}},
+    {"peer":"butch","do":"knock","args":{"to":"nancy","scope":{"kind":"browse"}}},
+    {"offline":"butch"},
+    {"peer":"nancy","do":"answerKnock","args":{"decision":"accept"}},
+    {"peer":"butch","expect":{"access":{"knocksOut":["pending"]}}},
+    {"online":"butch"},
+    {"peer":"nancy","do":"probe","args":{"to":"butch","message":"hello"}},
+    {"peer":"butch","expect":{"access":{"knocksOut":["accepted"],"inboxOutcomes":1}}},
+    {"peer":"nancy","expect":{"access":{"knocksIn":{"$length":3},"inboxKnocks":0}}},
+    {"peer":"sluggo","expect":{"access":{"knocksOut":["accepted"]}}},
+    {"peer":"fritzi","expect":{"access":{"knocksOut":["denied"]}}}
+  ]
+}

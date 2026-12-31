@@ -13,7 +13,9 @@ pub const DEVICE_SYNC_FEATURE: &str = "device-sync";
 /// 4 adds chat read markers (`chat_read`, one per thread). 5 adds requester ignore markers.
 /// 6 adds per-entry inbox state; notification policy is an additive settings field.
 /// 7 adds per-thread chat mute state. 8 adds joined apps and private device appearance.
-pub const DEVICE_SYNC_VERSION: u32 = JOINED_APP_VERSION;
+/// 9 adds per-thread chat clears (`chat_clear`), so a removal's deleted conversation follows.
+pub const DEVICE_SYNC_VERSION: u32 = CHAT_CLEAR_VERSION;
+const CHAT_CLEAR_VERSION: u32 = 9;
 pub(crate) const JOINED_APP_VERSION: u32 = 8;
 const DEVICE_APPEARANCE_VERSION: u32 = 8;
 pub(crate) const DEVICE_APPEARANCE: &str = "device_appearance";
@@ -50,6 +52,7 @@ pub enum SyncKind {
     DeviceAppearance,
     ChatRead,
     ChatMute,
+    ChatClear,
     IgnoredIdentity,
     InboxEntryState,
     PeerJoinedApp,
@@ -62,6 +65,7 @@ impl SyncKind {
             Self::DeviceAppearance => version >= DEVICE_APPEARANCE_VERSION,
             Self::ChatRead => version >= 4,
             Self::ChatMute => version >= 7,
+            Self::ChatClear => version >= CHAT_CLEAR_VERSION,
             Self::IgnoredIdentity => version >= 5,
             Self::InboxEntryState => version >= 6,
             Self::PeerJoinedApp => version >= JOINED_APP_VERSION,

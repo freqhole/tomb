@@ -27,6 +27,14 @@ pub(crate) fn sign_for(
     message: &mut CoreMessage,
     now: UnixMillis,
 ) -> Result<Option<RelayOriginBinding>, PeerError> {
+    if let CoreMessage::FriendRemove { removed_at, .. } = message {
+        let bytes = crate::social::removal_statement_bytes(author, to, *removed_at)?;
+        message.set_friend_signature(crate::protocol::codec::FriendSignature::new(
+            signer.sign(&bytes)?,
+            (signer.key() != author).then(|| signer.key().clone()),
+        ));
+        return Ok(None);
+    }
     let Some(event) = event(author, message, now)? else {
         return Ok(None);
     };
@@ -42,7 +50,8 @@ pub(super) fn claimed_author(message: &CoreMessage) -> Option<&str> {
     match message {
         CoreMessage::FriendRequest { from_node_id, .. }
         | CoreMessage::FriendAccept { from_node_id, .. }
-        | CoreMessage::FriendReject { from_node_id, .. } => Some(from_node_id),
+        | CoreMessage::FriendReject { from_node_id, .. }
+        | CoreMessage::FriendRemove { from_node_id, .. } => Some(from_node_id),
         _ => None,
     }
 }

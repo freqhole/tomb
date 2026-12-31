@@ -79,6 +79,13 @@ pub(crate) enum Refusal {
     Size,
     Frame,
     Crypto,
+    /// a duplicate key, unknown field, unsupported version or out-of-bounds value.
+    Schema,
+    Signature,
+    /// unshortened text that does not match the intent's commitment.
+    Commitment,
+    /// the carried device proof does not show the signing device active for the applicant.
+    Proof,
 }
 
 impl Recipient {
@@ -270,6 +277,8 @@ impl<'a> VerifiedBinding<'a> {
         .concat())
     }
 }
+
+pub(crate) mod request;
 
 #[cfg(test)]
 mod tests;

@@ -61,6 +61,8 @@ export type BundleInvalid =
 
 export type BackupFailure =
   | { code: "recovery_code_invalid" }
+  /** a recovery string of a version this build does not read: "this recovery code needs a newer version". */
+  | { code: "recovery_code_unsupported" }
   | { code: "bundle_invalid"; reason: BundleInvalid }
   /** a dataset (named) or the whole serialized bundle (`null`) is over its cap. */
   | { code: "bundle_too_large"; dataset: string | null; bytes: number; cap: number }
@@ -195,7 +197,7 @@ export function suiteRef(value: unknown): SuiteRef {
 
 const b64 = (value: unknown, length?: number) => (bytes(text(value), length), value as string);
 
-function keySlot(value: unknown): KeySlot {
+export function keySlot(value: unknown): KeySlot {
   const f = fields(value);
   const common = { slot_id: uuid(f.slot_id), generation: uint(f.generation), wrap_suite: suiteRef(f.wrap_suite) };
   const sealed = { nonce: b64(f.nonce, 12), wrapped_key: b64(f.wrapped_key) };

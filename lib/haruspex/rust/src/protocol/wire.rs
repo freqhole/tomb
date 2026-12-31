@@ -28,7 +28,7 @@ pub(super) const ZOD_OPTIONAL_AUTHORITY: &str =
 pub fn register_types(generator: &mut zod_gen::ZodGenerator) {
     use super::messages::{
         AclChangeWire, BlobOfferWire, BlobSeekWire, ErrorWire, FriendAcceptAckWire,
-        FriendAcceptWire, FriendRejectWire, FriendRequestWire, GossipDigestFriendRequestOutcome,
+        FriendAcceptWire, FriendRejectWire, FriendRemoveWire, FriendRequestWire, GossipDigestFriendRequestOutcome,
         GossipDigestPendingFriendRequest, GossipDigestProfileEntry, GossipDigestWire,
         HeartbeatWire, HelloOkWire, HelloWire, IdentityUpdateWire, InviteReplyWire,
         InviteRequestWire, KnockAckWire, KnockOutcomeWire, KnockRequestWire,
@@ -43,6 +43,7 @@ pub fn register_types(generator: &mut zod_gen::ZodGenerator) {
     generator.add_schema::<FriendAcceptAckWire>("FriendAcceptAck");
     generator.add_schema::<FriendAcceptWire>("FriendAccept");
     generator.add_schema::<FriendRejectWire>("FriendReject");
+    generator.add_schema::<FriendRemoveWire>("FriendRemove");
     generator.add_schema::<FriendRequestWire>("FriendRequest");
     generator.add_schema::<GossipDigestFriendRequestOutcome>("GossipDigestFriendRequestOutcome");
     generator.add_schema::<GossipDigestPendingFriendRequest>("GossipDigestPendingFriendRequest");

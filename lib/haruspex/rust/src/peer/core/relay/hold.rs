@@ -72,6 +72,22 @@ async fn app_role(
         .ok_or(RelayAckReason::NotAMember))
 }
 
+/// the asker's best live role over every hosted app that still holds; `None` when it has none.
+async fn best_role(
+    ctx: &Context,
+    options: &PeerRelayOptions,
+    from: &PeerKey,
+    now: UnixMillis,
+) -> Result<Option<Role>, PeerError> {
+    let mut best = None;
+    for app in options.hosted_apps() {
+        if let Ok(role) = app_role(ctx, options, from, app, now).await? {
+            best = best.max(Some(role));
+        }
+    }
+    Ok(best)
+}
+
 fn kind_policy(options: &PeerRelayOptions, row: &RelayKindRow, role: Option<Role>) -> RelayPolicy {
     let caps = if friend_kind(row.kind) {
         options.policy.clone()
@@ -248,18 +264,18 @@ pub(in crate::peer::core) async fn hold(
         expires_at = request_deadline(&item.binding.event)
             .unwrap_or_else(|| after(now, options.policy.max_ttl_ms));
     }
-    // assumption (BACKUP-ADMIT, for planner review): a write-key kind (backup slots) that names
-    // no app is held for anyone under its signed proof and the hub's floor; every other put needs
-    // a hosted app and the sender's live role on it.
+    // a write-key kind (backup slots) names no app: it is held for someone with a live role on
+    // at least one hosted app that still holds, under that best role's caps and the hub's floor.
+    // every other put needs a named hosted app and the sender's live role on it.
     let policy = match app {
         None if row.hand_over.requires_write_key() => {
             if options.policy.hold_for == RelayHoldFor::Nobody {
                 return Ok(refuse(RelayAckReason::PolicyOff));
             }
-            options
-                .hub
-                .policy
-                .floor_policy(kind_policy(options, row, None))
+            match best_role(ctx, options, from, now).await? {
+                Some(role) => kind_policy(options, row, Some(role)),
+                None => return Ok(refuse(RelayAckReason::NotAMember)),
+            }
         }
         app => {
             let Some(app) = app.filter(|app| options.hosted_apps().contains(app)) else {
@@ -526,12 +542,7 @@ pub(in crate::peer::core) async fn serve(
         },
         RelayMessage::Info { .. } => {
             let apps = options.hosted_apps();
-            let mut best = None;
-            for app in apps {
-                if let Ok(role) = app_role(ctx, options, from, app, now).await? {
-                    best = best.max(Some(role));
-                }
-            }
+            let best = best_role(ctx, options, from, now).await?;
             // explicit hosting is public by default; a registration can hide it without
             // changing which apps the relay holds for.
             let advertised = match ctx.inbox().list_apps().await {
