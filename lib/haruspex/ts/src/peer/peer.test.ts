@@ -345,7 +345,7 @@ it("projects real request details, resolves by id, and preserves person tone acr
   expect(inbox.pendingCount).toBe(1);
   const [request] = inbox.incoming;
   expect(request).toMatchObject({
-    person: { id: nancy.key, name: "nancy", initials: "N", description: "" },
+    person: { id: nancy.key, name: "nancy", initials: "N", bio: cast.nancy.card.bio, description: "" },
     introduction: "hello sluggo",
     relayed: false,
     status: "pending",
@@ -358,9 +358,10 @@ it("projects real request details, resolves by id, and preserves person tone acr
   expect(await sluggo.respondToRequest(request.id, "accept")).toEqual({ ok: true });
   await network.settle();
   const snapshot = await sluggo.snapshot();
+  const { id, name, initials, tone, bio } = request.person;
   expect(snapshot.friends.groups[0].friends[0]).toMatchObject({
-    // the friend's own stored card now supplies the description
-    person: { ...request.person, description: cast.nancy.card.bio }, presence: "online", addedAt: expect.any(Number),
+    person: { id, name, initials, tone, bio, description: cast.nancy.card.bio },
+    presence: "online", addedAt: expect.any(Number),
   });
   expect(snapshot.requests).toMatchObject({ pendingCount: 0, incoming: [{ status: "accepted" }] });
   expect((await nancy.snapshot()).attempts[sluggo.key].state).toBe("accepted");
@@ -460,7 +461,8 @@ it("blocks a request without reporting a response to the sender", async () => {
   }
   expect(await sluggo.respondToRequest(request.id, "block")).toEqual({ ok: true });
   await network.settle();
-  expect((await sluggo.snapshot()).blocked).toEqual([request.person]);
+  const { id, name, initials, tone } = request.person;
+  expect((await sluggo.snapshot()).blocked).toEqual([{ id, name, initials, tone, description: "" }]);
   expect((await nancy.snapshot()).requests.outgoing[0].status).toBe("pending");
 });
 

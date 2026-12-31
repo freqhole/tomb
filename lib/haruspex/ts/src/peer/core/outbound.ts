@@ -13,6 +13,7 @@ import { RecordIdSchema, RequestIdSchema, type UnixMillis } from "../../social/c
 import { friendOutcomeBody, friendRequestBody, outboundIntroduction } from "../../social/request/wire.js";
 import type { SyncRecord } from "../../sync/merge.js";
 import type { OutboxItem, OutboxResult } from "../outbox.js";
+import { queueRemoval } from "./devices/removal.js";
 import type { CoreContext } from "./context.js";
 import { isFriend, type DeviceChangeResult } from "./devices/directory.js";
 import { decisionIds, scopeFor } from "./ids.js";
@@ -255,7 +256,17 @@ export async function runCommand(
     case "renameDevice": {
       if (!ctx.devices) return refused("device operations are not configured");
       const result = await ctx.devices.changeOwn(command.kind, command.key, ctx.options.signer, command.label);
-      if (result.ok) ctx.options.onChange?.();
+      if (result.ok) {
+        if (result.removal && command.key !== ctx.options.signer.key) {
+          try {
+            await queueRemoval(ctx, result.removal);
+          } catch (error) {
+            ctx.emergent("device_removal_queue_failed", error instanceof Error ? error.message : String(error));
+          }
+        }
+        ctx.options.onChange?.();
+        return { ok: true };
+      }
       return result;
     }
     case "remove": return removeFriend(ctx, command.peer);

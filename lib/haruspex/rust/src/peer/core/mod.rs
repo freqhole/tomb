@@ -519,6 +519,10 @@ impl PeerCore {
                 (groups::GROUP_OUTBOX, Arc::new(groups::GroupOutbox)),
                 (relay::RELAY_OUTBOX, Arc::new(relay::RelayOutbox)),
                 (chat::CHAT_OUTBOX, Arc::new(chat::ChatOutbox)),
+                (
+                    devices::removal::REMOVAL_OUTBOX,
+                    Arc::new(devices::removal::RemovalOutbox),
+                ),
             ]),
             relay_pushes: Mutex::default(),
             relay_refused: Mutex::default(),

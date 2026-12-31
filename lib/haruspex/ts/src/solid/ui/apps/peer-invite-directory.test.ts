@@ -30,7 +30,7 @@ describe("createPeerInviteDirectory", () => {
         } };
       }
       const { kind } = params.request as { kind: string };
-      return { ok: true as const, value: kind === "list_invites" ? [{
+      return { ok: true as const, value: kind === "generate_invites" ? [code] : kind === "list_invites" ? [{
         code, role: "viewer", active: true, uses: 0, maxUses: 1, recipient, expiresAt, status: "available",
       }] : kind === "invite_payload" ? {
         kind: "invite", nodeId: params.authority, resourceId: app, code, title: app, relayHints: [],
@@ -42,14 +42,22 @@ describe("createPeerInviteDirectory", () => {
       const [source, setSource] = createSignal<AppDirectory>({ apps: [first, second] });
       const [current, setCurrent] = createSignal(true);
       const binding = createPeerInviteDirectory(source, peer, undefined, () => false, {
-        current, invalidateRoute: vi.fn(),
+        current, invalidateRoute: vi.fn(), loadOnOpen: false,
       });
       return { binding, setSource, setCurrent, dispose };
     });
     try {
-      await vi.waitFor(() => {
-        expect(root.binding.directory()?.apps.map(row => row.invites?.[0]?.id)).toEqual([code, code]);
+      await Promise.resolve();
+      expect(call).not.toHaveBeenCalled();
+      await expect(root.binding.directory()?.onCreateInvite?.(second.id, {
+        role: "viewer", recipient, maxUses: 1,
+      })).resolves.toMatchObject({ id: code });
+      expect(call.mock.calls[0]?.[0]).toMatchObject({
+        method: "admin", params: { authority: cast.fritzi.key, resource: { kind: "app", id: app },
+          request: { kind: "generate_invites" } },
       });
+      await root.binding.refresh(first.id);
+      expect(root.binding.directory()?.apps.map(row => row.invites?.[0]?.id)).toEqual([code, code]);
       const stale = root.binding.directory()!;
       const send = stale.onSendInvite!;
       const sendCalls = () => call.mock.calls.flatMap(([frame]) => frame.method === "shares_send" ? [frame] : []);

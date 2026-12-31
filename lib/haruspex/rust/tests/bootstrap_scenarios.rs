@@ -677,8 +677,7 @@ mod storage {
                     "nancy" => (vec!["record club"], vec![], vec!["neighbors"]),
                     "sluggo" => (vec![], vec!["record club"], vec![]),
                     "rollo" => (vec!["neighbors"], vec![], vec![]),
-                    "fritzi" => (vec![], vec![], vec![]),
-                    _ => unreachable!("fixture cast member is listed above"),
+                    _ => (vec![], vec![], vec![]),
                 };
                 assert_eq!((owned, member_of, invites), expected, "{name}");
             }
@@ -759,7 +758,7 @@ mod storage {
             assert!(matches!(
                 cast_seed("unknown"),
                 Err(BootstrapError::UnknownCastName { available, .. })
-                    if available == "fritzi, nancy, rollo, sluggo"
+                    if available == vectors().into_keys().collect::<Vec<_>>().join(", ")
             ));
         }
     }

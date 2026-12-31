@@ -1,5 +1,5 @@
 import { DEVICE_OPS_KINDS, DEVICE_OPS_VERSION, type DeviceOpsMessage } from "../../../devices/messages.js";
-import type { DeviceOptions } from "../../../devices/ops.js";
+import type { DeviceOp, DeviceOptions } from "../../../devices/ops.js";
 import type { SenderResolution } from "../../../devices/resolve.js";
 import { MAX_DEVICE_OPS } from "../../../devices/schema.js";
 import type { PeerKey } from "../../../identity/index.js";
@@ -10,6 +10,32 @@ import { mayReceivePresence, type PresenceAudience } from "../../../social/profi
 import type { Reachability } from "../../../social/profile/reachability.js";
 import type { DialResult, Stream, Transport } from "../../../transport/ports.js";
 import { isFriend, type createDeviceDirectory } from "./directory.js";
+
+export const encodeOps = (identity: PeerKey, ops: DeviceOp[]) => encodeMessageWithRegistry({
+  kind: "core", message: { type: "haruspex:device-ops", v: DEVICE_OPS_VERSION, identity, ops },
+}, DEVICE_OPS_KINDS);
+
+export function removalEvidence(history: readonly DeviceOp[], removal: DeviceOp): DeviceOp[] {
+  const byId = new Map(history.map((op) => [op.id, op]));
+  const seen = new Set<string>();
+  const pending = [removal.id];
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    pending.push(...(byId.get(id)?.statement.deps ?? []));
+  }
+  return [...history.filter(({ id }) => id !== removal.id && seen.has(id)), removal];
+}
+
+export function removalProof(message: DeviceOpsMessage) {
+  const op = message.ops.at(-1);
+  return op?.statement.kind === "remove_key" && removalEvidence(message.ops, op).length === message.ops.length ? op : undefined;
+}
+
+/** echo only the signed removal on the same authenticated stream, after storing it. */
+export async function acknowledgeRemoval(stream: Stream, identity: PeerKey, op: DeviceOp) {
+  try { await stream.send(encodeOps(identity, [op])); } catch { /* already stored */ }
+}
 
 export function createDeviceExchange(ctx: {
   readonly key: PeerKey;
@@ -48,9 +74,7 @@ export function createDeviceExchange(ctx: {
       ctx.emergent("device_ops_too_large", "device history is too large to announce", peer);
       return;
     }
-    const frame = encodeMessageWithRegistry({
-      kind: "core", message: { type: "haruspex:device-ops", v: DEVICE_OPS_VERSION, identity: ctx.key, ops },
-    }, DEVICE_OPS_KINDS);
+    const frame = encodeOps(ctx.key, ops);
     let opened: Stream | undefined;
     try {
       if (stream === undefined) {
@@ -75,7 +99,7 @@ export function createDeviceExchange(ctx: {
 
   return {
     announce,
-    async receive(device: PeerKey, sender: SenderResolution, message: DeviceOpsMessage) {
+    async receive(device: PeerKey, sender: SenderResolution, message: DeviceOpsMessage, receipt?: Stream) {
       const { identity, ops } = message;
       if (sender.kind === "own_sibling" || (sender.kind === "suspended" && sender.identity === ctx.key)) {
         if (identity !== ctx.key) return false;
@@ -86,7 +110,10 @@ export function createDeviceExchange(ctx: {
       if (identity === ctx.key || !isFriend(liveEdge(await ctx.readSender(identity), identity)?.status)) return false;
       if (sender.kind === "removed") return false;
       const authenticate = sender.kind === "friend" && sender.identity !== identity ? undefined : device;
-      return ctx.devices?.learn(identity, ops, authenticate);
+      if (!await ctx.devices?.learn(identity, ops, authenticate)) return false;
+      const removal = receipt && removalProof(message);
+      if (receipt && removal) await acknowledgeRemoval(receipt, identity, removal);
+      return true;
     },
     async refresh() {
       for (const [device, { peer }] of connected) {

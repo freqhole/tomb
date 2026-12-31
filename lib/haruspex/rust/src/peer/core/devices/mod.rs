@@ -4,6 +4,7 @@
 
 pub(super) mod erase;
 pub(in crate::peer) mod link;
+pub(super) mod removal;
 #[cfg(test)]
 mod rename_tests;
 pub(super) mod sync;
@@ -220,6 +221,14 @@ impl PeerCore {
             return Err(DeviceChangeRefusal::Refused.into());
         }
         drop(gate);
+        if kind == DeviceOpKind::RemoveKey && signer.key() != device {
+            if let Err(error) = ctx.queue_device_removal(op).await {
+                ctx.finding("device_removal_queue_failed", error);
+            }
+            #[cfg(feature = "seal")]
+            super::sealed::start_sync(ctx, ctx.key());
+            return Ok(());
+        }
         ctx.publish_device_change().await
     }
 }
@@ -527,23 +536,41 @@ impl Context {
         device: &PeerKey,
         sender: Sender,
         message: DeviceOpsMessage,
+        stream: &dyn Stream,
+        opening: bool,
     ) -> Result<bool, PeerError> {
         let _gate = self.directory.gate.lock().await;
         let own = message.identity == *self.key();
+        let receipt = message.ops.len() == 1;
+        let remove = (opening || receipt)
+            .then(|| removal::removal_proof(&message))
+            .flatten()
+            .cloned();
+        let registered = !own && !self.is_device_friend(&message.identity).await?;
+        if registered
+            && (remove.is_none()
+                || self.options.resource_host.is_none()
+                || !self.app_peer_allowed(&message.identity).await?
+                || !self.app_peer_allowed(device).await?)
+        {
+            return Ok(false);
+        }
         let authenticate = match sender {
             Sender::Removed => return Ok(false),
             Sender::Sibling if own => Some(device),
             Sender::Suspended(ref identity) if own && identity == self.key() => Some(device),
             Sender::Sibling | Sender::Suspended(_) => return Ok(false),
-            Sender::Friend(ref identity) if !own && identity != &message.identity => None,
+            Sender::Friend(ref identity) if !own && identity != &message.identity => {
+                if registered {
+                    return Ok(false);
+                }
+                None
+            }
             _ if !own => Some(device),
             _ => return Ok(false),
         };
-        if !own && !self.is_device_friend(&message.identity).await? {
-            return Ok(false);
-        }
         if !self
-            .learn_device_ops(&message.identity, message.ops, authenticate)
+            .learn_device_ops(&message.identity, message.ops, authenticate, registered)
             .await?
         {
             return Ok(false);
@@ -559,14 +586,19 @@ impl Context {
             .await
             .presence
             .prune(&message.identity, &active);
+        if let Some(op) = remove.filter(|_| receipt && !own) {
+            // a single-op receipt request is distinct from a regular full-history announcement.
+            let _ = send_ops(stream, message.identity, vec![op]).await;
+        }
         Ok(true)
     }
 
-    pub(super) async fn learn_device_ops(
+    async fn learn_device_ops(
         &self,
         identity: &PeerKey,
         carried: Vec<DeviceOp>,
         authenticate: Option<&PeerKey>,
+        registered: bool,
     ) -> Result<bool, PeerError> {
         let Some(options) = &self.options.devices else {
             return Ok(false);
@@ -579,6 +611,9 @@ impl Context {
             return Ok(false);
         }
         let mut held = options.ops.list(identity).await?;
+        if registered && held.is_empty() {
+            return Ok(false);
+        }
         let before = (!held.is_empty())
             .then(|| replay(identity, &held))
             .transpose()?;
@@ -598,7 +633,12 @@ impl Context {
         {
             return Ok(false);
         }
-        let kept = self.keep_authority(identity, &held[size..]).await?;
+        let kept = if registered {
+            self.keep_app_request_proof(identity, &held[size..]).await?;
+            true
+        } else {
+            self.keep_authority(identity, &held[size..]).await?
+        };
         if kept && !next.retired && own_frozen(&next) {
             self.finding(
                 "device_conflict",
@@ -664,14 +704,22 @@ impl Context {
         stream: &dyn Stream,
         ops: Vec<DeviceOp>,
     ) -> Result<(), PeerError> {
-        if !ops.is_empty() {
-            let message = DeviceOpsMessage::new(self.key().clone(), ops);
-            let value =
-                encode_with_registry(&RegisteredMessage::Registered(message), DEVICE_OPS_KINDS)?;
-            stream.send(super::frame::encode(&value)?).await?;
-        }
-        Ok(())
+        send_ops(stream, self.key().clone(), ops).await
     }
+}
+
+async fn send_ops(
+    stream: &dyn Stream,
+    identity: PeerKey,
+    ops: Vec<DeviceOp>,
+) -> Result<(), PeerError> {
+    if !ops.is_empty() {
+        let message = DeviceOpsMessage::new(identity, ops);
+        let value =
+            encode_with_registry(&RegisteredMessage::Registered(message), DEVICE_OPS_KINDS)?;
+        stream.send(super::frame::encode(&value)?).await?;
+    }
+    Ok(())
 }
 
 fn own_frozen(set: &DeviceSet) -> bool {

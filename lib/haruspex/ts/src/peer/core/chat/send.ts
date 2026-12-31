@@ -146,7 +146,8 @@ export async function sendMutation(current: CoreContext, emit: Emit, thread: str
     const active = await pendingTo(current, friend);
     return writing(current.store, async (tx) => {
       const record = await findRecord(tx, thread, message);
-      if (record?.message.author !== current.key || (text !== undefined && record.message.deleted)) {
+      if (record?.message.author !== current.key || record.message.deleted?.scope === "me" ||
+          (text !== undefined && record.message.deleted)) {
         return chatFailure("not_found", "no such chat message");
       }
       if (text === undefined ? record.message.deleted?.scope === "everyone" : record.message.text === text) return { ok: true as const };

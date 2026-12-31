@@ -1109,7 +1109,8 @@ async fn hosted_apps_follow_the_authenticated_friend_profile_and_knock_gate() {
 
     let setup = Setup::new().await;
     let host = setup.host();
-    let sluggo = setup.peer_options("sluggo", setup.people["sluggo"].0.clone());
+    let mut sluggo = setup.peer_options("sluggo", setup.people["sluggo"].0.clone());
+    sluggo.knock_store = Some(Arc::new(MemoryKnockStore::default()));
     let fritzi = setup.peer_options("fritzi", setup.people["fritzi"].0.clone());
     for store in [
         &*setup.host_store as &dyn SocialStore,
@@ -1237,6 +1238,41 @@ async fn hosted_apps_follow_the_authenticated_friend_profile_and_knock_gate() {
         )
         .await
         .unwrap();
+    let admin = host.admin(wall()).await.unwrap();
+    admin
+        .remove_member(&setup.people["sluggo"].1.to_string(), None)
+        .await
+        .unwrap();
+    assert!(setup.standing("sluggo").await.unwrap().removed_at.is_some());
+    let asked = bridge
+        .handle(json!({
+            "method": "access_knock",
+            "params": {
+                "to": host_text,
+                "app": "wall",
+                "scope": { "kind": "resource", "resourceId": "wall", "requestedRole": "member" },
+                "message": "may i rejoin?",
+            },
+        }))
+        .await;
+    assert_eq!(asked["ok"], true, "{asked}");
+    let request = admin.list_requests(false).await.unwrap().remove(0);
+    assert_eq!(request.message, "may i rejoin?");
+    assert!(setup.standing("sluggo").await.unwrap().removed_at.is_some());
+    admin
+        .decide_request(
+            &request.id,
+            AdminRequestDecision::Accept {
+                role: Role::Member,
+                expires_at: None,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let grant = setup.standing("sluggo").await.unwrap();
+    assert_eq!(grant.role, Role::Member);
+    assert!(grant.removed_at.is_none());
     host.apps()
         .update(
             resource.id.clone(),
@@ -1433,6 +1469,12 @@ async fn signed_unknown_person_redeems_over_peer_admission() {
         InviteResult::Joined { role: Role::Member }
     );
     let member = identities.resolve_device(&key).await.unwrap().unwrap();
+    assert!(admin
+        .list_members(Default::default())
+        .await
+        .unwrap()
+        .iter()
+        .any(|row| row.id == crate::api::wire_id(member.identity_id) && row.name == "guest"));
     let grants = SqliteGrantStore::new(setup.pool.clone())
         .grants_for(Subject::Identity {
             identity_id: member.identity_id,

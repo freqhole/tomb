@@ -2,10 +2,11 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { PeerKey } from "../../../ts/src/identity/index.js";
+import type { PeerSnapshot } from "../../../ts/src/peer/peer.js";
 import { applyPaint, createBoard, packSnapshot } from "./board.ts";
 import { WallClient, type WallTransport } from "./client.ts";
 import { connectWall, followWallInvite } from "./haruspex.ts";
-import { createWallSession, selectWall, wallTargets } from "./local.ts";
+import { createWallSession, joinedWallRoute, selectWall, wallTargets, WALL } from "./local.ts";
 
 async function wallTestServer(t: { after(cleanup: () => Promise<void>): void }) {
   const { createServer } = await import("../../../ts/node_modules/vite/dist/node/index.js");
@@ -46,6 +47,29 @@ test("legacy wall standing is not treated as necropolis standing", () => {
     self: { id: "self" }, localAppHosts: ["wall"],
     access: { joinedApps: [{ authority: "other", app: "wall" }] },
   }), []);
+});
+
+test("wall administration uses the selected joined host's exact app", () => {
+  const [phone, desktop, other] = ["11", "22", "33"].map(byte => `ed25519-v1:${byte.repeat(32)}` as PeerKey);
+  const ownWall = { authority: phone, app: WALL, joined_at: 1 };
+  const desktopWall = { authority: desktop, app: WALL, joined_at: 1 };
+  const state: Pick<PeerSnapshot, "access" | "devices"> = {
+    devices: {
+      currentKey: phone, entries: [], frozen: false, retired: false, rulesTooNew: false, disputedRemovals: [], notices: [],
+    },
+    access: {
+      knocksIn: [], knocksOut: [], consent: [], appGrants: [],
+      joinedApps: [ownWall, { ...desktopWall, app: "other" }, { ...desktopWall, authority: other }, desktopWall],
+    },
+  };
+  const target = { authority: desktop, hosted: false };
+  assert.equal(joinedWallRoute(state, target), desktopWall);
+  assert.equal(joinedWallRoute(state, { authority: phone, hosted: false }), undefined);
+  assert.equal(joinedWallRoute(state, { ...target, hosted: true }), undefined);
+  assert.equal(joinedWallRoute({ ...state, devices: { ...state.devices, frozen: true } }, target), undefined);
+  assert.equal(joinedWallRoute({
+    ...state, access: { ...state.access!, joinedApps: state.access!.joinedApps!.filter(row => row !== desktopWall) },
+  }, target), undefined);
 });
 
 test("the cast link reader only uses the necropolis manifest entry", async t => {

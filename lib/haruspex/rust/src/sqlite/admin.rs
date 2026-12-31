@@ -175,7 +175,11 @@ impl MemberRow {
     }
 }
 
-const MEMBER_ROWS: &str = "SELECT i.id, COALESCE(i.username, i.id) AS username, g.role,
+const MEMBER_ROWS: &str = "SELECT i.id, COALESCE((
+        SELECT p.display_name FROM device_nodez d JOIN peerz p ON p.node_id = d.node_id
+        WHERE d.identity_id = i.id AND d.deleted_at IS NULL AND NULLIF(p.display_name, '') IS NOT NULL
+        ORDER BY p.last_seen DESC, d.node_id LIMIT 1
+    ), i.username, i.id) AS username, g.role,
     i.created_at, COALESCE(i.deleted_at, g.removed_at) AS deleted_at,
     i.deleted_at AS identity_deleted_at, g.expires_at
     FROM role_grantz g JOIN identityz i ON i.id = g.subject_id

@@ -431,7 +431,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           ctx.emergent("unsupported_message", "a frame that is not a supported core message was ignored", from);
         } else if (message.type === "haruspex:device-ops") {
           if (resolved !== undefined) {
-            if (await ctx.deviceExchange?.receive(device, resolved, message)) {
+            if (await ctx.deviceExchange?.receive(device, resolved, message, message.ops.length === 1 ? stream : undefined)) {
               if (ctx.retired) return;
               await ctx.presence.prune(message.identity);
             } else if (!admission.quiet) {

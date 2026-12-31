@@ -16,6 +16,7 @@
       "@freqhole/haruspex/peer": ["./src/peer/peer.ts"],
       "@freqhole/haruspex/peer/bootstrap": ["./src/peer/bootstrap/bootstrap.ts"],
       "@freqhole/haruspex/seal": ["./src/seal/index.ts"],
+      "@freqhole/haruspex/share": ["./src/share/index.ts"],
       "@freqhole/haruspex/social": ["./src/social/index.ts"],
       "@freqhole/haruspex/testing": ["./src/testing/index.ts"],
       "@freqhole/haruspex/transport": ["./src/transport/index.ts"]

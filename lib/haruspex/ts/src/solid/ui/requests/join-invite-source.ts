@@ -1,10 +1,12 @@
 import type { Peer } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
+import { logger } from "../../../log.js";
 import { decodeShareToken } from "../../../share/codec.js";
 import type { JoinInviteSource } from "./join-invite.jsx";
 
 const STORAGE_KEY = "haruspex.waiting-invites";
 const MAX_INPUT = 8192;
+const log = logger("solid.request.waiting-invites");
 
 export interface JoinInviteSourceOptions {
   /** the host app's resource id, never taken from the invitation itself. */
@@ -13,14 +15,29 @@ export interface JoinInviteSourceOptions {
   storage?: Pick<Storage, "getItem" | "setItem">;
 }
 
+function readWaiting(store: Pick<Storage, "getItem">): string[] {
+  const raw = store.getItem(STORAGE_KEY);
+  const parsed: unknown = raw === null ? [] : JSON.parse(raw);
+  if (!Array.isArray(parsed) || !parsed.every(value => typeof value === "string")) throw new Error("invalid waiting invites");
+  return parsed;
+}
+
+export async function retryWaitingInvites(source: JoinInviteSource, active: () => boolean, storage?: JoinInviteSourceOptions["storage"]) {
+  try {
+    for (const text of readWaiting(storage ?? globalThis.localStorage)) {
+      if (!active()) break;
+      const invite = await source.inspect(text);
+      if (active() && invite && !invite.otherApp) await invite.join({ befriend: false });
+    }
+  } catch { log.warn("retry", "waiting invite retry failed"); }
+}
+
 /** previews local link hints; only Join contacts the authority. */
 export function createJoinInviteSource(peer: Peer | RemotePeer, options: JoinInviteSourceOptions = {}): JoinInviteSource {
   const storage = () => options.storage ?? globalThis.localStorage;
   const waiting = (text: string, add: boolean) => {
     const store = storage();
-    const raw = store.getItem(STORAGE_KEY);
-    const parsed: unknown = raw === null ? [] : JSON.parse(raw);
-    if (!Array.isArray(parsed) || !parsed.every(value => typeof value === "string")) throw new Error("invalid waiting invites");
+    const parsed = readWaiting(store);
     if (!add && !parsed.includes(text)) return;
     const next = parsed.filter(value => value !== text);
     if (add) next.push(text);
@@ -63,8 +80,10 @@ export function createJoinInviteSource(peer: Peer | RemotePeer, options: JoinInv
               ...(storageCleanupFailed && { storageCleanupFailed: true }),
             };
           }
-          if (outcome.status === "used_up") return { status: "used" };
-          if (outcome.status === "expired" || outcome.status === "revoked") return { status: outcome.status };
+          if (outcome.status === "used_up" || outcome.status === "expired" || outcome.status === "revoked") {
+            try { waiting(text, false); } catch { log.warn("clear", "waiting invite cleanup failed"); }
+            return { status: outcome.status === "used_up" ? "used" : outcome.status };
+          }
           return false;
         },
       };

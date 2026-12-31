@@ -91,7 +91,7 @@ export function createDeviceDirectory(view: {
     /** `label` is the new name for `renameDevice`; renaming to the current label signs nothing. */
     changeOwn(
       kind: "removeDevice" | "restoreDevice" | "renameDevice" | "destroyIdentity", key: PeerKey, signer: Signer, label?: string,
-    ): Promise<DeviceChangeResult> {
+    ): Promise<DeviceChangeResult & { removal?: DeviceOp }> {
       return serialize(identity, async () => {
         const held = await ops.list(identity);
         let set;
@@ -147,7 +147,7 @@ export function createDeviceDirectory(view: {
         }
         if (rejection) return { ok: false, reason: "refused", detail: `device operation rejected: ${rejection.reason}` };
         return await add(identity, [op])
-          ? { ok: true }
+          ? { ok: true, ...(op.statement.kind === "remove_key" && { removal: op }) }
           : { ok: false, reason: "refused", detail: "device operation was not admitted" };
       });
     },
@@ -190,9 +190,10 @@ export function createDeviceDirectory(view: {
         if (taken.length) await add(ref, taken);
       });
     },
-    learn: (ref: IdentityRef, carried: readonly DeviceOp[], authenticate?: PeerKey) => serialize(ref, async () => {
+    learn: (ref: IdentityRef, carried: readonly DeviceOp[], authenticate?: PeerKey, registered = false) => serialize(ref, async () => {
       if (!carried.length) return false;
       const held = await ops.list(ref);
+      if (registered && !held.length) return false;
       const before = await replayHeld(ref, held);
       const status = before?.devices.find(({ key }) => key === authenticate)?.status;
       if (status === "removed") return false;

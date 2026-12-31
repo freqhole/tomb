@@ -426,7 +426,12 @@ it.each(stores)("clears multiple history pages atomically and preserves local fe
     nonce: "late-page", message: { id: "late-page", threadId: thread, sentAt: 0, author: sender, text: "late page", contentType: CHAT_CONTENT_TYPE },
   });
   await fix.commit();
+  const deletion = { v: 2, kind: "delete", nonce: quoteTarget, at: 901, of: nonce } as const;
+  expect(await receive(deletion)).toEqual({ ok: true });
+  expect((await nancy.chat.messages(thread).before(undefined, 100)).items
+    .find(row => row.id === id(sender, nonce))?.deleted?.scope).toBe("everyone");
   expect(await nancy.chat.clear("not-owned")).toMatchObject({ ok: false, reason: "not_found" });
+  events.mockClear();
   const queuedBefore = await outbox();
   expect(await nancy.chat.clear(thread)).toEqual({ ok: true });
   expect(await nancy.chat.clear(thread)).toEqual({ ok: true });
@@ -447,9 +452,11 @@ it.each(stores)("clears multiple history pages atomically and preserves local fe
   const last = await history.before(first.next, ORDERED_PAGE_MAX);
   expect([...first.items, ...last.items].map(({ text, deleted }) => [text, deleted?.scope]))
     .toEqual(Array.from({ length: ORDERED_PAGE_MAX + 3 }, () => ["", "me"]));
-  for (const body of [old, { v: 2, kind: "edit", nonce: quoteTarget, at: 901, of: nonce, rev: 1, text: "never restore" }] as const) {
+  for (const body of [old, { v: 2, kind: "edit", nonce: quoteTarget, at: 901, of: nonce, rev: 1, text: "never restore" },
+    { ...deletion, nonce: "00000000000000000000000000000004" }] as const) {
     expect(await receive(body)).toEqual({ ok: true });
   }
+  expect((await history.before(undefined, 100)).items.find(row => row.id === id(sender, nonce))?.deleted?.scope).toBe("me");
   expect(await notices()).toEqual([]);
   online = true;
   expect(await nancy.outbox.retry(queued.value)).toMatchObject({ ok: true, value: { status: "delivered" } });

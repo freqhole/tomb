@@ -32,6 +32,78 @@ export const world = {
       "bio": "loves sharing his latest finds with friends.",
       "accent": 3,
       "seed": "rollo"
+    },
+    "butch": {
+      "name": "butch",
+      "bio": "can turn any afternoon into a pickup game.",
+      "accent": 4,
+      "seed": "butch"
+    },
+    "irma": {
+      "name": "irma",
+      "bio": "brings good stories and remembers the little things.",
+      "accent": 5,
+      "seed": "irma"
+    },
+    "oona": {
+      "name": "oona goosepimple",
+      "bio": "finds a little wonder in every ordinary day.",
+      "accent": 6,
+      "seed": "oona"
+    },
+    "phil": {
+      "name": "phil fumble",
+      "bio": "never lets a small mishap spoil a good laugh.",
+      "accent": 7,
+      "seed": "phil"
+    },
+    "yard-01": {
+      "name": "yard 01",
+      "bio": "a generated neighbor for cast tests.",
+      "accent": 0,
+      "seed": "yard-01"
+    },
+    "yard-02": {
+      "name": "yard 02",
+      "bio": "a generated neighbor for cast tests.",
+      "accent": 1,
+      "seed": "yard-02"
+    },
+    "yard-03": {
+      "name": "yard 03",
+      "bio": "a generated neighbor for cast tests.",
+      "accent": 2,
+      "seed": "yard-03"
+    },
+    "yard-04": {
+      "name": "yard 04",
+      "bio": "a generated neighbor for cast tests.",
+      "accent": 3,
+      "seed": "yard-04"
+    },
+    "yard-05": {
+      "name": "yard 05",
+      "bio": "a generated neighbor for cast tests.",
+      "accent": 4,
+      "seed": "yard-05"
+    },
+    "yard-06": {
+      "name": "yard 06",
+      "bio": "a generated neighbor for cast tests.",
+      "accent": 5,
+      "seed": "yard-06"
+    },
+    "yard-07": {
+      "name": "yard 07",
+      "bio": "a generated neighbor for cast tests.",
+      "accent": 6,
+      "seed": "yard-07"
+    },
+    "yard-08": {
+      "name": "yard 08",
+      "bio": "a generated neighbor for cast tests.",
+      "accent": 7,
+      "seed": "yard-08"
     }
   },
   "friends": [
@@ -178,35 +250,59 @@ export const world = {
     "rollo": {
       "reachability": "open",
       "presenceAudience": "everyone"
+    },
+    "butch": {
+      "reachability": "open",
+      "presenceAudience": "friends"
+    },
+    "irma": {
+      "reachability": "open",
+      "presenceAudience": "friends"
+    },
+    "oona": {
+      "reachability": "open",
+      "presenceAudience": "friends"
+    },
+    "phil": {
+      "reachability": "open",
+      "presenceAudience": "friends"
+    },
+    "yard-01": {
+      "reachability": "open",
+      "presenceAudience": "friends"
+    },
+    "yard-02": {
+      "reachability": "open",
+      "presenceAudience": "friends"
+    },
+    "yard-03": {
+      "reachability": "open",
+      "presenceAudience": "friends"
+    },
+    "yard-04": {
+      "reachability": "open",
+      "presenceAudience": "friends"
+    },
+    "yard-05": {
+      "reachability": "open",
+      "presenceAudience": "friends"
+    },
+    "yard-06": {
+      "reachability": "open",
+      "presenceAudience": "friends"
+    },
+    "yard-07": {
+      "reachability": "open",
+      "presenceAudience": "friends"
+    },
+    "yard-08": {
+      "reachability": "open",
+      "presenceAudience": "friends"
     }
   },
   "seeds": {
     "welcome": {
       "people": {
-        "butch": {
-          "name": "butch",
-          "bio": "can turn any afternoon into a pickup game.",
-          "accent": 4,
-          "seed": "butch"
-        },
-        "irma": {
-          "name": "irma",
-          "bio": "brings good stories and remembers the little things.",
-          "accent": 5,
-          "seed": "irma"
-        },
-        "oona": {
-          "name": "oona goosepimple",
-          "bio": "finds a little wonder in every ordinary day.",
-          "accent": 6,
-          "seed": "oona"
-        },
-        "phil": {
-          "name": "phil fumble",
-          "bio": "never lets a small mishap spoil a good laugh.",
-          "accent": 7,
-          "seed": "phil"
-        },
         "agnes": {
           "name": "agnes",
           "bio": "keeps odd hours and always answers by morning.",
@@ -215,10 +311,6 @@ export const world = {
         }
       },
       "personas": {
-        "butch": {},
-        "irma": {},
-        "oona": {},
-        "phil": {},
         "agnes": {}
       },
       "friends": [
@@ -384,6 +476,38 @@ export const world = {
           "presenceAudience": "friends"
         },
         "phil": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "yard-01": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "yard-02": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "yard-03": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "yard-04": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "yard-05": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "yard-06": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "yard-07": {
+          "reachability": "open",
+          "presenceAudience": "friends"
+        },
+        "yard-08": {
           "reachability": "open",
           "presenceAudience": "friends"
         },
@@ -586,6 +710,206 @@ export const world = {
           "every": "5m"
         }
       ]
+    },
+    "butch": {
+      "friendRequest": {
+        "answer": "accept"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status"
+          ]
+        }
+      }
+    },
+    "irma": {
+      "friendRequest": {
+        "answer": "accept"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status"
+          ]
+        }
+      }
+    },
+    "oona": {
+      "friendRequest": {
+        "answer": "accept"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status"
+          ]
+        }
+      }
+    },
+    "phil": {
+      "friendRequest": {
+        "answer": "accept"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status"
+          ]
+        }
+      }
+    },
+    "yard-01": {
+      "friendRequest": {
+        "answer": "never"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status",
+            "/approve"
+          ]
+        }
+      }
+    },
+    "yard-02": {
+      "friendRequest": {
+        "answer": "never"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status",
+            "/approve"
+          ]
+        }
+      }
+    },
+    "yard-03": {
+      "friendRequest": {
+        "answer": "never"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status",
+            "/approve"
+          ]
+        }
+      }
+    },
+    "yard-04": {
+      "friendRequest": {
+        "answer": "never"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status",
+            "/approve"
+          ]
+        }
+      }
+    },
+    "yard-05": {
+      "friendRequest": {
+        "answer": "never"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status",
+            "/approve"
+          ]
+        }
+      }
+    },
+    "yard-06": {
+      "friendRequest": {
+        "answer": "never"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status",
+            "/approve"
+          ]
+        }
+      }
+    },
+    "yard-07": {
+      "friendRequest": {
+        "answer": "never"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status",
+            "/approve"
+          ]
+        }
+      }
+    },
+    "yard-08": {
+      "friendRequest": {
+        "answer": "never"
+      },
+      "chat": {
+        "behavior": "noReply",
+        "commands": {
+          "scope": "owner",
+          "enabled": [
+            "/help",
+            "/state",
+            "/status",
+            "/approve"
+          ]
+        }
+      }
     }
   }
 } as const;

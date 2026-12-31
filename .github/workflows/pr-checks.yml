@@ -375,6 +375,10 @@ jobs:
         working-directory: lib/haruspex/examples/hello-pwa
         run: npm ci
 
+      - name: install Necropolis dependencies
+        working-directory: lib/haruspex/examples/necropolis/web
+        run: npm ci
+
       - name: build seal wasm
         working-directory: lib/haruspex/ts
         run: npm run build:seal-wasm
@@ -384,8 +388,14 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: run networked example smoke
+        id: smoke
         working-directory: lib/haruspex/examples
         run: make smoke
+
+      - name: walk the cross-runtime screens
+        if: ${{ !cancelled() && (steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure') }}
+        working-directory: lib/haruspex/ts
+        run: npm run test:cross-runtime-ui
 
   reliquary-ts-check:
     name: reliquary (typecheck + vitest)

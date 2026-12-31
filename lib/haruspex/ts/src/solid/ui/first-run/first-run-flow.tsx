@@ -1,4 +1,4 @@
-import { onCleanup, onMount, Show, createSignal, type JSX } from "solid-js";
+import { createEffect, createMemo, onCleanup, onMount, Show, createSignal, type JSX } from "solid-js";
 import type { Bootstrap, BootstrapError, BootstrapState } from "../../../peer/bootstrap/bootstrap.js";
 import type { RemoteBootstrap } from "../../../peer/bootstrap/remote.js";
 import type { Peer, PresenceAudience, RequestsAnswer } from "../../../peer/api.js";
@@ -10,7 +10,7 @@ import { useT } from "../i18n/context.jsx";
 import { Screen } from "../patterns/index.js";
 import type { ProfileDraft } from "../profile/profile-editor.jsx";
 import { JoinInvite, type JoinInviteSource } from "../requests/join-invite.jsx";
-import { createJoinInviteSource, type JoinInviteSourceOptions } from "../requests/join-invite-source.js";
+import { createJoinInviteSource, retryWaitingInvites, type JoinInviteSourceOptions } from "../requests/join-invite-source.js";
 import { FirstRun, type FirstRunAction, type FirstRunModel } from "./first-run.jsx";
 import { firstRunModelFromBootstrap } from "./bootstrap-model.js";
 import { clearPendingInvite, readPendingInvite } from "./pending-invite.js";
@@ -80,6 +80,37 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
     const current = state();
     return current.phase === "ready" ? current.peer : undefined;
   };
+  const inviteSource = createMemo(() => {
+    const peer = readyPeer();
+    return peer && ((typeof props.inviteSource === "function" ? props.inviteSource(peer) : props.inviteSource)
+      ?? createJoinInviteSource(peer, props.inviteResource));
+  });
+  createEffect(() => {
+    const peer = readyPeer();
+    const source = inviteSource();
+    if (!peer || !source || pendingInvite()) return;
+    let active = true;
+    let online = false;
+    let checking = false;
+    let changed = false;
+    const check = async () => {
+      if (checking) { changed = true; return; }
+      checking = true;
+      try {
+        const next = (await peer.snapshot()).connection === "online";
+        const retry = active && next && !online;
+        online = next;
+        if (retry) await retryWaitingInvites(source, () => active, props.inviteResource?.storage);
+      } catch { /* a later peer change can retry */ }
+      finally {
+        checking = false;
+        if (active && changed) { changed = false; void check(); }
+      }
+    };
+    const stop = peer.subscribe(() => { void check(); });
+    onCleanup(() => { active = false; stop(); });
+    void check();
+  });
   const linkOffer = () => {
     const current = state();
     return current.phase === "linking" ? current.offer : undefined;
@@ -176,11 +207,9 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
       </div>
     }>
       {peer => <Show keyed when={pendingInvite()} fallback={props.children(peer())}>
-        {invite => <JoinInvite text={invite.text}
-          source={(typeof props.inviteSource === "function" ? props.inviteSource(peer()) : props.inviteSource)
-            ?? createJoinInviteSource(peer(), props.inviteResource)}
+        {invite => <JoinInvite text={invite.text} source={inviteSource()}
           onClose={(outcome, text) => {
-            if (outcome === "joined" && text === invite.text) setInviteCleanupError(!clearPendingInvite(invite.text));
+            if (outcome && text === invite.text) setInviteCleanupError(!clearPendingInvite(invite.text) && outcome === "joined");
             setPendingInvite(undefined);
           }} />}
       </Show>}

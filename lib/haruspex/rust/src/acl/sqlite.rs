@@ -18,6 +18,7 @@ use crate::identity::{
     sqlite::{add_device_on, upsert_identity_on},
     DeviceNode, Identity, PeerKey,
 };
+use crate::social::{ContactProfile, REQUEST_PROFILE_KEY};
 
 pub struct SqliteGrantStore {
     pool: SqlitePool,
@@ -69,6 +70,31 @@ pub(crate) async fn identity_id_on(
     .await?;
     Uuid::parse_str(&id.ok_or(StoreError::NotFound)?)
         .map_err(|error| StoreError::Conflict(format!("invalid identity id: {error}")))
+}
+
+pub(crate) async fn remember_admitted_name_on(
+    connection: &mut SqliteConnection,
+    identity: &str,
+    profile: Option<&ContactProfile>,
+    now: i64,
+) -> Result<(), StoreError> {
+    if let Some(profile) = profile
+        .and_then(ContactProfile::for_request)
+        .filter(|card| !card.name.is_empty())
+    {
+        sqlx::query(
+            "INSERT INTO peerz (node_id, display_name, first_seen, last_seen)
+             VALUES (?1, ?2, ?3, ?3)
+             ON CONFLICT(node_id) DO UPDATE SET display_name = excluded.display_name
+             WHERE peerz.display_name IS NULL OR peerz.display_name = ''",
+        )
+        .bind(identity)
+        .bind(&profile.name)
+        .bind(now)
+        .execute(connection)
+        .await?;
+    }
+    Ok(())
 }
 
 /// a tombstone is not an unknown key and must never be re-registered.
@@ -187,7 +213,8 @@ pub(crate) async fn policy_on(
 }
 
 /// the checked grant writer every resource admission uses (knock acceptance
-/// and invite redemption): a blocked or removed standing is refused, a live
+/// and invite redemption): a blocked standing is refused; a fresh app request
+/// explicitly approved by an admin can replace a removed standing. a live
 /// standing at least as high is kept, otherwise `role` is written.
 pub(crate) async fn admit_on(
     connection: &mut SqliteConnection,
@@ -195,19 +222,24 @@ pub(crate) async fn admit_on(
     identity_id: Uuid,
     role: Role,
     expires_at: Option<i64>,
-    granted_by: &str,
-    at: i64,
+    (granted_by, at): (&str, i64),
+    approved_knock_at: Option<i64>,
 ) -> Result<RoleGrant, StoreError> {
     let existing = direct_standing_on(connection, identity_id, resource).await?;
     if let Some(existing) = &existing {
-        if existing.role == Role::Blocked || existing.removed_at.is_some() {
+        if existing.role == Role::Blocked
+            || existing.removed_at.is_some_and(|removed| {
+                !approved_knock_at.is_some_and(|requested| requested >= removed)
+            })
+        {
             return Err(StoreError::Conflict(
                 "blocked or removed identity cannot be admitted".to_string(),
             ));
         }
     }
     match existing.filter(|existing| {
-        existing.expires_at.is_none_or(|expires| expires > at)
+        existing.removed_at.is_none()
+            && existing.expires_at.is_none_or(|expires| expires > at)
             && existing.role >= role
             && !(role.is_admin() && existing.expires_at.is_some())
     }) {
@@ -274,7 +306,7 @@ impl ResourceHost for SqliteResourceHost {
         };
         if direct_standing_on(&mut tx, id, resource)
             .await?
-            .is_some_and(|row| row.role == Role::Blocked || row.removed_at.is_some())
+            .is_some_and(|row| row.role == Role::Blocked)
         {
             return Ok(false);
         }
@@ -377,7 +409,7 @@ impl SqliteResourceHost {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         policy_on(&mut tx, resource).await?;
         let identity_id = identity_id_on(&mut tx, identity).await?;
-        if let Some(actor) = actor {
+        let request = if let Some(actor) = actor {
             let device = PeerKey::parse(&receipt.by_node_id).map_err(|_| StoreError::NotFound)?;
             if identity_id_on(&mut tx, &device).await? != actor
                 || !direct_standing_on(&mut tx, actor, resource)
@@ -408,17 +440,28 @@ impl SqliteResourceHost {
             if identity_id_on(&mut tx, &requester).await? != identity_id {
                 return Err(StoreError::NotFound);
             }
-        }
+            Some(row)
+        } else {
+            None
+        };
         let grant = admit_on(
             &mut tx,
             resource,
             identity_id,
             role,
             expires_at,
-            &receipt.by_node_id,
-            receipt.at,
+            (&receipt.by_node_id, receipt.at),
+            request.as_ref().map(|row| row.created_at),
         )
         .await?;
+        if let Some(row) = request {
+            let profile = row
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get(REQUEST_PROFILE_KEY))
+                .and_then(ContactProfile::from_request);
+            remember_admitted_name_on(&mut tx, &row.node_id, profile.as_ref(), receipt.at).await?;
+        }
         crate::knock::sqlite::record_resource_receipt_on(
             &mut tx,
             receipt.knock_id,

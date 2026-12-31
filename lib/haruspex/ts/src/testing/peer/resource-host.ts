@@ -10,6 +10,7 @@ import { encodeRequesterKnockOutcomeV1 } from "../../protocol/client/requester-k
 import type { KnockResult } from "../../peer/access.js";
 import { addressedApp, createAppData, decodeAppData } from "../../peer/core/app-data.js";
 import { createDeviceDirectory, isFriend } from "../../peer/core/devices/directory.js";
+import { acknowledgeRemoval, removalProof } from "../../peer/core/devices/exchange.js";
 import { scopeFor } from "../../peer/core/ids.js";
 import { hasJoinedApp } from "../../peer/core/joined-apps.js";
 import { frameType } from "../../peer/core/reachability/frame.js";
@@ -56,8 +57,27 @@ export function createFixtureResourceHost(
       onStream: (handler) => transport.onStream((device, stream) => handler(device, {
         ...stream,
         async *frames() {
+          let opening = true;
           for await (const frame of stream.frames()) {
             const type = frameType(frame);
+            const first = opening;
+            opening = false;
+            if (type === "haruspex:device-ops" && available()) {
+              const message = decodeWire(frame);
+              if (message?.type === "haruspex:device-ops") {
+                const { identity, ops } = message;
+                const removal = removalProof(message);
+                const status = await standing(identity);
+                if ((first || ops.length === 1) && removal && status !== "blocked" && !isFriend(status) &&
+                    [...resources.values()].some((resource) => live(resource.grants.get(identity)))) {
+                  if (await standing(device) !== "blocked" && await directory.learn(identity, ops, device, true) &&
+                      ops.length === 1) {
+                    await acknowledgeRemoval(stream, identity, removal);
+                  }
+                  continue;
+                }
+              }
+            }
             const app = addressedApp(type);
             const resource = app === undefined ? undefined : resources.get(app);
             const request = type === "knock-request" ? decodeWire(frame) : undefined;

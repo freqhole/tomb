@@ -1,10 +1,11 @@
 import type { PeerKey } from "../identity/index.js";
-import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-friend.js";
+import { withRequestProfile, type AddFriendViewModel, type PersonView } from "../panel/view-models/add-friend.js";
 import type { FriendView } from "../panel/view-models/friend-list.js";
 import { requestDelivery, sharedApps, type IncomingFriendRequestView, type OutgoingFriendRequestView, type SharedAppsView } from "../panel/view-models/friend-requests.js";
 import type { SocialSnapshot } from "../social/core/contracts.js";
 import { DEFAULT_SOCIAL_LIMITS, type SocialLimits } from "../social/core/limits.js";
 import type { ProfileStatus } from "../social/profile/profile.js";
+import { pendingCard } from "../social/request/decide.js";
 import { outboundIntroduction, requestApps, REQUEST_APPS_KEY } from "../social/request/wire.js";
 import type { PeerSnapshot } from "./api.js";
 import type { OutboxItem, PeerOutbox } from "./outbox.js";
@@ -140,7 +141,8 @@ export function projectSnapshot(
     const avatar = request.from.card?.avatar;
     const apps = request.relayed_by == null ? sharedApps(requestApps(request.extra[REQUEST_APPS_KEY]), registeredApps) : undefined;
     incoming.push({
-      direction: "incoming", id: request.id, person: person(request.from.key), status,
+      direction: "incoming", id: request.id, status,
+      person: withRequestProfile(person(request.from.key), pendingCard(request) ?? undefined),
       introduction: request.message ?? undefined,
       relayed: request.relayed_by != null,
       receivedAt: request.received_at,

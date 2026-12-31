@@ -76,13 +76,13 @@ export function edit(record: ChatHistoryEntry, sender: PeerKey, content: ChatCon
 
 export function remove(record: ChatHistoryEntry, sender: PeerKey, content: ChatContent): boolean {
   const { id, author, deleted } = record.message;
-  if (content.kind !== "delete" || deleted?.scope === "everyone" || sender !== author || contentId(sender, content.of) !== id) return false;
+  if (content.kind !== "delete" || deleted || sender !== author || contentId(sender, content.of) !== id) return false;
   scrub(record, { at: content.at, scope: "everyone" });
   return true;
 }
 
 export function hide(record: ChatHistoryEntry, at: number): boolean {
-  if (record.message.deleted) return false;
+  if (record.message.deleted?.scope === "me") return false;
   scrub(record, { at, scope: "me" });
   return true;
 }

@@ -714,7 +714,11 @@ impl Context {
             Err(StoreError::NotFound) => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        if standing.is_some_and(|grant| grant.role == Role::Blocked || grant.removed_at.is_some()) {
+        // only the admin writer can approve a fresh request over a removed grant.
+        if standing.is_some_and(|grant| {
+            grant.role == Role::Blocked
+                || (grant.removed_at.is_some() && self.options.admin_authority.is_none())
+        }) {
             return Ok(None);
         }
         let mut tx = self.options.store.begin().await?;

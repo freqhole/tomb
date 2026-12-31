@@ -149,14 +149,8 @@ pub(super) fn delete(
     if message.author != *sender || id(sender, of)? != message.id {
         return Ok(false);
     }
-    if let Some(deleted) = &mut message.deleted {
-        if deleted.scope != ChatDeleteScope::Me || scope != ChatDeleteScope::Everyone {
-            return Ok(false);
-        }
-        deleted.scope = scope;
-        deleted.at = at;
-        clear_deleted_content(message);
-        return Ok(true);
+    if message.deleted.is_some() {
+        return Ok(false);
     }
     message.deleted = Some(ChatDeletion { at, scope });
     clear_deleted_content(message);
@@ -164,7 +158,11 @@ pub(super) fn delete(
 }
 
 pub(super) fn hide(message: &mut StoredChatMessage, at: i64) -> bool {
-    if message.deleted.is_some() {
+    if message
+        .deleted
+        .as_ref()
+        .is_some_and(|row| row.scope == ChatDeleteScope::Me)
+    {
         return false;
     }
     message.deleted = Some(ChatDeletion {

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { defineConfig, type ConfigEnv, type Plugin, type UserConfig } from "vite";
 import solid from "vite-plugin-solid";
 import wasm from "vite-plugin-wasm";
-import { haruspexSource, haruspexWasmAssets } from "../../haruspex-source";
+import { haruspexSource, haruspexWasmAssets } from "../../../ts/scripts/haruspex-source.js";
 
 const repoRoot = fileURLToPath(new URL("../../../../../", import.meta.url));
 const castLinks = fileURLToPath(new URL("../.data/cast/links.json", import.meta.url));

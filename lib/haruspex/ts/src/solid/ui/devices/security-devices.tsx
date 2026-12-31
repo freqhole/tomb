@@ -70,8 +70,7 @@ export interface SecurityDevicesSectionProps {
   /** asked only after the person confirms in the removal steps. */
   onRemove: (id: string) => void;
   // the actions below are hidden until a host wires them.
-  // a blank name clears the person's label so the default name shows again.
-  onEdit?: (id: string, change: { name?: string; icon?: SecurityDeviceIcon }) => void; // needs: peer.deviceRename
+  onEdit?: (id: string, change: { name?: string; icon?: SecurityDeviceIcon }) => void;
   onReplaceKey?: (id: string) => void; // needs: peer.keyRotation
   onLostOrStolen?: (id: string) => void; // needs: peer.emergencyRemoval
   onAddSecurityKey?: () => void; // needs: peer.securityKeys
@@ -101,7 +100,11 @@ export function SecurityDevicesSection(props: SecurityDevicesSectionProps) {
   const saveName = () => {
     clearTimeout(pending);
     const id = openId();
-    if (pending && id) props.onEdit?.(id, { name: nameDraft().trim().slice(0, 64) });
+    if (pending && id) {
+      const name = nameDraft().trim().slice(0, 64);
+      if (name) props.onEdit?.(id, { name });
+      else setNameDraft(opened()?.name ?? "");
+    }
     pending = undefined;
   };
   onCleanup(saveName);

@@ -6,6 +6,7 @@ import type { LinkedHostedApp } from "../../../peer/schema.js";
 import type { PeerShares } from "../../../peer/shares.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { GrantLifetime } from "../../../panel/view-models/grant-lifetime.js";
+import { defaultUiTranslator } from "../../../i18n/index.js";
 import { FREQHOLE_ROLE_HIERARCHY } from "../../../permissions/role-table.js";
 import { inviteForms, type InviteSharePayload } from "../../../share/codec.js";
 import { accentToneFor } from "../../../state/accent-color.js";
@@ -119,7 +120,7 @@ async function loadAdminApp(peer: Pick<LocalPeer, "admin">, row: Omit<AppView, "
     access: "admin",
     roles: FREQHOLE_ROLE_HIERARCHY,
     members: members.filter(member => member.status === "active").map(({ id, name, role }) => ({
-      person: appAccountPerson(id, name), role,
+      person: appAccountPerson(id, name.trim() && name !== id ? name : defaultUiTranslator("people-presence-unknown")), role,
     })),
     knocks: requests.filter(request => request.status === "pending").map(request => ({
       id: request.id,
@@ -287,7 +288,7 @@ export function createPeerInviteDirectory(
   peer: InvitePeer,
   hostShareConfig: Accessor<ShareConfig | undefined> = () => undefined,
   readRequestTrust: Accessor<boolean> = () => true,
-  routing?: { current: Accessor<boolean>; invalidateRoute: (id: string, route: LinkedHostedApp) => void },
+  routing?: { current: Accessor<boolean>; invalidateRoute: (id: string, route: LinkedHostedApp) => void; loadOnOpen?: boolean },
 ) {
   const t = useT();
   const [data, setData] = createSignal<Readonly<Record<string, InviteData>>>({});
@@ -352,7 +353,7 @@ export function createPeerInviteDirectory(
       current[app.id] && current[app.id].route === app.adminRoute ? [[app.id, current[app.id]]] : [])));
     for (const { id, adminRoute } of apps) {
       if (adminRoute) observedRoutes.set(id, adminRoute);
-      if (!adminRoute || previous.get(id) !== adminRoute || previousConfig !== config) void refresh(id);
+      if (routing?.loadOnOpen !== false && (!adminRoute || previous.get(id) !== adminRoute || previousConfig !== config)) void refresh(id);
     }
     previousConfig = config;
   });

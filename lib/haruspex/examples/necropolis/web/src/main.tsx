@@ -4,8 +4,10 @@ import { parsePeerKey } from "../../../../ts/src/identity/index.ts";
 import type { Peer, PeerSnapshot, RemotePeer } from "../../../../ts/src/peer/peer.ts";
 import { createRemoteBootstrap } from "../../../../ts/src/peer/bootstrap/remote.js";
 import { createJoinInviteSource, FirstRunFlow, JoinInvite, SocialPanel, useT, type JoinInviteSource } from "../../../../ts/src/solid/ui/index.ts";
+import type { AppView } from "../../../../ts/src/solid/ui/apps/app-directory.js";
 import { AppInviteSheet } from "../../../../ts/src/solid/ui/apps/app-invite-sheet.jsx";
-import { createPeerAppDirectory, createPeerInviteDirectory } from "../../../../ts/src/solid/ui/apps/peer-invite-directory.js";
+import { memberAppRowId } from "../../../../ts/src/solid/ui/apps/member-app-directory.js";
+import { createPeerInviteDirectory } from "../../../../ts/src/solid/ui/apps/peer-invite-directory.js";
 import { createHttpChannel } from "../../../../ts/src/testing/peer/bridge-channel.js";
 import { WallApp, type WallConnection } from "../../wall/app.tsx";
 import {
@@ -13,7 +15,7 @@ import {
 } from "../../wall/haruspex.ts";
 import { castWallLink, wallInviteAuthority } from "../../wall/link.ts";
 import type { WallClient, WallRole } from "../../wall/client.ts";
-import { createWallSession, localWall, selectWall, wallTargets, WALL } from "../../wall/local.ts";
+import { createWallSession, joinedWallRoute, localWall, selectWall, wallTargets, WALL } from "../../wall/local.ts";
 import { messages } from "../../wall/messages.ts";
 import { startPeer } from "./bootstrap-web.ts";
 import "@freqhole/haruspex/theme.css";
@@ -84,18 +86,42 @@ function Necropolis(props: {
     }
   }));
 
-  const [flow, setFlow] = createSignal<{ kind: "share" } | { kind: "join"; text?: string }>();
+  const [flow, setFlow] = createSignal<{ kind: "share"; appId: string } | { kind: "join"; text?: string }>();
   const closeFlow = () => setFlow(undefined);
   let dialog!: HTMLDialogElement;
-  const localApps = "administeredResources" in peer
-    ? createPeerAppDirectory(peer, () => target()?.hosted ? revision() : false) : undefined;
-  const wallAdmin = () => localApps?.apps.find(app => app.id === WALL);
+  const [canAdmin, setCanAdmin] = createSignal(false);
+  createEffect(() => {
+    setCanAdmin(false);
+    const stop = client()?.subscribe(view => setCanAdmin(view.canReset));
+    if (stop) onCleanup(stop);
+  });
+  const wallAdmin = createMemo<AppView | undefined>(() => {
+    const state = snapshot.latest;
+    const wall = target();
+    if (!state || !wall || !canAdmin()) return;
+    if (wall.hosted) return { id: WALL, name: messages.appName, access: "admin" };
+    const route = joinedWallRoute(state, wall);
+    if (!route) return;
+    return { id: memberAppRowId(route.authority, route.app), name: route.title ?? messages.appName, access: "admin", adminRoute: route };
+  }, undefined, { equals: (a, b) => a?.id === b?.id && a?.name === b?.name });
+  const shareApp = () => {
+    const active = flow();
+    const app = wallAdmin();
+    return active?.kind === "share" && active.appId === app?.id ? app : undefined;
+  };
   const inviteDirectory = "admin" in peer && peer.shares
-    ? createPeerInviteDirectory(() => flow()?.kind === "share" ? localApps : undefined, peer, () => shareConfig, () => false).directory
+    ? createPeerInviteDirectory(() => {
+      const app = shareApp();
+      return app && { apps: [app] };
+    }, peer, () => shareConfig, () => false, {
+      current: () => !snapshot.loading && Boolean(shareApp()),
+      invalidateRoute: (id, route) => { if (shareApp()?.id === id && shareApp()?.adminRoute === route) closeFlow(); },
+      loadOnOpen: false,
+    }).directory
     : () => undefined;
   createEffect(() => {
     const next = flow();
-    if (next?.kind === "share" && !wallAdmin()) closeFlow();
+    if (next?.kind === "share" && !shareApp()) closeFlow();
     else if (next && !dialog.open) dialog.showModal();
     else if (!next && dialog.open) dialog.close();
   });
@@ -143,8 +169,10 @@ function Necropolis(props: {
       retry: () => retry(value => value + 1),
     }}
       share={wallAdmin() && peer.shares ? { open: button => {
+        const app = wallAdmin();
+        if (!app) return;
         button.focus({ preventScroll: true });
-        setFlow({ kind: "share" });
+        setFlow({ kind: "share", appId: app.id });
       } } : undefined}
       account={<SocialPanel peer={peer} expandable inviteSource={joinSource} hostShareConfig={shareConfig}
         shares={peer.shares && peer.inbox && {
@@ -170,13 +198,13 @@ function Necropolis(props: {
         ? <JoinInvite source={joinSource} text={current.text} onClose={closeFlow} />
         : <Show when={inviteDirectory()}>{directory =>
           <AppInviteSheet app={wallAdmin()?.name ?? messages.appName} roles={["viewer"]} onClose={closeFlow}
-            onCreate={draft => directory().onCreateInvite?.(WALL, draft) ?? Promise.resolve(undefined)}
+            onCreate={draft => directory().onCreateInvite?.(current.appId, draft) ?? Promise.resolve(undefined)}
             friends={snapshot.latest?.friends.groups.flatMap(group => group.friends)}
             friendIdentity={friend => {
               const parsed = parsePeerKey(friend.person.id);
               return parsed.ok ? parsed.peer_key : undefined;
             }}
-            onSend={directory().onSendInvite && ((id, friend) => directory().onSendInvite!(WALL, id, friend))} />
+            onSend={directory().onSendInvite && ((id, friend) => directory().onSendInvite!(current.appId, id, friend))} />
         }</Show>
       }</Show>
     </dialog>

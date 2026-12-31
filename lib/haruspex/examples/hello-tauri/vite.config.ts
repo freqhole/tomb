@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import solid from "vite-plugin-solid";
-import { haruspexSource } from "../haruspex-source";
+import { haruspexSource } from "../../ts/scripts/haruspex-source.js";
 
 export default defineConfig(({ command }) => ({
   base: "./",

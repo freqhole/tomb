@@ -108,6 +108,18 @@ cast history; old friend links will no longer reach the cast.
 
 ## smoke test
 
+with the example frontends and Playwright Chromium installed, run the live mixed-runtime check
+from the repository root:
+
+```sh
+cargo test --locked -p necropolis-cli full_cast_with_hello_pwa -- --ignored --nocapture
+```
+
+this hosts the full shared roster (16 bots) and the separate wall peer in fresh test stores,
+then opens two hello PWA identities in isolated browser contexts. the PWA peers friend Nancy
+and Butch and send sealed commands; Nancy reports the full roster and forwards `/state`
+to a generated neighbor. the test uses public iroh relays and leaves the regular cast stores alone.
+
 run `bash lib/haruspex/examples/necropolis/smoke.sh` to start nancy and sluggo web instances and
 the rollo cli. open both printed URLs in separate browser tabs. the cli prints its seeded friend
 and online state every three seconds; the web panels show the other seeded friends. when local

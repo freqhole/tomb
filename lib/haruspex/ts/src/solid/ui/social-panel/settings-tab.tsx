@@ -6,7 +6,7 @@ import { deviceViews } from "../../../panel/view-models/devices.js";
 import { privacySettingsView } from "../../../panel/view-models/settings.js";
 import { AppConsent, ConnectedApps } from "../consent/app-consent.jsx";
 import { DeviceLink } from "../devices/device-link.jsx";
-import { SecurityDevicesSection } from "../devices/security-devices.jsx";
+import { SECURITY_DEVICE_ICONS, SecurityDevicesSection } from "../devices/security-devices.jsx";
 import { useNow, useT } from "../i18n/context.jsx";
 import { BackButton } from "../primitives/index.js";
 import { Loading } from "../primitives/loading/index.jsx";
@@ -295,14 +295,25 @@ function PeerDevices(props: {
     }).finally(() => { if (currentAttempt === attempt) setStarting(false); });
   };
   const list = () => deviceViews(props.view).list;
-  const item = (device: ReturnType<typeof list>["devices"][number]) => ({
-    ...device, current: device.id === list().currentId, icon: device.platform ? platformIcons[device.platform] : undefined,
-  });
+  const [iconRevision, setIconRevision] = createSignal(0);
+  const iconKey = (id: string) => `haruspex.device-icon.${id}`;
+  const item = (device: ReturnType<typeof list>["devices"][number]) => {
+    iconRevision();
+    let saved: string | null = null;
+    try { saved = localStorage.getItem(iconKey(device.id)); }
+    catch { /* device appearance is a local preference */ }
+    return { ...device, current: device.id === list().currentId,
+      icon: SECURITY_DEVICE_ICONS.find(icon => icon === saved) ?? (device.platform ? platformIcons[device.platform] : undefined) };
+  };
   return <Show when={linking()} fallback={<SecurityDevicesSection devices={list().devices.map(item)} removed={list().removedDevices?.map(item)}
     onLinkDevice={() => setLinking(true)}
-    onEdit={(id, { name }) => {
-      // a signed label cannot be cleared, and icons are not stored yet, so only a non-empty name is sent.
+    onEdit={(id, { name, icon }) => {
       if (name) void props.run(() => props.peer.devices.renameDevice(id, name));
+      if (icon) void props.run(async () => {
+        localStorage.setItem(iconKey(id), icon);
+        setIconRevision(value => value + 1);
+        return { ok: true };
+      });
     }}
     onRemove={id => {
       const device = props.view.entries.find(entry => entry.key === id);

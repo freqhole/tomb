@@ -1,9 +1,8 @@
-// dev-only vite aliases: `@freqhole/haruspex/*` resolves to the library sources, so a library
-// edit shows up without `npm run build`. production builds keep using the package's `dist/`.
+// source aliases for storybook and example dev servers; example production builds use dist.
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const library = new URL("../ts/", import.meta.url);
+const library = new URL("../", import.meta.url);
 const { exports } = JSON.parse(readFileSync(new URL("package.json", library), "utf8")) as {
   exports: Record<string, string | { browser?: string; import: string }>;
 };

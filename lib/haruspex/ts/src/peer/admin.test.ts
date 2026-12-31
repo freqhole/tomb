@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AdminInviteInfo, AdminUserSummary } from "../admin/users.js";
 import type { KnockRow } from "../admin/knocks.js";
 import { createMemoryDeviceOpStore } from "../devices/memory.js";
-import { createAddKey, createGenesis } from "../devices/statement.js";
+import { createAddKey, createGenesis, createRemoveKey } from "../devices/statement.js";
 import type { FreqholeRole } from "../permissions/index.js";
 import type { StrongAuthorizer } from "../knock/types.js";
 import { RemoteAdminRequestSchema } from "../protocol/codegen/schema.js";
@@ -105,15 +105,18 @@ const refused = { reason: "failed", message: "remote administration unavailable"
 describe("exact routed app administration", () => {
   it("uses the explicitly held app and endpoint without an open, discovery, or local fallback", async () => {
     const phone = castAddressSigner("nancy.phone");
+    const desktop = castAddressSigner("nancy.desktop");
     const identity = castSigner("nancy");
     const ops = createMemoryDeviceOpStore();
     const genesis = await createGenesis(identity);
-    await ops.put(identity.key, [genesis, await createAddKey(identity.key, identity, phone, [genesis.id], UnixMillisSchema.parse(0))]);
+    const phoneAdded = await createAddKey(identity.key, identity, phone, [genesis.id], UnixMillisSchema.parse(0));
+    const desktopAdded = await createAddKey(identity.key, identity, desktop, [phoneAdded.id], UnixMillisSchema.parse(0));
+    await ops.put(identity.key, [genesis, phoneAdded, desktopAdded]);
     const dials: string[] = [];
     const { peers: { "nancy.phone": peer }, stores, network, clock } = buildAddressWorld(["nancy.phone"],
       transport => countingTransport(transport, dials), undefined, () => ({ devices: { identity: identity.key, ops } }));
     const app = { kind: "app", id: "wall" } as const;
-    const authorities = [castKey("agnes"), castAddressSigner("fritzi.phone").key];
+    const authorities = [castKey("agnes"), desktop.key];
     const received = vi.fn();
     const stopped = authorities.map((authority) => network.transportFor(authority).onStream(async (from, stream) => {
       for await (const frame of stream.frames()) {
@@ -140,6 +143,11 @@ describe("exact routed app administration", () => {
         expect(received).toHaveBeenLastCalledWith(authority, phone.key, { resource: app, request: { kind: "list_members" } });
       }
       expect(dials).toEqual(joined.map(({ authority }) => authority));
+      expect(received).toHaveBeenCalledTimes(2);
+      await ops.put(identity.key, [await createRemoveKey(identity.key, identity, desktop.key, [desktopAdded.id], clock.now())]);
+      const desktopAdmin = admins[joined.findIndex(({ authority }) => authority === desktop.key)];
+      await expect(desktopAdmin.requests.decide("request", { kind: "accept", role: "viewer" })).rejects.toMatchObject(refused);
+      expect(dials).toHaveLength(2);
       expect(received).toHaveBeenCalledTimes(2);
     } finally {
       stopped.forEach(stop => stop());

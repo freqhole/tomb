@@ -15,9 +15,14 @@ it.each(["create", "link"] as const)("resumes a real peer invite after reload an
   history.replaceState(null, "", `/setup${fragment}`);
   let phase: "empty" | "ready" = "empty";
   let online = false;
+  const changes = new Set<() => void>();
   const inspect = vi.fn(async () => online ? { status: "available", role: "viewer", bound: false } : { status: "unreachable" });
   const redeem = vi.fn(async () => online ? { status: "joined", role: "member" } : { status: "unreachable" });
-  const peer = { invites: { inspect, redeem } };
+  const peer = {
+    invites: { inspect, redeem },
+    snapshot: async () => ({ connection: online ? "online" : "connecting" }),
+    subscribe: (listener: () => void) => { changes.add(listener); return () => changes.delete(listener); },
+  };
   const listeners = new Set<(state: BootstrapState) => void>();
   const state = () => phase === "ready" ? { phase, peer } : { phase };
   const ready = async () => {
@@ -63,27 +68,16 @@ it.each(["create", "link"] as const)("resumes a real peer invite after reload an
       authority: `ed25519-v1:${"a".repeat(64)}`, resource: "wall", code: "invite_secret_12345",
     });
     button("done").click();
-    dispose();
+    await vi.waitFor(() => expect(host.textContent).toContain("ready"));
+    expect(localStorage.getItem("haruspex.pending-invite")).toBeNull();
+    expect(localStorage.getItem("haruspex.waiting-invites")).toBe(JSON.stringify([fragment]));
+    if (branch === "link") dispose();
     online = true;
-    dispose = mount();
-    await vi.waitFor(() => expect(button("join wall")).toBeDefined());
-    expect(host.querySelector("textarea")?.value).toBe(fragment);
-    button("join wall").click();
-    await vi.waitFor(() => expect(normalize(host.textContent ?? "")).toContain("you joined wall as member"));
-    const cleanupFailure = branch === "link"
-      ? vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("storage failed"); })
-      : undefined;
-    button("done").click();
-    if (cleanupFailure) {
-      expect(host.textContent).toContain("this device could not remove the saved invite");
-      cleanupFailure.mockRestore();
-      dispose();
-      dispose = mount();
-      await vi.waitFor(() => expect(button("join wall")).toBeDefined());
-      button("join wall").click();
-      await vi.waitFor(() => expect(normalize(host.textContent ?? "")).toContain("you joined wall as member"));
-      button("done").click();
-    }
+    if (branch === "link") dispose = mount();
+    else for (const listener of changes) listener();
+    await vi.waitFor(() => expect(localStorage.getItem("haruspex.waiting-invites")).toBe("[]"));
+    expect(redeem).toHaveBeenCalledTimes(2);
+    expect(inspect).not.toHaveBeenCalled();
     dispose();
     dispose = mount();
     await vi.waitFor(() => expect(host.textContent).toContain("ready"));
@@ -105,6 +99,8 @@ it("uses the real peer source by default when the host has no resource", async (
   const oldUrl = location.href;
   history.replaceState(null, "", `/setup${fragment}`);
   const peer = {
+    snapshot: async () => ({ connection: "online" }),
+    subscribe: () => () => {},
     invites: {
       inspect: vi.fn(async () => ({ status: "available", role: "viewer", bound: false })),
       redeem: vi.fn(async () => ({ status: "joined", role: "member" })),
@@ -126,7 +122,17 @@ it("uses the real peer source by default when the host has no resource", async (
     dispose = mount();
     await vi.waitFor(() => expect(host.querySelector("textarea")?.value).toBe(fragment));
     expect(peer.invites.redeem).not.toHaveBeenCalled();
+    const button = (text: RegExp) => Array.from(host.querySelectorAll("button")).find(item =>
+      text.test(item.textContent?.replace(/[\u2068\u2069]/g, "") ?? ""));
+    await vi.waitFor(() => expect(button(/^join wall$/)).toBeDefined());
+    button(/^join wall$/)!.click();
+    await vi.waitFor(() => expect(button(/^done$/)).toBeDefined());
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("storage failed"); });
+    button(/^done$/)!.click();
+    expect(host.textContent).toContain("this device could not remove the saved invite");
+    expect(localStorage.getItem("haruspex.pending-invite")).toBe(fragment);
   } finally {
+    vi.restoreAllMocks();
     dispose();
     host.remove();
     localStorage.removeItem("haruspex.pending-invite");

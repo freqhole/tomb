@@ -494,6 +494,60 @@ async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<()
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "live public iroh relays and the hello PWA Playwright install"]
+async fn full_cast_with_hello_pwa() -> Result<(), Error> {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn")),
+        )
+        .try_init();
+    let root = Scratch::new();
+    let manifest = root.0.join("links.json");
+    let (done, stopped) = oneshot::channel();
+    let path = root.0.clone();
+    let started = std::time::Instant::now();
+    let mut host = tokio::spawn(async move {
+        run_at(&["--owner".into(), "any".into()], &path, async {
+            let _ = stopped.await;
+            Ok(())
+        })
+        .await
+    });
+    let ready = tokio::select! {
+        exited = &mut host => {
+            exited??;
+            return Err("cast stopped before becoming ready".into());
+        }
+        ready = timeout(Duration::from_secs(90), async {
+            while !manifest.is_file() {
+                sleep(Duration::from_millis(50)).await;
+            }
+        }) => ready,
+    };
+    let result = async {
+        ready.map_err(|_| "cast did not publish a manifest")?;
+        println!(
+            "cast manifest ready in {:.2}s",
+            started.elapsed().as_secs_f64()
+        );
+        let status = tokio::process::Command::new("node")
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../ts"))
+            .args(["tests/example-smoke.mjs"])
+            .arg(&manifest)
+            .status()
+            .await?;
+        if !status.success() {
+            return Err(format!("hello PWA cast smoke failed: {status}").into());
+        }
+        Ok(())
+    }
+    .await;
+    let _ = done.send(());
+    result.and(host.await?)
+}
+
 #[tokio::test]
 async fn real_peer_friends_and_steers_nancy_over_iroh() -> Result<(), Error> {
     steer_nancy_over_iroh(false).await

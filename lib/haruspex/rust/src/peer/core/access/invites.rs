@@ -252,7 +252,7 @@ impl Context {
         Ok((!ops.is_empty() && ops.len() <= MAX_FRIEND_AUTHORITY).then_some(ops))
     }
 
-    pub(super) async fn keep_app_request_proof(
+    pub(in crate::peer::core) async fn keep_app_request_proof(
         &self,
         identity: &PeerKey,
         proof: &[DeviceOp],

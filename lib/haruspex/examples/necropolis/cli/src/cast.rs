@@ -210,6 +210,15 @@ impl CastWallInvites {
 }
 
 pub(super) async fn run(args: &[String]) -> Result<(), Error> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.data/cast");
+    run_at(args, &root, tokio::signal::ctrl_c()).await
+}
+
+async fn run_at(
+    args: &[String],
+    root: &Path,
+    stopped: impl std::future::Future<Output = io::Result<()>>,
+) -> Result<(), Error> {
     let world: Value = serde_json::from_str(WORLD)?;
     let people = world["people"].as_object().ok_or("world has no cast")?;
     let mut subset = None;
@@ -243,15 +252,14 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
         selected.push(name);
     }
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.data/cast");
-    let owners = Owners::load(&root, owner)?;
+    let owners = Owners::load(root, owner)?;
     let cast = PersonaRoster::default();
     if owners.any {
         eprintln!(
             "owner=any: anyone who can friend these bots can command them: local testing only"
         );
     }
-    let apps = CastApps::open(&root).await?;
+    let apps = CastApps::open(root).await?;
     let routes = CommandRoutes {
         wall: Some(Arc::new(CastWallInvites {
             host: apps.wall.clone(),
@@ -287,7 +295,7 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
             let (mut member, link) = Member::new(
                 name,
                 &people[name],
-                &root,
+                root,
                 owners.clone(),
                 &apps.app_actions,
                 cast.clone(),
@@ -331,7 +339,7 @@ pub(super) async fn run(args: &[String]) -> Result<(), Error> {
             tracing::info!(app = APP, "{}", wall_link.line);
         }
         tokio::select! {
-            result = tokio::signal::ctrl_c() => result?,
+            result = stopped => result?,
             Some(result) = members.join_next() => result??,
         }
         Ok::<_, Error>(())

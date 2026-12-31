@@ -79,12 +79,13 @@ it.each([["accept", "friend-accept"], ["decline", "friend-reject"]] as const)(
     const w = world(["nancy", "sluggo"]);
     const intro = action === "accept" ? ` ${"𝄞\"\\\n".repeat(249)}𝄞𝄞 ` : "\u0000".repeat(1_000);
     const bio = `${"𝄞\n".repeat(999)}𝄞𝄞`;
-    expect(await w.peers.nancy.profile.update({ bio: ` ${bio} ` })).toEqual({ ok: true });
+    expect(await w.peers.nancy.profile.update({ bio: ` ${bio} `, accent: 0x002244 })).toEqual({ ok: true });
     expect(await w.peers.nancy.addFriend(sluggo.key, `${intro}𝄞`)).toMatchObject({ ok: false });
     expect(await w.peers.nancy.addFriend(sluggo.key, intro)).toEqual({ ok: true });
     await w.network.settle();
-    const [{ id, introduction }] = (await w.peers.sluggo.snapshot()).requests.incoming;
+    const [{ id, introduction, person }] = (await w.peers.sluggo.snapshot()).requests.incoming;
     expect(introduction).toBe(intro);
+    expect(person).toMatchObject({ bio, accent: 0x002244, profile: { bio, accent: 0x002244 } });
     const tx = await w.stores.sluggo.begin();
     try {
       const { pendingRequests } = await tx.load(scopeFor(sluggo.key, [nancy.key]));

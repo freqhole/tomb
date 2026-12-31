@@ -243,12 +243,14 @@ describe("app directories", () => {
       const desktop = castDeviceSigner("nancy", "desktop").key;
       const spare = castDeviceSigner("nancy", "spare").key;
       const joined = cast.fritzi.key;
+      const nonAdmin = cast.butch.key;
       const resource = { kind: "app", id: appId };
       const device = (key: string, label: string, status = "active") => ({
         key, label, status, addedBy: cast.nancy.key, addedAt: 1, removedBy: null, removedAt: null, conflict: false,
       });
       let devices = [device(phone, "phone"), device(laptop, "laptop"), device(desktop, "desktop"), device(spare, "spare", "removed")];
       let failedHost: string | undefined;
+      const refused = new Set<string>([nonAdmin]);
       let rulesTooNew = false;
       const approved = new Set<string>();
       const ok = (value: unknown) => ({ ok: true as const, value });
@@ -260,6 +262,7 @@ describe("app directories", () => {
             connection: "online", audience: "friends", reachability: "friends", findings: [],
             access: { knocksIn: [], knocksOut: [], consent: [], appGrants: [], joinedApps: [
               { authority: joined, app: appId, title: "joined wall", joined_at: 1 },
+              { authority: nonAdmin, app: appId, title: "viewer wall", joined_at: 1 },
             ] },
             devices: { currentKey: phone, now: 100, history: {
               set: { identity: cast.nancy.key, rules: 1, retired: false, devices, heads: [], rejected: [], degraded: [] },
@@ -278,6 +281,7 @@ describe("app directories", () => {
           case "admin": {
             const authority = params.authority as string | undefined;
             const request = params.request as { kind: string };
+            if (authority !== undefined && refused.has(authority)) return fail;
             const name = authority === laptop ? "agnes" : authority === desktop ? "rollo" : authority === joined ? "butch" : "local";
             switch (request.kind) {
               case "open": return authority === undefined ? ok(null) : fail;
@@ -332,6 +336,19 @@ describe("app directories", () => {
         show(joined);
         expect(detail()?.textContent).toContain("joined wall");
         expect(detail()?.textContent).toContain("butch");
+        show(nonAdmin);
+        expect(detail()?.textContent).toContain("viewer wall");
+        expect(approval()).toBeNull();
+
+        show(joined);
+        refused.add(joined);
+        approval()!.click();
+        await vi.waitFor(() => expect(approval()).toBeNull());
+        expect(operations("decide").map(params => params.authority)).toEqual([laptop, joined]);
+        expect(approved).toEqual(new Set(["agnes"]));
+        setRoute(navigate({ kind: "admin-event", id: appId }));
+        expect(detail()?.textContent).toContain("local");
+        expect(approval()).not.toBeNull();
         show(desktop);
         expect(approval()).not.toBeNull();
 
@@ -340,7 +357,7 @@ describe("app directories", () => {
         channel.emit({ type: "changed" });
         await vi.waitFor(() => expect(detail()).toBeNull());
         removedApproval.click();
-        expect(operations("decide")).toHaveLength(1);
+        expect(operations("decide")).toHaveLength(2);
 
         show(laptop);
         expect(detail()).not.toBeNull();

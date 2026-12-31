@@ -104,12 +104,14 @@ export function RequestList(props: RequestListProps) {
   const showResolved = () => filter().includes(RESOLVED);
   const kinds = () => filter().filter(value => value !== RESOLVED);
   const open = () => items().filter(item => showResolved() || !item.resolved);
-  const rows = createMemo(() => {
-    const needle = query().trim().toLocaleLowerCase();
+  const filtered = createMemo(() => {
     const picked = appFilter().filter(app => apps().some(option => option.value === app));
     return open().filter(item => (!kinds().length || kinds().includes(item.kind))
-      && (!picked.length || (item.app !== undefined && picked.includes(item.app)))
-      && (!needle || item.text.toLocaleLowerCase().includes(needle)));
+      && (!picked.length || (item.app !== undefined && picked.includes(item.app))));
+  });
+  const rows = createMemo(() => {
+    const needle = query().trim().toLocaleLowerCase();
+    return needle ? filtered().filter(item => item.text.toLocaleLowerCase().includes(needle)) : filtered();
   });
   const resolvedCount = () => items().filter(item => item.resolved).length;
   const count = (kind: string) => open().filter(item => item.kind === kind).length;
@@ -150,7 +152,7 @@ export function RequestList(props: RequestListProps) {
           key={item => item.key}
           label={props.ariaLabel ?? t("requests-list-title")}
           estimateSize={120}
-          empty={<EmptyState title={t("requests-list-empty-filtered")} classes={props.classes?.empty} />}
+          empty={<EmptyState title={t(filtered().length ? "requests-list-empty-filtered" : "requests-list-empty")} classes={props.classes?.empty} />}
         >
           {item => item().render()}
         </VirtualList>

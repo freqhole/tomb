@@ -67,6 +67,12 @@ it("merges requests newest first, hides resolved ones behind a pill and shows th
   expect(cards()[0]).toBe("outgoing request: \u2068sluggo\u2069");
   pill("incoming").click();
   expect(cards()).toEqual(["incoming request: \u2068sluggo\u2069"]);
+  pill("resolved").click();
+  setModel(current => ({ ...current, pendingCount: 0, incoming: [{ ...incoming, status: "accepted" }] }));
+  expect(host.textContent).toContain("no requests");
+  expect(host.textContent).not.toContain("nothing matches this filter");
+  pill("resolved").click();
+  expect(host.querySelector("article")?.textContent).toContain("accepted");
 
   setModel({ pendingCount: 0, incoming: [], outgoing: [] });
   expect(host.querySelector("h3")?.textContent).not.toContain("pending");

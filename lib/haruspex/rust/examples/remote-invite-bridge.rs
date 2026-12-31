@@ -186,18 +186,59 @@ async fn serve_smoke(
 }
 
 #[cfg(feature = "seal")]
+#[derive(Clone, Debug, Default)]
+struct LocalDiscovery(iroh::address_lookup::MemoryLookup);
+
+#[cfg(feature = "seal")]
+impl iroh::address_lookup::AddressLookupBuilder for LocalDiscovery {
+    fn into_address_lookup(
+        self,
+        endpoint: &iroh::Endpoint,
+    ) -> Result<
+        impl iroh::address_lookup::AddressLookup,
+        iroh::address_lookup::AddressLookupBuilderError,
+    > {
+        use iroh::Watcher;
+
+        let lookup = self.0.clone();
+        let mut addresses = endpoint.watch_addr();
+        lookup.set_endpoint_info(addresses.get());
+        tokio::spawn(endpoint.closed().run_until(async move {
+            while let Ok(address) = addresses.updated().await {
+                lookup.set_endpoint_info(address);
+            }
+        }));
+        Ok(self.0)
+    }
+}
+
+#[cfg(feature = "seal")]
 async fn cross_runtime(data_dir: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
     use haruspex::{
         peer::bootstrap::{BootstrapOptions, BootstrapState, CreateIdentityInput},
         sqlite::{open_at, DEFAULT_DB_FILENAME},
     };
+    use iroh::address_lookup::{PkarrPublisher, PkarrResolver};
 
     let pool = open_at(&data_dir.join(DEFAULT_DB_FILENAME)).await?;
     let authority = authority(&pool, &["wall", "other"], Arc::new(SystemClock::new())).await?;
     let token = Uuid::new_v4().to_string();
-    let mut options = BootstrapOptions::new(data_dir);
-    options.admin_authority = Some(authority);
-    let nancy = serve_smoke(options, &token, async |bootstrap| {
+    let local = LocalDiscovery::default();
+    let options = |dir: &std::path::Path| {
+        let mut options = BootstrapOptions::new(dir);
+        let local = local.clone();
+        // the two Rust endpoints share discovery; PWA peers still use public discovery.
+        options.discovery = Some(Arc::new(move |builder| {
+            builder
+                .address_lookup(local.clone())
+                .address_lookup(PkarrPublisher::n0_dns())
+                .address_lookup(PkarrResolver::n0_dns())
+        }));
+        options
+    };
+    let mut host_options = options(data_dir);
+    host_options.admin_authority = Some(authority);
+    let nancy = serve_smoke(host_options, &token, async |bootstrap| {
         bootstrap
             .create_identity(CreateIdentityInput::new("nancy"))
             .await?;
@@ -211,12 +252,7 @@ async fn cross_runtime(data_dir: &std::path::Path) -> Result<(), Box<dyn std::er
         register_identity(&pool, &key, "nancy", Some(("wall", Role::Admin))).await
     })
     .await?;
-    let linked = serve_smoke(
-        BootstrapOptions::new(data_dir.join("linked")),
-        &token,
-        async |_| Ok(()),
-    )
-    .await?;
+    let linked = serve_smoke(options(&data_dir.join("linked")), &token, async |_| Ok(())).await?;
     announce(json!({ "nancy": nancy, "linked": linked, "token": token }))?;
     std::future::pending::<()>().await;
     Ok(())

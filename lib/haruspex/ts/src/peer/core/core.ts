@@ -23,6 +23,7 @@ import { readSettings } from "./settings/index.js";
 import type { PeerSettings } from "./settings/rules.js";
 import { createLinks, type LinkOfferOptions, type OpenLinkOffer } from "./devices/link.js";
 import { dialDevice } from "./devices/dial.js";
+import { registerRemovalOutbox } from "./devices/removal.js";
 import { createRelay } from "./relay/relay.js";
 import { createSealed } from "./sealed/service.js";
 import { send } from "./send.js";
@@ -219,6 +220,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       },
     });
     registerFriendOutbox(current);
+    registerRemovalOutbox(current);
     chat.register(current);
     current.groups = createGroups(current);
     current.knocksAccess = createKnocks(current);

@@ -169,7 +169,10 @@ impl Context {
             return Ok(None);
         }
         if let WireMessage::Devices(message) = wire {
-            if !self.receive_device_ops(device, sender, message).await? {
+            if !self
+                .receive_device_ops(device, sender, message, stream, opening)
+                .await?
+            {
                 self.drop_frame(frame);
             }
             return Ok(None);

@@ -857,13 +857,11 @@ fn validate(
     ctx: &Context,
     mutation: &Mutation,
 ) -> Result<(), ChatError> {
-    if record.message.author != *ctx.key() {
-        return Err(ChatError::new(
-            ChatErrorCode::NotFound,
-            "no such chat message",
-        ));
-    }
-    if matches!(mutation, Mutation::Edit(_)) && record.message.deleted.is_some() {
+    if record.message.author != *ctx.key()
+        || record.message.deleted.as_ref().is_some_and(|deleted| {
+            deleted.scope == ChatDeleteScope::Me || matches!(mutation, Mutation::Edit(_))
+        })
+    {
         return Err(ChatError::new(
             ChatErrorCode::NotFound,
             "no such chat message",

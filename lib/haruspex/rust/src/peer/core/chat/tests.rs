@@ -1063,6 +1063,28 @@ async fn clear_round_trip(store: Arc<dyn SocialStore>, signer: Arc<Ed25519Signer
     .await
     .unwrap();
     tx.commit().await.unwrap();
+    receive(content::ChatContent::delete(
+        "00000000000000000000000000000005".into(),
+        910,
+        nonce,
+    ))
+    .await
+    .unwrap();
+    let deleted = core
+        .chat()
+        .messages(
+            &thread,
+            OrderedPage::Before {
+                cursor: None,
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(deleted.items[0]
+        .deleted
+        .as_ref()
+        .is_some_and(|row| row.scope == ChatDeleteScope::Everyone));
     assert_eq!(
         core.chat().clear("unknown").await.unwrap_err().code,
         ChatErrorCode::NotFound
@@ -1124,6 +1146,7 @@ async fn clear_round_trip(store: Arc<dyn SocialStore>, signer: Arc<Ed25519Signer
     for body in [
         old,
         late_edit,
+        content::ChatContent::delete("00000000000000000000000000000006".into(), 950, nonce),
         content::ChatContent::text(
             "00000000000000000000000000000004".into(),
             950,

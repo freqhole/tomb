@@ -393,7 +393,7 @@ export function decideResolveRequest(
 }
 
 /** the card a direct request carried; a relayed one is not proof of who sent it. */
-function pendingCard(pending: PendingRequest): ContactProfile | null {
+export function pendingCard(pending: PendingRequest): ContactProfile | null {
   const card = pending.from.card;
   if (pending.relayed_by != null || card?.display_name === undefined) return null;
   const presentation = card.ext?.presentation as { accent?: unknown } | undefined;

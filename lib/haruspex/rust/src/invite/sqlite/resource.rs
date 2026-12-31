@@ -14,7 +14,7 @@ use super::super::store::{
 use super::{create_on, InviteRow};
 use crate::acl::sqlite::{
     admit_on, app_identity_on, direct_standing_on, identity_id_on, policy_on,
-    register_app_identity_on,
+    register_app_identity_on, remember_admitted_name_on,
 };
 use crate::acl::{Resource, Role};
 use crate::error::StoreError;
@@ -437,11 +437,12 @@ async fn answer_on(
         identity_id,
         invite.grants_role,
         None,
-        &by,
-        now,
+        (&by, now),
+        None,
     )
     .await?;
     if resource.kind == "app" {
+        remember_admitted_name_on(connection, &caller_text, redemption.profile, now).await?;
         resolve_knocks_on(
             connection,
             resource,

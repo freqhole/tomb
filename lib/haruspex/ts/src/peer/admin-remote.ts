@@ -88,8 +88,15 @@ export function bindRoutedAdmin(
     let expired = false;
     try {
       const ctx = await getContext();
-      if (await ctx.freezeIfRetired() || ctx.reachability === "nobody" ||
-          (ctx.devices && !(await ctx.devices.active(ctx.key)).includes(ctx.options.transport.self))) throw unavailable();
+      const mayRoute = async () => {
+        const own = ctx.options.transport.self;
+        const set = await ctx.devices?.setFor(ctx.key);
+        return ctx.reachability !== "nobody" && !ctx.retired && (!set
+          ? !ctx.devices || own === ctx.key
+          : !set.retired && set.devices.some(row => row.key === own && row.status === "active") &&
+            !set.devices.some(row => row.key === device && row.status !== "active"));
+      };
+      if (await ctx.freezeIfRetired() || !await mayRoute()) throw unavailable();
       const timeout = new Promise<never>((_, reject) => {
         cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + 10_000), () => {
           expired = true;
@@ -104,7 +111,7 @@ export function bindRoutedAdmin(
           throw unavailable();
         }
         stream = opened;
-        if (ctx.retired || ctx.reachability === "nobody") throw unavailable();
+        if (!await mayRoute() || expired) throw unavailable();
         const frame = encodeMessageWithRegistry({ kind: "core", message: {
           type: "haruspex:admin-request", v: 1, method: "admin", params: { resource: bound.data, request },
         } }, adminKinds);

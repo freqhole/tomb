@@ -28,6 +28,14 @@ export function selectWall(targets: readonly WallTarget[], preferred?: string, r
     ?? targets[0];
 }
 
+export function joinedWallRoute(snapshot: Pick<PeerSnapshot, "access" | "devices">, target: WallTarget) {
+  const { devices } = snapshot;
+  if (target.hosted || devices.frozen || devices.retired || devices.rulesTooNew || target.authority === devices.currentKey ||
+      devices.entries.some(row => row.key === target.authority && row.status !== "active") ||
+      (devices.entries.length > 0 && !devices.entries.some(row => row.key === devices.currentKey && row.status === "active"))) return;
+  return snapshot.access?.joinedApps?.find(row => row.app === WALL && row.authority === target.authority);
+}
+
 /** release the previous subscription before opening the next, even when opening is asynchronous. */
 export function createWallSession<T extends { close(): void }>(publish: (client: T | undefined) => void, report: (error: unknown) => void) {
   let current: T | undefined;

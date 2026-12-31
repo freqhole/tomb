@@ -95,7 +95,7 @@ it("keeps removed keys collapsed and alerts only for a removed key seen again", 
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
-it("opens a device row and saves its clamped label once typing pauses or on blur; a blank label clears it", () => {
+it("opens a device row and saves its clamped label; a blank edit keeps the saved name", () => {
   const onEdit = vi.fn();
   dispose = render(() => <SecurityDevicesSection
     devices={[{ id: "phone", name: "phone", kind: "phone", active: true }]}
@@ -116,7 +116,8 @@ it("opens a device row and saves its clamped label once typing pauses or on blur
   type("   ");
   input.dispatchEvent(new Event("blur"));
   vi.useRealTimers();
-  expect(onEdit.mock.calls).toEqual([["phone", { name: "p".repeat(64) }], ["phone", { name: "" }]]);
+  expect(onEdit.mock.calls).toEqual([["phone", { name: "p".repeat(64) }]]);
+  expect(input.value).toBe("phone");
   expect(Array.from(host.querySelectorAll("button"), button => button.textContent)).toEqual(expect.arrayContaining(["remove", "lost or stolen", "replace key"]));
 });
 

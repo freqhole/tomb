@@ -48,7 +48,9 @@ pub(in crate::peer::core) fn checked_value(
     (key(&app.authority, &app.app).ok()?.as_str() == id).then_some(app)
 }
 
-async fn list(store: &dyn SocialStore) -> Result<Vec<JoinedApp>, PeerError> {
+pub(in crate::peer::core) async fn list(
+    store: &dyn SocialStore,
+) -> Result<Vec<JoinedApp>, PeerError> {
     let mut tx = store.begin().await?;
     let rows = tx.list_opaque(KIND, RecordLimits::DEFAULT).await;
     tx.rollback_checked().await?;
