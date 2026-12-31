@@ -29,7 +29,7 @@ use iroh::{
         RecvStream, SendStream,
     },
     protocol::{AcceptError, ProtocolHandler, Router},
-    Endpoint, EndpointAddr, EndpointId, SecretKey,
+    Endpoint, EndpointAddr, EndpointId, RelayUrl, SecretKey, TransportAddr,
 };
 use iroh_util::connection_pool::{ConnectionPool, ConnectionRef, Options, PoolConnectError};
 use tokio::{sync::Mutex as AsyncMutex, task::JoinSet};
@@ -446,6 +446,7 @@ impl IrohTransport {
                 .as_ref()
                 .and_then(|book| book.resolve(to))
                 .unwrap_or_else(|| EndpointAddr::from(node_id));
+            let addr = with_own_relays(addr, self.endpoint.addr().relay_urls().cloned());
             if addr.id != node_id {
                 return Err(DialError::new(
                     DialErrorKind::Refused,
@@ -767,6 +768,16 @@ async fn close_stream(
     // whatever the peer has not acknowledged, so hold it until then.
     let _ = tokio::time::timeout(DIAL_TIMEOUT, stopped).await;
     drop(connection);
+}
+
+/// a bare key carries no address hints, so its dial leans on the address lookup service alone. like the browser
+/// transport, also try this endpoint's own iroh relay: a peer homed there stays reachable while lookup is failing.
+fn with_own_relays(addr: EndpointAddr, own: impl IntoIterator<Item = RelayUrl>) -> EndpointAddr {
+    if addr.addrs.is_empty() {
+        addr.with_addrs(own.into_iter().map(TransportAddr::Relay))
+    } else {
+        addr
+    }
 }
 
 fn invalid_data(error: serde_json::Error) -> io::Error {

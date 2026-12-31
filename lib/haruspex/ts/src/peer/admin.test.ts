@@ -126,6 +126,8 @@ describe("exact routed app administration", () => {
       }
     }));
     try {
+      // let startup's joined-app access pass finish first, so the joined apps written next are only reached through admin.
+      await peer.idle();
       for (const authority of authorities) await writeJoinedApp({ store: stores["nancy.phone"], clock }, authority, app.id, true);
       const joined = (await peer.snapshot()).access.joinedApps ?? [];
       expect(joined).toHaveLength(2);

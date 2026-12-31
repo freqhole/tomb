@@ -307,7 +307,7 @@ export interface Peer {
 
   /** the capabilities this build can do; everything annotated in the view-models and not listed is a gap. */
   capabilities(): ReadonlySet<PeerCapability>;
-  /** resolves when work started by timers or incoming streams has settled (tests and stories). */
+  /** resolves when work started by timers, incoming streams or background app access checks has settled (tests and stories); reads never wait for those checks. */
   idle(): Promise<void>;
   /** closes and reopens on the same store, as an app does at launch. */
   restart(): Promise<void>;

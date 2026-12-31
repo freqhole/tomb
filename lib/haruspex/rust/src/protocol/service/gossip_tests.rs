@@ -286,7 +286,7 @@ async fn raw_gossip_round_trips_over_iroh() {
     use iroh::protocol::Router;
     use iroh::{Endpoint, RelayMode};
 
-    use crate::protocol::{FriendzProtocolHandler, FRIENDZ_ALPN};
+    use crate::protocol::{iroh_transport::loopback_addr, FriendzProtocolHandler, FRIENDZ_ALPN};
 
     async fn sidecar(
         events: &mut tokio::sync::mpsc::UnboundedReceiver<FriendzEvent>,
@@ -337,7 +337,7 @@ async fn raw_gossip_round_trips_over_iroh() {
         handler_a
             .send_gossip_digest(
                 &endpoint_a,
-                endpoint_b.addr(),
+                loopback_addr(&endpoint_b),
                 &GossipDigestSidecar::from_value(raw.clone()).unwrap(),
             )
             .await
@@ -346,7 +346,7 @@ async fn raw_gossip_round_trips_over_iroh() {
         assert_eq!(from_a, endpoint_a.id().to_string());
         assert_eq!(received.as_value(), &raw);
         handler_b
-            .send_gossip_digest(&endpoint_b, endpoint_a.addr(), &received)
+            .send_gossip_digest(&endpoint_b, loopback_addr(&endpoint_a), &received)
             .await
             .unwrap();
         let (from_b, replayed) = sidecar(&mut events_a).await;

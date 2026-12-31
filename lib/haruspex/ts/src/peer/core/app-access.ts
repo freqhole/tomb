@@ -131,19 +131,39 @@ export async function leaveApp(ctx: CoreContext, to: string, app: string): Promi
   return { ok: true };
 }
 
+/**
+ * parses one direct app access request and sends the correlated reply `decide` gives for its app;
+ * `undefined` stays silent. returns whether a reply was sent.
+ */
+export async function replyAppAccess(
+  frame: Uint8Array, stream: Stream, decide: (app: string) => Promise<boolean | undefined>,
+): Promise<boolean> {
+  try {
+    const request = AppAccessRequestSchema.safeParse(JSON.parse(decoder.decode(frame)));
+    if (!request.success) {
+      log.debug("invalid-request", "invalid app access request");
+      return false;
+    }
+    const { app, requestId } = request.data;
+    const hasAccess = await decide(app);
+    if (hasAccess === undefined) return false;
+    await stream.send(encodeMessageWithRegistry({ kind: "core", message: {
+      type: "haruspex:app-access-reply", v: 1, app, requestId, hasAccess,
+    } }, appAccessKinds));
+    return true;
+  } catch {
+    log.warn("answer-failed", "could not answer app access request");
+    return false;
+  }
+}
+
 /** a bare direct request names only the app; the transport/directory supplies the person. */
 export async function answerAppAccess(
   ctx: CoreContext, device: PeerKey, from: PeerKey | undefined, frame: Uint8Array, stream: Stream,
 ) {
   const { adminAuthority } = ctx.options;
   if (!adminAuthority || device === ctx.key || from === ctx.key || ctx.versions.refusal(from ?? device)) return;
-  try {
-    const request = AppAccessRequestSchema.safeParse(JSON.parse(decoder.decode(frame)));
-    if (!request.success) {
-      log.debug("invalid-request", "invalid app access request");
-      return;
-    }
-    const { app, requestId } = request.data;
+  await replyAppAccess(frame, stream, async app => {
     const hasAccess = await adminAuthority.withResource({ kind: "app", id: app }, async session => {
       if (session.identity !== ctx.key) return undefined;
       if (from === undefined || !await appPeerAllowed(ctx, device) ||
@@ -151,13 +171,8 @@ export async function answerAppAccess(
       const role = await session.roleOf(from);
       return role !== null && hasAtLeastRole(FREQHOLE_ROLE_HIERARCHY, role, "viewer");
     });
-    if (hasAccess === undefined || ctx.retired || ctx.reachability === "nobody") return;
-    await stream.send(encodeMessageWithRegistry({ kind: "core", message: {
-      type: "haruspex:app-access-reply", v: 1, app, requestId, hasAccess,
-    } }, appAccessKinds));
-  } catch {
-    log.warn("answer-failed", "could not answer app access request");
-  }
+    return ctx.retired || ctx.reachability === "nobody" ? undefined : hasAccess;
+  });
 }
 
 export function createAppAccess(ctx: CoreContext) {
@@ -198,16 +213,24 @@ export function createAppAccess(ctx: CoreContext) {
       return "unconfirmed";
     }
   }
+  // background passes are kept out of `ctx.track`, so a silent host never holds a snapshot read; `settled` waits for them.
+  const running = new Set<Promise<void>>();
   return {
     check,
-    async arrived(authority?: PeerKey) {
+    arrived(authority?: PeerKey) {
       if (closed || ctx.reachability === "nobody") return;
-      try {
-        const apps = (await readJoinedApps(ctx.store)).filter(row => authority === undefined || row.authority === authority);
-        await Promise.all(apps.map(row => check(row.authority, row.app, true)));
-      } catch {
-        log.warn("list-failed", "could not read joined apps for access reconciliation");
-      }
+      const work = readJoinedApps(ctx.store)
+        .then(apps => Promise.all(apps.filter(row => authority === undefined || row.authority === authority)
+          .map(row => check(row.authority, row.app, true))))
+        .then(() => undefined, () => { log.warn("list-failed", "could not read joined apps for access reconciliation"); })
+        .finally(() => running.delete(work));
+      running.add(work);
+    },
+    /** waits for every background pass; resolves whether there was one. */
+    async settled() {
+      const had = running.size > 0;
+      while (running.size > 0) await Promise.all([...running]);
+      return had;
     },
     close() {
       closed = true;

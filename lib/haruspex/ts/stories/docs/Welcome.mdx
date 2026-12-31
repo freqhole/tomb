@@ -16,7 +16,7 @@ export const ScenarioLink = ({ id, children }) => (
 
 this storybook has two purposes.
 
-- **component catalog**: presentational components in isolation. every state is shown through typed fixtures and args. component stories never import testing helpers or the engine.
+- **component catalog**: presentational components in isolation.
 - **scenarios**: multi-pane stages composed from catalog components plus fixtures from `@freqhole/haruspex/testing`.
 
 ## key scenarios
@@ -24,7 +24,11 @@ this storybook has two purposes.
 - <ScenarioLink id="scenarios-panel-social-panel--live">social panel</ScenarioLink> — see the whole
   product in one view: friends, requests, and profiles.
 - <ScenarioLink id="scenarios-panel-workspace--desktop">desktop workspace</ScenarioLink> — the same
-  panel filling a wide window: sidebar, pinned search, and details beside the list (_see also:_ <a href="./iframe.html?id=scenarios-panel-workspace--desktop&viewMode=story" target="_blank">standalone</a>).
+  panel filling a wide window: sidebar, pinned search, and details beside the list (_see also:_
+  <a href="./iframe.html?id=scenarios-panel-workspace--desktop&viewMode=story" target="_blank">
+    standalone
+  </a>
+  ).
 - <ScenarioLink id="scenarios-network-relay-replay--offline-request-via-relay">
     relay replay
   </ScenarioLink>
@@ -45,10 +49,6 @@ this storybook has two purposes.
   — compare what a friend, a stranger, and a requester each see.
 
 # cast
-
-the fictional people are shared across stories. the canonical persona fixture is
-`rust/fixtures/world/world.json`, mirrored in `ts/src/peer/bootstrap/world/world.generated.ts`;
-story presentation data lives in `stories/_data/cast.ts`, and keys come from `castKey` in `@freqhole/haruspex/testing`.
 
 <table>
   <thead>

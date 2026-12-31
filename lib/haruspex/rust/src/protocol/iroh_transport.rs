@@ -265,3 +265,19 @@ impl ProtocolHandler for FriendzProtocolHandler {
         tracing::debug!("friendz: protocol handler shutting down");
     }
 }
+
+/// a loopback address for a relay-less test endpoint. `endpoint.addr()`
+/// only lists the interface addresses iroh has discovered so far (the lan
+/// ip, published asynchronously), so dialing it depends on the host's
+/// network and can stall until a test timeout; the bound socket's port on
+/// 127.0.0.1 is always reachable.
+#[cfg(test)]
+pub(crate) fn loopback_addr(endpoint: &Endpoint) -> EndpointAddr {
+    let port = endpoint
+        .bound_sockets()
+        .into_iter()
+        .find(std::net::SocketAddr::is_ipv4)
+        .expect("endpoint bound an ipv4 socket")
+        .port();
+    EndpointAddr::new(endpoint.id()).with_ip_addr((std::net::Ipv4Addr::LOCALHOST, port).into())
+}

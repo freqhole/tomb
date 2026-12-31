@@ -280,7 +280,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     });
     const unsubscribeReachable = options.transport.subscribeReachable?.((target) =>
       current.track(loaded.then(async () => {
-        current.track(current.appAccess.arrived(target));
+        current.appAccess.arrived(target);
         await current.outbox.reachable(target);
         await current.knocksAccess.arrived(target);
         current.track(current.avatars.arrived(target, true));
@@ -345,7 +345,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         arm();
       }
       if (stopped) return;
-      if (connection === "online") current.track(current.appAccess.arrived());
+      if (connection === "online") current.appAccess.arrived();
       current.deviceExchange?.start(async (identity) => {
         if (identity === current.key && await current.freezeIfRetired()) return;
         current.sealed?.startSync(identity);
@@ -640,10 +640,14 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         if (!ctx.retired && !wiping) await ctx.writeActivity().catch(() => undefined);
       } finally {
         stop();
+        await ctx.appAccess.settled();
         await ctx.settled();
       }
     },
-    idle: async () => { await quiet(); },
+    async idle() {
+      // unlike reads, idle also waits for background app access checks.
+      while (await (await quiet()).appAccess.settled());
+    },
     async setSyncProfile(change) {
       await ready;
       if (!ctx.sync) throw new Error("device sync is not configured");

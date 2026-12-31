@@ -8,6 +8,7 @@ import { scopeEqual } from "../../knock/rows.js";
 import type { KnockStore } from "../../knock/types.js";
 import { encodeRequesterKnockOutcomeV1 } from "../../protocol/client/requester-knock.js";
 import type { KnockResult } from "../../peer/access.js";
+import { replyAppAccess } from "../../peer/core/app-access.js";
 import { addressedApp, createAppData, decodeAppData } from "../../peer/core/app-data.js";
 import { createDeviceDirectory, isFriend } from "../../peer/core/devices/directory.js";
 import { acknowledgeRemoval, removalProof } from "../../peer/core/devices/exchange.js";
@@ -49,6 +50,17 @@ export function createFixtureResourceHost(
   const standing = async (peer: PeerKey) => liveEdge(await read([peer]), peer)?.status;
   const live = (grant?: { expiresAt: number }) => grant !== undefined && grant.expiresAt > now();
   const available = () => setup.reachability !== "nobody";
+  // mirrors answerAppAccess: a sibling or barred device stays silent, an unproven person has no access.
+  async function accessOf(device: PeerKey, app: string) {
+    const resource = resources.get(app);
+    if (!resource) return undefined;
+    const sender = await directory.resolve(device, true);
+    if (isBarred(sender) || sender.kind === "own_sibling") return undefined;
+    if (sender.kind !== "friend") return false;
+    const from = sender.identity;
+    return !resource.excluded.has(from) && await standing(device) !== "blocked" &&
+      await standing(from) !== "blocked" && live(resource.grants.get(from));
+  }
 
   return {
     appData,
@@ -78,6 +90,8 @@ export function createFixtureResourceHost(
                 }
               }
             }
+            if (type === "haruspex:app-access-request" && first && available() &&
+                await replyAppAccess(frame, stream, (app) => accessOf(device, app))) return;
             const app = addressedApp(type);
             const resource = app === undefined ? undefined : resources.get(app);
             const request = type === "knock-request" ? decodeWire(frame) : undefined;

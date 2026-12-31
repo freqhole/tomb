@@ -224,15 +224,27 @@ async fn cross_runtime(data_dir: &std::path::Path) -> Result<(), Box<dyn std::er
     let authority = authority(&pool, &["wall", "other"], Arc::new(SystemClock::new())).await?;
     let token = Uuid::new_v4().to_string();
     let local = LocalDiscovery::default();
+    // the harness's loopback iroh relay: with it, the Rust peers home there and skip n0 discovery, and every
+    // dial carries that relay as its hint (browser peers home there too). without it, public n0 is used.
+    let relay: Option<iroh::RelayUrl> = std::env::var("SMOKE_IROH_RELAY")
+        .ok()
+        .map(|url| url.parse())
+        .transpose()?;
     let options = |dir: &std::path::Path| {
         let mut options = BootstrapOptions::new(dir);
         let local = local.clone();
-        // the two Rust endpoints share discovery; PWA peers still use public discovery.
+        let public = relay.is_none();
+        options.relays = relay.clone().map(|url| vec![url]);
+        // the two Rust endpoints share discovery.
         options.discovery = Some(Arc::new(move |builder| {
-            builder
-                .address_lookup(local.clone())
-                .address_lookup(PkarrPublisher::n0_dns())
-                .address_lookup(PkarrResolver::n0_dns())
+            let builder = builder.address_lookup(local.clone());
+            if public {
+                builder
+                    .address_lookup(PkarrPublisher::n0_dns())
+                    .address_lookup(PkarrResolver::n0_dns())
+            } else {
+                builder
+            }
         }));
         options
     };
@@ -260,6 +272,13 @@ async fn cross_runtime(data_dir: &std::path::Path) -> Result<(), Box<dyn std::er
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // diagnostics only: RUST_LOG turns on tracing to stderr, which the smoke harness inherits.
+    if std::env::var_os("RUST_LOG").is_some() {
+        tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+            .with_writer(io::stderr)
+            .init();
+    }
     if std::env::args().nth(1).is_some() {
         #[cfg(feature = "seal")]
         {

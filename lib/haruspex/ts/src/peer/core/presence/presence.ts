@@ -81,7 +81,7 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
     if (ctx.trace.active) ctx.trace.emit({ kind: "presence", peer, online });
     if (online) {
       ctx.track(ctx.outbox.reachable(peer));
-      if (!ctx.options.transport.subscribeReachable) ctx.track(ctx.appAccess.arrived(peer));
+      if (!ctx.options.transport.subscribeReachable) ctx.appAccess.arrived(peer);
     }
   }
 

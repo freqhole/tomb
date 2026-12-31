@@ -424,6 +424,44 @@ it("reconciles the exact joined app on refusal and reconnect, without reusing an
   }
 });
 
+it("reads a snapshot while a joined app's host stays silent, then retires it on a later refusal", async () => {
+  const { clock, network, stores, peers: { nancy } } = buildAddressWorld(["nancy"]);
+  const [home, away] = fixture;
+  let refuse!: () => Promise<void>;
+  const asked = new Promise<void>(resolve => {
+    network.transportFor(home.authority).onStream(async (_, stream) => {
+      for await (const frame of stream.frames()) {
+        const { requestId, app } = AppAccessRequestSchema.parse(decode(frame));
+        refuse = () => stream.send(encode({ type: "haruspex:app-access-reply", v: 1, requestId, app, hasAccess: false }));
+        resolve();
+      }
+    });
+  });
+  const changed = vi.fn();
+  try {
+    await nancy.idle();
+    for (const { authority, app } of [home, away]) await writeJoinedApp({ clock, store: stores.nancy }, authority, app, true);
+    nancy.subscribe(changed);
+    network.setOnline(home.authority, false);
+    network.setOnline(home.authority, true);
+    await asked;
+    const read = nancy.snapshot().then(snapshot => snapshot.access.joinedApps);
+    const blocked = new Promise(resolve => setTimeout(resolve, 1_000, "blocked"));
+    expect(await Promise.race([read, blocked])).toHaveLength(2);
+    // change notices are batched on a timer turn, so let earlier ones land before counting.
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    await flush();
+    changed.mockClear();
+    await refuse();
+    await nancy.idle();
+    await flush();
+    expect(changed).toHaveBeenCalled();
+    expect((await nancy.snapshot()).access.joinedApps).toEqual([expect.objectContaining({ app: away.app, authority: away.authority })]);
+  } finally {
+    await nancy.close();
+  }
+});
+
 it("answers only a verified person about themselves, without distinguishing no-access cases", async () => {
   const ops = createMemoryDeviceOpStore();
   const phone = castAddressSigner("nancy.phone");

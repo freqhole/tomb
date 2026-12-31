@@ -112,8 +112,11 @@ export function createMemberAppDirectory(
       const route = memberAppRoute(id);
       if (!route || !access()) return;
       const listing = hosted().get(id);
+      // like listings, a fallback row is only kept for a friend's host, never a bare key.
+      const app = apps().get(id) ?? ((listing ?? nameOf(route.authority)) ? unjoined(id, listing ?? route) : undefined);
+      if (!app) return;
       return {
-        apps: [apps().get(id) ?? unjoined(id, listing ?? route)],
+        apps: [app],
         onKnock: listing ? directory.onKnock : undefined,
         onRelayUse: directory.onRelayUse,
         onRemoveJoinedApp: directory.onRemoveJoinedApp,

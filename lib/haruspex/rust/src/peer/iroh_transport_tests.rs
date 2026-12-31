@@ -1,6 +1,6 @@
 use std::{
     collections::HashMap,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::Ipv4Addr,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -19,7 +19,10 @@ use crate::{
         load_or_create_key, DialErrorKind, IrohAddressBook, IrohTransport, PeerBridge, PeerCore,
         PeerOptions, Transport, PEER_CORE_APP,
     },
-    protocol::{BrowseCapability, Capabilities, CoreMessage, FriendzMessage},
+    protocol::{
+        iroh_transport::loopback_addr as direct_addr, BrowseCapability, Capabilities, CoreMessage,
+        FriendzMessage,
+    },
     record::{Envelope, Enveloped},
     social::{
         AppGrantBody, DeltaOperation, MemorySocialStore, Reachability, RequestId, Scope,
@@ -65,6 +68,17 @@ impl iroh::protocol::ProtocolHandler for CountingEcho {
         }
         Ok(())
     }
+}
+
+#[test]
+fn bare_key_dial_also_tries_own_iroh_relay() {
+    let id = SecretKey::from_bytes(&[41; 32]).public();
+    let own: iroh::RelayUrl = "https://relay.example.test".parse().unwrap();
+    let bare = super::with_own_relays(EndpointAddr::from(id), [own.clone()]);
+    assert_eq!(bare.relay_urls().collect::<Vec<_>>(), vec![&own]);
+
+    let hinted = EndpointAddr::from(id).with_ip_addr((Ipv4Addr::LOCALHOST, 4242).into());
+    assert_eq!(super::with_own_relays(hinted.clone(), [own]), hinted);
 }
 
 #[tokio::test]
@@ -347,12 +361,6 @@ async fn endpoint(secret_key: &[u8; 32]) -> Endpoint {
         .bind()
         .await
         .unwrap()
-}
-
-fn direct_addr(endpoint: &Endpoint) -> EndpointAddr {
-    let port = endpoint.addr().ip_addrs().next().unwrap().port();
-    EndpointAddr::new(endpoint.id())
-        .with_ip_addr(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port))
 }
 
 async fn social_store(owner: &PeerKey) -> Arc<MemorySocialStore> {

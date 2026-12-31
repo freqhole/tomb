@@ -49,7 +49,7 @@
     {"peer":"butch","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"blocked","result":"delivered"}},
     {"peer":"rollo","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"removed","result":"delivered"}},
     {"advance":"60s"},
-    {"peer":"sluggo","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"expired","result":"delivered"}},
+    {"peer":"sluggo","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"expired","result":"refused"}},
     {"peer":"nancy","do":"sendAppData","args":{"to":"sluggo","app":"wall","body":"expired","result":"refused"}},
     {"settle":true},
     {"peer":"nancy","expect":{"appData":{"received":{"$length":2}}}},

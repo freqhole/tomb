@@ -226,7 +226,7 @@ async fn registered_kind_reaches_handler_over_iroh() {
     use iroh::protocol::Router;
     use iroh::{Endpoint, RelayMode};
 
-    use crate::protocol::{FriendzProtocolHandler, FRIENDZ_ALPN};
+    use crate::protocol::{iroh_transport::loopback_addr, FriendzProtocolHandler, FRIENDZ_ALPN};
 
     struct Observe {
         events: tokio::sync::mpsc::UnboundedSender<(String, Value, bool)>,
@@ -301,7 +301,7 @@ async fn registered_kind_reaches_handler_over_iroh() {
             extra: Map::from_iter([("future".to_owned(), json!({"retained": []}))]),
         }) as DynamicRegisteredKind);
         sender
-            .send_registered_message(&endpoint_a, endpoint_b.addr(), &probe)
+            .send_registered_message(&endpoint_a, loopback_addr(&endpoint_b), &probe)
             .await
             .unwrap();
         assert_eq!(
@@ -309,7 +309,7 @@ async fn registered_kind_reaches_handler_over_iroh() {
             (endpoint_a.id().to_string(), json!({"retained": []}), true)
         );
         sender
-            .send_registered_message(&endpoint_c, endpoint_b.addr(), &probe)
+            .send_registered_message(&endpoint_c, loopback_addr(&endpoint_b), &probe)
             .await
             .unwrap();
         assert_eq!(

@@ -249,7 +249,8 @@ export class CoreContext {
   readonly appData: ReturnType<typeof createAppData>;
   appAccess!: {
     check(authority: string, app: string, joinedOnly?: boolean): Promise<AppAccessStatus>;
-    arrived(authority?: PeerKey): Promise<void>;
+    arrived(authority?: PeerKey): void;
+    settled(): Promise<boolean>;
     close(): void;
   };
   readonly friends: FriendEdgeService;
