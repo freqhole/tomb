@@ -1,0 +1,28 @@
+{
+  "name": "chat-two-friends-seal-to-one-offline",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "settle": true },
+    { "peer": "fritzi", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "fritzi", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "offline": "fritzi" },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "fritzi", "text": "hi fritzi" } },
+    { "peer": "sluggo", "do": "sendMessage", "args": { "with": "fritzi", "text": "hi fritzi, it is sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "fritzi" } },
+    { "peer": "sluggo", "expect": { "chat": { "page": { "items": [{ "from": "sluggo", "text": "hi fritzi, it is sluggo", "status": "pending" }] }, "wire": { "plaintext": false } } } },
+    { "online": "fritzi" },
+    { "settle": true },
+    { "advance": "2m" },
+    { "settle": true },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "fritzi" } },
+    { "peer": "sluggo", "expect": { "outbox": { "pending": 0, "failed": 0 }, "chat": { "page": { "items": [{ "from": "sluggo", "text": "hi fritzi, it is sluggo", "status": "delivered" }] } } } },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "fritzi" } },
+    { "peer": "nancy", "expect": { "outbox": { "pending": 0, "failed": 0 }, "chat": { "page": { "items": [{ "from": "nancy", "text": "hi fritzi", "status": "delivered" }] } } } },
+    { "peer": "fritzi", "expect": { "chat": { "unreadTotal": 2, "threads": { "$length": 2 } } } }
+  ]
+}

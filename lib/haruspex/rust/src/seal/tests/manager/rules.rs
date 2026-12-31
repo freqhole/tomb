@@ -640,6 +640,7 @@ fn a_downgraded_thread_is_rekeyed_to_the_current_suite() {
     }
     world.on_tickets("b1", "a1");
     // a1 first sees only b1's classical tickets: the thread falls back to mls-1
+    world.issue("b1", "a1");
     let full = world.bundles["b1"].clone();
     let mut classical = full.clone();
     classical["tickets"] = json!(full["tickets"]
@@ -650,7 +651,7 @@ fn a_downgraded_thread_is_rekeyed_to_the_current_suite() {
         .cloned()
         .collect::<Vec<_>>());
     world.bundles.insert("b1".into(), classical);
-    world.on_tickets("a1", "b1");
+    world.take_tickets("a1", "b1");
     let sent = world.send("a1", "bob", "classical");
     assert_eq!(notices(&sent, "suite_downgraded").len(), 1);
     world.deliver("b1");
@@ -662,7 +663,7 @@ fn a_downgraded_thread_is_rekeyed_to_the_current_suite() {
         "no post-quantum ticket of b1 yet"
     );
     world.bundles.insert("b1".into(), full);
-    world.on_tickets("a1", "b1");
+    world.take_tickets("a1", "b1");
     let rekeyed = world.tick("a1");
     assert_eq!(
         puts(&world, &rekeyed),
@@ -781,9 +782,24 @@ fn a_device_behind_too_long_is_added_again() {
 
     let old_epoch = epoch(&mut world, "b1");
     let readded = world.on_tickets("a1", "b1");
-    assert_eq!(puts(&world, &readded), pairs(&[("welcome", "b1")]));
+    assert_eq!(
+        puts(&world, &readded),
+        pairs(&[
+            ("welcome", "b1"),
+            ("application", "b1"),
+            ("application", "b1")
+        ]),
+        "the retained messages are sealed again for the device added again (R8)"
+    );
     let joined = world.deliver("b1");
     assert_eq!(notices(&joined, "thread_ready").len(), 1);
+    let mut again = texts(&joined);
+    again.sort();
+    assert_eq!(
+        again,
+        ["m1", "m2"],
+        "m2 comes back; m1 again is a duplicate for the chat layer"
+    );
     assert_ne!(
         epoch(&mut world, "b1"),
         old_epoch,
@@ -1005,7 +1021,7 @@ fn an_expired_ticket_bundle_is_refused_at_receipt() {
     let b1 = world.keys["b1"].1.clone();
 
     world.wait(21 * MINUTE);
-    let refused = world.on_tickets("a1", "b1");
+    let refused = world.take_tickets("a1", "b1");
     assert_eq!(notices(&refused, "tickets_expired")[0]["count"], 3);
     assert_eq!(world.snapshot("a1")["tickets"][&b1], 0);
 
@@ -1032,7 +1048,11 @@ fn expired_tickets_are_dropped_and_said_so() {
     world.wait(10 * MINUTE);
     let first = world.tick("a1");
     assert_eq!(notices(&first, "tickets_expired")[0]["count"], 2);
-    assert!(publishes(&first), "a1's own tickets ran out too");
+    assert!(
+        !publishes(&first),
+        "a1's own normal tickets ran out too, but they were issued to b1 alone: the shared \
+         bundle is the same"
+    );
     assert!(list(&first, "ask")
         .iter()
         .all(|ask| ask["type"] != "tickets"));
@@ -1047,11 +1067,303 @@ fn expired_tickets_are_dropped_and_said_so() {
     assert_eq!(codes(&none), ["no_ticket"]);
 
     // a stale bundle is said to be stale on arrival; a fresh one works
-    let stale = world.on_tickets("a1", "b1");
+    let stale = world.take_tickets("a1", "b1");
     assert_eq!(notices(&stale, "tickets_expired")[0]["count"], 3);
     world.tick("b1");
     world.on_tickets("a1", "b1");
     world.send("a1", "bob", "fresh");
     assert_eq!(texts(&world.deliver("b1")), ["fresh"]);
+    world.finish();
+}
+
+fn three(name: &'static str) -> World {
+    World::new(
+        name,
+        &[
+            ("a1", "alice", small_options()),
+            ("b1", "bob", small_options()),
+            ("c1", "carol", small_options()),
+        ],
+    )
+}
+
+/// the normal tickets in the bundle last kept for `from`.
+fn held_tickets(world: &World, from: &str) -> Vec<String> {
+    list(&world.bundles[from], "tickets")
+        .iter()
+        .filter(|ticket| ticket["kind"] == "normal")
+        .map(|ticket| ticket["bytes"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn two_friends_each_start_a_thread_with_a_third() {
+    let mut world = three("two-friends-one-ticket");
+    world.introduce();
+    world.issue("c1", "a1");
+    let for_a1 = held_tickets(&world, "c1");
+    world.issue("c1", "b1");
+    let for_b1 = held_tickets(&world, "c1");
+    assert_eq!(for_a1.len(), 2);
+    assert!(
+        for_a1.iter().all(|ticket| !for_b1.contains(ticket)),
+        "no normal ticket goes to two devices"
+    );
+    world.issue("c1", "a1");
+    assert_eq!(
+        held_tickets(&world, "c1"),
+        for_a1,
+        "an unused ticket is issued again, not made again"
+    );
+
+    world.send("a1", "carol", "hi from alice");
+    world.send("b1", "carol", "hi from bob");
+    let got = world.deliver("c1");
+    assert_eq!(codes(&got), Vec::<String>::new());
+    let mut got = texts(&got);
+    got.sort();
+    assert_eq!(got, ["hi from alice", "hi from bob"]);
+    assert_eq!(notices(&world.deliver("c1"), "thread_ready").len(), 0);
+    world.finish();
+}
+
+#[test]
+fn a_welcome_with_a_used_ticket_resyncs_at_once() {
+    let mut world = three("used-ticket-resync");
+    world.introduce();
+    // a misbehaving or restored device hands c1's tickets for a1 to b1 as well
+    world.issue("c1", "a1");
+    world.take_tickets("b1", "c1");
+    world.send("a1", "carol", "first");
+    assert_eq!(texts(&world.deliver_from("c1", Some("a1"))), ["first"]);
+    world.send("b1", "carol", "second");
+    let refused = world.deliver_from("c1", Some("b1"));
+    assert_eq!(codes(&refused), ["no_ticket"]);
+    assert!(texts(&refused).is_empty());
+    assert_eq!(
+        notices(&refused, "thread_state")[0]["state"],
+        "resync",
+        "no wait for the behind timeout"
+    );
+    assert_eq!(
+        list(&refused, "taken").len(),
+        1,
+        "the welcome; the message after it waits"
+    );
+    let publish = list(&refused, "ask")
+        .iter()
+        .find(|ask| ask["type"] == "publish")
+        .unwrap()
+        .clone();
+    assert_eq!(publish["bundle"]["resync"].as_array().unwrap().len(), 1);
+
+    // the next exchange carries the ask; b1 adds c1 again from a fresh ticket and seals the
+    // message again (R8)
+    let readded = world.on_tickets("b1", "c1");
+    assert_eq!(
+        puts(&world, &readded)
+            .iter()
+            .filter(|(kind, _)| *kind == "welcome")
+            .count(),
+        1
+    );
+    let joined = world.deliver("c1");
+    assert!(
+        codes(&joined).iter().all(|code| code == "past_epoch"),
+        "only the message's first sealing is unreadable: {:?}",
+        codes(&joined)
+    );
+    assert_eq!(notices(&joined, "thread_ready").len(), 1);
+    assert_eq!(texts(&joined), ["second"]);
+    world.send("c1", "bob", "back");
+    assert_eq!(texts(&world.deliver("b1")), ["back"]);
+    world.finish();
+}
+
+/// `device` asks `from` to be added again to `thread` (R5) with its next bundle for `from`.
+fn ask_readd(world: &mut World, device: &str, from: &str, thread: &Value) -> Value {
+    world.issue(device, from);
+    world.bundles.get_mut(device).unwrap()["resync"] = json!([thread]);
+    world.take_tickets(from, device)
+}
+
+#[test]
+fn a_device_added_again_gets_no_earlier_messages() {
+    let mut world = World::new(
+        "late-history",
+        &[
+            ("a1", "alice", small_options()),
+            ("b1", "bob", small_options()),
+            ("b2", "bob", small_options()),
+        ],
+    );
+    world.introduce();
+    world.send("b1", "alice", "m1");
+    assert_eq!(texts(&world.deliver("a1")), ["m1"]);
+    assert_eq!(texts(&world.deliver("b2")), ["m1"]);
+    let thread = world.snapshot("b1")["threads"][0]["thread"].clone();
+
+    // b2's key is removed, then restored: added fresh, it gets nothing sealed before
+    let b2 = world.keys["b2"].1.clone();
+    world.allowed.get_mut("bob").unwrap().remove(&b2);
+    let removed = world.on_devices("b1", "bob");
+    world.ack_all("b1", &removed);
+    world.on_devices("a1", "bob");
+    world.deliver("a1");
+    world.deliver("b2");
+    world.send("b1", "alice", "m2");
+    assert_eq!(texts(&world.deliver("a1")), ["m2"]);
+    assert!(!world.inbox.contains_key("b2"));
+    world.allowed.get_mut("bob").unwrap().insert(b2);
+    world.restore("b2");
+    world.tick("b2");
+    world.on_devices("b2", "bob");
+    world.on_devices("b2", "alice");
+    world.on_devices("a1", "bob");
+    let added = world.on_devices("b1", "bob");
+    assert_eq!(
+        puts(&world, &added),
+        pairs(&[("commit", "a1"), ("welcome", "b2")]),
+        "the restored key is added fresh, with nothing sealed again"
+    );
+    world.ack_all("b1", &added);
+    // b1 still held the tickets b2 had before it was reset: the welcome cannot be opened, and
+    // b2 (with no record of that ticket) does not ask for anything (D49)
+    let stale = world.deliver("b2");
+    assert_eq!(codes(&stale), ["no_ticket"]);
+    assert!(texts(&stale).is_empty());
+    let bundle = world.issue("b2", "b1");
+    assert!(bundle["ask"][0]["bundle"]["resync"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+    world.deliver("a1");
+    world.send("b1", "alice", "m3");
+    assert_eq!(texts(&world.deliver("a1")), ["m3"]);
+    assert!(texts(&world.deliver("b2")).is_empty());
+
+    // once b2 asks, b1 adds it again from its fresh tickets and seals again only what came
+    // after b2 was added
+    let readded = ask_readd(&mut world, "b2", "b1", &thread);
+    world.ack_all("b1", &readded);
+    let queued: Vec<&str> = world.inbox["b2"]
+        .iter()
+        .map(|(_, item)| envelope_kind(&item["payload"]))
+        .collect();
+    assert_eq!(
+        queued,
+        ["welcome", "application"],
+        "the welcome and m3 again: m1 and m2 came before b2 was added"
+    );
+    let again = world.deliver("b2");
+    assert_eq!(notices(&again, "thread_ready").len(), 1);
+    assert_eq!(texts(&again), ["m3"]);
+    world.send("b1", "alice", "m4");
+    assert_eq!(texts(&world.deliver("b2")), ["m4"]);
+
+    // the re-add moved the lineage past m1, so b1 seals m1 again (R8) for a1 alone; a later
+    // re-add still sends b2 only m3 and m4: the re-seal does not move m1 past b2's join
+    world.tick("b1");
+    world.deliver("a1");
+    let readded = ask_readd(&mut world, "b2", "b1", &thread);
+    world.ack_all("b1", &readded);
+    let queued = world.inbox["b2"]
+        .iter()
+        .filter(|(_, item)| envelope_kind(&item["payload"]) == "application")
+        .count();
+    assert_eq!(queued, 2, "only m3 and m4 again");
+    world.finish();
+}
+
+#[test]
+fn a_device_is_added_again_a_few_times_a_day() {
+    let mut world = World::new(
+        "readd-limit",
+        &[
+            ("a1", "alice", small_options()),
+            ("b1", "bob", small_options()),
+        ],
+    );
+    world.introduce();
+    world.send("a1", "bob", "m1");
+    assert_eq!(texts(&world.deliver("b1")), ["m1"]);
+    let thread = world.snapshot("a1")["threads"][0]["thread"].clone();
+    let welcomes = |world: &World, effects: &Value| {
+        puts(world, effects)
+            .iter()
+            .filter(|(kind, to)| *kind == "welcome" && to == "b1")
+            .count()
+    };
+    // b1 (here a device that keeps asking) is added again at most three times a day
+    for round in 0..4 {
+        let readded = ask_readd(&mut world, "b1", "a1", &thread);
+        assert_eq!(
+            welcomes(&world, &readded),
+            usize::from(round < 3),
+            "round {round}"
+        );
+        world.deliver("b1");
+    }
+    world.wait(24 * 60 * MINUTE);
+    let readded = ask_readd(&mut world, "b1", "a1", &thread);
+    assert_eq!(
+        welcomes(&world, &readded),
+        1,
+        "a day later it may ask again"
+    );
+    world.finish();
+}
+
+#[test]
+fn forged_welcomes_cannot_grow_the_resync_list() {
+    let mut world = three("resync-flood");
+    world.introduce();
+    let to_bob = world.send("a1", "bob", "first");
+    let welcome = list(&to_bob, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "welcome")
+        .unwrap()
+        .clone();
+    assert_eq!(texts(&world.deliver("b1")), ["first"]);
+    let to_carol = world.send("a1", "carol", "other");
+    let foreign = list(&to_carol, "put")
+        .iter()
+        .find(|put| envelope_kind(&put["payload"]) == "welcome")
+        .unwrap()
+        .clone();
+    // the used welcome replayed under new thread ids: each looks like D46's unknown thread
+    let forge = |world: &World, put: &Value, n: u8| {
+        let mut envelope =
+            Envelope::from_bytes(&base64url_decode(put["payload"].as_str().unwrap()).unwrap())
+                .unwrap();
+        envelope.thread = vec![n; 16];
+        let mut put = put.clone();
+        put["payload"] = json!(base64url_encode(&envelope.to_bytes()));
+        world.held(&put)
+    };
+    let resync = |world: &mut World| {
+        let bundle = world.issue("b1", "a1");
+        list(&bundle, "ask")[0]["bundle"]["resync"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    };
+    let flood: Vec<Value> = (0..24).map(|n| forge(&world, &welcome, n)).collect();
+    let flooded = world.items("b1", flood);
+    assert_eq!(codes(&flooded), vec!["no_ticket"; 24]);
+    assert_eq!(list(&flooded, "taken").len(), 24);
+    let asked = resync(&mut world);
+    assert_eq!(
+        asked,
+        (16..24u8).map(|n| json!(hex(&[n; 16]))).collect::<Vec<_>>(),
+        "eight per friend, the newest kept"
+    );
+    // a welcome naming a ticket b1 never issued is traced to no one and asks nothing
+    let unknown: Vec<Value> = (100..104).map(|n| forge(&world, &foreign, n)).collect();
+    let refused = world.items("b1", unknown);
+    assert_eq!(codes(&refused), vec!["no_ticket"; 4]);
+    assert_eq!(resync(&mut world), asked);
+    world.wait(7 * 24 * 60 * MINUTE);
+    world.tick("b1");
+    assert!(resync(&mut world).is_empty(), "an ask lasts a week");
     world.finish();
 }

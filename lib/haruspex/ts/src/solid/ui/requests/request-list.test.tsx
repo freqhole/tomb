@@ -23,7 +23,7 @@ it("renders incoming request context and forwards each action with the request i
   const dispose = render(() => <RequestCard request={incoming} onAction={onAction} />, host);
 
   expect(host.querySelector("blockquote")?.textContent).toBe(incoming.introduction);
-  expect(host.textContent).toContain("mutual friends: \u2068fritzi, rollo\u2069");
+  expect(host.textContent).toContain("also knows \u2068fritzi, rollo\u2069");
   host.querySelectorAll("button").forEach(button => button.click());
   expect(onAction.mock.calls).toEqual(["block", "decline", "ignore", "accept"].map(action => [action, "request-1"]));
   expect(host.querySelector(".hx-status")?.textContent).toBe("pending");

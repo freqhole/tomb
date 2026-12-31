@@ -28,15 +28,16 @@ pub use adapter::{
 pub use cast::{cast_by_key, cast_key, cast_member, cast_signer, CastMember, CastName, SeqIds};
 pub use clock::ManualClock;
 pub use format::{
-    parse_duration, parse_scenario, Advance, Alters, Fields, PeerSetup, Scenario,
-    ScenarioReachability, ScenarioStep, Sends, Settle, SyncSetup,
+    expand_scenario, parse_duration, parse_scenario, vary_scenario, Advance, Alters, Fields,
+    PeerSetup, Scenario, ScenarioReachability, ScenarioStep, Sends, Settle, SyncSetup, Variation,
+    VARIATIONS,
 };
 pub use loopback::LoopbackNetwork;
 #[cfg(feature = "iroh")]
 pub use persona::{
-    load_persona, start_persona, ActionFuture, AppAction, DirectorFuture, HostAction, HostControls,
-    PersonaCastMember, PersonaCommandHandle, PersonaDirector, PersonaEngine, PersonaOptions,
-    PersonaRoster,
+    host_access_command, load_persona, start_persona, ActionFuture, AppAction, DirectorFuture,
+    HostAction, HostControls, PersonaCastMember, PersonaCommandHandle, PersonaDirector,
+    PersonaEngine, PersonaOptions, PersonaRoster,
 };
 pub use runner::{
     run_scenario, ScenarioEnv, ScenarioError, ScenarioReport, ScenarioStepResult, ScenarioStepper,

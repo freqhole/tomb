@@ -14,7 +14,10 @@ use crate::{
         hlc::parse_hlc,
         labels,
         merge::{SyncBody, SyncRecord},
-        messages::{SyncItem, SyncKind, DEVICE_APPEARANCE, JOINED_APP_KIND, MAX_BYTES},
+        messages::{
+            opaque_sync_kind, SyncItem, SyncKind, DEVICE_APPEARANCE, GROUP_KIND, JOINED_APP_KIND,
+            MAX_BYTES, MEMBERSHIP_KIND,
+        },
     },
 };
 
@@ -43,7 +46,7 @@ fn fields(kind: &str) -> &'static [&'static str] {
             "vouched_by",
         ],
         "outbound_request" => &["to", "sent_at", "expires_at", "status"],
-        "own_profile" => &["name", "bio", "accent", "avatar", "status"],
+        "own_profile" => &["name", "bio", "accent", "avatar", "status", "mutuals_key"],
         "peer_settings" => &[
             "audience",
             "relay_use",
@@ -56,7 +59,7 @@ fn fields(kind: &str) -> &'static [&'static str] {
         "chat_read" => &["upTo"],
         "chat_mute" => &["muted"],
         "chat_clear" => &["at"],
-        JOINED_APP_KIND => &["value"],
+        JOINED_APP_KIND | GROUP_KIND | MEMBERSHIP_KIND => &["value"],
         _ => &[],
     }
 }
@@ -204,6 +207,11 @@ fn profile_fields(row: &SyncRecord) -> bool {
         value.is_null()
             || validate_status(value, None)
                 .is_ok_and(|status| value["text"].as_str() == Some(status.text.as_str()))
+    }) && fields.get("mutuals_key").is_none_or(|value| {
+        value
+            .as_str()
+            .and_then(crate::social::mutuals::read_key)
+            .is_some()
     })
 }
 
@@ -224,23 +232,31 @@ pub(super) fn chat_marker(value: &Value) -> Option<OrderedCursor> {
         .then_some(marker)
 }
 
-pub(super) fn project_joined(row: &OpaqueSocialRecord) -> Result<SyncRecord, PeerError> {
-    let mut projected = empty(JOINED_APP_KIND, row.id.as_str(), row.updated_at)?;
+/// a whole-row synced kind's stored row as a sync record, without its clock.
+pub(super) fn project_opaque(row: &OpaqueSocialRecord) -> Result<SyncRecord, PeerError> {
+    let mut projected = empty(&row.record_kind, row.id.as_str(), row.updated_at)?;
     projected.record.envelope.rev = row.revision;
     projected.record.envelope.deleted_at = row.deleted_at;
     projected
         .record
         .fields
         .insert("value".to_owned(), row.value.clone());
-    if item(&projected)?.bounded() && valid_joined(&projected) {
+    if item(&projected)?.bounded() && valid_opaque(&projected) {
         Ok(projected)
     } else {
-        Err(PeerError::Invalid("invalid stored joined app row"))
+        Err(PeerError::Invalid("invalid stored synced row"))
     }
 }
 
-fn valid_joined(row: &SyncRecord) -> bool {
+fn valid_opaque(row: &SyncRecord) -> bool {
     let body = &row.record;
+    if row.kind != JOINED_APP_KIND {
+        return body.field_hlc.is_empty()
+            && body.fields.get("value").is_some_and(|value| {
+                RecordLimits::DEFAULT.contains(value)
+                    && crate::peer::core::groups::synced_value(&row.kind, &body.envelope.id, value)
+            });
+    }
     body.field_hlc.is_empty()
         && body.fields.get("value").is_some_and(|value| {
             if body.envelope.is_deleted() {
@@ -258,8 +274,8 @@ fn valid_joined(row: &SyncRecord) -> bool {
 }
 
 pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
-    // this kind carries the authority in both its key and value, without shrinking the stored row.
-    let limits = if value["kind"] == JOINED_APP_KIND {
+    // these kinds carry their key inside the value too, without shrinking the stored row.
+    let limits = if value["kind"].as_str().is_some_and(opaque_sync_kind) {
         RecordLimits::new(MAX_BYTES, RecordLimits::DEFAULT.max_depth + 2)
     } else {
         RecordLimits::DEFAULT
@@ -386,7 +402,9 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
                 && parse_hlc(&envelope.hlc).is_some()
                 && entry_status(&row).is_some()
         }
-        SyncKind::PeerJoinedApp => valid_joined(&row) && parse_hlc(&envelope.hlc).is_some(),
+        SyncKind::PeerJoinedApp | SyncKind::PeerGroupMembership | SyncKind::PeerGroup => {
+            valid_opaque(&row) && parse_hlc(&envelope.hlc).is_some()
+        }
         SyncKind::FriendEdge | SyncKind::PendingRequest | SyncKind::OutboundRequest => {
             ["from", "to"].iter().all(|&party| {
                 body.fields.get(party).is_none_or(|value| {

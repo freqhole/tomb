@@ -3,10 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::book::{Book, Gated, Op, StoredTicket, TheirTickets, USED_RING};
+use super::book::{
+    Book, Gated, Op, StoredTicket, TheirTickets, MAX_ISSUED_DEVICES, MAX_READDS_PER_DAY, USED_RING,
+};
 use super::types::{
     AllowedDevices, Ask, BundleTicket, DeviceKey, Effects, Gate, IdentityKey, Notice, TicketBundle,
-    TicketKind, DEFAULT_TTL_MS,
+    TicketKind, DAY_MS, DEFAULT_TTL_MS,
 };
 use super::Seal;
 use crate::seal::error::SealError;
@@ -117,6 +119,7 @@ impl Seal {
                             not_after_ms: checked.not_after_ms,
                             hash,
                             bytes: ticket.bytes,
+                            issued_to: None,
                         });
                     }
                 }
@@ -149,18 +152,30 @@ impl Seal {
             let member = unhex(&thread)
                 .and_then(|id| self.device.members(&id).ok())
                 .is_some_and(|members| members.contains(&claimed));
-            let asks = member && bundle.resync.contains(&thread);
-            let readd_cleared = {
+            let listed = member && bundle.resync.contains(&thread);
+            let (asks, readd_cleared) = {
                 let book = self.book.threads.get_mut(&thread).expect("listed above");
-                if asks {
-                    // R5: the device lost the thread and asks to be added again.
-                    book.readd.entry(bundle.device.clone()).or_insert(now);
-                    false
+                if listed {
+                    // R5: the device lost the thread and asks to be added again; D48: a few
+                    // times a day at most, a later ask waits for the day to pass
+                    let recent = book.readds.get(&bundle.device).map_or(0, |times| {
+                        times
+                            .iter()
+                            .filter(|at| at.saturating_add(DAY_MS) > now)
+                            .count()
+                    });
+                    let fresh = !book.readd.contains_key(&bundle.device);
+                    if fresh && recent >= MAX_READDS_PER_DAY {
+                        (false, false)
+                    } else {
+                        book.readd.entry(bundle.device.clone()).or_insert(now);
+                        (true, false)
+                    }
                 } else if member {
                     // a later bundle without this thread withdraws the outstanding ask
-                    book.readd.remove(&bundle.device).is_some()
+                    (false, book.readd.remove(&bundle.device).is_some())
                 } else {
-                    false
+                    (false, false)
                 }
             };
             let relevant_identity = self.book.threads.get(&thread).is_some_and(|book| {
@@ -397,52 +412,44 @@ impl Seal {
         Book::remember(&mut self.book.used, ticket.hash.clone(), USED_RING);
     }
 
-    /// drops this device's tickets that were used or ran out, makes new ones below the refill
-    /// mark, and asks to publish the whole set when it changed.
+    /// drops this device's tickets that were used, or ran out longer ago than a held item lives
+    /// (their private halves too), keeps the last resort ticket of each suite, and asks to
+    /// publish the shared bundle when it changed. normal tickets are made per device, in
+    /// `issue_to`.
     pub(super) fn refill_into(&mut self, now: u64, effects: &mut Effects) {
         let before = self.book.mine.len();
         let device = &self.device;
-        self.book.mine.retain(|ticket| {
-            ticket.not_after_ms > now
-                && unhex(&ticket.hash).is_some_and(|hash| device.holds_ticket(&hash))
-        });
+        let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.book.mine)
+            .into_iter()
+            .partition(|ticket| {
+                ticket.not_after_ms.saturating_add(DEFAULT_TTL_MS) > now
+                    && unhex(&ticket.hash).is_some_and(|hash| device.holds_ticket(&hash))
+            });
+        self.book.mine = kept;
+        for ticket in gone {
+            if let Some(hash) = unhex(&ticket.hash) {
+                self.device.drop_ticket(&hash);
+            }
+            self.book.spend(&ticket);
+        }
         let mut changed = self.book.mine.len() != before;
         let policy = self.options.tickets.clone();
         for suite in &policy.suites {
-            for (last_resort, want, refill_below, lifetime_ms) in [
-                (
-                    false,
-                    policy.per_suite,
-                    policy.refill_below,
-                    policy.lifetime_ms,
-                ),
-                (true, policy.last_resort, 1, policy.last_resort_lifetime_ms),
-            ] {
-                let held = self
-                    .book
-                    .mine
-                    .iter()
-                    .filter(|t| t.suite == *suite && t.last_resort == last_resort)
-                    .count();
-                if want == 0 || held >= refill_below.clamp(1, want) {
-                    continue;
-                }
-                for _ in held..want {
-                    match self.device.own_ticket(suite, last_resort, now, lifetime_ms) {
-                        Ok(own) => {
-                            changed = true;
-                            self.book.mine.push(StoredTicket {
-                                suite: own.ticket.suite,
-                                last_resort,
-                                not_after_ms: own.not_after_ms,
-                                hash: hex(&own.hash),
-                                bytes: own.ticket.bytes,
-                            });
-                        }
-                        Err(error) => {
-                            effects.errors.push(error);
-                            break;
-                        }
+            let held = self
+                .book
+                .mine
+                .iter()
+                .filter(|t| t.suite == *suite && t.last_resort && t.not_after_ms > now)
+                .count();
+            if policy.last_resort == 0 || held >= 1 {
+                continue;
+            }
+            for _ in held..policy.last_resort {
+                match self.mint(suite, None, now) {
+                    Ok(()) => changed = true,
+                    Err(error) => {
+                        effects.errors.push(error);
+                        break;
                     }
                 }
             }
@@ -457,8 +464,86 @@ impl Seal {
         }
     }
 
-    /// this device's ticket bundle as it stands, for a ticket exchange to hand out.
+    /// makes one ticket of this device: a normal one issued to `to`, or a last resort one.
+    fn mint(&mut self, suite: &str, to: Option<&DeviceKey>, now: u64) -> Result<(), SealError> {
+        let policy = &self.options.tickets;
+        let last_resort = to.is_none();
+        let lifetime_ms = if last_resort {
+            policy.last_resort_lifetime_ms
+        } else {
+            policy.lifetime_ms
+        };
+        let own = self
+            .device
+            .own_ticket(suite, last_resort, now, lifetime_ms)?;
+        self.book.mine.push(StoredTicket {
+            suite: own.ticket.suite,
+            last_resort,
+            not_after_ms: own.not_after_ms,
+            hash: hex(&own.hash),
+            bytes: own.ticket.bytes,
+            issued_to: to.cloned(),
+        });
+        Ok(())
+    }
+
+    /// the tickets for `device` alone, refilled below the refill mark: the unused ones issued to
+    /// it before are handed out again, never another device's. D50: past `MAX_ISSUED_DEVICES`
+    /// devices with a live ticket, a new device gets the shared bundle only (the last resort);
+    /// expired tickets in their grace take no place, and the oldest of them is dropped to make
+    /// room when the normal tickets would pass the cap. asks to publish the bundle for it.
+    pub(super) fn issue_to(&mut self, device: &DeviceKey, now: u64, effects: &mut Effects) {
+        self.refill_into(now, effects);
+        let issued = |ticket: &StoredTicket| ticket.issued_to.as_ref() == Some(device);
+        let live = |ticket: &&StoredTicket| ticket.not_after_ms > now;
+        let known = self.book.mine.iter().filter(live).any(issued);
+        let others: BTreeSet<&DeviceKey> = self
+            .book
+            .mine
+            .iter()
+            .filter(live)
+            .filter_map(|ticket| ticket.issued_to.as_ref())
+            .collect();
+        if *device != self.me.device && (known || others.len() < MAX_ISSUED_DEVICES) {
+            let policy = self.options.tickets.clone();
+            let room = MAX_ISSUED_DEVICES * policy.suites.len() * policy.per_suite;
+            for suite in &policy.suites {
+                let held = self
+                    .book
+                    .mine
+                    .iter()
+                    .filter(|t| issued(t) && t.suite == *suite && t.not_after_ms > now)
+                    .count();
+                if policy.per_suite == 0 || held >= policy.refill_below.clamp(1, policy.per_suite) {
+                    continue;
+                }
+                for _ in held..policy.per_suite {
+                    if !self.make_room(room, now) {
+                        break;
+                    }
+                    if let Err(error) = self.mint(suite, Some(device), now) {
+                        effects.errors.push(error);
+                        break;
+                    }
+                }
+            }
+        }
+        effects
+            .ask
+            .retain(|ask| !matches!(ask, Ask::Publish { .. }));
+        effects.ask.push(Ask::Publish {
+            bundle: self.bundle_for(Some(device), now),
+        });
+    }
+
+    /// this device's shared bundle: the last resort tickets and the threads to resync. no normal
+    /// ticket is in it; those go to one device each (`issue_to`).
     pub fn bundle(&self, now: u64) -> TicketBundle {
+        self.bundle_for(None, now)
+    }
+
+    /// the shared bundle plus the live normal tickets issued to `device`.
+    fn bundle_for(&self, device: Option<&DeviceKey>, now: u64) -> TicketBundle {
         TicketBundle {
             v: 1,
             device: self.me.device.clone(),
@@ -468,6 +553,11 @@ impl Seal {
                 .book
                 .mine
                 .iter()
+                .filter(|ticket| {
+                    ticket.not_after_ms > now
+                        && (ticket.last_resort
+                            || (ticket.issued_to.is_some() && ticket.issued_to.as_ref() == device))
+                })
                 .map(|ticket| BundleTicket {
                     suite: ticket.suite.clone(),
                     kind: if ticket.last_resort {
@@ -479,8 +569,34 @@ impl Seal {
                 })
                 .collect(),
             key_statements: Vec::new(),
-            resync: self.book.resync.iter().cloned().collect(),
+            resync: self.book.resync_list(now),
         }
+    }
+
+    /// D50: keeps the normal tickets under `room`, dropping the oldest expired one if needed;
+    /// false when every normal ticket is still live, so nothing more may be minted.
+    fn make_room(&mut self, room: usize, now: u64) -> bool {
+        let normal = |ticket: &StoredTicket| !ticket.last_resort;
+        if self.book.mine.iter().filter(|t| normal(t)).count() < room {
+            return true;
+        }
+        let Some(oldest) = self
+            .book
+            .mine
+            .iter()
+            .enumerate()
+            .filter(|(_, ticket)| normal(ticket) && ticket.not_after_ms <= now)
+            .min_by_key(|(_, ticket)| ticket.not_after_ms)
+            .map(|(index, _)| index)
+        else {
+            return false;
+        };
+        let ticket = self.book.mine.remove(oldest);
+        if let Some(hash) = unhex(&ticket.hash) {
+            self.device.drop_ticket(&hash);
+        }
+        self.book.spend(&ticket);
+        true
     }
 }
 

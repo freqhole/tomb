@@ -1,8 +1,12 @@
 import { z } from "zod";
+import { base64url } from "../../identity/foundation/base64url.js";
 import { logger } from "../../log.js";
+import type { BackupImported } from "../backup.js";
+import type { BackupPreview } from "../core/backup/restore.js";
 import { createRemotePeer, type BridgeReply, type Channel, type RemotePeer } from "../remote.js";
+import { backupImportedSchema } from "../schema.js";
 import type { Bootstrap, BootstrapError, BootstrapResult, BootstrapState } from "./bootstrap.js";
-import { bootstrapErrorSchema, bootstrapStateSchema } from "./schema.js";
+import { backupPreviewSchema, bootstrapErrorSchema, bootstrapStateSchema } from "./schema.js";
 
 const log = logger("peer.bootstrap.remote");
 
@@ -18,7 +22,9 @@ const failed = (cause: unknown): BootstrapError =>
   ({ ok: false, reason: "failed", detail: cause instanceof Error ? cause.message : String(cause) });
 
 function bridgeError({ error }: Extract<BridgeReply, { ok: false }>): BootstrapError {
-  const parsed = bootstrapErrorSchema.safeParse({ reason: error.code, detail: error.message, field: error.field, error: error.message });
+  const parsed = bootstrapErrorSchema.safeParse({
+    reason: error.code, detail: error.message, field: error.field, error: error.message, refusal: error.refusal,
+  });
   return parsed.success ? { ok: false, ...parsed.data } : failed(`${error.code}: ${error.message}`);
 }
 
@@ -127,5 +133,19 @@ export function createRemoteBootstrap(call: Channel | Channel["call"]): RemoteBo
         : done("bootstrap_confirm_link", { offer, accepted });
     },
     cancel: () => done("bootstrap_cancel"),
+    async previewRestore(bytes, code): Promise<BootstrapResult<BackupPreview>> {
+      const reply = await command("bootstrap_preview_restore", { file: base64url(bytes), code });
+      if (!reply.ok) return bridgeError(reply);
+      const preview = backupPreviewSchema.safeParse(reply.value);
+      return preview.success ? { ok: true, value: preview.data } : failed("the bridge sent an invalid backup preview");
+    },
+    async restoreFile(bytes, code, choices): Promise<BootstrapResult<BackupImported>> {
+      const reply = await command("bootstrap_restore_file", {
+        file: base64url(bytes), code, ...(choices?.cosmetics !== undefined && { choices: { cosmetics: choices.cosmetics } }),
+      });
+      if (!reply.ok) return bridgeError(reply);
+      const imported = backupImportedSchema.safeParse(reply.value);
+      return imported.success ? { ok: true, value: imported.data } : failed("the bridge sent an invalid import summary");
+    },
   };
 }

@@ -1,14 +1,14 @@
 import { parseScenario, cast, type DeclaredScenario } from "@freqhole/haruspex/testing";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { expect, fn, waitFor } from "storybook/test";
+import { expect, fn } from "storybook/test";
 import clockJump from "../../../../rust/fixtures/scenarios/clock-jump-sends-one-round.json?raw";
 import duplicates from "../../../../rust/fixtures/scenarios/duplicate-copies-deduped.json?raw";
 import offlineRequest from "../../../../rust/fixtures/scenarios/offline-request-via-relay.json?raw";
 import cannotForge from "../../../../rust/fixtures/scenarios/relay-cannot-forge.json?raw";
 import stranger from "../../../../rust/fixtures/scenarios/relay-refuses-stranger.json?raw";
 import secondRelay from "../../../../rust/fixtures/scenarios/second-relay-delivers-when-first-is-gone.json?raw";
-import { autoplay } from "../../_support/autoplay";
 import { ReplayStage } from "./replay-stage";
+import { replayStory, trace } from "./replay-story";
 
 const meta = {
   title: "Scenarios/Network/Relay replay",
@@ -26,29 +26,12 @@ type Story = StoryObj<typeof meta>;
 
 function replay(raw: string, check: (root: HTMLElement) => void, isolateSender = false): Story {
   const parsed = parseScenario(JSON.parse(raw));
-  const scenario = isolateSender ? {
+  return replayStory(isolateSender ? {
     ...parsed,
     steps: parsed.steps.flatMap(step => "online" in step && step.online === "sluggo" ? [{ offline: "nancy" as const }, step] : [step]),
-  } : parsed;
-  return {
-    args: { scenario },
-    play: autoplay(async ({ canvasElement, userEvent }) => {
-      const progress = canvasElement.querySelector("[data-step]")!;
-      const step = canvasElement.querySelector<HTMLButtonElement>('[name="step"]')!;
-      for (let index = 1; index <= scenario.steps.length; index++) {
-        await waitFor(() => expect(step).toBeEnabled());
-        await userEvent.click(step);
-        await waitFor(() => expect(progress).toHaveAttribute("data-step", String(index)));
-        await expect(canvasElement.querySelector(".hx-network__error")).toBeNull();
-      }
-      check(canvasElement);
-      await userEvent.click(canvasElement.querySelector<HTMLButtonElement>('[name="reset"]')!);
-      await waitFor(() => expect(progress).toHaveAttribute("data-step", "0"));
-    }),
-  };
+  } : parsed, check);
 }
 
-const trace = (root: HTMLElement, kind: string, attrs = "") => root.querySelectorAll(`.hx-network__timeline [data-kind="${kind}"]${attrs}`);
 const emittedBy = (name: keyof typeof cast) => `[data-peer="${cast[name].key}"]`;
 
 export const OfflineRequestViaRelay = replay(offlineRequest, root => {

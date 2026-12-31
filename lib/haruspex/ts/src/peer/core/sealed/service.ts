@@ -54,8 +54,9 @@ export function createSealed(
 
   const active = async (identity: PeerKey) => [...await targets(ctx, identity)];
 
-  async function offer(): Promise<Uint8Array> {
-    const bundles = await seal.offer?.(now()) ?? [];
+  /** this device's offer for the peer device `to`: tickets issued to it alone. */
+  async function offer(to: PeerKey): Promise<Uint8Array> {
+    const bundles = await seal.offer?.(to, now()) ?? [];
     return encodeWire({ type: "haruspex:seal-tickets", v: SEAL_TICKETS_VERSION, bundles: bundles as Record<string, unknown>[] });
   }
 
@@ -107,7 +108,7 @@ export function createSealed(
     if (!greeted) return;
     let reply: WireMessage | undefined;
     try {
-      await greeted.send(await offer());
+      await greeted.send(await offer(device));
       await greeted.send(encodeWire({ type: "haruspex:seal-tickets-request", v: SEAL_TICKETS_VERSION, devices: [] }));
       reply = await greeted.next();
     } finally {
@@ -193,13 +194,13 @@ export function createSealed(
       await carryAll(ctx, items);
       return { ok: true };
     },
-    async answer(from, stream, message) {
+    async answer(from, device, stream, message) {
       if (!await known(from)) {
         stream.close();
         return;
       }
       if (message.type === "haruspex:seal-tickets") await learn(from, message.bundles);
-      else await stream.send(await offer());
+      else await stream.send(await offer(device));
     },
   };
 }

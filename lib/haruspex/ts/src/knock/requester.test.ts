@@ -57,6 +57,9 @@ function makeStore(): KnockStore {
       records.set(record.id, record);
       return record;
     },
+    async replacePendingText() {
+      return false;
+    },
     async mergeKnock(record) {
       if (
         (record.direction !== "inbound" && record.direction !== "outbound") ||

@@ -562,6 +562,33 @@ export function createIdbKnockStore(options: KnockStoreOptions): KnockStore {
       }
     },
 
+    async replacePendingText(id: string, message: string, metadata: KnockRecord["metadata"]): Promise<boolean> {
+      const db = await openDb(databaseName, storeName);
+      try {
+        return await new Promise<boolean>((resolve, reject) => {
+          const tx = db.transaction(storeName, "readwrite");
+          rejectOrTransactionError(tx, reject);
+          const store = tx.objectStore(storeName);
+          let replaced = false;
+          tx.oncomplete = () => resolve(replaced);
+          const getReq = store.get(id);
+          onRequestSuccess(getReq, tx, reject, () => {
+            const row = getReq.result as KnockRow | undefined;
+            if (
+              !row || row.__haruspexK1Quarantined === true || row.direction !== "inbound" ||
+              row.status !== "pending" || row.dismissedAt !== undefined || row.__haruspexK1ClaimId
+            ) return;
+            const { metadata: _old, ...rest } = row;
+            const putReq = store.put({ ...rest, message, ...(metadata === undefined ? {} : { metadata }) });
+            putReq.onerror = () => tx.abort();
+            replaced = true;
+          });
+        });
+      } finally {
+        db.close();
+      }
+    },
+
     async claimDecision(id: string, decision: KnockDecision): Promise<string | null> {
       if (decision.outcome !== "accepted" || decision.grantedRole !== undefined) {
         throw new Error("claimDecision requires an unprefilled acceptance decision");

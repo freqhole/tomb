@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::super::super::{
     core::decide_shared::claimless,
     friend::edge::live_edge,
+    mutuals,
     request::wire::{request_apps, REQUEST_APPS_KEY},
     DeltaOperation, SocialRecord,
 };
@@ -66,7 +67,7 @@ impl SocialRuntime<'_> {
         ids: &DecisionIds,
     ) -> Result<(SocialServiceResult, bool), SocialError> {
         let direct = DirectEvent::verify(sender, sender, delivery, event, &[])?;
-        self.receive_verified_direct(scope, direct, now, ids, None)
+        self.receive_verified_direct(scope, direct, now, ids, None, None)
             .await
     }
 
@@ -77,6 +78,7 @@ impl SocialRuntime<'_> {
         now: UnixMillis,
         ids: &DecisionIds,
         apps: Option<&Value>,
+        mutuals: Option<&Value>,
     ) -> Result<(SocialServiceResult, bool), SocialError> {
         let binding = direct.binding;
         if binding.target != scope.local_peer {
@@ -155,15 +157,23 @@ impl SocialRuntime<'_> {
             }?;
             if matches!(binding.event, RelayEvent::Request(_)) {
                 let apps = request_apps(apps);
-                if !apps.is_empty() {
-                    for op in &mut decision.delta.operations {
-                        if let DeltaOperation::Upsert {
-                            record: SocialRecord::PendingRequest(request),
-                        } = op
-                        {
+                let ticket = mutuals
+                    .and_then(mutuals::MutualsTicket::read)
+                    .and_then(|ticket| serde_json::to_value(ticket).ok());
+                for op in &mut decision.delta.operations {
+                    if let DeltaOperation::Upsert {
+                        record: SocialRecord::PendingRequest(request),
+                    } = op
+                    {
+                        if !apps.is_empty() {
                             request
                                 .extra
                                 .insert(REQUEST_APPS_KEY, serde_json::json!(apps));
+                        }
+                        if let Some(ticket) = &ticket {
+                            request
+                                .extra
+                                .insert(mutuals::MUTUALS_TICKET_KEY, ticket.clone());
                         }
                     }
                 }

@@ -8,8 +8,10 @@ import { parseRelayTarget, relayItemId } from "../../../relay/id.js";
 import { createMemoryRelayStore } from "../../../relay/memory.js";
 import {
   MAX_RELAY_BATCH, MAX_RELAY_PAYLOAD_BYTES, RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION,
-  type RelayAck, type RelayLimits, type RelayPut,
+  type RelayAck, type RelayItems, type RelayLimits, type RelayPut,
 } from "../../../relay/messages.js";
+import { ADMISSION_KIND } from "../../../relay/admission/seal.js";
+import { retryHandOffs } from "./admission.js";
 import type { RelayPolicy, RelayStore, RelayTarget } from "../../../relay/ports.js";
 import { DEFAULT_RECORD_LIMITS, type RecordLimits } from "../../../record/extra.js";
 import { relayKind } from "../../../seal/kinds.js";
@@ -25,6 +27,7 @@ import { receiveRelayItems } from "../inbound.js";
 import type { FriendProof } from "../proof.js";
 import { friendKind, friendPayload } from "./payload.js";
 import { extVersions } from "../profile/rules.js";
+import { appRelaysInUse, friendRelayHubs } from "../profile/relay-hubs.js";
 import { FREQHOLE_ROLE_HIERARCHY, hasAtLeastRole } from "../../../permissions/index.js";
 import { openSession } from "./session.js";
 
@@ -101,18 +104,20 @@ const INERT: Relay = {
   features: {},
   arrived: async () => undefined,
   servePull: async () => undefined,
+  serveAdmission: async () => undefined,
   refresh: async () => undefined,
   refreshAppsForRelay: async () => undefined,
   refreshAppProvider: async () => undefined,
   handOff: async () => false,
-  handOffItem: async () => 0,
+  handOffItem: async () => [],
   enqueue: async () => ({ ok: false, reason: "invalid", detail: "relay-items is off" }),
   start: () => undefined,
   close: () => undefined,
 };
 
 export function createRelay(ctx: CoreContext): Relay {
-  if (ctx.options.relay === undefined) return INERT;
+  // an applicant with no relay options of its own still hands off again the requests a relay hub missed.
+  if (ctx.options.relay === undefined) return { ...INERT, refresh: () => retryHandOffs(ctx) };
   const { store, outbox = createMemoryRelayStore() } = ctx.options.relay;
   const silent = new Set<PeerKey>();
   /** (relay, kind) pairs a relay refused for good; asked again after a restart. */
@@ -126,16 +131,7 @@ export function createRelay(ctx: CoreContext): Relay {
   let closed = false;
   let refreshing: Promise<void> | undefined;
   const visible = () => !closed && ctx.reachability !== "nobody";
-  async function usedAppRelays(): Promise<{ readonly app: string; readonly key: PeerKey }[]> {
-    const registered = await ctx.inbox.listApps();
-    if (!registered.ok) throw new Error("app registry unavailable");
-    return registered.value
-      .filter(app => app.relay?.provides === true && (ctx.relayUse[app.app] ?? "use") === "use")
-      .map(app => ({ app: app.app, key: app.relay!.key }));
-  }
-
-  const relays = async (): Promise<PeerKey[]> =>
-    [...new Set((await usedAppRelays()).map(({ key }) => key))];
+  const usedAppRelays = () => appRelaysInUse(ctx);
 
   async function adminKnowsMember(app: string, person: PeerKey): Promise<boolean> {
     const authority = ctx.options.adminAuthority;
@@ -181,20 +177,25 @@ export function createRelay(ctx: CoreContext): Relay {
     return selected;
   }
 
-  /** gives `peer` what `store` holds for it, a batch at a time, until it stops taking. */
+  /** gives `peer` what `store` holds for it, a batch at a time, until it stops taking. with
+   * `admission`, only the sealed admission copies (true) or everything but them (false). */
   async function push(
     store: RelayStore, name: string, peer: PeerKey, offered?: RelayExchange, device?: PeerKey, target = peer,
+    admission?: boolean,
   ): Promise<boolean> {
     const key = `${name}:${peer}`;
     if (!visible() || pushing.has(key)) return false;
     pushing.add(key);
+    const batch = async () => admission === undefined ? await store.forTarget(target, MAX_RELAY_BATCH)
+      : (await store.forTarget(target, Number.MAX_SAFE_INTEGER))
+        .filter(({ kind }) => (kind === ADMISSION_KIND) === admission).slice(0, MAX_RELAY_BATCH);
     try {
       if (ctx.trace.active && store.expireIds !== undefined) {
         for (const item of await store.expireIds(ctx.clock.now())) ctx.trace.emit({ kind: "expired", item });
       } else {
         await store.expire(ctx.clock.now());
       }
-      let items = await store.forTarget(target, MAX_RELAY_BATCH);
+      let items = await batch();
       if (items.length === 0) return true;
       if (!visible()) return false;
       const opened = offered === undefined ? await openSession(ctx, peer, { device }) : undefined;
@@ -223,7 +224,7 @@ export function createRelay(ctx: CoreContext): Relay {
             if (ctx.trace.active) ctx.trace.emit({ kind: "taken", items: [...taken], peer });
           }
           if (taken.length < items.length) return false;
-          items = await store.forTarget(target, MAX_RELAY_BATCH);
+          items = await batch();
         }
       } finally {
         opened?.close();
@@ -309,7 +310,9 @@ export function createRelay(ctx: CoreContext): Relay {
 
   /** with `strangersOnly`, a visible peer skips friend relays: they hear our presence and push then. */
   async function discover(strangersOnly = false): Promise<void> {
-    const configured = await relays();
+    const mine = await usedAppRelays();
+    // a friend on another relay hub for the same app holds there for this peer.
+    const configured = [...new Set(mine.map(({ key }) => key)), ...await friendRelayHubs(ctx, mine)];
     if (!visible()) {
       for (const peer of configured) {
         if (closed || visible()) return;
@@ -330,9 +333,42 @@ export function createRelay(ctx: CoreContext): Relay {
     }
   }
 
+  /** pulls the sealed admission copies `hub` holds for this authority, through the dedicated exchange. */
+  async function pullAdmission(hub: PeerKey, receive: (hub: PeerKey, item: RelayItems["items"][number]) => Promise<boolean>) {
+    const session = await openSession(ctx, hub, { pulls, admission: true, refreshApps: false })
+      .catch(() => "unreachable" as const);
+    if (typeof session === "string") return;
+    try {
+      if (session.version < 2) return;
+      for (let message = await session.reply(); message !== undefined && !closed; message = await session.reply()) {
+        if (message.type !== "haruspex:relay-items") return;
+        const ids = [];
+        for (const item of message.items) {
+          if (item.kind === ADMISSION_KIND && await receive(hub, item)) ids.push(item.id);
+        }
+        if (!ids.length) return;
+        await session.send({ type: "haruspex:relay-taken", v: 1, ids });
+      }
+    } finally {
+      session.close();
+    }
+  }
+
+  /** the authority keeps its sealing keys live, then pulls from each relay hub it delegated to. */
+  async function refreshAdmission(): Promise<void> {
+    const admission = ctx.options.relay?.admission;
+    // only the identity's own signer holds the sealing keys.
+    if (admission === undefined || ctx.options.transport.self !== ctx.key) return;
+    for (const hub of await admission.refresh(await usedAppRelays())) {
+      if (closed) return;
+      if (hub !== ctx.key) await pullAdmission(hub, (from, item) => admission.receive(from, item));
+    }
+  }
+
   function refresh(): Promise<void> {
     void retry();
-    return refreshing ??= Promise.all([discover(), refreshRegisteredAppProviders()])
+    // an applicant hands off again the requests its relay hub missed.
+    return refreshing ??= Promise.all([discover(), refreshRegisteredAppProviders(), refreshAdmission(), retryHandOffs(ctx)])
       .then(() => undefined).finally(() => { refreshing = undefined; });
   }
 
@@ -379,16 +415,16 @@ export function createRelay(ctx: CoreContext): Relay {
         suite: "none",
       }, OUTBOX_POLICY);
     }
-    return await handOffItem({
+    return (await handOffItem({
       kind, suite: "none", target, ttlMs: deadline == null ? 0 : Math.max(0, deadline - now), payload,
-    }) > 0;
+    })).length > 0;
   }
 
-  /** hands `item` to up to MAX_RELAYS relays; returns how many stored it (or held it already). */
-  async function handOffItem(item: PreparedItem): Promise<number> {
-    if (!visible()) return 0;
+  /** hands `item` to up to MAX_RELAYS relays; returns the apps whose relay stored it (or held it already), each once. */
+  async function handOffItem(item: PreparedItem): Promise<string[]> {
+    if (!visible()) return [];
     const id = relayItemId(item.kind, item.payload);
-    let accepted = 0;
+    const accepted: string[] = [];
     for (const candidate of await candidates(item.target, item.app)) {
       const relay = candidate.key;
       if (!visible()) break;
@@ -421,7 +457,7 @@ export function createRelay(ctx: CoreContext): Relay {
           ctx.emergent("relay_device_failed", error instanceof Error ? error.message : String(error), relay);
         }
       }
-      if (anyAccepted) accepted++;
+      if (anyAccepted && !accepted.includes(candidate.app)) accepted.push(candidate.app);
     }
     return accepted;
   }
@@ -451,7 +487,7 @@ export function createRelay(ctx: CoreContext): Relay {
       }
       const item = row === null || row.deletedAt !== null ? undefined : readPrepared(row.value);
       if (item === undefined) return { status: "cancelled" };
-      if (await handOffItem(item) === 0) return { status: "retry", reason: "no relay held the item" };
+      if (!(await handOffItem(item)).length) return { status: "retry", reason: "no relay held the item" };
       const done = await ctx.store.begin();
       try {
         await forget(done, entry);
@@ -473,6 +509,9 @@ export function createRelay(ctx: CoreContext): Relay {
     },
     servePull(peer, device, session) {
       return deliver(peer, session, device);
+    },
+    async serveAdmission(device, session) {
+      await push(store, "admission", device, session, device, device, true);
     },
     refresh,
     refreshAppsForRelay,
@@ -509,7 +548,7 @@ export function createRelay(ctx: CoreContext): Relay {
       const targets = device !== undefined && device !== peer && sender?.kind === "friend" && sender.identity === peer
         ? [peer, device] : [peer];
       for (const target of targets) {
-        if (!await push(store, "held", peer, session, device, target)) return;
+        if (!await push(store, "held", peer, session, device, target, false)) return;
       }
     }
   }

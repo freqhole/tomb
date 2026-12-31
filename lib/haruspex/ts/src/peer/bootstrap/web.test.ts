@@ -182,7 +182,7 @@ it("stores an app-qualified knock and reopens it through a fresh browser bootstr
         scope: { kind: "resource", resourceId: "wall", requestedRole: "viewer" },
         message: "hello",
         status: "pending",
-        metadata: { app: "wall" },
+        metadata: expect.objectContaining({ app: "wall", intent: expect.anything() }),
       }),
     ]);
   } finally {
@@ -200,7 +200,8 @@ it("stores an app-qualified knock and reopens it through a fresh browser bootstr
         scope: { kind: "resource", resourceId: "wall", requestedRole: "viewer" },
         message: "hello",
         status: "pending",
-        metadata: { app: "wall" },
+        // the signed intent fixed at creation survives a fresh bootstrap.
+        metadata: expect.objectContaining({ app: "wall", intent: expect.anything() }),
       }),
     ]);
   } finally {
@@ -313,7 +314,7 @@ it("uses memory stores without touching IndexedDB", async () => {
     "wall", target, { kind: "resource", resourceId: "wall" },
   )).toMatchObject({ ok: false, reason: "unreachable" });
   expect((await state.peer.snapshot()).access?.knocksOut).toEqual([
-    expect.objectContaining({ nodeId: target, metadata: { app: "wall" }, status: "pending" }),
+    expect.objectContaining({ nodeId: target, metadata: expect.objectContaining({ app: "wall" }), status: "pending" }),
   ]);
   await state.peer.close();
 });

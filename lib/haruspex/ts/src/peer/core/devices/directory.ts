@@ -2,7 +2,7 @@ import { replayAuthority } from "../../../devices/authority.js";
 import type { DeviceOp, DeviceOptions, DeviceSet, IdentityRef } from "../../../devices/ops.js";
 import { DeviceRulesTooNew, deriveDeviceSet } from "../../../devices/replay/index.js";
 import { resolveSender } from "../../../devices/resolve.js";
-import { createIdentityRetired, createRemoveKey, createRestoreKey } from "../../../devices/statement.js";
+import { createAddBackupKey, createIdentityRetired, createRemoveKey, createRestoreKey } from "../../../devices/statement.js";
 import { admitDeviceOps } from "../../../devices/store.js";
 import type { PeerKey } from "../../../identity/index.js";
 import type { Signer } from "../../../identity/signing.js";
@@ -136,6 +136,28 @@ export function createDeviceDirectory(view: {
         return await add(identity, [op])
           ? { ok: true, ...(op.statement.kind === "remove_key" && { removal: op }) }
           : { ok: false, reason: "refused", detail: "device operation was not admitted" };
+      });
+    },
+    /** arms `change.arm` as the backup key, or revokes the armed `change.revoke`, as one signed op. */
+    changeBackup(signer: Signer, change: { arm: Signer } | { revoke: PeerKey }): Promise<DeviceChangeResult & { op?: DeviceOp }> {
+      return serialize(identity, async () => {
+        const held = await ops.list(identity);
+        let set;
+        try {
+          set = await replayHeld(identity, held);
+        } catch (error) {
+          if (!(error instanceof DeviceRulesTooNew)) throw error;
+          return { ok: false, reason: "not_active", detail: error.message };
+        }
+        if (set === undefined || set.retired || !set.devices.some((entry) => entry.key === signer.key && entry.status === "active")) {
+          return { ok: false, reason: "not_active", detail: "this device is not active" };
+        }
+        const op = "arm" in change
+          ? await createAddBackupKey(identity, signer, change.arm, set.heads, view.clock.now())
+          : await createRemoveKey(identity, signer, change.revoke, set.heads, view.clock.now());
+        const rejection = (await derive(identity, [...held, op])).rejected.find(({ id }) => id === op.id);
+        if (rejection) return { ok: false, reason: "refused", detail: `device operation rejected: ${rejection.reason}` };
+        return await add(identity, [op]) ? { ok: true, op } : { ok: false, reason: "refused", detail: "device operation was not admitted" };
       });
     },
     async active(ref: IdentityRef): Promise<readonly PeerKey[]> {

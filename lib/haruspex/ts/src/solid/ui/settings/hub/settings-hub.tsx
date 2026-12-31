@@ -310,7 +310,7 @@ export function SettingsHub(props: SettingsHubProps) {
           </Show>
           <Show when={screen() === "backup"}>
             <Show when={props.backup}>
-              {backup => <BackupSettings backup={backup()} />}
+              {backup => <BackupSettings backup={backup()} onErase={props.danger && props.mode !== "first-run" ? () => props.onScreenChange("erase") : undefined} />}
             </Show>
           </Show>
           <Show when={screen() === "erase"}>

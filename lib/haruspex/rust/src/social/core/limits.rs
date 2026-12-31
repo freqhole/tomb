@@ -9,7 +9,7 @@
 //! | friends             | 1000    | 1     | 5000    | decision taken; ceiling is the device link bundle (5000 edges) |
 //! | groups              | 64      | 1     | 256     | the group limit; groups owned plus groups joined               |
 //! | groupMembers        | 256     | 1     | 256     | members plus pending invites of one owned group (record)       |
-//! | pendingInvites      | 32      | 1     | 32      | invites received plus invites sent and unanswered (record)     |
+//! | pendingInvites      | 32      | 1     | 32      | invites sent from owned groups and unanswered (record)         |
 //! | pendingRequests     | 100     | 1     | 1000    | the pending request cap; past it the oldest is ignored         |
 //! | tagsPerFriend       | 16      | 1     | 16      | tags on one friend (record)                                    |
 //! | tags                | 64      | 1     | 256     | decision taken; distinct tags over all friends                 |
@@ -21,14 +21,15 @@
 //! | chatThreads         | 1000    | 1     | 5000    | chat threads kept; the same numbers as friends                 |
 //! | resolvedRequestRetentionDays | 90 | 1 | 3650 | days resolved requests remain in history |
 //! | ignoredIdentityRetentionDays | 365 | 1 | 3650 | days a requester stays ignored |
-//! | outboxPending        | 500     | 1     | 500     | local requests waiting to be delivered                        |
+//! | outboxPending        | 500     | 1     | 500     | waiting requests; a friend's first one is outside it          |
 //! | outboxPerTarget      | 50      | 1     | 50      | local requests waiting on one target identity                 |
+//! | receivedInvites      | 32      | 1     | 256     | group invitations received and not answered                   |
 
 use serde::Serialize;
 use zod_gen_derive::ZodSchema;
 
 /// one row of the table: (name, default, floor, ceiling).
-const TABLE: [(SocialLimitName, usize, usize, usize); 17] = [
+const TABLE: [(SocialLimitName, usize, usize, usize); 18] = [
     (SocialLimitName::Friends, 1000, 1, 5000),
     (SocialLimitName::Groups, 64, 1, 256),
     (SocialLimitName::GroupMembers, 256, 1, 256),
@@ -46,6 +47,7 @@ const TABLE: [(SocialLimitName, usize, usize, usize); 17] = [
     (SocialLimitName::IgnoredIdentityRetentionDays, 365, 1, 3650),
     (SocialLimitName::OutboxPending, 500, 1, 500),
     (SocialLimitName::OutboxPerTarget, 50, 1, 50),
+    (SocialLimitName::ReceivedInvites, 32, 1, 256),
 ];
 
 /// the record bounds: no limit may raise these, and stored or synced records are held to them.
@@ -90,6 +92,8 @@ pub enum SocialLimitName {
     OutboxPending,
     #[serde(rename = "outboxPerTarget")]
     OutboxPerTarget,
+    #[serde(rename = "receivedInvites")]
+    ReceivedInvites,
 }
 
 impl SocialLimitName {
@@ -111,6 +115,7 @@ impl SocialLimitName {
         Self::IgnoredIdentityRetentionDays,
         Self::OutboxPending,
         Self::OutboxPerTarget,
+        Self::ReceivedInvites,
     ];
 
     /// the camelCase wire name.
@@ -133,6 +138,7 @@ impl SocialLimitName {
             Self::IgnoredIdentityRetentionDays => "ignoredIdentityRetentionDays",
             Self::OutboxPending => "outboxPending",
             Self::OutboxPerTarget => "outboxPerTarget",
+            Self::ReceivedInvites => "receivedInvites",
         }
     }
 
@@ -219,6 +225,7 @@ pub struct SocialLimitCounts {
     pub friends: usize,
     pub groups: usize,
     pub pending_invites: usize,
+    pub received_invites: usize,
     pub pending_requests: usize,
     pub tags: usize,
 }
@@ -228,6 +235,7 @@ impl SocialLimitCounts {
         friends: usize,
         groups: usize,
         pending_invites: usize,
+        received_invites: usize,
         pending_requests: usize,
         tags: usize,
     ) -> Self {
@@ -235,6 +243,7 @@ impl SocialLimitCounts {
             friends,
             groups,
             pending_invites,
+            received_invites,
             pending_requests,
             tags,
         }

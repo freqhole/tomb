@@ -390,7 +390,20 @@ impl World {
         )
     }
 
+    /// `from` issues its tickets for `device` (one recorded step) and `device` takes them.
     fn on_tickets(&mut self, device: &str, from: &str) -> Value {
+        self.issue(from, device);
+        self.take_tickets(device, from)
+    }
+
+    /// `from` issues its tickets for `device`; the bundle is kept as `from`'s.
+    fn issue(&mut self, from: &str, device: &str) -> Value {
+        let key = self.keys[device].1.clone();
+        self.call(from, "issue", json!({ "device": key }))
+    }
+
+    /// `device` takes the bundle last kept for `from`, as it stands.
+    fn take_tickets(&mut self, device: &str, from: &str) -> Value {
         let input = json!({ "bundle": self.bundles[from], "allowed": self.allowed_json() });
         self.call(device, "on_tickets", input)
     }
@@ -452,6 +465,18 @@ impl World {
 
     fn snapshot(&mut self, device: &str) -> Value {
         self.call(device, "snapshot", json!({}))
+    }
+
+    /// `device` is restored from its key alone (a lost or reset device): its state starts over.
+    /// recorded as a no-op step carrying a v1 state, which every replay loads as a fresh book.
+    fn restore(&mut self, device: &str) {
+        let fresh = base64url_encode(&[1]);
+        let seal = build(&self.configs[device], Some(&json!(fresh)));
+        self.seals.insert(device.to_string(), seal);
+        self.inbox.remove(device);
+        let input = json!({ "thread": "00" });
+        self.call(device, "pending_devices", input);
+        self.steps.last_mut().unwrap()["state"] = json!(fresh);
     }
 
     /// every device publishes, learns both identities' device sets and every other bundle.

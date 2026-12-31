@@ -3,8 +3,9 @@
 //! `tuple("haruspex-backup-file/v1", canonical_json(header))`, where the header is the outer
 //! object without `ciphertext`. pure: the caller brings the plaintext and the rng.
 //!
-//! draw order (the shared fixtures depend on it): code 32, dataset key 32, file id 16, slot id
-//! 16, slot nonce 12, payload nonce 12.
+//! sealing takes the stored recovery wrap key, never the code, so a device that keeps only the
+//! maintenance material can seal new snapshots. draw order (the shared fixtures depend on it):
+//! dataset key 32, bundle id 16, slot id 16, slot nonce 12, payload nonce 12.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -12,7 +13,7 @@ use uuid::Uuid;
 use zod_gen_derive::ZodSchema;
 
 use super::bundle::{is_suite, open, seal, suite, tuple, DatasetKey, KeySlot, AES_GCM};
-use super::slots::{add_slot, open_slot};
+use super::slots::{add_recovery_slot, open_slot};
 use super::{BackupError, BackupRng, BundleInvalid, RecoveryCode, Unlock};
 use crate::identity::signing::{base64url_decode, base64url_encode};
 use crate::record::canonical_json;
@@ -21,6 +22,17 @@ pub const FILE_FORMAT: &str = "haruspex-backup-file";
 pub const FILE_V: u64 = 1;
 const FILE_AAD: &str = "haruspex-backup-file/v1";
 const MIB: usize = 1_048_576;
+const TAG: usize = 16;
+const SLOT_KEYS: [&str; 8] = [
+    "generation",
+    "kdf_suite",
+    "kind",
+    "nonce",
+    "salt",
+    "slot_id",
+    "wrap_suite",
+    "wrapped_key",
+];
 /// json nesting depth of the plaintext, root at 1.
 pub const FILE_MAX_DEPTH: usize = 16;
 
@@ -48,13 +60,6 @@ impl BackupScope {
             BackupScope::Full => 32 * MIB,
         }
     }
-}
-
-/// a sealed file and the code that opens it; show the code once and never store it.
-#[non_exhaustive]
-pub struct SealedFile {
-    pub bytes: Vec<u8>,
-    pub code: RecoveryCode,
 }
 
 /// the depth of `value`, root at 1; stops counting past `FILE_MAX_DEPTH`.
@@ -86,12 +91,14 @@ fn header_aad(header: &Value) -> Result<Vec<u8>, BackupError> {
     Ok(tuple(&[FILE_AAD, &text]))
 }
 
-/// seals `plaintext` (the closed payload object) into file bytes with a fresh code and key.
+/// seals `plaintext` (the closed payload object) into file bytes under the stored recovery wrap
+/// key (`RecoveryCode::wrap_key`) and a fresh dataset key.
 pub fn seal_file(
     plaintext: &Value,
     scope: BackupScope,
+    wrap_key: &[u8; 32],
     rng: &mut BackupRng,
-) -> Result<SealedFile, BackupError> {
+) -> Result<Vec<u8>, BackupError> {
     if json_depth(plaintext) > FILE_MAX_DEPTH {
         return Err(BundleInvalid::DatasetInvalid.into());
     }
@@ -99,10 +106,9 @@ pub fn seal_file(
     if text.len() > scope.max_plaintext_bytes() {
         return Err(too_large(text.len(), scope.max_plaintext_bytes()));
     }
-    let code = RecoveryCode::generate(rng);
     let key = DatasetKey::generate(rng);
     let bundle_id = uuid::Builder::from_random_bytes(rng.draw()).into_uuid();
-    let slot = add_slot(&Unlock::RecoveryCode(code.clone()), 1, &key, rng);
+    let slot = add_recovery_slot(wrap_key, 1, &key, rng);
     let nonce: [u8; 12] = rng.draw();
     let mut outer = json!({
         "format": FILE_FORMAT,
@@ -126,7 +132,35 @@ pub fn seal_file(
     if bytes.len() > scope.max_file_bytes() {
         return Err(too_large(bytes.len(), scope.max_file_bytes()));
     }
-    Ok(SealedFile { bytes, code })
+    Ok(bytes)
+}
+
+fn uuid_v4(value: Option<&Value>) -> bool {
+    let Some(text) = value.and_then(Value::as_str) else {
+        return false;
+    };
+    let bytes = text.as_bytes();
+    let hex = |at: usize| matches!(bytes[at], b'0'..=b'9' | b'a'..=b'f');
+    bytes.len() == 36
+        && (0..36).all(|at| match at {
+            8 | 13 | 18 | 23 => bytes[at] == b'-',
+            14 => bytes[at] == b'4',
+            19 => matches!(bytes[at], b'8' | b'9' | b'a' | b'b'),
+            _ => hex(at),
+        })
+}
+
+/// the outer object and its slot must be closed and well formed before any crypto runs.
+fn well_formed(value: &Value) -> bool {
+    let Some(slot) = value.get("slot").and_then(Value::as_object) else {
+        return false;
+    };
+    let mut keys: Vec<&str> = slot.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    keys == SLOT_KEYS
+        && slot.get("kind").and_then(Value::as_str) == Some("recovery_code")
+        && uuid_v4(value.get("bundle_id"))
+        && uuid_v4(slot.get("slot_id"))
 }
 
 #[derive(Deserialize)]
@@ -159,6 +193,9 @@ pub fn open_file(bytes: &[u8], code: &RecoveryCode) -> Result<(BackupScope, Valu
     }
     let outer: Outer =
         serde_json::from_value(value.clone()).map_err(|_| BundleInvalid::Malformed)?;
+    if !well_formed(&value) {
+        return Err(BundleInvalid::Malformed.into());
+    }
     if canonical_json(&value)
         .ok()
         .map(String::into_bytes)
@@ -173,11 +210,17 @@ pub fn open_file(bytes: &[u8], code: &RecoveryCode) -> Result<(BackupScope, Valu
     if !is_suite(&outer.ciphertext_suite, AES_GCM) {
         return Err(BundleInvalid::UnknownSuite.into());
     }
-    if !matches!(&outer.slot, KeySlot::RecoveryCode { generation: 1, .. })
-        || outer.bundle_id.get_version_num() != 4
+    if !matches!(
+        &outer.slot,
+        KeySlot::RecoveryCode { generation: 1, wrapped_key, .. } if wrapped_key.len() == 32 + TAG
+    ) || outer.bundle_id.get_version_num() != 4
         || outer.format != FILE_FORMAT
         || outer.v != FILE_V
     {
+        return Err(BundleInvalid::Malformed.into());
+    }
+    let ciphertext = base64url_decode(&outer.ciphertext).ok_or(BundleInvalid::Malformed)?;
+    if !(TAG..=outer.scope.max_plaintext_bytes() + TAG).contains(&ciphertext.len()) {
         return Err(BundleInvalid::Malformed.into());
     }
     let key = open_slot(
@@ -187,7 +230,6 @@ pub fn open_file(bytes: &[u8], code: &RecoveryCode) -> Result<(BackupScope, Valu
     let nonce: [u8; 12] = base64url_decode(&outer.nonce)
         .and_then(|nonce| nonce.try_into().ok())
         .ok_or(BundleInvalid::Malformed)?;
-    let ciphertext = base64url_decode(&outer.ciphertext).ok_or(BundleInvalid::Malformed)?;
     if let Some(fields) = value.as_object_mut() {
         fields.remove("ciphertext");
     }
@@ -215,9 +257,22 @@ pub fn open_file(bytes: &[u8], code: &RecoveryCode) -> Result<(BackupScope, Valu
 mod tests {
     use super::*;
 
+    struct SealedFile {
+        bytes: Vec<u8>,
+        code: RecoveryCode,
+    }
+
     fn sealed(scope: BackupScope) -> SealedFile {
         let payload = json!({ "identity": "x", "friends": [] });
-        seal_file(&payload, scope, &mut BackupRng::seeded([7; 32])).unwrap()
+        let code = RecoveryCode::from_bytes([3; 32]);
+        let bytes = seal_file(
+            &payload,
+            scope,
+            &code.wrap_key(),
+            &mut BackupRng::seeded([7; 32]),
+        )
+        .unwrap();
+        SealedFile { bytes, code }
     }
 
     fn outer(file: &SealedFile) -> Value {
@@ -295,8 +350,14 @@ mod tests {
     #[test]
     fn caps_and_depth_are_enforced_before_sealing() {
         let big = json!({ "text": "x".repeat(BackupScope::Small.max_plaintext_bytes()) });
+        let wrap = [5; 32];
         assert!(matches!(
-            seal_file(&big, BackupScope::Small, &mut BackupRng::seeded([1; 32])),
+            seal_file(
+                &big,
+                BackupScope::Small,
+                &wrap,
+                &mut BackupRng::seeded([1; 32])
+            ),
             Err(BackupError::TooLarge { .. })
         ));
         let mut deep = json!(1);
@@ -304,7 +365,12 @@ mod tests {
             deep = json!([deep]);
         }
         assert!(matches!(
-            seal_file(&deep, BackupScope::Full, &mut BackupRng::seeded([1; 32])),
+            seal_file(
+                &deep,
+                BackupScope::Full,
+                &wrap,
+                &mut BackupRng::seeded([1; 32])
+            ),
             Err(BackupError::BundleInvalid(BundleInvalid::DatasetInvalid))
         ));
     }

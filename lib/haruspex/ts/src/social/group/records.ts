@@ -1,4 +1,4 @@
-// group records are owner-bound opaque social records, not sibling-sync or relay records.
+// group records are opaque social records; device sync carries them whole between one identity's devices.
 import { z } from "zod";
 import { peerKeyText } from "../../devices/schema.js";
 import { GroupCardSchema, GroupInviteSchema } from "../../protocol/codegen/schema.js";
@@ -28,6 +28,8 @@ const membershipBody = z.strictObject({
   card: GroupCardSchema,
   status: z.enum(["pending", "member"]),
   expiresAt: expires_at,
+  // the owner device that signed the invite; replies go to it, since group records live on that device.
+  device: peerKeyText.optional(),
 });
 
 function recordKind<T extends JsonValue>(kind: string, schema: z.ZodType<T>, keyOf: (value: T) => string) {
@@ -53,9 +55,14 @@ function recordKind<T extends JsonValue>(kind: string, schema: z.ZodType<T>, key
   };
 }
 
-export const ownedGroups = recordKind("peer_group", ownedBody, ({ groupId }) => groupId);
-export const memberships = recordKind("peer_group_membership", membershipBody,
-  ({ owner, inviteId }) => JSON.stringify([owner, inviteId]));
+export const GROUP_KIND = "peer_group";
+export const MEMBERSHIP_KIND = "peer_group_membership";
+export const groupKey = ({ groupId }: z.output<typeof ownedBody>) => groupId;
+export const membershipKey = ({ owner, inviteId }: z.output<typeof membershipBody>) => JSON.stringify([owner, inviteId]);
+export { membershipBody, ownedBody };
+
+export const ownedGroups = recordKind(GROUP_KIND, ownedBody, groupKey);
+export const memberships = recordKind(MEMBERSHIP_KIND, membershipBody, membershipKey);
 
 export async function groupRecords(tx: SocialTransaction, now: UnixMillis) {
   const live = ({ row }: { row: OpaqueSocialRecord }) => row.deletedAt === null;

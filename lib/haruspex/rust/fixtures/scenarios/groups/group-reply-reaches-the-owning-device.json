@@ -1,0 +1,31 @@
+{
+  "name": "group-reply-reaches-the-owning-device",
+  "cast": ["nancy", "nancy.phone", "sluggo", "fritzi"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone" },
+    "sluggo": { "knows": ["nancy"] },
+    "fritzi": { "knows": ["nancy"] }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "fritzi" } },
+    { "settle": true },
+    { "peer": "fritzi", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "settle": true },
+    { "offline": "nancy" },
+    { "peer": "sluggo", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "settle": true },
+    { "online": "nancy" },
+    { "advance": "2m" },
+    { "peer": "fritzi", "expect": { "groups": { "memberOf": [{ "name": "garden club", "owner": "nancy" }] } } },
+    { "peer": "sluggo", "expect": { "groups": { "memberOf": [{ "name": "garden club", "owner": "nancy" }] } } },
+    { "peer": "nancy", "expect": { "groups": { "owned": [{ "name": "garden club", "members": { "$length": 2 } }] } } }
+  ]
+}

@@ -1,5 +1,6 @@
 import type { DeviceOp } from "../../../devices/ops.js";
 import { MAX_DEVICE_OPS } from "../../../devices/schema.js";
+import type { PeerKey } from "../../../identity/index.js";
 import { MAX_UNIX_MILLIS, UnixMillisSchema } from "../../../social/core/primitives.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import type { CoreContext } from "../context.js";
@@ -27,13 +28,17 @@ export function registerRemovalOutbox(ctx: CoreContext) {
     retryEarlyAfterUnreachable: true,
     async send({ target, payloadRef }) {
       const retry = { status: "retry", reason: OUTBOX_UNREACHABLE } as const;
-      if (!isFriend(liveEdge(await ctx.readSender(target), target)?.status) &&
-          !(await readJoinedApps(ctx.store)).some(({ authority }) => authority === target)) return { status: "cancelled" };
       const own = await ctx.devices?.ownHistory();
-      if (own?.set?.retired || !own?.set?.devices.some(({ key, status }) =>
-        key === ctx.options.transport.self && status === "active")) return retry;
-      const removal = own.ops.find(({ id }) => id === payloadRef);
-      if (!removal) return { status: "cancelled" };
+      const removal = own?.ops.find(({ id }) => id === payloadRef);
+      const active = !own?.set?.retired && own?.set?.devices.some(({ key, status }) =>
+        key === ctx.options.transport.self && status === "active");
+      // a recovery goes to the file's witnesses, friends or not, until a refusal bars this device.
+      const recovery = removal?.statement.kind === "recover_key";
+      if (recovery && !active) return { status: "cancelled" };
+      if (!recovery && !isFriend(liveEdge(await ctx.readSender(target), target)?.status) &&
+          !(await readJoinedApps(ctx.store)).some(({ authority }) => authority === target)) return { status: "cancelled" };
+      if (!active) return retry;
+      if (!own || !removal) return { status: "cancelled" };
       const batch = removalEvidence(own.ops, removal);
       const opened = await dialIdentity(ctx, target);
       if (!opened) return retry;
@@ -48,8 +53,13 @@ export function registerRemovalOutbox(ctx: CoreContext) {
         await stream.send(encodeOps(ctx.key, [removal]));
         for await (const frame of stream.frames()) {
           const ack = decodeWire(frame);
-          if (ack?.type === "haruspex:device-ops" && ack.identity === ctx.key &&
-              ack.ops.length === 1 && ack.ops[0].id === removal.id) return { status: "accepted" };
+          if (ack?.type !== "haruspex:device-ops" || ack.identity !== ctx.key) break;
+          if (ack.ops.length === 1 && ack.ops[0].id === removal.id) return { status: "accepted" };
+          // a refusal carries what defeats the recovery; replay decides, the witness isn't trusted.
+          if (recovery && await ctx.devices?.learn(ctx.key, ack.ops)) {
+            ctx.options.onChange?.();
+            return { status: "cancelled" };
+          }
           break;
         }
         return retry;
@@ -63,8 +73,8 @@ export function registerRemovalOutbox(ctx: CoreContext) {
   });
 }
 
-export async function queueRemoval(ctx: CoreContext, removal: DeviceOp) {
-  const targets = await removalTargets(ctx);
+export async function queueRemoval(ctx: CoreContext, removal: DeviceOp, targets?: Iterable<PeerKey>) {
+  targets ??= await removalTargets(ctx);
   const items = [];
   const tx = await ctx.store.begin();
   try {
@@ -82,4 +92,23 @@ export async function queueRemoval(ctx: CoreContext, removal: DeviceOp) {
     throw error;
   }
   for (const item of items) void ctx.track(ctx.outbox.committed(item));
+}
+
+const ownRecovery = (ctx: CoreContext, ops: readonly DeviceOp[]) => ops.find(({ statement }) =>
+  statement.kind === "recover_key" && statement.key === ctx.options.transport.self);
+
+/** after a restore, sends this device's recovery to the file's witnesses once. */
+export async function queueRecovery(ctx: CoreContext, fileOps: readonly DeviceOp[], witnesses: Iterable<PeerKey>) {
+  const own = await ctx.devices?.ownHistory();
+  const recovery = own && ownRecovery(ctx, own.ops);
+  if (!recovery || !fileOps.some(({ statement }) => statement.kind === "add_backup_key" && statement.key === recovery.statement.by) ||
+      (await ctx.outbox.items(REMOVAL_OUTBOX)).some(({ payloadRef }) => payloadRef === recovery.id)) return;
+  await queueRemoval(ctx, recovery, new Set([...witnesses].filter((peer) => peer !== ctx.key)));
+}
+
+/** null with no witness asked, else whether one echoed the recovery of this device. */
+export async function recoveryAgreed(ctx: CoreContext, ops: readonly DeviceOp[]) {
+  const recovery = ownRecovery(ctx, ops);
+  const asked = recovery ? (await ctx.outbox.items(REMOVAL_OUTBOX)).filter(({ payloadRef }) => payloadRef === recovery.id) : [];
+  return asked.length ? asked.some(({ status }) => status === "delivered") : null;
 }

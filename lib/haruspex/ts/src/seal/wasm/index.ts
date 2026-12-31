@@ -167,7 +167,12 @@ export interface SealMethods {
   on_items: { input: { items: HeldItem[]; allowed: AllowedDevices; now: number }; output: Effects };
   on_ack: { input: { out: OutId; result: AckResult; now: number }; output: Effects };
   tick: { input: { now: number }; output: Effects };
-  /** this device's ticket bundle as it would publish it now (no state change). */
+  /**
+   * this device's tickets for `device` alone: its own normal tickets (unused ones issued again)
+   * and the shared last resort; the bundle is the effects' publish ask.
+   */
+  issue: { input: { device: DeviceKey; now: number }; output: Effects };
+  /** this device's shared bundle (last resort tickets and resync threads; no state change). */
   bundle: { input: { now: number }; output: TicketBundle };
   snapshot: { input: Record<string, never>; output: SealView };
   pending_devices: { input: { thread: string }; output: PendingDevice[] };

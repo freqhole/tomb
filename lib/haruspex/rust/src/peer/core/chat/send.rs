@@ -498,8 +498,15 @@ async fn failed(ctx: &Context, item: &OutboxItem) -> Result<(), PeerError> {
     }
     let status = ChatMessageStatus::Failed;
     let thread = pair_thread(ctx.key(), &item.target)?;
-    if retry_write!(ctx, |tx| update_status(tx, &thread, &item.id, status, now)
-        .await)?
+    if retry_write!(ctx, |tx| update_status(
+        tx,
+        &thread,
+        &item.id,
+        status,
+        &[],
+        now
+    )
+    .await)?
     {
         emit_status(ctx, thread, item, status);
     }
@@ -601,16 +608,20 @@ async fn carry(
     let mut queue = VecDeque::from(waiting);
     // the recipient's devices that took an item; one counts once it took every item for it.
     let mut reached = std::collections::BTreeSet::new();
+    // the apps whose relay holds an item for the recipient.
+    let mut held = Vec::new();
     let mut refused = None;
     while let Some(envelope) = queue.pop_front() {
         let receipt = carrier.deliver(&envelope).await;
         let released = chat.seal.acked(envelope.out, receipt.clone(), now).await;
         match receipt {
-            Ok(receipt) => {
-                if receipt == CarrierReceipt::Delivered && envelope.to == item.target {
+            Ok(receipt) if envelope.to == item.target => match receipt {
+                CarrierReceipt::Delivered => {
                     reached.insert(envelope.device.clone());
                 }
-            }
+                CarrierReceipt::Held(apps) => held.extend(apps),
+            },
+            Ok(_) => {}
             Err(reason) => {
                 queue.push_front(envelope);
                 refused = Some(reason);
@@ -626,15 +637,20 @@ async fn carry(
         .any(|device| queue.iter().all(|left| &left.device != device));
     if let Some(reason) = refused {
         let body = OutBody::sealed(queue.make_contiguous(), text);
+        let status = if recipient_delivered {
+            ChatMessageStatus::Delivered
+        } else {
+            ChatMessageStatus::Pending
+        };
         let changed = retry_write!(ctx, |tx| {
             put_out(tx, id, Some(&body), Some(&row), now).await?;
-            if text && recipient_delivered {
-                update_status(tx, &thread, id, ChatMessageStatus::Delivered, now).await
+            if text && (recipient_delivered || !held.is_empty()) {
+                update_status(tx, &thread, id, status, &held, now).await
             } else {
                 Ok(false)
             }
         })?;
-        if changed {
+        if changed && recipient_delivered {
             emit_status(ctx, thread, item, ChatMessageStatus::Delivered);
         }
         return Ok(OutboxDelivery::Retry(reason));
@@ -647,7 +663,7 @@ async fn carry(
     let changed: Result<bool, PeerError> = retry_write!(ctx, |tx| {
         put_out(tx, id, None, Some(&row), now).await?;
         if text {
-            update_status(tx, &thread, id, status, now).await
+            update_status(tx, &thread, id, status, &held, now).await
         } else {
             Ok(false)
         }
@@ -663,6 +679,7 @@ async fn update_status(
     thread: &str,
     id: &str,
     status: ChatMessageStatus,
+    held: &[String],
     now: UnixMillis,
 ) -> Result<bool, PeerError> {
     let Some(row) = find_record(tx, thread, id)
@@ -677,7 +694,7 @@ async fn update_status(
     }) {
         return Ok(false);
     }
-    put_status(tx, id, status, now).await
+    put_status(tx, id, status, held, now).await
 }
 
 fn carrier(ctx: &Context, chat: &PeerChatOptions) -> Option<Arc<dyn CiphertextCarrier>> {

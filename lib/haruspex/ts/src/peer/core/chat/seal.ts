@@ -118,6 +118,8 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
   }
   // this device is always allowed; the rest of its identity's devices come with `learn`.
   const allowed: AllowedDevices = { [me.identity]: [device] };
+  // the resync threads (R5) last offered to each device, in memory only: a restart offers them once more.
+  const offered = new Map<string, string>();
   let tail: Promise<unknown> = Promise.resolve();
 
   /** one call at a time: the manager is synchronous, the store is not. */
@@ -212,9 +214,15 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
     device,
     status: () => "ready",
     start: () => Promise.resolve(),
-    offer: (now) => locked(async () => {
+    offer: (to, now) => locked(async () => {
       await step(now, () => manager.call("tick", { now }));
-      return [manager.call("bundle", { now })];
+      const { effects } = await step(now, () => manager.call("issue", { device: to, now }));
+      // the bundle for `to` leaves only once the state that issued it is stored; otherwise the
+      // shared bundle (the last resort) goes alone
+      const issued = effects?.ask.find((ask) => ask.type === "publish");
+      const bundle = issued?.type === "publish" ? issued.bundle : manager.call("bundle", { now });
+      offered.set(to, [...bundle.resync ?? []].sort().join("\n"));
+      return [bundle];
     }),
     learn: (identity, devices, bundles, now) => locked(async () => {
       const active = new Set<string>(devices);
@@ -228,7 +236,10 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
     }),
     lacking: (devices) => locked(async () => {
       const { tickets } = manager.call("snapshot", {});
-      return devices.filter((each) => (tickets[each] ?? 0) === 0);
+      // a thread this device asks to be added to again goes to every device once, through the
+      // usual exchange (R5); a device that holds no tickets is traded with as before
+      const resync = [...manager.call("bundle", { now: 0 }).resync ?? []].sort().join("\n");
+      return devices.filter((each) => (tickets[each] ?? 0) === 0 || (resync !== "" && offered.get(each) !== resync));
     }),
     tick: (now) => locked(() => step(now, () => manager.call("tick", { now }))),
     threads: () => locked(async () => threads()),

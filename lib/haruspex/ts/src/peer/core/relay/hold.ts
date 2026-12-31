@@ -1,12 +1,12 @@
 // the relay's side: holding a put under its kind's registry row, and answering get, list, retract,
 // purge, forget and info. a friend statement is verified before it is stored and its author and
 // deadline come from the signed statement. a write-key kind (backup slots) is held under a signed
-// proof and the storing identity's hub class.
+// proof and the storing identity's live role on at least one hosted app.
 
 import { base64url, fromBase64url } from "../../../identity/foundation/base64url.js";
 import { parsePeerKey, verifySignature, type PeerKey } from "../../../identity/index.js";
 import { isDiscoverableApp } from "../../../inbox/app-display.js";
-import { classPolicy, hubPolicy, relayClass, rowPolicy, type RelayClassRule } from "../../../relay/hub.js";
+import { classPolicy, hubPolicy, relayClass, rowPolicy, type RelayHubPolicy } from "../../../relay/hub.js";
 import {
   forgetProofBytes, parseRelayTarget, putProofBytes, relayHeaderAad, relayItemId, retractProofBytes,
 } from "../../../relay/id.js";
@@ -20,7 +20,11 @@ import type {
   RelayItem, RelayLocator, RelayPolicy, RelaySlotBinding, RelayStore, RelayTarget, RelayVerifiedProof,
 } from "../../../relay/ports.js";
 import { RELAY_KINDS, relayKind } from "../../../seal/kinds.js";
-import { liveEdge } from "../../../social/friend/edge.js";
+import { decodeOffer } from "../../../relay/admission/offer.js";
+import {
+  ADMISSION_KIND, checkHeld, offerSelection, sealedDeadline, verifyBinding,
+} from "../../../relay/admission/seal.js";
+import { FREQHOLE_ROLE_HIERARCHY, hasAtLeastRole, type FreqholeRole } from "../../../permissions/index.js";
 import type { UnixMillis } from "../../../social/core/primitives.js";
 import type { CoreContext } from "../context.js";
 import { FRIEND_OUTCOME_KIND, FRIEND_REQUEST_KIND, readFriendPayload } from "./payload.js";
@@ -44,22 +48,9 @@ type Proof = NonNullable<RelayPut["proof"]>;
 type Config = NonNullable<CoreContext["options"]["relay"]>;
 type Reason = NonNullable<RelayAck["reason"]>;
 
-/**
- * the class a write-key kind is held under for `from`: the hook's name, else `friend` on a friend
- * relay; `{ class: undefined }` on a hub that cannot name anyone's class (the row's caps alone).
- * assumption (CHAT): a class the hook names but the table lacks, or a hub hook that knows no class
- * for `from` (`unknown`), holds nothing, refused `quota_bytes`.
- */
-export function storingClass(
-  config: Config, from: PeerKey,
-): { readonly class: { readonly name: string; readonly rule: RelayClassRule } | undefined } | { readonly refused: Reason } {
-  const policy = hubPolicy(config.hub);
-  const classify = config.hub?.classify;
-  const name = classify?.(from) ?? (policy.mode === "friend" ? "friend" : undefined);
-  if (name === undefined) return classify !== undefined ? { refused: "quota_bytes" } : { class: undefined };
-  const rule = relayClass(policy, name);
-  return rule === undefined ? { refused: "quota_bytes" } : { class: { name, rule } };
-}
+/** the hub class row a live app role is held under, as rust `role_limits`. */
+const roleRule = (hub: RelayHubPolicy, role: FreqholeRole) =>
+  relayClass(hub, role === "root" ? "admin" : role === "viewer" ? "visitor" : role);
 
 /**
  * checks a write-key put's signature against the bound key, or the one it names at the first
@@ -107,9 +98,67 @@ async function forget(ctx: CoreContext, store: RelayStore, { device, sig }: Rela
   return store.forget(parsed.peer_key, DEVICE_KINDS);
 }
 
-async function liveFriend(ctx: CoreContext, peer: PeerKey): Promise<boolean> {
-  const status = liveEdge(await ctx.read([peer]), peer)?.status;
-  return status === "accepted" || status === "allowed";
+/**
+ * the authority's live role on a hosted app, from this hub's host ACL: `app_not_allowed` when the
+ * host does not own the app here, `policy_off` when the app's hold setting is `nobody`,
+ * `not_a_member` below viewer. the twin of rust `app_role`.
+ */
+async function appRole(
+  ctx: CoreContext, app: string, person: PeerKey,
+): Promise<{ readonly role: FreqholeRole } | { readonly refused: Reason }> {
+  const authority = ctx.options.adminAuthority;
+  if (authority === undefined) return { refused: "app_not_allowed" };
+  const found = await authority.withResource({ kind: "app", id: app }, async (session):
+    Promise<{ readonly role: FreqholeRole | null } | { readonly refused: Reason } | undefined> =>
+    session.identity !== ctx.key ? undefined
+      : await session.relayHoldFor?.() === "nobody" ? { refused: "policy_off" }
+      : { role: await session.roleOf(person) });
+  if (found === undefined) return { refused: "app_not_allowed" };
+  if ("refused" in found) return found;
+  const { role } = found;
+  return role !== null && role !== "blocked" && hasAtLeastRole(FREQHOLE_ROLE_HIERARCHY, role, "viewer")
+    ? { role } : { refused: "not_a_member" };
+}
+
+/**
+ * the highest live role `person` has across the hosted apps that still hold, for puts that name
+ * no app (backups) and the info reply. the twin of rust `best_role`.
+ */
+async function bestRole(ctx: CoreContext, config: Config, person: PeerKey): Promise<FreqholeRole | undefined> {
+  let best: FreqholeRole | undefined;
+  for (const app of config.hostedApps ?? []) {
+    const found = await appRole(ctx, app, person);
+    if ("role" in found && (best === undefined || hasAtLeastRole(FREQHOLE_ROLE_HIERARCHY, found.role, best))) {
+      best = found.role;
+    }
+  }
+  return best;
+}
+
+/**
+ * checks a sealed admission copy before holding it: authority-signed evidence that delegates
+ * this hub, a copy sealed under it, and the authority's live role on the delegated app. the
+ * copy's target is the authority's identity key, which alone may pull it. ok: the app the copy
+ * is for and its expiry (the sealed deadline, within the kind's longest lifetime).
+ */
+async function checkAdmission(
+  ctx: CoreContext, config: Config, put: RelayPut, target: RelayTarget, payload: Uint8Array, maxTtlMs: number,
+): Promise<{ readonly app: string; readonly expiresAt: number } | { readonly refused: Reason }> {
+  if (put.admission === undefined || isLocator(target)) return { refused: "bad_proof" };
+  if (put.app === undefined) return { refused: "app_not_allowed" };
+  const authority = target as PeerKey;
+  const now = ctx.clock.now();
+  const offer = await decodeOffer(put.admission, { endpoint: authority, app: put.app }, now);
+  if (!offer.ok) return { refused: "bad_proof" };
+  const { relay } = offer.value.delegation;
+  if (relay.key !== ctx.key || !(config.hostedApps ?? []).includes(relay.app)) return { refused: "app_not_allowed" };
+  const selection = offerSelection(offer.value);
+  const binding = selection && await verifyBinding(selection, offer.value, now);
+  const deadline = binding?.ok && checkHeld(binding.value, payload, now).ok ? sealedDeadline(payload) : undefined;
+  if (deadline === undefined) return { refused: "bad_proof" };
+  const role = await appRole(ctx, relay.app, authority);
+  if ("refused" in role) return role;
+  return { app: put.app, expiresAt: Math.min(deadline, now + maxTtlMs) };
 }
 
 /**
@@ -135,6 +184,21 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
   if (payload.length > row.caps.maxPayloadBytes) return refuse("too_large");
 
   const now = ctx.clock.now();
+  if (put.kind === ADMISSION_KIND) {
+    // the applicant need not be this hub's friend: the authority's delegation is the permission.
+    const checked = await checkAdmission(ctx, config, put, target, payload, row.caps.maxTtlMs);
+    if ("refused" in checked) return refuse(checked.refused);
+    const policy = rowPolicy(ctx.relayPolicy, row);
+    const item: RelayItem = {
+      id, kind: put.kind, target, from, payload, expiresAt: checked.expiresAt as UnixMillis, handedBy: from,
+      receivedAt: now, suite,
+    };
+    // the hub cannot read the sealed request, so the per-applicant count is the depositing device's.
+    const result = await config.store.putAdmission(item, policy, checked.app, from);
+    if (result.kind === "refused") return refuse(result.reason);
+    const granted = Math.max(0, Math.min(checked.expiresAt, now + policy.maxTtlMs) - now);
+    return ack(result.kind, result.kind === "stored" && put.v >= 2 ? { granted_ttl_ms: granted } : {});
+  }
   const friend = friendKind(put.kind);
   let author = from;
   let expiresAt = now + Math.min(put.ttl_ms ?? row.caps.defaultTtlMs ?? row.caps.maxTtlMs, row.caps.maxTtlMs);
@@ -152,13 +216,22 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
   }
   const writeKey = row.handOver === "write_key_on_hub";
   const hub = hubPolicy(config.hub);
-  // a hub holds a write-key kind for anyone; every other kind is held for live friends.
-  if ((!writeKey || hub.mode === "friend") && !await liveFriend(ctx, from)) return refuse("not_a_friend");
+  // a write-key kind (backup slots) that names no app is held for someone with a live role on at
+  // least one hosted app that still holds, under that best role's caps and the hub's floor. every
+  // other put needs a named hosted app and the sender's live role on it.
+  let role: FreqholeRole | undefined;
+  if (writeKey && put.app === undefined) {
+    role = await bestRole(ctx, config, from);
+    if (role === undefined) return refuse("not_a_member");
+  } else {
+    if (put.app === undefined || !(config.hostedApps ?? []).includes(put.app)) return refuse("app_not_allowed");
+    const found = await appRole(ctx, put.app, from);
+    if ("refused" in found) return refuse(found.refused);
+    role = found.role;
+  }
   let policy = ctx.relayPolicy;
   if (writeKey) {
-    const named = storingClass(config, from);
-    if ("refused" in named) return refuse(named.refused);
-    policy = classPolicy(hub, ctx.relayPolicy, row, named.class?.rule);
+    policy = classPolicy(hub, ctx.relayPolicy, row, roleRule(hub, role));
   } else if (!friend) {
     policy = rowPolicy(ctx.relayPolicy, row);
   }
@@ -230,7 +303,9 @@ export async function serve(
     case "haruspex:relay-get": {
       const items: RelayItem[] = [];
       if (message.by === "id") {
-        for (const target of mine) items.push(...await store.get(target, message.ids));
+        for (const target of mine) {
+          items.push(...(await store.get(target, message.ids)).filter((item) => item.kind !== ADMISSION_KIND));
+        }
       } else {
         const target = parseRelayTarget(message.target);
         if (target !== undefined && isLocator(target)) {
@@ -263,7 +338,10 @@ export async function serve(
       const held: RelayItem[] = [];
       for (const [index, target] of mine.entries()) {
         if (index < start) continue;
-        held.push(...await store.list(target, index === start ? after : undefined, limit + 1 - held.length));
+        // sealed admission copies leave only through the dedicated admission pull.
+        const page = (await store.list(target, index === start ? after : undefined, Number.MAX_SAFE_INTEGER))
+          .filter((item) => item.kind !== ADMISSION_KIND);
+        held.push(...page.slice(0, limit + 1 - held.length));
         if (held.length > limit) break;
       }
       const next = held.length > limit ? held[limit - 1].id : undefined;
@@ -297,10 +375,8 @@ export async function serve(
     case "haruspex:relay-forget":
       return { type: "haruspex:relay-removed", v: 2, removed: await forget(ctx, store, message) };
     case "haruspex:relay-info": {
-      const friend = await liveFriend(ctx, from);
       const hub = hubPolicy(config.hub);
-      const onHub = hub.mode === "hub";
-      const named = storingClass(config, from);
+      const best = await bestRole(ctx, config, from);
       const registered = await ctx.inbox.listApps();
       const apps = registered.ok ? (config.hostedApps ?? []).filter(id =>
         !registered.value.some(app => app.app === id && !isDiscoverableApp(app))) : [];
@@ -311,14 +387,16 @@ export async function serve(
         relay_version: RELAY_ITEMS_VERSION,
         apps,
         kinds: Object.fromEntries(RELAY_KINDS.map((row) => {
-          let allowed = friend;
+          let allowed = best !== undefined;
           let policy: RelayPolicy;
           if (friendKind(row.kind)) {
             policy = ctx.relayPolicy;
           } else if (row.handOver === "write_key_on_hub") {
-            const classed = "refused" in named ? undefined : classPolicy(hub, ctx.relayPolicy, row, named.class?.rule);
-            allowed = classed !== undefined && (onHub || friend);
-            policy = classed ?? rowPolicy(ctx.relayPolicy, row);
+            policy = classPolicy(hub, ctx.relayPolicy, row, best === undefined ? undefined : roleRule(hub, best));
+          } else if (row.handOver === "applicant") {
+            // any applicant may deposit a copy under an authority's delegation of this hub.
+            allowed = (config.hostedApps ?? []).length > 0;
+            policy = rowPolicy(ctx.relayPolicy, row);
           } else {
             policy = rowPolicy(ctx.relayPolicy, row);
           }
@@ -330,10 +408,8 @@ export async function serve(
             slots: row.delivery !== "queue",
           }];
         })),
-        // assumption (CHAT): the asker hears its class only when the hook named it; a friend
-        // relay's default `friend` is no news about the asker.
-        ...(config.hub?.classify !== undefined && !("refused" in named) && named.class !== undefined &&
-          { asker_class: named.class.name }),
+        // the asker hears its best live role across the hosted apps, as rust.
+        ...(best !== undefined && { asker_class: best }),
       };
     }
   }

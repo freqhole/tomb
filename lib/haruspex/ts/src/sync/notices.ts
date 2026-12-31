@@ -29,6 +29,8 @@ const VISIBLE: Record<SyncKind, readonly string[]> = {
   ignored_identity: [],
   inbox_entry_state: [],
   peer_joined_app: [],
+  peer_group_membership: [],
+  peer_group: [],
 };
 
 const NOTICE_MAX_VALUE_BYTES = 4096;

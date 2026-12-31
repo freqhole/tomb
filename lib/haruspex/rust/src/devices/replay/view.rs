@@ -17,8 +17,12 @@ pub(super) fn saw(past: &Past, index: usize) -> bool {
     past[index / 64] & (1 << (index % 64)) != 0
 }
 
-fn concurrent(a: &Event<'_>, b: &Event<'_>) -> bool {
+pub(super) fn concurrent(a: &Event<'_>, b: &Event<'_>) -> bool {
     a.index != b.index && !saw(&a.past, b.index) && !saw(&b.past, a.index)
+}
+
+pub(super) fn mark(set: &mut Past, index: usize) {
+    set[index / 64] |= 1 << (index % 64);
 }
 
 pub(super) type Statuses<'a> = HashMap<&'a PeerKey, (DeviceStatus, Option<DeviceSuspensionReason>)>;
@@ -28,11 +32,13 @@ pub(super) fn understood(statement: &DeviceOpStatement, preview: Preview<'_>) ->
     statement.understood() || preview.is_some() && statement.succession_anchor().is_some()
 }
 
-/// members are valid events in causal order; standing must be recomputed for each view.
-pub(super) fn view<'a>(
+/// members are valid events in causal order; standing must be recomputed for each view. a
+/// recovery stands only when `forced` holds it: which one stands is decided by `backup::decide`.
+pub(super) fn view<'e, 'a: 'e>(
     root: &PeerKey,
-    members: impl Iterator<Item = &'a Event<'a>> + Clone,
+    members: impl Iterator<Item = &'e Event<'a>> + Clone,
     preview: Preview<'_>,
+    forced: &Past,
 ) -> (Statuses<'a>, HashSet<usize>) {
     use DeviceOpKind::*;
     use DeviceStatus::*;
@@ -42,19 +48,24 @@ pub(super) fn view<'a>(
     let mut adds = HashMap::<_, Vec<_>>::new();
     let mut removals = HashMap::<_, Vec<_>>::new();
     for event in members.clone() {
-        match event.statement.kind {
-            Genesis | AddKey => adds.entry(&event.statement.key).or_default().push(event),
-            RemoveKey => removals
-                .entry(&event.statement.key)
-                .or_default()
-                .push(event),
-            RestoreKey | IdentityRetired | Unknown => {}
+        let statement: &'a DeviceOpStatement = event.statement;
+        match statement.kind {
+            Genesis | AddKey | RecoverKey => adds.entry(&statement.key).or_default().push(event),
+            RemoveKey => removals.entry(&statement.key).or_default().push(event),
+            RestoreKey | IdentityRetired | AddBackupKey | Unknown => {}
         }
     }
     let mut vouchers = HashMap::<_, Vec<&Event<'_>>>::new();
     let mut standing = HashSet::new();
     for event in members {
         let DeviceOpStatement { kind, by, key, .. } = event.statement;
+        if *kind == RecoverKey {
+            if saw(forced, event.index) {
+                standing.insert(event.index);
+                vouchers.entry(key).or_default().push(event);
+            }
+            continue;
+        }
         if by != root
             && !vouchers
                 .get(by)

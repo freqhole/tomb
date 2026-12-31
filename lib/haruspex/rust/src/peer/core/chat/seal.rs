@@ -2,7 +2,7 @@
 //! `SealStore` before anything it produced leaves. an item on the wire is a small binary frame
 //! around the manager's own envelope bytes, which only another manager can open.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 use crate::{
     identity::PeerKey,
     seal::{
-        AckResult, AllowedDevices, Audience, DeviceSeed, Effects, HeldItem, OutItem, Seal,
+        AckResult, AllowedDevices, Ask, Audience, DeviceSeed, Effects, HeldItem, OutItem, Seal,
         SealOptions, SealRng, SealStore, SendOptions, TicketBundle, Via,
     },
     social::UnixMillis,
@@ -27,6 +27,9 @@ const FRAME_V1: u8 = 1;
 struct Inner {
     seal: Seal,
     allowed: AllowedDevices,
+    /// the resync threads (R5) last offered to each device, in memory only: a restart offers
+    /// them once more.
+    offered: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// a `SealPort` backed by the seal manager, persisting through a `SealStore`.
@@ -153,7 +156,11 @@ impl ManagedSeal {
         // this device is always allowed; the rest of its identity's devices come with `learn`.
         let allowed = AllowedDevices([(me.identity.clone(), [device.clone()].into())].into());
         Ok(Self {
-            inner: Mutex::new(Inner { seal, allowed }),
+            inner: Mutex::new(Inner {
+                seal,
+                allowed,
+                offered: BTreeMap::new(),
+            }),
             store,
             me,
             options,
@@ -321,7 +328,7 @@ impl SealPort for ManagedSeal {
     ) -> Vec<ChatCarrierEnvelope> {
         let result = match receipt {
             Ok(CarrierReceipt::Delivered) => AckResult::Delivered,
-            Ok(CarrierReceipt::Held) => AckResult::Stored,
+            Ok(CarrierReceipt::Held(_)) => AckResult::Stored,
             Err(_) => AckResult::Failed,
         };
         let now = millis(now);
@@ -376,10 +383,28 @@ impl SealPort for ManagedSeal {
         }
     }
 
-    async fn offer(&self, now: UnixMillis) -> Vec<serde_json::Value> {
+    async fn offer(&self, to: &PeerKey, now: UnixMillis) -> Vec<serde_json::Value> {
         let now = millis(now);
+        let Ok(to) = to.canonical_text() else {
+            return Vec::new();
+        };
         self.step(now, |inner| inner.seal.tick(now)).await;
-        let bundle = self.inner.lock().await.seal.bundle(now);
+        let issued = self.step(now, |inner| inner.seal.issue(&to, now)).await;
+        let mut inner = self.inner.lock().await;
+        // the bundle for `to` leaves only once the state that issued it is stored; otherwise the
+        // shared bundle (the last resort) goes alone
+        let bundle = issued
+            .effects
+            .into_iter()
+            .flat_map(|effects| effects.ask)
+            .find_map(|ask| match ask {
+                Ask::Publish { bundle } => Some(bundle),
+                _ => None,
+            })
+            .unwrap_or_else(|| inner.seal.bundle(now));
+        inner
+            .offered
+            .insert(to, bundle.resync.iter().cloned().collect());
         serde_json::to_value(bundle).into_iter().collect()
     }
 
@@ -423,15 +448,20 @@ impl SealPort for ManagedSeal {
     }
 
     async fn lacking(&self, devices: &[PeerKey]) -> Vec<PeerKey> {
-        let view = self.inner.lock().await.seal.snapshot();
+        let inner = self.inner.lock().await;
+        let view = inner.seal.snapshot();
+        // a thread this device asks to be added to again goes to every device once, through
+        // the usual exchange (R5); a device that holds no tickets is traded with as before
+        let resync: BTreeSet<String> = inner.seal.bundle(0).resync.into_iter().collect();
         devices
             .iter()
             .filter(|device| {
-                let held = device
-                    .canonical_text()
-                    .ok()
-                    .and_then(|text| view.tickets.get(&text).copied());
-                held.unwrap_or_default() == 0
+                let Ok(text) = device.canonical_text() else {
+                    return false;
+                };
+                let held = view.tickets.get(&text).copied().unwrap_or_default();
+                let unoffered = !resync.is_empty() && inner.offered.get(&text) != Some(&resync);
+                held == 0 || unoffered
             })
             .cloned()
             .collect()
@@ -602,8 +632,8 @@ mod tests {
         let writer = managed("nancy", &nancy).await;
         let laptop = managed("laptop", &sluggo).await;
         let phone = managed("phone", &sluggo).await;
-        let mut bundles = laptop.offer(now).await;
-        bundles.extend(phone.offer(now).await);
+        let mut bundles = laptop.offer(&device(&writer), now).await;
+        bundles.extend(phone.offer(&device(&writer), now).await);
         writer
             .learn(&sluggo, &[device(&laptop), device(&phone)], bundles, now)
             .await;

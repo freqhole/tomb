@@ -99,6 +99,17 @@ export function createMemoryKnockStore(): KnockStore {
       return true;
     },
 
+    async replacePendingText(id, message, metadata) {
+      const found = records.get(id);
+      if (
+        deleted.has(id) || !found || found.direction !== "inbound" || found.status !== "pending" ||
+        found.dismissedAt !== undefined || found.claimId !== undefined
+      ) return false;
+      const { metadata: _old, ...rest } = found;
+      records.set(id, { ...rest, message, ...(metadata === undefined ? {} : { metadata: copy(metadata) }) });
+      return true;
+    },
+
     async getKnock(id) {
       const found = records.get(id);
       return found ? record(found) : null;

@@ -331,6 +331,7 @@ RequestListClasses
 RequestListEntry
 RequestListExtra
 RequestListProps
+RestoredLines
 RotationInterval
 RotationStatusCard
 Row

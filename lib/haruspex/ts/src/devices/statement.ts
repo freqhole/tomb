@@ -8,7 +8,11 @@ import { canonicalJson } from "../record/canonical.js";
 import { UnixMillisSchema, type UnixMillis } from "../social/core/primitives.js";
 import type { DeviceOp, DeviceOpStatement, IdentityRef } from "./ops.js";
 
-const KNOWN_KINDS: readonly string[] = ["genesis", "add_key", "remove_key", "restore_key", "identity_retired"];
+const KNOWN_KINDS: readonly string[] = [
+  "genesis", "add_key", "remove_key", "restore_key", "identity_retired", "add_backup_key", "recover_key",
+];
+/** the kinds whose new key signs the same bytes (`accepted`). */
+export const ACCEPTING_KINDS: readonly string[] = ["add_key", "add_backup_key", "recover_key"];
 const MAX_DEVICE_OP_EXTENSION_BYTES = 4096;
 
 function extensions(statement: DeviceOpStatement): Record<string, unknown> {
@@ -16,9 +20,18 @@ function extensions(statement: DeviceOpStatement): Record<string, unknown> {
   return rest;
 }
 
+export const knownDeviceOpKind = (kind: string): boolean => KNOWN_KINDS.includes(kind);
+
+const understoodMemo = new WeakMap<DeviceOpStatement, boolean>();
+
 /** false when a newer kind or field is present: the op is kept but never stands. */
 export function understoodDeviceOp(statement: DeviceOpStatement): boolean {
-  return KNOWN_KINDS.includes(statement.kind) && Object.keys(extensions(statement)).length === 0;
+  let understood = understoodMemo.get(statement);
+  if (understood === undefined) {
+    understood = KNOWN_KINDS.includes(statement.kind) && Object.keys(extensions(statement)).length === 0;
+    understoodMemo.set(statement, understood);
+  }
+  return understood;
 }
 
 export function hasPrivateDeviceAppearance(statement: DeviceOpStatement): boolean {
@@ -58,6 +71,9 @@ export function validDeviceOpStatement(statement: DeviceOpStatement): boolean {
       return identity === key && key === by && deps.length === 0 && extra.length === 0;
     case "identity_retired":
       return key === identity && deps.length > 0;
+    case "add_backup_key":
+    case "recover_key":
+      return rules === undefined && key !== by && key !== identity && deps.length > 0;
     default:
       return deps.length > 0;
   }
@@ -125,6 +141,20 @@ export function createRestoreKey(
   identity: IdentityRef, signer: Signer, key: PeerKey, deps: readonly string[], at: UnixMillis,
 ): Promise<DeviceOp> {
   return sign(signer, { identity, kind: "restore_key", key, by: signer.key, deps, at });
+}
+
+/** arms backup key `backup`, which accepts; it can later sign one recovery and nothing else. */
+export function createAddBackupKey(
+  identity: IdentityRef, signer: Signer, backup: NewDevice, deps: readonly string[], at: UnixMillis,
+): Promise<DeviceOp> {
+  return sign(signer, { identity, kind: "add_backup_key", key: backup.key, by: signer.key, deps, at }, backup);
+}
+
+/** the armed backup key brings in the fresh device key, which accepts. */
+export function createRecoverKey(
+  identity: IdentityRef, backup: Signer, fresh: NewDevice, deps: readonly string[], at: UnixMillis,
+): Promise<DeviceOp> {
+  return sign(backup, { identity, kind: "recover_key", key: fresh.key, by: backup.key, deps, at }, fresh);
 }
 
 export function createIdentityRetired(

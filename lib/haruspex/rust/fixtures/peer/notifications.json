@@ -87,6 +87,7 @@
     "groupNotice": { "kind": "system", "state": "unread", "actions": [] },
     "share": { "kind": "share", "state": "unread", "actions": ["open", "dismiss"] },
     "appItem": { "kind": "app:studio/announcement", "state": "unread", "actions": ["dismiss"] },
+    "appAdded": { "kind": "app-added", "state": "unread", "actions": ["dismiss"] },
     "outboxFailure": { "kind": "request-failed", "state": "unread", "actions": ["retry"] },
     "outboxExpired": { "kind": "request-failed", "state": "unread", "actions": [] },
     "deviceSecurity": { "kind": "security", "state": "unread", "actions": [] },

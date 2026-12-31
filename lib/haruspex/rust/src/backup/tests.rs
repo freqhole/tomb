@@ -270,3 +270,135 @@ fn backup_registry_refuses_bad_app_datasets() {
         Err(DatasetRegistryError::Duplicate("music:playlists"))
     );
 }
+
+const FILES: &str = include_str!("../../fixtures/backup/files.json");
+
+fn files() -> Value {
+    serde_json::from_str(FILES).unwrap()
+}
+
+fn hex32(value: &Value) -> [u8; 32] {
+    hex::decode(value.as_str().unwrap())
+        .unwrap()
+        .try_into()
+        .unwrap()
+}
+
+fn keys(value: &Value) -> Vec<crate::identity::PeerKey> {
+    serde_json::from_value(value.clone()).unwrap()
+}
+
+#[test]
+fn backup_file_arm_matches_fixture() {
+    let fixture = files();
+    let arm = &fixture["arm"];
+    let identity = serde_json::from_value(arm["identity"].clone()).unwrap();
+    let armed = arm_backup_key(
+        &identity,
+        &keys(&arm["hubs"]),
+        &mut BackupRng::seeded(hex32(&arm["seed"])),
+    )
+    .unwrap();
+    let maintenance = &armed.maintenance;
+    assert_eq!(
+        json!({
+            "code": armed.code.text(),
+            "recovery_string": recovery_string(&armed.code, &maintenance.hubs).unwrap(),
+            "seed": hex::encode(armed.seed),
+            "backup_key": maintenance.backup_key,
+            "wrap_key": hex::encode(maintenance.wrap_key),
+            "backup_key_wrap_key": hex::encode(armed.code.backup_key_wrap_key()),
+            "locator": maintenance.locator,
+            "hubs": maintenance.hubs,
+        }),
+        arm["expected"]
+    );
+    let seed = unwrap_backup_seed(&armed.code, &identity, &maintenance.backup_key).unwrap();
+    assert_eq!(hex::encode(seed), arm["expected"]["seed"]);
+}
+
+#[test]
+fn backup_file_seal_matches_fixture() {
+    let fixture = files();
+    let code = RecoveryCode::parse(fixture["arm"]["expected"]["code"].as_str().unwrap()).unwrap();
+    let wrap_key = hex32(&fixture["arm"]["expected"]["wrap_key"]);
+    assert_eq!(code.wrap_key(), wrap_key);
+    for case in fixture["seal"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let scope: BackupScope = serde_json::from_value(case["scope"].clone()).unwrap();
+        let sealed = seal_file(
+            &case["plaintext"],
+            scope,
+            &wrap_key,
+            &mut BackupRng::seeded(hex32(&case["seed"])),
+        )
+        .unwrap();
+        let expected = case["expected"]["file"].as_str().unwrap();
+        assert_eq!(String::from_utf8(sealed).unwrap(), expected, "{name}");
+        assert_eq!(
+            open_file(expected.as_bytes(), &code).unwrap(),
+            (scope, case["plaintext"].clone()),
+            "{name}"
+        );
+    }
+}
+
+fn mutate_file(file: &str, steps: &Value) -> Vec<u8> {
+    let steps = steps.as_array().unwrap();
+    if let [step] = steps.as_slice() {
+        if step["op"] == "append_text" {
+            return format!("{file}{}", step["text"].as_str().unwrap()).into_bytes();
+        }
+    }
+    let mut value: Value = serde_json::from_str(file).unwrap();
+    for step in steps {
+        let pointer = step["pointer"].as_str().unwrap();
+        let (parent, last) = pointer.rsplit_once('/').unwrap();
+        let parent = value.pointer_mut(parent).unwrap().as_object_mut().unwrap();
+        match step["op"].as_str().unwrap() {
+            "flip_byte" => {
+                let mut bytes = base64url_decode(parent[last].as_str().unwrap()).unwrap();
+                bytes[step["index"].as_u64().unwrap() as usize] ^= 1;
+                parent.insert(last.to_owned(), json!(base64url_encode(&bytes)));
+            }
+            "replace" => {
+                parent.insert(last.to_owned(), step["value"].clone());
+            }
+            op => panic!("unknown mutation {op}"),
+        }
+    }
+    crate::record::canonical_json(&value).unwrap().into_bytes()
+}
+
+#[test]
+fn backup_file_open_mutations_fail_with_typed_reasons() {
+    let fixture = files();
+    let code_text = fixture["arm"]["expected"]["code"].as_str().unwrap();
+    let small = fixture["seal"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["name"] == "small")
+        .unwrap()["expected"]["file"]
+        .as_str()
+        .unwrap();
+    for case in fixture["open"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let code = RecoveryCode::parse(case["code"].as_str().unwrap_or(code_text)).unwrap();
+        let error = open_file(&mutate_file(small, &case["mutation"]), &code).unwrap_err();
+        assert_eq!(error_json(&error), case["expected"], "{name}");
+    }
+}
+
+#[test]
+fn backup_recovery_strings_parse_as_fixture() {
+    let fixture = files();
+    for case in fixture["recovery_strings"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let got = match parse_recovery_string(case["input"].as_str().unwrap()) {
+            Ok((code, hubs)) => json!({ "code": code.text(), "hubs": hubs }),
+            Err(error) => error_json(&error),
+        };
+        assert_eq!(got, case["expected"], "{name}");
+    }
+}

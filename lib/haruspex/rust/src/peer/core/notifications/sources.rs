@@ -193,7 +193,7 @@ pub(in crate::peer::core) fn invite_actions() -> Vec<InboxEntryAction> {
     ]
 }
 
-pub(super) async fn items(ctx: &Context, now: i64) -> Vec<InboxEntry> {
+pub(super) async fn items(ctx: &Context, social: &SocialSnapshot, now: i64) -> Vec<InboxEntry> {
     let rows = ctx
         .inbox()
         .list(&InboxQuery {
@@ -203,21 +203,33 @@ pub(super) async fn items(ctx: &Context, now: i64) -> Vec<InboxEntry> {
         })
         .await
         .unwrap_or_default();
+    let apps = if rows
+        .iter()
+        .any(|row| row.kind == super::super::shares::APP_ADDED)
+    {
+        ctx.inbox().list_apps().await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     rows.into_iter()
         .filter(|row| row.expires_at > now)
         .map(|item| {
+            let added = item.kind == super::super::shares::APP_ADDED;
             let kind = match item.kind.as_str() {
                 kind @ ("share" | "group-invite") => kind.to_owned(),
+                _ if added => item.kind.clone(),
                 kind => format!("app:{}/{kind}", item.app),
             };
+            let name = added.then(|| friend_name(social, &item.from)).flatten();
             let mut row = entry(
                 &kind,
                 &item.envelope.id,
                 item.envelope.updated_at,
-                Some(person(&item.from, None)),
+                Some(person(&item.from, name)),
                 match kind.as_str() {
                     "share" => "inbox-summary-share",
                     "group-invite" => "inbox-summary-group",
+                    _ if added => "inbox-notification-app-added",
                     _ => "inbox-notification-app",
                 },
             );
@@ -227,6 +239,18 @@ pub(super) async fn items(ctx: &Context, now: i64) -> Vec<InboxEntry> {
                 row.summary
                     .values
                     .insert("title".to_owned(), json!(item.summary.title));
+            }
+            if added {
+                let title = apps
+                    .iter()
+                    .find(|app| app.app == item.app)
+                    .map_or(item.app.as_str(), |app| app.name.as_str());
+                let name = row.from.as_ref().map(|from| json!(from.name));
+                row.summary.values = [
+                    ("name".into(), name.unwrap_or_default()),
+                    ("app".into(), json!(title)),
+                ]
+                .into();
             }
             match item.state {
                 InboxState::New => {}
@@ -264,6 +288,14 @@ pub(super) async fn items(ctx: &Context, now: i64) -> Vec<InboxEntry> {
             row
         })
         .collect()
+}
+
+/// a known contact's own name or the alias given to them, for a row that names its sender.
+fn friend_name<'a>(social: &'a SocialSnapshot, key: &PeerKey) -> Option<&'a str> {
+    let edge = super::super::limits::live_edge(social, key)?;
+    edge.alias
+        .as_deref()
+        .or(edge.card.as_ref().map(|card| card.name.as_str()))
 }
 
 pub(super) async fn device_security(ctx: &Context, now: i64) -> Result<Vec<InboxEntry>, PeerError> {

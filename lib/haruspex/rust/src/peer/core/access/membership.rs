@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use serde::Serialize;
+use tokio::task::JoinSet;
 
 use crate::{
     acl::Resource,
@@ -19,6 +22,8 @@ use super::{
 const UNREACHABLE: PeerError = PeerError::Invalid("app authority is unreachable");
 const UNCONFIRMED: PeerError = PeerError::Invalid("app leave was not confirmed");
 const MAX_REPLY_BYTES: usize = 4096;
+/// joined-app access checks in flight at once during one recheck pass.
+const RECHECK_CONCURRENCY: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -159,23 +164,48 @@ impl Context {
         }
     }
 
+    /// rechecks joined apps a few at a time, so one silent authority waits out only its own
+    /// timeout; findings are recorded in list order once the pass is done.
     pub(in crate::peer::core) async fn recheck_joined_apps(
-        &self,
+        self: &Arc<Self>,
         authority: Option<&PeerKey>,
     ) -> Result<(), PeerError> {
         let _rechecking = self.app_access_recheck.lock().await;
         if self.network_stopped.is_cancelled() {
             return Ok(());
         }
-        for joined in joined_apps::list(self.options.store.as_ref()).await? {
-            if authority.is_none_or(|peer| peer == &joined.authority) {
-                if let Err(error) = self
-                    .check_app_access(&joined.authority, &joined.app, true)
-                    .await
-                {
-                    self.finding("app_access_check_failed", error);
-                }
+        let mut joined = joined_apps::list(self.options.store.as_ref())
+            .await?
+            .into_iter()
+            .filter(|joined| authority.is_none_or(|peer| peer == &joined.authority))
+            .enumerate();
+        let (mut checks, mut failures) = (JoinSet::new(), Vec::new());
+        loop {
+            while checks.len() < RECHECK_CONCURRENCY {
+                let Some((index, joined)) = joined.next() else {
+                    break;
+                };
+                let ctx = self.clone();
+                checks.spawn_on(
+                    async move {
+                        let checked = ctx
+                            .check_app_access(&joined.authority, &joined.app, true)
+                            .await;
+                        (index, checked.err().map(|error| error.to_string()))
+                    },
+                    &self.runtime,
+                );
             }
+            match checks.join_next().await {
+                Some(Ok((index, Some(error)))) => failures.push((index, error)),
+                Some(Ok(_)) => {}
+                Some(Err(error)) => failures.push((usize::MAX, error.to_string())),
+                None => break,
+            }
+        }
+        failures.sort();
+        for (_, error) in failures {
+            self.finding("app_access_check_failed", error);
         }
         Ok(())
     }

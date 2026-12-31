@@ -20,6 +20,8 @@ export interface SecurityDeviceItem extends Omit<DeviceView, "lastSeen"> {
   kind?: SecurityDeviceKind;
   active?: boolean;
   current?: boolean;
+  /** restored from a backup, and no other device or friend has agreed yet. */
+  waiting?: boolean;
 }
 
 export interface AccountProtectionView {
@@ -74,6 +76,10 @@ export interface SecurityDevicesSectionProps {
   onReplaceKey?: (id: string) => void; // needs: peer.keyRotation
   onLostOrStolen?: (id: string) => void; // needs: peer.emergencyRemoval
   onAddSecurityKey?: () => void; // needs: peer.securityKeys
+  /** the armed recovery code, listed with the devices; it can be removed here or in backup settings. */
+  recovery?: { addedAt: number | null; onRemove: () => void };
+  /** a refusal after a restore barred this device; erase lives in the danger zone. */
+  refused?: "already_used" | "no_longer_works";
 }
 
 const iconOf = (device: SecurityDeviceItem): SecurityDeviceIcon =>
@@ -116,7 +122,8 @@ export function SecurityDevicesSection(props: SecurityDevicesSectionProps) {
   };
   const hosted = useHostBack(() => !!opened(), () => ({ label: t("devices-back"), run: back }));
   const when = (at: { label: string; dateTime: string }) => date(at.dateTime) || at.label;
-  const status = (device: SecurityDeviceItem) => device.lastActive ? t("devices-activity-last-active", { when: when(device.lastActive) })
+  const status = (device: SecurityDeviceItem) => device.waiting ? t("devices-recovery-waiting")
+    : device.lastActive ? t("devices-activity-last-active", { when: when(device.lastActive) })
     : device.current ? t("devices-this-device")
       : device.active ? t("devices-status-active")
         : device.lastSeen ? t("devices-last-seen", { when: when(device.lastSeen) }) : t("devices-not-seen");
@@ -130,15 +137,28 @@ export function SecurityDevicesSection(props: SecurityDevicesSectionProps) {
           <Show when={props.protection}>{protection => (
             <ProtectAccountChecklist {...protection()} context="settings" onLinkDevice={props.onLinkDevice} onAddSecurityKey={() => props.onAddSecurityKey?.()} />
           )}</Show>
+          <Show when={props.refused}>{reason => (
+            <p class="hx-flow__detail" role="alert">{t(reason() === "already_used" ? "first-run-refused-already-used" : "first-run-refused-no-longer-works")}</p>
+          )}</Show>
           <ul class="hx-flow__list">
             <For each={props.devices}>{device => (
               <li>
                 <Row title={device.name} label={t("devices-open-device", { name: device.name })} leading={tile(device)}
-                  subtitle={status(device)} detail={appText(device)} meta={device.current && device.lastActive ? t("devices-this-device") : undefined}
+                  subtitle={status(device)} detail={appText(device)} meta={device.current && (device.lastActive || device.waiting) ? t("devices-this-device") : undefined}
                   trailing={<Inline><Show when={device.conflict}><Badge tone="warning">{t("devices-conflict-badge")}</Badge></Show><Icon name="chevron-right" /></Inline>}
                   selected={lastOpened() === device.id} actions={{ primary: () => open(device) }} />
               </li>
             )}</For>
+            <Show when={props.recovery}>{recovery => (
+              <li class="hx-flow__row hx-security-device__recovery">
+                <span class="hx-security-device__icon"><Icon name="key" /></span>
+                <div>
+                  <strong>{t("devices-recovery-code")}</strong>
+                  <Show when={recovery().addedAt}>{at => <p class="hx-flow__detail">{t("devices-recovery-code-added", { when: date(at()) })}</p>}</Show>
+                </div>
+                <button type="button" class="hx-button hx-button--secondary" onClick={() => recovery().onRemove()}>{t("devices-recovery-code-remove")}</button>
+              </li>
+            )}</Show>
           </ul>
           <Show when={props.removed?.length}>
             <details class="hx-device-removed">

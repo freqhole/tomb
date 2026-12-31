@@ -226,6 +226,14 @@ const states = {
       await expect(canvas.getByText(sluggo.name)).toBeVisible();
     },
   },
+  "added to an app": {
+    caption: "an admin added nancy to an app without a knock; one informational row, read like any other.",
+    args: { flow: { kind: "app-added", summary: { key: "inbox-notification-app-added", values: { name: sluggo.name, app } }, heading: "panel-inbox" } },
+    check: async (canvas, t, act) => {
+      await userEvent.click(canvas.getByRole("button", { name: t("inbox-notification-app-added", { name: sluggo.name, app }) }));
+      await expect(act).toHaveBeenCalledWith("app-added", "open");
+    },
+  },
   "app notification": { caption: "an app notification opens the inbox row.", args: { flow: { kind: "app:club/update", summary: { key: "inbox-notification-app" }, heading: "panel-inbox" } } },
   "system notification": { caption: "a system notification opens the inbox row.", args: { flow: { kind: "system", summary: { key: "inbox-notification-system" }, heading: "panel-inbox" } } },
 } satisfies Record<string, State>;

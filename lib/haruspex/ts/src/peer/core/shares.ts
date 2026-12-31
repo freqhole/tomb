@@ -59,6 +59,39 @@ export async function receiveShare(ctx: CoreContext, from: PeerKey, item: InboxI
   }
 }
 
+/** the admin-added notice kind; an older build refuses it as an invalid share. */
+export const APP_ADDED = "app-added";
+
+/**
+ * takes an `app-added` notice only when the sender is the authenticated authority of the app and
+ * it confirms this identity's access; the check reads and grants nothing.
+ */
+export async function receiveAppAdded(ctx: CoreContext, from: PeerKey, item: InboxItemDelivery):
+  Promise<ShareFailure | { ok: true; value: InsertResult }> {
+  try {
+    if (!item || item.kind !== APP_ADDED || typeof item.app !== "string" || !item.app || from === ctx.key ||
+      item.offer !== undefined || (item.open !== undefined && item.open.length !== 0) ||
+      !RecordIdSchema.safeParse(item.sourceItemId).success || !sameKey(item.from, from) ||
+      !Array.isArray(item.to) || item.to.length !== 1 || !sameKey(item.to[0], ctx.key) ||
+      !Array.isArray(item.actions) || item.actions.some(action => action !== "dismiss")) {
+      return failure("invalid_share", "invalid app-added notice");
+    }
+    if (!UnixMillisSchema.safeParse(item.expiresAt).success) return failure("invalid_share", "invalid notice expiry");
+    const now = ctx.clock.now();
+    if (item.expiresAt <= now) return failure("expired", "notice has expired");
+    const access = await ctx.appAccess.check(from, item.app);
+    if (access === "no_access") return failure("invalid_share", "sender does not confirm access");
+    if (access !== "granted") return failure("unreachable", "could not confirm access");
+    const result = await receiveDelivery({ ...item, from, to: [ctx.key] }, now, ctx.inbox,
+      { list: async () => ({ ok: true, value: [ctx.key] }) });
+    if (result.ok) return result;
+    const error = result.error.kind === "store" ? result.error.error.kind : result.error.kind;
+    return failure(error === "unavailable" ? "failed" : "invalid_share", error);
+  } catch {
+    return failure("failed", "could not receive notice");
+  }
+}
+
 const inboxFeatures = { [INBOX_FEATURE]: INBOX_VERSION };
 const agreesInbox = (features?: FeatureMap) => negotiate(inboxFeatures, features).supports(INBOX_FEATURE) === INBOX_VERSION;
 export const offersOnlyInbox = (features?: FeatureMap) => features !== undefined &&
@@ -208,7 +241,7 @@ export async function answerDirectShare(ctx: CoreContext, from: PeerKey, stream:
       const item = inboxDeliveryFromWire(JSON.parse(decoder.decode(bytes)));
       const id = inboxDeterministicId(from, item.kind, item.sourceItemId);
       if (!id.ok || wire.id !== id.value) return error();
-      const result = await receiveShare(ctx, from, item);
+      const result = item.kind === APP_ADDED ? await receiveAppAdded(ctx, from, item) : await receiveShare(ctx, from, item);
       return result.ok ? { type: "haruspex:relay-taken", v: 1, ids: [id.value] }
         : error(isRefusal(result.reason) ? result.reason : "failed");
     } catch {

@@ -2,6 +2,7 @@ import type { VerifySignature } from "../identity/signing.js";
 import type { DeviceAdmission, DeviceLimits, DeviceOp, DeviceQuota, IdentityRef } from "./ops.js";
 import { MAX_DEVICE_HISTORY } from "./replay/index.js";
 import { hasDeviceOpProof } from "./replay/proof.js";
+import { ACCEPTING_KINDS } from "./statement.js";
 
 export const DEFAULT_DEVICE_LIMITS: DeviceLimits = {
   opsPerSigner: 64, addsPerSigner: 16, opsPerIdentity: 512, keysPerIdentity: 128,
@@ -25,7 +26,7 @@ export async function admitDeviceOps(
   function count({ statement: { by, kind, key } }: DeviceOp) {
     const usage = signers.get(by) ?? { ops: 0, adds: 0 };
     usage.ops++;
-    if (kind === "add_key") {
+    if (ACCEPTING_KINDS.includes(kind)) {
       usage.adds++;
       keys.add(key);
     }
@@ -52,11 +53,12 @@ export async function admitDeviceOps(
     }
     const { by, kind, key } = op.statement;
     const usage = signers.get(by);
+    const adds = ACCEPTING_KINDS.includes(kind);
     let limit: DeviceQuota | undefined;
     if ((usage?.ops ?? 0) >= opsPerSigner) limit = "opsPerSigner";
-    else if (kind === "add_key" && (usage?.adds ?? 0) >= addsPerSigner) limit = "addsPerSigner";
+    else if (adds && (usage?.adds ?? 0) >= addsPerSigner) limit = "addsPerSigner";
     else if (total >= opsPerIdentity || known.size >= MAX_DEVICE_HISTORY - 1) limit = "opsPerIdentity";
-    else if (kind === "add_key" && !keys.has(key) && keys.size >= keysPerIdentity) limit = "keysPerIdentity";
+    else if (adds && !keys.has(key) && keys.size >= keysPerIdentity) limit = "keysPerIdentity";
     if (limit) refused.push({ id: op.id, reason: "device_ops_over_quota", limit });
     else {
       known.add(op.id);

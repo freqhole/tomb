@@ -1,0 +1,15 @@
+{
+  "name": "newer-frames-reach-an-older-peer",
+  "use": ["nancy-and-sluggo-are-friends"],
+  "peers": {
+    "nancy": { "agent": { "name": "skein", "version": "1.0.0" }, "previous": true },
+    "sluggo": { "agent": { "name": "skein", "version": "1.3.0" }, "newer": true }
+  },
+  "steps": [
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted", "presence": "online" }], "findings": ["unsupported_message"], "versionNotices": { "$length": 0 } } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }], "versionNotices": { "$length": 0 } } },
+    { "peer": "sluggo", "do": "removeFriend", "args": { "peer": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": { "$length": 0 } } }
+  ]
+}

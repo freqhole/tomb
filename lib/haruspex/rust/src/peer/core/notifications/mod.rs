@@ -548,7 +548,7 @@ impl Context {
         rows.extend(sources::knocks(self).await?);
         rows.extend(sources::invite_joins(self).await?);
         rows.extend(super::groups::inbox_invites(self).await?);
-        rows.extend(sources::items(self, now).await);
+        rows.extend(sources::items(self, social, now).await);
         rows.extend(sources::device_security(self, now).await?);
         for (item, at) in self.outbox_failures().await? {
             if item.kind == super::chat::CHAT_OUTBOX {

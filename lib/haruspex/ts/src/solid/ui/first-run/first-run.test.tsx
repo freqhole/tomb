@@ -6,16 +6,19 @@ import { describe, expect, it, vi } from "vitest";
 import { FirstRun, type FirstRunModel } from "./first-run.jsx";
 
 describe("FirstRun", () => {
-  it("does not offer restore and keeps busy and error feedback in the supplied model", () => {
+  it("offers restore only with a backup handler and keeps busy and error feedback in the supplied model", () => {
     const host = document.body.appendChild(document.createElement("div"));
     const [model, setModel] = createSignal<FirstRunModel>({ step: "choice" });
+    const [restore, setRestore] = createSignal(false);
     const onAction = vi.fn();
-    const dispose = render(() => <FirstRun model={model()} onAction={onAction} onNameChange={vi.fn()} />, host);
+    const dispose = render(() => <FirstRun model={model()} onAction={onAction} onNameChange={vi.fn()} onOpenBackup={restore() ? vi.fn() : undefined} />, host);
     expect(Array.from(host.querySelectorAll("button"), button => button.textContent)).toEqual(["create an identity"]);
     expect(host.querySelector("h2")?.textContent).toBe("set up your identity");
+    setRestore(true);
+    expect(Array.from(host.querySelectorAll("button"), button => button.textContent)).toEqual(["restore from a backup file", "create an identity"]);
 
     setModel({ step: "restoring" });
-    expect(host.querySelector('[role="status"]')?.textContent).toBe("this app does not currently have a restore flow.");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("please wait while this device is set up from your backup.");
     expect(host.querySelector("button")).toBeNull();
 
     setModel({ step: "error", message: "backup unavailable" });

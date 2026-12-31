@@ -7,7 +7,7 @@ import type { GrantLifetime } from "../../../panel/view-models/grant-lifetime.js
 import { LifetimeChoice, lifetimeError } from "../policy/lifetime-choice.jsx";
 import { Emphasis } from "../shared/emphasis.jsx";
 import { ApproveAs } from "../requests/approve-as.jsx";
-import { RequestCardSide } from "../requests/request-card.jsx";
+import { MutualFriends, RequestCardSide } from "../requests/request-card.jsx";
 import { knockTime, type AppKnockDecision, type AppKnockView, type AppRole } from "./app-directory.js";
 
 export interface AppKnockCardProps {
@@ -37,9 +37,10 @@ export function AppKnockCard(props: AppKnockCardProps) {
       <p class="hx-request-card__detail"><Emphasis text={app => t("apps-knock-wants", { app })} value={props.app} /></p>
       <Show when={props.knock.message}><blockquote class="hx-quote">{props.knock.message}</blockquote></Show>
       <Show when={props.knock.trust && (props.knock.trust.friend || props.knock.trust.mutualFriends?.length
-        || props.knock.trust.apps?.length || props.knock.trust.newIdentity) ? props.knock.trust : undefined}>{trust => <div class="hx-request-card__context" role="note" aria-label={t("requests-card-context")}>
+        || props.knock.trust.apps?.length || props.knock.trust.newIdentity || props.knock.trust.limited) ? props.knock.trust : undefined}>{trust => <div class="hx-request-card__context" role="note" aria-label={t("requests-card-context")}>
+        <Show when={trust().limited}>{limited => <p class="hx-request-card__detail">{t(limited().otherApp ? "apps-knock-coadmin-other-app" : "apps-knock-coadmin-new")}</p>}</Show>
         <Show when={trust().friend}><p class="hx-request-card__detail">{t("apps-knock-friend")}</p></Show>
-        <Show when={trust().mutualFriends?.join(", ")}>{names => <p class="hx-request-card__detail">{t("requests-card-mutual-friends", { names: names() })}</p>}</Show>
+        <Show when={trust().mutualFriends?.length ? trust().mutualFriends : undefined}>{names => <MutualFriends names={names()} />}</Show>
         <Show when={trust().apps?.join(", ")}>{apps => <p class="hx-request-card__detail">{t("apps-knock-other-apps", { apps: apps() })}</p>}</Show>
         <Show when={trust().newIdentity && !trust().friend && !trust().mutualFriends?.length && !trust().apps?.length}>
           <p class="hx-request-card__detail">{t("apps-knock-new")}</p>

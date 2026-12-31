@@ -18,14 +18,17 @@ use tokio::sync::Mutex;
 
 use crate::{
     devices::{
-        derive_device_set, device_op_id, DeviceLimits, DeviceOp, DeviceOpKind, DeviceOpStatement,
-        DeviceOpStore, DeviceSet, DeviceStatus, OpRejection,
+        derive_device_set, device_op_id, recovery_status, refusal_reply, DeviceLimits, DeviceOp,
+        DeviceOpKind, DeviceOpStatement, DeviceOpStore, DeviceSet, DeviceStatus, OpRejection,
+        RecoveryStatus,
     },
     friend::FriendStatus,
     identity::PeerKey,
     peer::Stream,
     protocol::{
-        codec::{resolve_sender, DeviceOpsMessage, SenderResolution, DEVICE_OPS_KINDS},
+        codec::{
+            resolve_sender, DeviceOpsMessage, SenderResolution, DEVICE_OPS_KINDS, MAX_DEVICE_OPS,
+        },
         encode_with_registry, RegisteredMessage,
     },
     social::{may_receive_presence, Reachability, UnixMillis},
@@ -100,6 +103,9 @@ struct BridgeDeviceHistory {
     frozen: bool,
     #[serde(rename = "rulesTooNew")]
     rules_too_new: bool,
+    /// set after a restore on this device: waiting for agreement, or why a refusal bars it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<RecoveryStatus>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, thiserror::Error)]
@@ -126,7 +132,7 @@ impl PeerCore {
             return Ok(None);
         }
         let _gate = self.inner.directory.gate.lock().await;
-        let (set, ops, rules_too_new) = match self.inner.own_device_history_with_set().await {
+        let (set, ops, rules_too_new) = match self.inner.own_device_set().await {
             Ok((set, ops)) => (set, ops, false),
             Err(PeerError::Device(crate::devices::DeviceOpError::DeviceRulesTooNew { .. })) => {
                 (None, Vec::new(), true)
@@ -144,6 +150,27 @@ impl PeerCore {
         } else {
             None
         };
+        let recovery = match &set {
+            Some(set) => recovery_status(
+                set,
+                &ops,
+                &current_key,
+                self.inner.recovery_agreed(&ops).await?,
+            ),
+            None => None,
+        };
+        // an inactive device sees nothing, unless a refusal of its restore is what barred it.
+        let barred = matches!(
+            recovery,
+            Some(RecoveryStatus::AlreadyUsed | RecoveryStatus::NoLongerWorks)
+        );
+        if !barred
+            && set.as_ref().is_some_and(|set| {
+                !set.retired && status(set, &current_key) != Some(DeviceStatus::Active)
+            })
+        {
+            return Err(PeerError::Invalid("this device is not active"));
+        }
         Ok(Some(BridgeDeviceSnapshot {
             current_key,
             now: self.inner.options.clock.now(),
@@ -152,6 +179,7 @@ impl PeerCore {
                 ops,
                 frozen,
                 rules_too_new,
+                recovery,
             },
             appearance,
         }))
@@ -291,6 +319,88 @@ impl PeerCore {
             return Ok(());
         }
         ctx.publish_device_change().await
+    }
+}
+
+/// a change to this identity's backup key: arm a new one, or revoke the armed one.
+#[cfg(feature = "backup")]
+pub(in crate::peer::core) enum BackupChange<'a> {
+    Arm(&'a crate::identity::Ed25519Signer),
+    Revoke(&'a PeerKey),
+}
+
+#[cfg(feature = "backup")]
+impl Context {
+    /// signs one `add_backup_key` (accepted by the new backup key) or one `remove_key` of the
+    /// armed backup key, keeps it and queues it to the same witnesses as a removal.
+    pub(in crate::peer::core) async fn change_backup(
+        self: &Arc<Self>,
+        change: BackupChange<'_>,
+    ) -> Result<DeviceOp, PeerError> {
+        let _changed = self.changed_on_return();
+        self.ensure_hydrated().await?;
+        let gate = self.directory.gate.lock().await;
+        let options = self
+            .options
+            .devices
+            .as_ref()
+            .ok_or(DeviceChangeRefusal::NotActive)?;
+        let mut held = options.ops.list(self.key()).await?;
+        let signer = self.options.signer.as_ref();
+        let set = match derive_device_set(self.key(), &held) {
+            Ok(set) => set,
+            Err(crate::devices::DeviceOpError::DeviceRulesTooNew { .. }) => {
+                return Err(DeviceChangeRefusal::NotActive.into());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if set.retired || status(&set, signer.key()) != Some(DeviceStatus::Active) {
+            return Err(DeviceChangeRefusal::NotActive.into());
+        }
+        let (kind, key, backup) = match change {
+            BackupChange::Arm(backup) => (DeviceOpKind::AddBackupKey, backup.key(), Some(backup)),
+            BackupChange::Revoke(key) => {
+                let armed = set.backup.iter().any(|entry| {
+                    &entry.key == key && entry.status == crate::devices::BackupKeyStatus::Armed
+                });
+                if !armed {
+                    return Err(DeviceChangeRefusal::Refused.into());
+                }
+                (DeviceOpKind::RemoveKey, key, None)
+            }
+        };
+        let mut statement = DeviceOpStatement::key_change(
+            self.key(),
+            signer.key(),
+            key,
+            set.heads,
+            self.options.clock.now(),
+            kind,
+        );
+        statement.deps.sort_unstable();
+        let bytes = statement.bytes_for_signing()?;
+        held.push(DeviceOp {
+            id: device_op_id(&bytes),
+            signature: signer.sign(&bytes)?,
+            statement,
+            accepted: backup.map(|backup| backup.sign(&bytes)),
+        });
+        let op = held.last().unwrap().clone();
+        let next = replay(self.key(), &held)?;
+        if next.rejected.iter().any(|entry| entry.id == op.id)
+            || !self
+                .keep_authority(self.key(), std::slice::from_ref(&op))
+                .await?
+        {
+            return Err(DeviceChangeRefusal::Refused.into());
+        }
+        drop(gate);
+        if let Err(error) = self.queue_device_removal(&op).await {
+            self.finding("device_removal_queue_failed", error);
+        }
+        #[cfg(feature = "seal")]
+        super::sealed::start_sync(self, self.key());
+        Ok(op)
     }
 }
 
@@ -486,6 +596,19 @@ impl Context {
     pub(super) async fn own_device_history_with_set(
         &self,
     ) -> Result<(Option<DeviceSet>, Vec<DeviceOp>), PeerError> {
+        let (set, ops) = self.own_device_set().await?;
+        if set.as_ref().is_some_and(|set| {
+            !set.retired && status(set, self.options.signer.key()) != Some(DeviceStatus::Active)
+        }) {
+            return Err(PeerError::Invalid("this device is not active"));
+        }
+        Ok((set, ops))
+    }
+
+    /// the own set and its unrejected ops, even when this device is not active.
+    pub(super) async fn own_device_set(
+        &self,
+    ) -> Result<(Option<DeviceSet>, Vec<DeviceOp>), PeerError> {
         let Some(options) = &self.options.devices else {
             return Ok((None, Vec::new()));
         };
@@ -494,9 +617,6 @@ impl Context {
             return Ok((None, ops));
         }
         let set = replay(self.key(), &ops)?;
-        if !set.retired && status(&set, self.options.signer.key()) != Some(DeviceStatus::Active) {
-            return Err(PeerError::Invalid("this device is not active"));
-        }
         ops.retain(|op| !set.rejected.iter().any(|entry| entry.id == op.id));
         Ok((Some(set), ops))
     }
@@ -655,10 +775,25 @@ impl Context {
             _ if !own => Some(device),
             _ => return Ok(false),
         };
+        // a refused recovery is answered once, on the opening message, with what defeats it.
+        let recovery = (opening
+            && !own
+            && message
+                .ops
+                .last()
+                .is_some_and(|op| op.statement.kind == DeviceOpKind::RecoverKey))
+        .then(|| message.ops.clone());
         if !self
             .learn_device_ops(&message.identity, message.ops, authenticate, registered)
             .await?
         {
+            if let (Some(carried), Some(options)) = (recovery, &self.options.devices) {
+                let held = options.ops.list(&message.identity).await?;
+                let reply = refusal_reply(&message.identity, &held, &carried);
+                if !reply.is_empty() && reply.len() <= MAX_DEVICE_OPS {
+                    let _ = send_ops(stream, message.identity, reply).await;
+                }
+            }
             return Ok(false);
         }
         let active = self.active_devices(&message.identity).await?;

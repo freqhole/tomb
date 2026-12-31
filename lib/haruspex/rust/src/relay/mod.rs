@@ -21,7 +21,8 @@
 //! remove consumers first, then `pub mod relay;`, this folder, the surface list and the tables
 //! of migrations 0017 and 0023 (by a new migration that drops them).
 
-#[allow(dead_code)] // the sealed relay leg stays off until the admission review gate clears
+// the hub holds copies through RelayStore::put_admission; the holding and ledger helpers stay unused
+#[allow(dead_code)]
 pub(crate) mod admission;
 mod header;
 mod hub;

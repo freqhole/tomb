@@ -100,6 +100,27 @@ impl KnockStore for SqliteKnockStore {
         self.merge_knock_inner(record, MergeClock::Database).await
     }
 
+    async fn replace_pending_text(
+        &self,
+        knock_id: Uuid,
+        message: String,
+        metadata: Option<serde_json::Value>,
+    ) -> Result<bool, StoreError> {
+        let metadata_json = metadata.map(|m| serde_json::to_string(&m)).transpose()?;
+        let result = sqlx::query(
+            "UPDATE knockz SET message = ?2, metadata_json = ?3 WHERE id = ?1 AND direction = ?4 \
+             AND status = ?5 AND processed_at IS NULL AND processed_by IS NULL AND deleted_at IS NULL",
+        )
+        .bind(knock_id.to_string())
+        .bind(&message)
+        .bind(&metadata_json)
+        .bind(KnockDirection::Inbound.as_str())
+        .bind(KnockStatus::Pending.as_str())
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
     async fn create_knock_with_id(
         &self,
         id: Uuid,

@@ -14,6 +14,7 @@ import { createPeerAppDirectory, createPeerInviteDirectory } from "../apps/peer-
 import { createMemberAppDirectory, isMemberAppRowId } from "../apps/member-app-directory.js";
 import type { SecurityDevicesSectionProps } from "../devices/security-devices.jsx";
 import { InboxList } from "../inbox/inbox-list.jsx";
+import { RestoreLanding } from "../first-run/first-run.jsx";
 import { PanelToolbar } from "../panel-shell/panel-toolbar.jsx";
 import { TabBar } from "../patterns/tab-bar/index.jsx";
 import { PersonProfiles, sharedGroupNames } from "../people/person-profile-ref.jsx";
@@ -248,6 +249,11 @@ function ConnectedPanel(props: SocialPanelProps & {
     props.onRouteChange?.(next);
   };
   const choose = (tab: string) => select({ tab });
+  // after a restore the panel opens on settings, where the devices list waits with what came back.
+  if (useContext(RestoreLanding)) onMount(() => {
+    choose("settings");
+    setOpen(true);
+  });
   const back = () => select({ ...route(), screens: route().screens?.slice(0, -1) });
   const [busy, setBusy] = createSignal(false);
   const [failed, setFailed] = createSignal(false);
@@ -340,12 +346,18 @@ function ConnectedPanel(props: SocialPanelProps & {
       return isMemberAppRowId(id) ? memberApps.forDetail(id) : hostDirectory() ?? bound;
     };
     const memberApps = createMemberAppDirectory(() => view.snapshot,
-      "access" in peer ? peer : { apps: peer.apps },
+      "access" in peer ? peer : { apps: peer.apps, inbox: peer.inbox },
       id => friends().get(id)?.person.name, run);
     const listedApps = createMemo(() => {
       const apps = appDirectory()?.apps ?? [];
       const adminIds = new Set(apps.filter(app => app.adminRoute).map(app => app.id));
       return { apps: [...apps, ...memberApps.apps.filter(app => !adminIds.has(app.id))] };
+    });
+    // the inbox keeps the admin directory's actions and adds the member rows an admin added this person to.
+    const inboxApps = createMemo((): AppDirectory | undefined => {
+      const directory = appDirectory();
+      const added = memberApps.apps.filter(app => app.added && !directory?.apps.some(row => row.id === app.id));
+      return added.length ? { ...directory, apps: [...directory?.apps ?? [], ...added] } : directory;
     });
     const appFriends = createMemo(() => [...friends().values()]);
     // snapshot friends are projected from resolved friend-edge peer keys, not transport node ids.
@@ -364,6 +376,7 @@ function ConnectedPanel(props: SocialPanelProps & {
       ...(appDirectory()?.apps ?? []).flatMap(app => app.access === "admin"
         ? (app.knocks ?? []).map(knock => `knock:${app.id}:${knock.id}`) : []),
       ...(view.snapshot.access?.consent ?? []).map(request => `consent:${request.id}`),
+      ...memberApps.apps.flatMap(app => app.added?.unread ? [`added:${app.id}`] : []),
     ]);
     const [seen, setSeen] = createSignal<ReadonlySet<string>>(new Set());
     const markAllSeen = async () => {
@@ -371,7 +384,7 @@ function ConnectedPanel(props: SocialPanelProps & {
       const peerNotifications = peer.notifications;
       if (peerNotifications && !await run(async () => {
         const result = await peerNotifications.markAllRead({
-          kind: ["friend-request", "request-outcome", "request-failed", "group-invite", "knock", "share"],
+          kind: ["friend-request", "request-outcome", "request-failed", "group-invite", "knock", "share", "app-added"],
         });
         return result.ok ? result : { ok: false, reason: "failed", detail: result.detail ?? result.reason };
       })) return;
@@ -480,7 +493,7 @@ function ConnectedPanel(props: SocialPanelProps & {
         }} /> : entry.component({
           panel: mergeProps(props, {
             notifications,
-            get appDirectory() { return entry.id === "apps" ? listedApps() : appDirectory(); },
+            get appDirectory() { return entry.id === "apps" ? listedApps() : entry.id === "inbox" ? inboxApps() : appDirectory(); },
           }),
           get conversations() { return conversations ?? (typeof props.conversations === "function" ? undefined : props.conversations); },
           get conversation() { return activeConversation(); },

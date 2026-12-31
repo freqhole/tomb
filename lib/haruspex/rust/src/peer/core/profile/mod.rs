@@ -1,6 +1,8 @@
 //! the peer's profile and the exchange of referenced avatar pictures.
 
 mod avatar;
+mod mutuals;
+mod relay_hubs;
 mod rules;
 
 use std::{
@@ -27,12 +29,15 @@ use crate::{
     },
 };
 
+use crate::social::mutuals::MUTUALS_KEY_NAMESPACE;
+
 use super::{devices::Sender, frame, settings, Context, PeerCore, PeerError};
 
 pub use avatar::AvatarView;
 pub(super) use avatar::{
     agrees as agrees_on_avatar, is_avatar_data, reference as avatar_reference, AvatarExchange,
 };
+pub(super) use mutuals::MutualsState;
 pub use rules::{PeerProfile, ProfilePatch, ProfileUpdateError};
 
 pub(super) const OWN_PROFILE_KIND: &str = "own_profile";
@@ -40,6 +45,8 @@ const OWN_EXT: &str = "peer_core_own_ext";
 const FRIEND_EXT: &str = "peer_core_friend_ext";
 const FRIEND_STATUS: &str = "peer_core_friend_status";
 const HOSTED_APPS: &str = "haruspex.hosted-apps";
+/// namespaces only haruspex writes: never patched in, shown, or passed through as app ext.
+const PEER_OWNED: [&str; 3] = [HOSTED_APPS, MUTUALS_KEY_NAMESPACE, relay_hubs::RELAY_HUBS];
 type ExtVersions = BTreeMap<String, u64>;
 
 /// a hosted app advertised by the authenticated friend who is its request authority.
@@ -82,6 +89,9 @@ pub(super) struct OwnRecord {
     pub(super) card: ContactProfile,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) status: Option<ProfileStatus>,
+    /// the own mutuals key, shared by the own devices and sent to accepted friends only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) mutuals_key: Option<String>,
 }
 
 impl From<&crate::social::SenderProfile> for OwnRecord {
@@ -94,6 +104,7 @@ impl From<&crate::social::SenderProfile> for OwnRecord {
                 accent: profile.accent,
             },
             status: None,
+            mutuals_key: None,
         }
     }
 }
@@ -202,8 +213,8 @@ impl Context {
             // an interrupted profile write can leave an orphan, never a reference to a missing picture.
             profile.card.avatar = Some(ctx.put_avatar(&picture).await?);
         }
-        let message = serde_json::to_value(ctx.profile_response(&profile, &snapshot, true).await?)?;
         let mut tx = ctx.options.store.begin().await?;
+        let mutuals_key = ctx.read_own(tx.as_mut()).await?.mutuals_key;
         ctx.write_profile_record(
             tx.as_mut(),
             OWN_PROFILE_KIND,
@@ -211,6 +222,7 @@ impl Context {
             &OwnRecord {
                 card: profile.card.clone(),
                 status: profile.status.clone(),
+                mutuals_key,
             },
         )
         .await?;
@@ -230,12 +242,44 @@ impl Context {
                 ctx.start_avatar_exchange(peer, AvatarExchange::Publish);
             }
         }
-        let weak = ctx.weak.clone();
-        ctx.tasks.lock().unwrap().spawn_on(
+        let messages = ctx.profile_messages(&profile, &snapshot).await?;
+        ctx.spawn_profile_push(messages);
+        Ok(())
+    }
+
+    /// the profile each current friend gets: accepted friends also get the mutuals key.
+    async fn profile_messages(
+        &self,
+        profile: &PeerProfile,
+        snapshot: &SocialSnapshot,
+    ) -> Result<Vec<(PeerKey, Value)>, PeerError> {
+        let mut plain = None;
+        let mut keyed = None;
+        let mut messages = Vec::new();
+        for edge in friends(snapshot) {
+            let Some(peer) = edge.peer_key.clone() else {
+                continue;
+            };
+            let accepted = edge.status == FriendStatus::Accepted;
+            let slot = if accepted { &mut keyed } else { &mut plain };
+            if slot.is_none() {
+                *slot = Some(serde_json::to_value(
+                    self.profile_response(profile, snapshot, true, accepted)
+                        .await?,
+                )?);
+            }
+            messages.push((peer, slot.clone().unwrap()));
+        }
+        Ok(messages)
+    }
+
+    fn spawn_profile_push(&self, messages: Vec<(PeerKey, Value)>) {
+        let weak = self.weak.clone();
+        self.tasks.lock().unwrap().spawn_on(
             async move {
                 let Some(ctx) = weak.upgrade() else { return };
-                for peer in peers {
-                    match ctx.send(&peer, message.clone()).await {
+                for (peer, message) in messages {
+                    match ctx.send(&peer, message).await {
                         Err(PeerError::Dial(error)) => {
                             tracing::debug!(%error, "profile peer unavailable")
                         }
@@ -244,9 +288,34 @@ impl Context {
                     }
                 }
             },
-            &ctx.runtime,
+            &self.runtime,
         );
+    }
+
+    /// friends learn a change now when reachable, otherwise from the next profile request.
+    pub(super) async fn push_profile(&self) -> Result<(), PeerError> {
+        let snapshot = {
+            let state = self.state.lock().await;
+            self.read(self.scope(state.known.iter())).await?
+        };
+        let profile = self.own_profile().await?;
+        let messages = self.profile_messages(&profile, &snapshot).await?;
+        self.spawn_profile_push(messages);
         Ok(())
+    }
+
+    /// the profile a just-accepted friend gets at once, if they are still accepted.
+    async fn profile_greeting(&self, peer: &PeerKey) -> Result<Option<Value>, PeerError> {
+        let snapshot = self.read(self.scope([peer])).await?;
+        if !friends(&snapshot).any(|edge| {
+            edge.status == FriendStatus::Accepted && edge.peer_key.as_ref() == Some(peer)
+        }) {
+            return Ok(None);
+        }
+        let reply = self
+            .profile_response(&self.own_profile().await?, &snapshot, true, true)
+            .await?;
+        Ok(Some(serde_json::to_value(reply)?))
     }
 }
 
@@ -438,6 +507,10 @@ impl Context {
         let mut hosted = HashMap::new();
         for (peer, value) in self.friend_rows(FRIEND_EXT, snapshot).await? {
             let mut ext_values: BTreeMap<String, Value> = serde_json::from_value(value)?;
+            // peer-owned: the key is read by the mutuals lookup, the hubs by relay refresh,
+            // never shown as app namespaces.
+            ext_values.remove(MUTUALS_KEY_NAMESPACE);
+            ext_values.remove(relay_hubs::RELAY_HUBS);
             if let Some(HostedApps { v: 1, mut apps }) = ext_values
                 .remove(HOSTED_APPS)
                 .and_then(|value| serde_json::from_value(value).ok())
@@ -592,6 +665,7 @@ impl Context {
         profile: &PeerProfile,
         snapshot: &SocialSnapshot,
         friend: bool,
+        accepted: bool,
     ) -> Result<CoreMessage, PeerError> {
         use ProfileField::{Apps, Bio};
         let fields = self.disclosed_fields(snapshot, friend)?;
@@ -602,11 +676,17 @@ impl Context {
                 if let Some(value) = profile
                     .ext
                     .get(namespace)
-                    .filter(|_| namespace != HOSTED_APPS)
+                    .filter(|_| !PEER_OWNED.contains(&namespace.as_str()))
                 {
                     ext.set(namespace, value.clone());
                 }
             }
+        }
+        if friend {
+            self.disclose_relay_hubs(&mut ext).await?;
+        }
+        if accepted {
+            ext.set(MUTUALS_KEY_NAMESPACE, self.mutuals_key_ext().await?);
         }
         if friend && fields.contains(&Apps) {
             let apps = self.hosted_apps_for_profile().await;
@@ -653,8 +733,11 @@ impl Context {
             return Ok(());
         }
         let friend = friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer));
+        let accepted = friends(&snapshot).any(|edge| {
+            edge.status == FriendStatus::Accepted && edge.peer_key.as_ref() == Some(peer)
+        });
         let reply = self
-            .profile_response(&self.own_profile().await?, &snapshot, friend)
+            .profile_response(&self.own_profile().await?, &snapshot, friend, accepted)
             .await?;
         stream.send(frame::encode(&reply)?).await?;
         Ok(())
@@ -673,11 +756,11 @@ impl Context {
                 |lock| lock.value,
             );
             let snapshot = self.read(self.scope([peer])).await?;
-            if reachability != Reachability::Nobody
-                && friends(&snapshot).any(|edge| edge.peer_key.as_ref() == Some(peer))
-            {
+            let friend = friends(&snapshot).find(|edge| edge.peer_key.as_ref() == Some(peer));
+            if let Some(edge) = friend.filter(|_| reachability != Reachability::Nobody) {
+                let accepted = edge.status == FriendStatus::Accepted;
                 let reply = self
-                    .profile_response(&self.own_profile().await?, &snapshot, true)
+                    .profile_response(&self.own_profile().await?, &snapshot, true, accepted)
                     .await?;
                 local.profile_revision = Some(revision(&reply)?);
             }

@@ -161,6 +161,16 @@ impl Seal {
         self.finish(effects, now)
     }
 
+    /// the ticket bundle for `device` alone (its own normal tickets, reissued until used, and the
+    /// shared last resort); the bundle is the effects' `Ask::Publish`, handed out only once the
+    /// state is stored.
+    pub fn issue(&mut self, device: &DeviceKey, now: u64) -> Effects {
+        self.begin_operation();
+        let mut effects = Effects::default();
+        self.issue_to(device, now, &mut effects);
+        self.finish(effects, now)
+    }
+
     /// in the order of contracts 6.3: retention expiry, takeover (R1), lazy rotation (R2),
     /// re-key to the current suite, ticket refill, expiry, behind timeouts (R5).
     pub fn tick(&mut self, now: u64) -> Effects {

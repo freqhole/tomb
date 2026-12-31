@@ -3,7 +3,7 @@
 use std::{fs, path::Path};
 
 use haruspex::{
-    backup::{open_file, BackupScope, RecoveryCode},
+    backup::{open_file, parse_recovery_string, BackupScope},
     testing::peer::{
         build_peer_world, cast_key, parse_scenario, CastName, CoreScenarioPeer, ScenarioEnv,
         ScenarioStepper,
@@ -31,10 +31,14 @@ async fn export(peer: &CoreScenarioPeer, scope: &str) -> Value {
         .unwrap()
 }
 
-fn open(value: &Value) -> (BackupScope, Value) {
+fn open_with(value: &Value, text: &str) -> (BackupScope, Value) {
     let bytes = base64url_decode(value["file"].as_str().unwrap()).unwrap();
-    let code = RecoveryCode::parse(value["recoveryCode"].as_str().unwrap()).unwrap();
+    let (code, _hubs) = parse_recovery_string(text).unwrap();
     open_file(&bytes, &code).unwrap()
+}
+
+fn open(value: &Value) -> (BackupScope, Value) {
+    open_with(value, value["recoveryCode"].as_str().unwrap())
 }
 
 #[tokio::test]
@@ -62,7 +66,15 @@ async fn full_export_opens_with_its_code_and_holds_one_snapshot() {
     let (scope, payload) = open(value);
     assert_eq!(scope, BackupScope::Full);
     assert_eq!(payload["identity"], json!(cast_key(CastName::Nancy)));
-    assert_eq!(payload["device_ops"].as_array().unwrap().len(), 1);
+    // genesis plus the backup key the first export armed, sorted by op id.
+    let ops = payload["device_ops"].as_array().unwrap();
+    assert_eq!(ops.len(), 2);
+    assert_eq!(
+        ops.iter()
+            .filter(|op| op.to_string().contains("add_backup_key"))
+            .count(),
+        1
+    );
     assert_eq!(
         payload["friends"],
         json!([{"peer": cast_key(CastName::Sluggo), "status": "accepted"}])
@@ -84,31 +96,45 @@ async fn full_export_opens_with_its_code_and_holds_one_snapshot() {
     assert_eq!(payload["apps"], json!([]));
     assert_eq!(
         value["summary"],
-        json!({"deviceOps": 1, "friends": 1, "apps": 0, "groups": 1, "threads": 1,
+        json!({"deviceOps": 2, "friends": 1, "apps": 0, "groups": 1, "threads": 1,
                "messages": 2, "avatar": "none"})
     );
     assert_eq!(payload["profile"]["avatar"], Value::Null);
 
     let small = export(nancy, "small").await;
-    let (scope, payload) = open(&small["value"]);
+    // the second export seals under the stored code, so it shows no new one.
+    assert_eq!(small["value"]["recoveryCode"], Value::Null, "{small}");
+    let (scope, payload) = open_with(&small["value"], value["recoveryCode"].as_str().unwrap());
     assert_eq!(scope, BackupScope::Small);
     let mut fields: Vec<_> = payload.as_object().unwrap().keys().cloned().collect();
     fields.sort();
     assert_eq!(
         fields,
         [
+            "apps",
+            "backup_key",
             "created_at",
+            "device_names",
             "device_ops",
             "friends",
             "identity",
             "profile",
+            "relay_hubs",
             "settings"
         ]
     );
-    assert_ne!(small["value"]["recoveryCode"], value["recoveryCode"]);
-    let wrong = RecoveryCode::parse(value["recoveryCode"].as_str().unwrap()).unwrap();
-    let bytes = base64url_decode(small["value"]["file"].as_str().unwrap()).unwrap();
-    assert!(open_file(&bytes, &wrong).is_err());
+    let fresh = nancy
+        .bridge(json!({"method": "backup_new_recovery_code", "params": {}}))
+        .await
+        .unwrap();
+    let fresh = fresh["value"].as_str().unwrap_or_else(|| panic!("{fresh}"));
+    assert_ne!(json!(fresh), value["recoveryCode"]);
+    let newer = export(nancy, "small").await;
+    assert_eq!(newer["value"]["recoveryCode"], Value::Null, "{newer}");
+    assert_eq!(open_with(&newer["value"], fresh).0, BackupScope::Small);
+    let (old, _) = parse_recovery_string(value["recoveryCode"].as_str().unwrap()).unwrap();
+    let bytes = base64url_decode(newer["value"]["file"].as_str().unwrap()).unwrap();
+    assert!(open_file(&bytes, &old).is_err());
 }
 
 #[tokio::test]
@@ -141,7 +167,7 @@ async fn shared_backup_scenarios() {
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 5);
+    assert_eq!(paths.len(), 6);
     let mut failures = Vec::new();
     for path in paths {
         let scenario = parse_scenario(&fs::read_to_string(&path).unwrap())

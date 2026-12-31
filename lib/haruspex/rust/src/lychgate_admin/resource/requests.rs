@@ -47,6 +47,15 @@ pub struct AdminRequestTrust {
     pub other_apps: Vec<AdminSharedApp>,
     #[serde(rename = "newIdentity")]
     pub new_identity: bool,
+    /// friends of the authority who said they know the requester; own devices only.
+    #[serde(rename = "mutualFriends", default)]
+    pub mutual_friends: Vec<String>,
+    /// whether the requester uses another app on this host.
+    #[serde(rename = "otherApp", default)]
+    pub other_app: bool,
+    /// a second admin's view: only "new" or "also uses another app", no friendship details.
+    #[serde(default)]
+    pub limited: bool,
 }
 
 #[derive(Debug, Clone, Serialize, ZodSchema)]
@@ -213,11 +222,26 @@ impl PeerAdmin<'_> {
             return Ok(None);
         };
         let other_apps = session.shared_apps(&requester_identity).await?;
+        let other_app = other_apps.as_ref().is_some_and(|apps| !apps.is_empty());
+        if !access.own_admin_device(&self.actor).await? {
+            return Ok(Some(AdminRequestTrust {
+                requester_identity,
+                friend: false,
+                other_apps: Vec::new(),
+                new_identity: false,
+                mutual_friends: Vec::new(),
+                other_app,
+                limited: true,
+            }));
+        }
         Ok(Some(AdminRequestTrust {
             requester_identity,
             friend,
             new_identity: !has_edge && other_apps.as_ref().is_some_and(Vec::is_empty),
             other_apps: other_apps.unwrap_or_default(),
+            mutual_friends: access.knock_mutual_friends(&row.id).await?,
+            other_app,
+            limited: false,
         }))
     }
 

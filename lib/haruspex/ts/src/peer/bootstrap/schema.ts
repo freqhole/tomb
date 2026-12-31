@@ -1,12 +1,15 @@
 import { z } from "zod";
 import {
+  BackupPreviewSchema,
   BootstrapErrorSchema,
   BridgeBootstrapCapabilitiesSchema,
   BridgeBootstrapOfferSchema,
   BridgeBootstrapStateSchema,
 } from "../codegen/schema.js";
+import { peerKeyInput } from "../../identity/foundation/schema.js";
+import type { BackupPreview } from "../core/backup/restore.js";
 
-const [identityExists, busy, linkUnavailable, , , , failed, invalidProfile] = BootstrapErrorSchema.options;
+const [identityExists, busy, linkUnavailable, , , , failed, invalidProfile, restoreRefused] = BootstrapErrorSchema.options;
 
 // the bridge sends the profile rule as a plain string; these are the codes a bootstrap reports.
 const profileError = z.enum([
@@ -22,9 +25,17 @@ export const bootstrapErrorSchema = z.discriminatedUnion("reason", [
   linkUnavailable,
   failed,
   invalidProfile.extend({ error: profileError }),
+  restoreRefused,
 ]);
 
-export const bootstrapCapabilitiesSchema = BridgeBootstrapCapabilitiesSchema.extend({ restore: z.literal(false) });
+const count = z.number().int().nonnegative();
+/** `bootstrap_preview_restore`: what a backup file holds; nothing was signed or written. */
+export const backupPreviewSchema = BackupPreviewSchema.extend({
+  identity: peerKeyInput,
+  createdAt: count, friends: count, apps: count, groups: count, threads: count, messages: count,
+}) satisfies z.ZodType<BackupPreview>;
+
+export const bootstrapCapabilitiesSchema = BridgeBootstrapCapabilitiesSchema.extend({ restore: z.boolean() });
 
 export const bootstrapOfferSchema = BridgeBootstrapOfferSchema.extend({
   text: BridgeBootstrapOfferSchema.shape.text.min(1),

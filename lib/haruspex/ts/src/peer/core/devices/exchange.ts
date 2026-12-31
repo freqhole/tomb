@@ -1,5 +1,6 @@
 import { DEVICE_OPS_KINDS, DEVICE_OPS_VERSION, type DeviceOpsMessage } from "../../../devices/messages.js";
 import type { DeviceOp, DeviceOptions } from "../../../devices/ops.js";
+import { dependencyClosure, refusalReply } from "../../../devices/recovery.js";
 import type { SenderResolution } from "../../../devices/resolve.js";
 import { MAX_DEVICE_OPS } from "../../../devices/schema.js";
 import type { PeerKey } from "../../../identity/index.js";
@@ -15,26 +16,18 @@ export const encodeOps = (identity: PeerKey, ops: DeviceOp[]) => encodeMessageWi
   kind: "core", message: { type: "haruspex:device-ops", v: DEVICE_OPS_VERSION, identity, ops },
 }, DEVICE_OPS_KINDS);
 
-export function removalEvidence(history: readonly DeviceOp[], removal: DeviceOp): DeviceOp[] {
-  const byId = new Map(history.map((op) => [op.id, op]));
-  const seen = new Set<string>();
-  const pending = [removal.id];
-  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    pending.push(...(byId.get(id)?.statement.deps ?? []));
-  }
-  return [...history.filter(({ id }) => id !== removal.id && seen.has(id)), removal];
-}
+export const removalEvidence = dependencyClosure;
 
+/** a removal, recovery or backup-key arm that ends its own dependency closure; its sender gets the echo back. */
 export function removalProof(message: DeviceOpsMessage) {
   const op = message.ops.at(-1);
-  return op?.statement.kind === "remove_key" && removalEvidence(message.ops, op).length === message.ops.length ? op : undefined;
+  return (op?.statement.kind === "remove_key" || op?.statement.kind === "recover_key" || op?.statement.kind === "add_backup_key") &&
+    removalEvidence(message.ops, op).length === message.ops.length ? op : undefined;
 }
 
-/** echo only the signed removal on the same authenticated stream, after storing it. */
-export async function acknowledgeRemoval(stream: Stream, identity: PeerKey, op: DeviceOp) {
-  try { await stream.send(encodeOps(identity, [op])); } catch { /* already stored */ }
+/** echo only the signed removal on the same authenticated stream, after storing it; also sends a refusal reply. */
+export async function acknowledgeRemoval(stream: Stream, identity: PeerKey, ...ops: DeviceOp[]) {
+  try { await stream.send(encodeOps(identity, ops)); } catch { /* already stored */ }
 }
 
 export function createDeviceExchange(ctx: {
@@ -48,7 +41,7 @@ export function createDeviceExchange(ctx: {
   readSender(peer: PeerKey): Promise<SocialSnapshot>;
   emergent(code: string, detail: string, peer?: PeerKey): void;
   track(work: Promise<unknown>): Promise<void>;
-}, { ops }: DeviceOptions) {
+}, { ops: store, verify }: DeviceOptions) {
   const connected = new Map<PeerKey, { peer: PeerKey; history?: string }>();
   let unsubscribe: (() => void) | undefined;
   let closed = false;
@@ -99,8 +92,10 @@ export function createDeviceExchange(ctx: {
 
   return {
     announce,
-    async receive(device: PeerKey, sender: SenderResolution, message: DeviceOpsMessage, receipt?: Stream) {
+    /** `opening`: the stream's first message, the only one a refused recovery is answered on. */
+    async receive(device: PeerKey, sender: SenderResolution, message: DeviceOpsMessage, stream?: Stream, opening = false) {
       const { identity, ops } = message;
+      const receipt = ops.length === 1 ? stream : undefined;
       if (sender.kind === "own_sibling" || (sender.kind === "suspended" && sender.identity === ctx.key)) {
         if (identity !== ctx.key) return false;
         const learned = await ctx.devices?.learn(identity, ops, device);
@@ -110,7 +105,12 @@ export function createDeviceExchange(ctx: {
       if (identity === ctx.key || !isFriend(liveEdge(await ctx.readSender(identity), identity)?.status)) return false;
       if (sender.kind === "removed") return false;
       const authenticate = sender.kind === "friend" && sender.identity !== identity ? undefined : device;
-      if (!await ctx.devices?.learn(identity, ops, authenticate)) return false;
+      if (!await ctx.devices?.learn(identity, ops, authenticate)) {
+        const reply = opening && stream && ops.at(-1)?.statement.kind === "recover_key"
+          ? await refusalReply(identity, await store.list(identity), ops, verify) : [];
+        if (stream && reply.length && reply.length <= MAX_DEVICE_OPS) await acknowledgeRemoval(stream, identity, ...reply);
+        return false;
+      }
       const removal = receipt && removalProof(message);
       if (receipt && removal) await acknowledgeRemoval(receipt, identity, removal);
       return true;
@@ -123,7 +123,7 @@ export function createDeviceExchange(ctx: {
       }
     },
     start(changed: (identity: PeerKey) => Promise<void>) {
-      unsubscribe = ops.subscribe?.((identity) => ctx.track(changed(identity)));
+      unsubscribe = store.subscribe?.((identity) => ctx.track(changed(identity)));
     },
     close() {
       closed = true;

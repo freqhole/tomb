@@ -9,7 +9,7 @@ use std::{
 
 use haruspex::{
     protocol::{negotiate, Features},
-    testing::peer::{build_peer_world, parse_scenario, Scenario, ScenarioStepper},
+    testing::peer::{build_peer_world, parse_scenario, vary_scenario, Scenario, ScenarioStepper},
     version::{evaluate_peer, Verdict},
 };
 
@@ -29,6 +29,7 @@ async fn shared_peer_scenarios() {
         "devices",
         "groups",
         "limits",
+        "mutuals",
         "outbox",
         "peer-finish",
         "profile",
@@ -42,7 +43,6 @@ async fn shared_peer_scenarios() {
     .map(|entry| entry.unwrap())
     .filter(|entry| {
         entry.file_type().unwrap().is_file()
-            && entry.file_name() != "shared-app-learned-from-profile.json"
             && Path::new(&entry.file_name())
                 .extension()
                 .is_some_and(|ext| ext == "json")
@@ -58,60 +58,88 @@ async fn shared_peer_scenarios() {
     for path in paths {
         let stem = path.file_stem().unwrap().to_str().unwrap();
         assert!(names.insert(stem.to_owned()), "duplicate scenario: {stem}");
-        let scenario = parse_scenario(&fs::read_to_string(&path).unwrap())
-            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let text = fs::read_to_string(&path).unwrap();
+        let scenario =
+            parse_scenario(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let name = scenario.name.as_str();
         assert_eq!(stem, name);
         if let Some(reason) = skipped.remove(stem) {
             println!("{stem} | skipped | {reason}");
             continue;
         }
-        let failure = tokio::time::timeout(Duration::from_secs(30), async {
-            let world = match build_peer_world(&scenario).await {
-                Ok(world) => world,
-                Err(error) => return Some(format!("setup: {error}")),
-            };
-            let mut stepper = ScenarioStepper::new(&scenario, &world);
-            let access = path
-                .parent()
-                .and_then(Path::file_name)
-                .and_then(|name| name.to_str())
-                == Some("access");
-            loop {
-                // these fixtures assume a ready host and observe commands across peers without a
-                // separate settle step; the Rust host starts its transport work in background tasks.
-                if access {
-                    if let Err(error) = world.settle().await {
-                        break Some(format!("settle: {error}"));
-                    }
-                }
-                match stepper.next().await {
-                    Ok(Some(step)) if !step.ok => {
-                        break Some(format!("step {}: {}", step.index, step.message.unwrap()));
-                    }
-                    Ok(Some(_)) => {}
-                    Ok(None) => break check_declared_releases(&scenario).err(),
-                    Err(error) => break Some(error.to_string()),
+        let access = path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            == Some("access");
+        let mut runs = vec![(name.to_owned(), scenario.clone())];
+        for variation in scenario.variations_to_run() {
+            let label = format!("{name} [{}]", variation.name);
+            if let Some(reason) = variation.unsupported {
+                println!("{label} | skipped | {reason}");
+                continue;
+            }
+            match vary_scenario(&text, variation.name) {
+                Ok(Ok(varied)) => runs.push((label, varied)),
+                Ok(Err(reason)) => println!("{label} | skipped | {reason}"),
+                Err(error) => {
+                    println!("{label} | not passing | {error}");
+                    discrepancies.push(format!("{label}: {error}"));
                 }
             }
-        })
-        .await
-        .unwrap_or_else(|_| panic!("scenario {name} timed out after 30 seconds"));
-        println!(
-            "{name} | {} | {}",
-            if failure.is_some() {
-                "not passing"
-            } else {
-                "passing"
-            },
-            failure.as_deref().unwrap_or("-")
-        );
-        if let Some(failure) = failure {
-            discrepancies.push(format!("{name}: {failure}"));
+        }
+        for (label, scenario) in runs {
+            let failure = run(&scenario, access).await;
+            let failure = scenario.judge(failure);
+            println!(
+                "{label} | {} | {}",
+                if failure.is_some() {
+                    "not passing"
+                } else {
+                    "passing"
+                },
+                failure
+                    .as_deref()
+                    .or(scenario.known_bug.as_deref())
+                    .unwrap_or("-")
+            );
+            if let Some(failure) = failure {
+                discrepancies.push(format!("{label}: {failure}"));
+            }
         }
     }
     assert!(skipped.is_empty(), "missing skipped fixtures: {skipped:?}");
     assert!(discrepancies.is_empty(), "{}", discrepancies.join("\n"));
+}
+
+async fn run(scenario: &Scenario, access: bool) -> Option<String> {
+    let name = scenario.name.as_str();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let world = match build_peer_world(scenario).await {
+            Ok(world) => world,
+            Err(error) => return Some(format!("setup: {error}")),
+        };
+        let mut stepper = ScenarioStepper::new(scenario, &world);
+        loop {
+            // these fixtures assume a ready host and observe commands across peers without a
+            // separate settle step; the Rust host starts its transport work in background tasks.
+            if access {
+                if let Err(error) = world.settle().await {
+                    break Some(format!("settle: {error}"));
+                }
+            }
+            match stepper.next().await {
+                Ok(Some(step)) if !step.ok => {
+                    break Some(format!("step {}: {}", step.index, step.message.unwrap()));
+                }
+                Ok(Some(_)) => {}
+                Ok(None) => break check_declared_releases(scenario).err(),
+                Err(error) => break Some(error.to_string()),
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("scenario {name} timed out after 30 seconds"))
 }
 
 fn check_declared_releases(scenario: &Scenario) -> Result<(), String> {

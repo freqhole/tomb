@@ -161,6 +161,7 @@
         "build-storybook": "storybook build",
         "test-storybook": "vitest run --config vitest.storybook.config.ts",
         "test:example-smoke": "node tests/example-smoke.mjs",
+        "test:desktop-ui": "cargo build --quiet --manifest-path ../examples/necropolis/cli/Cargo.toml && SMOKE_DESKTOP=1 node tests/example-smoke.mjs",
         "test:cross-runtime-smoke": "node tests/cross-runtime-smoke.mjs",
         "test:cross-runtime-ui": "SMOKE_UI_ONLY=1 node tests/cross-runtime-smoke.mjs",
         "test:live-invite-bridge": "cargo build --locked --quiet --manifest-path ../rust/Cargo.toml --example remote-invite-bridge --features test-utils && HARUSPEX_LIVE_RUST_BRIDGE=1 vitest run src/peer/remote-invite-rust.test.ts",

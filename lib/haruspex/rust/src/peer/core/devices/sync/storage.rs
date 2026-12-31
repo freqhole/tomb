@@ -14,7 +14,10 @@ use crate::{
         hlc::{encode_hlc, parse_hlc, receive, tick, Hlc},
         labels,
         merge::{merge_record, MergeResult, SyncRecord},
-        messages::{SkewItem, SyncKind, DEVICE_APPEARANCE, JOINED_APP_KIND},
+        messages::{
+            opaque_sync_kind, SkewItem, SyncKind, DEVICE_APPEARANCE, GROUP_KIND, JOINED_APP_KIND,
+            MEMBERSHIP_KIND,
+        },
         notices::{decide_notices, SyncNotice},
     },
 };
@@ -33,6 +36,8 @@ const CHAT_MUTE: &str = "chat_mute";
 const CHAT_CLEAR: &str = "chat_clear";
 const IGNORED: &str = "ignored_identity";
 const INBOX_STATE: &str = "inbox_entry_state";
+/// stored rows that sync whole; their clocks live in `MARKS`, bound to the local revision.
+const OPAQUE_KINDS: [&str; 3] = [JOINED_APP_KIND, MEMBERSHIP_KIND, GROUP_KIND];
 const NOTICE_TTL: u64 = 7 * 86_400_000;
 
 async fn load<T: DeserializeOwned>(
@@ -65,37 +70,36 @@ async fn save(
 
 async fn rows(tx: &mut dyn SocialTransaction) -> Result<HashMap<String, SyncRecord>, PeerError> {
     let mut rows = HashMap::new();
-    let mut joined_marks = HashMap::new();
-    let prefix = format!("[\"{JOINED_APP_KIND}\",");
+    let mut opaque_marks = HashMap::new();
+    let prefixes = OPAQUE_KINDS.map(|kind| format!("[\"{kind}\","));
     for row in tx.list_opaque(MARKS, RecordLimits::DEFAULT).await? {
         let id = row.id.into_string();
-        if id.starts_with(&prefix) {
-            joined_marks.insert(id, row.value);
+        if prefixes.iter().any(|prefix| id.starts_with(prefix)) {
+            opaque_marks.insert(id, row.value);
         } else {
             rows.insert(id, serde_json::from_value(row.value)?);
         }
     }
-    for row in tx
-        .list_opaque(JOINED_APP_KIND, RecordLimits::DEFAULT)
-        .await?
-    {
-        if row.v != joined_apps::VERSION {
-            continue;
-        }
-        let mut projected = records::project_joined(&row)?;
-        let key = records::key(&projected)?;
-        if let Some(mark) = joined_marks.remove(&key) {
-            let (revision, stamp): (u64, String) = serde_json::from_value(mark)?;
-            if revision == row.revision {
-                projected.record.envelope.origin = Some(
-                    parse_hlc(&stamp)
-                        .ok_or(PeerError::Invalid("invalid joined app stamp"))?
-                        .2,
-                );
-                projected.record.envelope.hlc = stamp;
+    for kind in OPAQUE_KINDS {
+        for row in tx.list_opaque(kind, RecordLimits::DEFAULT).await? {
+            if row.v != joined_apps::VERSION {
+                continue;
             }
+            let mut projected = records::project_opaque(&row)?;
+            let key = records::key(&projected)?;
+            if let Some(mark) = opaque_marks.remove(&key) {
+                let (revision, stamp): (u64, String) = serde_json::from_value(mark)?;
+                if revision == row.revision {
+                    projected.record.envelope.origin = Some(
+                        parse_hlc(&stamp)
+                            .ok_or(PeerError::Invalid("invalid synced row stamp"))?
+                            .2,
+                    );
+                    projected.record.envelope.hlc = stamp;
+                }
+            }
+            rows.insert(key, projected);
         }
-        rows.insert(key, projected);
     }
     for row in ignored_rows(tx).await? {
         rows.insert(records::key(&row)?, row);
@@ -111,9 +115,9 @@ async fn row_save(
     row: &SyncRecord,
     now: UnixMillis,
 ) -> Result<(), PeerError> {
-    if row.kind == JOINED_APP_KIND {
+    if opaque_sync_kind(&row.kind) {
         let env = &row.record.envelope;
-        // the existing joined-app row owns the value and deletion; keep only its clock here.
+        // the existing stored row owns the value and deletion; keep only its clock here.
         save(tx, MARKS, &records::key(row)?, now, &(env.rev, &env.hlc)).await
     } else if matches!(row.kind.as_str(), IGNORED | INBOX_STATE) {
         save(tx, &row.kind, &row.record.envelope.id, now, row).await
@@ -390,7 +394,7 @@ fn stamped(clock: &mut Hlc, row: &mut SyncRecord, now: UnixMillis) -> Result<(),
     *clock = tick(clock, now.get() as u64).ok_or(PeerError::Invalid("invalid sync clock"))?;
     row.record.envelope.hlc = encode_hlc(clock).ok_or(PeerError::Invalid("invalid sync stamp"))?;
     row.record.envelope.origin = Some(clock.2.clone());
-    if !matches!(row.kind.as_str(), IGNORED | JOINED_APP_KIND) {
+    if row.kind != IGNORED && !opaque_sync_kind(&row.kind) {
         row.record.envelope.updated_at = now.get();
     }
     Ok(())
@@ -505,7 +509,7 @@ impl Context {
         local: &OpaqueSocialRecord,
         now: UnixMillis,
     ) -> Result<SyncRecord, PeerError> {
-        let mut row = records::project_joined(local)?;
+        let mut row = records::project_opaque(local)?;
         let mut clock = sync_clock(tx, self.options.signer.key()).await?;
         if let Some(previous) = previous {
             // a legacy copy at the same wall time can already exist on a sibling.
@@ -537,7 +541,7 @@ impl Context {
             let mut changed = Vec::new();
             for mut row in held
                 .values()
-                .filter(|row| row.kind == JOINED_APP_KIND && row.record.envelope.hlc.is_empty())
+                .filter(|row| opaque_sync_kind(&row.kind) && row.record.envelope.hlc.is_empty())
                 .cloned()
             {
                 // a pre-sync write must not become newer just because this device first synced late.
@@ -552,14 +556,14 @@ impl Context {
                     // an edit made while sync was disabled still supersedes its last shared write.
                     let (revision, hlc): (u64, String) = serde_json::from_value(last.value)?;
                     let previous =
-                        parse_hlc(&hlc).ok_or(PeerError::Invalid("invalid joined app stamp"))?;
+                        parse_hlc(&hlc).ok_or(PeerError::Invalid("invalid synced row stamp"))?;
                     if revision < env.rev && stamp <= previous {
                         stamp = tick(&(previous.0, previous.1, stamp.2), stamp.0)
                             .ok_or(PeerError::Invalid("invalid sync clock"))?;
                     }
                 }
                 env.hlc =
-                    encode_hlc(&stamp).ok_or(PeerError::Invalid("invalid joined app stamp"))?;
+                    encode_hlc(&stamp).ok_or(PeerError::Invalid("invalid synced row stamp"))?;
                 env.origin = Some(stamp.2.clone());
                 if stamp > clock {
                     clock = receive(&clock, &stamp, now.get() as u64)
@@ -857,7 +861,7 @@ impl Context {
         .await
     }
 
-    pub(in crate::peer::core::devices) async fn read_device_appearances(
+    pub(in crate::peer::core) async fn read_device_appearances(
         &self,
     ) -> Result<HashMap<String, DeviceAppearance>, PeerError> {
         let mut tx = self.options.store.begin().await?;
@@ -1049,7 +1053,7 @@ impl Context {
                     }
                     social.insert(key.clone(), record);
                 }
-                joined_changed |= next.kind == JOINED_APP_KIND;
+                joined_changed |= opaque_sync_kind(&next.kind);
                 row_save(tx.as_mut(), &next, now).await?;
                 held.insert(key, next);
             }
@@ -1258,21 +1262,23 @@ async fn stage_row(
     staged: &mut Stage,
 ) -> Result<Option<SocialRecord>, PeerError> {
     match next.kind.as_str() {
-        JOINED_APP_KIND => {
+        kind if opaque_sync_kind(kind) => {
+            let kind = kind.to_owned();
+            let kind = kind.as_str();
             let env = &mut next.record.envelope;
             let id = RecordId::new(&env.id).map_err(PeerError::Invalid)?;
             let limits = RecordLimits::DEFAULT;
-            let held = tx.load_opaque(JOINED_APP_KIND, &id, limits).await?;
+            let held = tx.load_opaque(kind, &id, limits).await?;
             if held
                 .as_ref()
                 .is_some_and(|row| row.v != joined_apps::VERSION)
             {
-                return Err(PeerError::Invalid("unsupported joined app record version"));
+                return Err(PeerError::Invalid("unsupported synced row version"));
             }
             let revision = held.map(|row| row.revision);
             env.rev = revision.map_or(0, |rev| rev + 1);
             let row = OpaqueSocialRecord::new(
-                JOINED_APP_KIND.to_owned(),
+                kind.to_owned(),
                 id.clone(),
                 env.rev,
                 env.updated_at,
@@ -1281,7 +1287,7 @@ async fn stage_row(
                 next.record.fields["value"].clone(),
             )
             .map_err(PeerError::Invalid)?;
-            tx.compare_exchange_opaque(JOINED_APP_KIND, &id, revision, row, limits)
+            tx.compare_exchange_opaque(kind, &id, revision, row, limits)
                 .await?;
         }
         OWN_PROFILE_KIND => {

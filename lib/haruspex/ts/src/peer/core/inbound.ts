@@ -26,7 +26,7 @@ import { offersSync } from "../../sync/session.js";
 import { APP_DATA_MAX_BYTES } from "../apps.js";
 import { answerAppAccess } from "./app-access.js";
 import { addressedApp, decodeAppData } from "./app-data.js";
-import type { CoreContext } from "./context.js";
+import type { CoreContext, RelayExchange } from "./context.js";
 import { targets } from "./devices/dial.js";
 import { isFriend } from "./devices/directory.js";
 import { agreedGroups } from "./groups/wire.js";
@@ -34,7 +34,10 @@ import { decisionIds, scopeFor } from "./ids.js";
 import { capPending } from "./limits/pending.js";
 import { answerResolvedDuplicate } from "./outbound.js";
 import { outcomeEvent, requestEvent } from "./proof.js";
-import { observeProfileRevision, profileReply, receiveProfile } from "./profile/index.js";
+import { greetFriend, observeProfileRevision, profileReply, receiveProfile } from "./profile/index.js";
+import { answerMutuals, askMutuals } from "./profile/mutuals.js";
+import { MUTUALS_TICKET_KEY } from "../../social/friend/mutuals.js";
+import { MUTUALS_QUERY, MUTUALS_REPLY } from "../../social/friend/schema.js";
 import { admitAppData, admitFrame, reachabilityFor } from "./reachability/inbound.js";
 import { frameClass, frameType, messageClass } from "./reachability/frame.js";
 import { hold, isRelayRequest, serve } from "./relay/hold.js";
@@ -43,9 +46,10 @@ import { answerDirectShare, directInboxHello, offersOnlyInbox } from "./shares.j
 import { refuses } from "./version/boundary.js";
 import { FRIEND_OUTCOME_KIND, FRIEND_REQUEST_KIND, readFriendPayload } from "./relay/payload.js";
 import {
-  agrees, decodeWire, encodeWire, hello, isRelayMessage, PULL_TIMEOUT_MS, RELAY_APP_INFO_FEATURE,
-  RELAY_PULL_FEATURE, type WireMessage,
+  agrees, decodeWire, encodeWire, hello, isRelayMessage, PULL_TIMEOUT_MS, RELAY_ADMISSION_FEATURE,
+  RELAY_APP_INFO_FEATURE, RELAY_PULL_FEATURE, type WireMessage,
 } from "./relay/session.js";
+import { ADMISSION_KIND } from "../../relay/admission/seal.js";
 
 type FriendEvent = Parameters<SocialService["handleFriendRelay"]>[0];
 const pendingCore = new WeakMap<CoreContext, Map<PeerKey, Promise<void>>>();
@@ -75,7 +79,8 @@ async function orderCore(ctx: CoreContext, device: PeerKey, kind: ReturnType<typ
  */
 async function handleFriend(
   ctx: CoreContext, sender: PeerKey, event: FriendEvent, proof: unknown, silent: boolean,
-  authority: unknown, device?: PeerKey, item: string = event.event.requestId, quiet = false, directApps?: unknown,
+  authority: unknown, device?: PeerKey, item: string = event.event.requestId, quiet = false,
+  direct?: { readonly apps?: unknown; readonly mutuals?: unknown },
 ): Promise<boolean | "suppressed"> {
   const { from, requestId } = event.event;
   const common = { immediateSender: sender, target: ctx.key };
@@ -99,7 +104,7 @@ async function handleFriend(
     sender,
     ctx.clock.now(),
     decisionIds({ eventKey: ctx.ids.next("event"), kind: event.type, peer: from, requestId }),
-    { target: ctx.key, originProof: verified, directApps },
+    { target: ctx.key, originProof: verified, directApps: direct?.apps, directMutuals: direct?.mutuals },
   );
   if (!result.ok) {
     const { error } = result;
@@ -125,12 +130,16 @@ async function handleFriend(
     if (result.value.decision.delta.operations.length > 0) {
       await ctx.remember(from);
       await capPending(ctx);
+      if (!silent) ctx.track(askMutuals(ctx));
     }
   } else if (event.event.outcome === "accepted") {
     ctx.sealed?.startSync(from);
     await ctx.conversation.line(from, "again");
     // a new friend should see us online without waiting for the next heartbeat.
-    if (!silent) ctx.track(ctx.presence.beatTo(from));
+    if (!silent) {
+      ctx.track(ctx.presence.beatTo(from));
+      ctx.track(greetFriend(ctx, from, device));
+    }
   }
   return true;
 }
@@ -168,7 +177,8 @@ async function onStatement(
     ? { type: "incoming_friend_request", event: requestEvent(from, message.requestId, message) }
     : { type: "friend_request_outcome", event: outcomeEvent(from, message.requestId, message, ctx.clock.now()) };
   return await handleFriend(ctx, from, event, message.signature, admission.silent, message.authority, device,
-    message.requestId, admission.quiet, request ? message.apps : undefined) === true;
+    message.requestId, admission.quiet,
+    request ? { apps: message.apps, mutuals: message.ext?.[MUTUALS_TICKET_KEY] } : undefined) === true;
 }
 
 /** verifies and applies each item a relay pushed; returns the ids this peer is done with. */
@@ -247,7 +257,9 @@ const reportError = (ctx: CoreContext, error: unknown, peer?: PeerKey, item: str
       error instanceof DeviceOpsOverQuota ? "device_ops_over_quota" : "inbound_error",
   error instanceof Error ? error.message : String(error), peer, item);
 
-async function servePull(ctx: CoreContext, from: PeerKey, device: PeerKey, stream: Stream, frames: AsyncIterator<Uint8Array>) {
+async function servePull(
+  ctx: CoreContext, from: PeerKey, device: PeerKey, stream: Stream, frames: AsyncIterator<Uint8Array>, admissionPull = false,
+) {
   const timeout = ctx.clock.schedule((ctx.clock.now() + PULL_TIMEOUT_MS) as UnixMillis, () => stream.close());
   async function readReply() {
     try {
@@ -262,8 +274,8 @@ async function servePull(ctx: CoreContext, from: PeerKey, device: PeerKey, strea
         ctx.inboundBudget.drop(device, kind);
         return;
       }
-      const admission = await admitFrame(ctx, device, from, kind);
-      if (admission === undefined) return;
+      // the admission pull is silent: its taken reply admits nobody.
+      if (!admissionPull && await admitFrame(ctx, device, from, kind) === undefined) return;
       if (kind === "relay_put") {
         ctx.emergent("relay_unexpected_put", "a relay-put on a pull stream was dropped");
         return;
@@ -276,14 +288,15 @@ async function servePull(ctx: CoreContext, from: PeerKey, device: PeerKey, strea
   }
   let pending = readReply();
   try {
-    await ctx.relay.servePull(from, device, {
+    const session: RelayExchange = {
       send: (reply) => stream.send(encodeWire(reply)),
       async reply() {
         const reply = await pending;
         if (reply !== undefined) pending = readReply();
         return reply;
       },
-    });
+    };
+    await (admissionPull ? ctx.relay.serveAdmission(device, session) : ctx.relay.servePull(from, device, session));
   } finally {
     stream.close();
     timeout();
@@ -302,6 +315,8 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
   let avatarArrival = false;
   let bareHeartbeat = false;
   let relayAppInfo = false;
+  /** the dedicated exchange that puts or pulls sealed admission copies: never an arrival. */
+  let admissionSession = false;
   let inboxPeer: PeerKey | undefined;
   let arrived: PeerKey | undefined;
   let firstFrame = true;
@@ -379,6 +394,13 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           }
           return;
         }
+        if (type === MUTUALS_QUERY || type === MUTUALS_REPLY) {
+          if (type === MUTUALS_QUERY && opening && resolved?.kind !== "own_sibling") {
+            const person = resolved === undefined ? device : resolved.kind === "friend" ? resolved.identity : undefined;
+            await answerMutuals(ctx, device, person, frame, stream);
+          }
+          return;
+        }
         if (sync && (resolved?.kind === "own_sibling" || ctx.reachability === "open")
             && frame.byteLength <= MAX_SYNC_BYTES && kind === "hello") {
           const first = decodeWire(frame);
@@ -433,12 +455,23 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           (!ctx.devices && liveEdge(await ctx.readSender(from), from)?.status !== "blocked");
         const relayAppInfoHello = wantsRelayInfo && !sibling && ctx.reachability === "friends" && relayAppInfoPeer;
         const relayInfoRequest = relayAppInfo && message?.type === "haruspex:relay-info";
+        // an applicant hands a sealed request to a relay hub it may not know, and an authority
+        // pulls the copies addressed to it; neither exchange admits the dialler as a contact.
+        const admissionHello = openingHello && !sibling && message?.type === "hello" &&
+          message.capabilities.features?.[RELAY_ADMISSION_FEATURE] === 1 &&
+          (message.capabilities.features?.[RELAY_ITEMS_FEATURE] ?? 0) >= 2;
+        const admissionPut = admissionSession && message?.type === "haruspex:relay-put" && message.kind === ADMISSION_KIND;
+        if ((admissionHello || admissionPut) && liveEdge(await ctx.readSender(from), from)?.status === "blocked") {
+          ctx.inboundBudget.drop(device, kind);
+          return;
+        }
         const admission = sibling ? { silent: true, quiet: true }
-          : relayAppInfoHello || relayInfoRequest ? { silent: true, quiet: true }
+          : relayAppInfoHello || relayInfoRequest || admissionHello || admissionPut ? { silent: true, quiet: true }
             : await admitFrame(ctx, device, from, kind, quiet ? hasProof ? "proved_payload" : "unproved" : undefined);
         if (admission === undefined) return;
         counted = quiet;
         if (relayAppInfoHello) relayAppInfo = true;
+        if (admissionHello) admissionSession = true;
         if (sibling && kind === "profile" && !isAvatarKind(message?.type)) return;
         // a sibling's sealed frames: the ticket exchange and its own sealed items.
         const sealedFrame = isSealTickets(message) || (message?.type === "haruspex:relay-items"
@@ -461,7 +494,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           ctx.emergent("unsupported_message", "a frame that is not a supported core message was ignored", from);
         } else if (message.type === "haruspex:device-ops") {
           if (resolved !== undefined) {
-            if (await ctx.deviceExchange?.receive(device, resolved, message, message.ops.length === 1 ? stream : undefined)) {
+            if (await ctx.deviceExchange?.receive(device, resolved, message, stream, opening)) {
               if (ctx.retired) return;
               await ctx.presence.prune(message.identity);
             } else if (!admission.quiet) {
@@ -484,21 +517,21 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           const answer = await hello(ctx, "hello-ok", device);
           if (ctx.reachability === "nobody") return;
           await stream.send(encodeWire(answer));
-          if (!wantsRelayInfo && agreed) ctx.track(ctx.relay.refreshAppsForRelay(from));
+          if (!wantsRelayInfo && !admissionSession && agreed) ctx.track(ctx.relay.refreshAppsForRelay(from));
           if (avatarAgreed) ctx.track(ctx.avatars.observe(device, message));
           if (sealedAgreed && (!admission.silent || sibling)) ctx.sealed?.startSync(sibling ? ctx.key : from);
           if (!admission.silent) ctx.track(observeProfileRevision(ctx, device, message.capabilities.profileRevision));
           // a discovery greeting alone is not an arrival.
-          if (!sibling && !wantsRelayInfo && (message.capabilities.profileRevision === undefined ||
+          if (!sibling && !wantsRelayInfo && !admissionSession && (message.capabilities.profileRevision === undefined ||
               answer.capabilities.profileRevision !== undefined)) arrived = from;
           if (!sibling && agreed && features?.[RELAY_PULL_FEATURE] === 1) {
             if (await refuses(ctx, from, RELAY_PULL_FEATURE, stream, admission.quiet)) return;
-            await servePull(ctx, from, device, stream, frames);
+            await servePull(ctx, from, device, stream, frames, admissionSession);
             return;
           }
         } else if (isSealTickets(message)) {
           if (!sealedAgreed) return;
-          await ctx.sealed?.answer(sibling ? ctx.key : from, stream, message);
+          await ctx.sealed?.answer(sibling ? ctx.key : from, device, stream, message);
         } else if (isAvatarKind(message.type)) {
           if (avatarAgreed && message.type === "haruspex:avatar-request" && (!admission.silent || sibling)) {
             const reply = await ctx.avatars.reply(device, message);
@@ -523,7 +556,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
           const ack = await hold(ctx, from, message);
           if (ack === undefined) return;
           await stream.send(encodeWire(ack));
-          arrived = from;
+          if (!admissionSession) arrived = from;
         } else if (message.type === "haruspex:relay-items") {
           const ids = await receiveRelayItems(ctx, from, message);
           if (!ids.length) return;

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use super::ops::{DeviceOp, DeviceOpKind, IdentityRef};
+use super::ops::{DeviceOp, IdentityRef};
 use super::replay::{inspect, MAX_DEVICE_HISTORY};
 use super::store::check_batch;
 use crate::error::StoreError;
@@ -66,7 +66,7 @@ impl<'a> Usage<'a> {
         let signer = self.signers.entry(&statement.by).or_default();
         signer.0 += 1;
         self.total += 1;
-        if statement.kind == DeviceOpKind::AddKey {
+        if statement.kind.accepts() {
             signer.1 += 1;
             self.keys.insert(&statement.key);
         }
@@ -75,7 +75,7 @@ impl<'a> Usage<'a> {
     fn quota(&self, op: &DeviceOp, limits: &DeviceLimits, held: usize) -> Option<DeviceQuota> {
         let statement = &op.statement;
         let (ops, adds) = self.signers.get(&statement.by).copied().unwrap_or_default();
-        let add = statement.kind == DeviceOpKind::AddKey;
+        let add = statement.kind.accepts();
         if ops >= limits.ops_per_signer {
             Some(DeviceQuota::OpsPerSigner)
         } else if add && adds >= limits.adds_per_signer {

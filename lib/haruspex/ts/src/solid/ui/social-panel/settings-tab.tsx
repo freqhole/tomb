@@ -6,6 +6,7 @@ import { deviceViews } from "../../../panel/view-models/devices.js";
 import { privacySettingsView } from "../../../panel/view-models/settings.js";
 import { AppConsent, ConnectedApps } from "../consent/app-consent.jsx";
 import { DeviceLink } from "../devices/device-link.jsx";
+import { RestoredLines, RestoreLanding } from "../first-run/first-run.jsx";
 import { SecurityDevicesSection } from "../devices/security-devices.jsx";
 import { useNow, useT } from "../i18n/context.jsx";
 import { BackButton } from "../primitives/index.js";
@@ -32,7 +33,9 @@ export function SettingsTab(props: {
   update: (patch: SettingsPatch) => void;
 }) {
   const [screen, setScreen] = createSignal<SettingsHubScreen | null>(null);
-  const [section, setSection] = createSignal<string>();
+  // after a restore the devices list opens first, with what came back, until the person moves on.
+  const [landing, setLanding] = createSignal(useContext(RestoreLanding));
+  const [section, setSection] = createSignal<string | undefined>(landing() && "devices");
   const [statusRequest, setStatusRequest] = createSignal(0);
   const t = useT();
   const now = useNow();
@@ -43,7 +46,8 @@ export function SettingsTab(props: {
   const [erasing, setErasing] = createSignal(false);
   const [erased, setErased] = createSignal(false);
   const currentStatus = () => props.view.devices?.entries.find(entry => entry.isCurrent)?.status;
-  const localOnly = () => props.view.devices?.retired || currentStatus() === "removed";
+  const refusedRecovery = () => ["already_used", "no_longer_works"].includes(props.view.devices?.recovery ?? "");
+  const localOnly = () => props.view.devices?.retired || currentStatus() === "removed" || refusedRecovery();
   const confirmationWord = () => t(eraseAction() === "eraseDevice" ? "settings-danger-erase-word" : "settings-danger-destroy-word");
   const selectErase = (action?: ReturnType<typeof eraseAction>) => {
     setTyped("");
@@ -153,7 +157,7 @@ export function SettingsTab(props: {
   const sections = [
     { id: "profile", label: "profile-view-title", content: () => props.profile({ statusRequest }), enabled: () => true },
     // a host's own security section takes the hub's row instead of this one.
-    { id: "devices", label: "settings-hub-security", content: () => props.panel.devices ?? <PeerDevices view={props.view.devices} peer={peer} run={props.run} />,
+    { id: "devices", label: "settings-hub-security", content: () => props.panel.devices ?? <PeerDevices view={props.view.devices} peer={peer} run={props.run} backup={props.backup} />,
       enabled: () => !props.panel.security && (!!props.panel.devices || !!props.view.devices?.entries.length && peer.capabilities().has("deviceOps") && peer.capabilities().has("deviceLink")) },
     { id: "apps", label: "consent-connected-apps", content: () => props.panel.apps ? <ConnectedApps {...props.panel.apps} /> : <>
       <Show when={registrations()?.ok === false}><p role="alert">{t("panel-load-failed")}</p></Show>
@@ -179,6 +183,7 @@ export function SettingsTab(props: {
     layout?.activate?.();
     setScreen(null);
     setStatusRequest(0);
+    setLanding(undefined);
     setSection(id);
     backButton?.focus();
   };
@@ -201,6 +206,7 @@ export function SettingsTab(props: {
     }
     const previous = section();
     setStatusRequest(0);
+    setLanding(undefined);
     setSection(undefined);
     queueMicrotask(() => hub?.querySelector<HTMLButtonElement>(`[data-tour="settings-${previous}"]`)?.focus());
   };
@@ -243,7 +249,7 @@ export function SettingsTab(props: {
       <BackButton ref={element => { backButton = element; }} label={step()?.label ?? t("settings-hub-back")} onClick={back} />
       <HostBackProvider value={registry}>
         {/* the devices section has no heading of its own, so it sits beside the back button like a hub screen's. */}
-        <Show when={item.id === "devices"} fallback={item.content()}><div class="hx-flow"><h2>{t(item.label)}</h2>{item.content()}</div></Show>
+        <Show when={item.id === "devices"} fallback={item.content()}><div class="hx-flow"><h2>{t(item.label)}</h2><Show when={landing()}>{landed => <RestoredLines history={landed().history} />}</Show>{item.content()}</div></Show>
       </HostBackProvider>
     </div></WorkspaceDetail>}</Show>
     </>
@@ -256,6 +262,7 @@ function PeerDevices(props: {
   view: PeerSnapshot["devices"];
   peer: Peer | RemotePeer;
   run: (command: () => Promise<PeerResult>) => Promise<boolean>;
+  backup?: SettingsHubProps["backup"];
 }) {
   const t = useT();
   const [linking, setLinking] = createSignal(false);
@@ -297,9 +304,31 @@ function PeerDevices(props: {
   const list = () => deviceViews(props.view).list;
   const item = (device: ReturnType<typeof list>["devices"][number]) => ({
     ...device, current: device.id === list().currentId,
+    waiting: device.id === list().currentId && list().recovery === "waiting",
     icon: device.icon ?? (device.platform ? platformIcons[device.platform] : undefined),
   });
+  const refused = () => {
+    const recovery = list().recovery;
+    return recovery === "already_used" || recovery === "no_longer_works" ? recovery : undefined;
+  };
+  const [recovery, { refetch }] = createResource(() => props.backup && props.view && { backup: props.backup }, async ({ backup }) => {
+    try {
+      const result = await backup.recoveryCode();
+      return result.ok && result.value.state === "armed" ? { backup, addedAt: result.value.addedAt } : undefined;
+    } catch {
+      return undefined;
+    }
+  });
   return <Show when={linking()} fallback={<SecurityDevicesSection devices={list().devices.map(item)} removed={list().removedDevices?.map(item)}
+    refused={refused()}
+    recovery={recovery() && {
+      addedAt: recovery()!.addedAt,
+      onRemove: () => void props.run(async () => {
+        const result = await recovery()!.backup.revokeRecoveryCode();
+        void refetch();
+        return result.ok ? { ok: true } : { ok: false, reason: "failed", detail: result.detail };
+      }),
+    }}
     onLinkDevice={() => setLinking(true)}
     onEdit={(id, { name, icon }) => void props.run(() => props.peer.devices.editDeviceAppearance(id, { label: name, icon }))}
     onRemove={id => {

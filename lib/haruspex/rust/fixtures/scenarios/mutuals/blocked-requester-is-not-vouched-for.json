@@ -1,0 +1,17 @@
+{
+  "name": "blocked-requester-is-not-vouched-for",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "steps": [
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "settle": true },
+    { "peer": "fritzi", "do": "block", "args": { "peer": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "open": [{ "from": "sluggo", "status": "pending", "mutualFriends": null }] } } }
+  ]
+}

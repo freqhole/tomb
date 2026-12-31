@@ -3,15 +3,15 @@
 //! and after it, then sealed under a fresh recovery code. nothing is filtered into an apparently
 //! complete file: a corrupt live record fails the export, only tombstones are skipped.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use zod_gen_derive::ZodSchema;
 
 use crate::{
-    backup::{seal_file, BackupRng, BackupScope},
-    devices::{derive_device_set, DeviceOp, DeviceOpKind, DeviceStatus},
+    backup::{seal_file, BackupRng, BackupScope, SealedBackupKey},
+    devices::{derive_device_set, BackupKeyStatus, DeviceOp, DeviceOpKind, DeviceStatus},
     identity::PeerKey,
     peer::avatar::hash as avatar_hash,
     social::{validate_avatar, PresenceAudience, SocialTransaction, UnixMillis},
@@ -25,8 +25,10 @@ use super::{
         settings::{load_peers, load_values, KnockAudience, RequestsAnswer},
         Context, PeerError,
     },
-    BackupReason, PeerBackup, PeerBackupError,
+    forget, hubs, load, make_code, BackupReason, PeerBackup, PeerBackupError,
 };
+
+const MAX_HUBS: usize = 8;
 
 const MAX_OPS: usize = 1024;
 const MAX_DEPS: usize = 512;
@@ -73,11 +75,12 @@ pub struct BackupExportSummary {
     pub avatar: ExportAvatar,
 }
 
-/// a sealed file and the recovery code that opens it. the code is shown once and never stored.
+/// a sealed file and, when this export had to make the first recovery code, its recovery string
+/// (shown once and never stored); otherwise `None`.
 #[non_exhaustive]
 pub struct BackupFile {
     pub bytes: Vec<u8>,
-    pub recovery_code: String,
+    pub recovery_code: Option<String>,
     pub scope: BackupScope,
     pub summary: BackupExportSummary,
 }
@@ -93,43 +96,147 @@ impl std::fmt::Debug for BackupFile {
 }
 
 impl PeerBackup<'_> {
-    /// builds and seals a backup file without a relay. refuses with `device_not_active` unless
-    /// this device is active in a proven, non-retired, non-frozen identity, and with
-    /// `snapshot_changed` if the device history kept moving while the file was read.
+    /// builds and seals a backup file without a relay, under the stored recovery code; when no
+    /// armed code is stored, makes one first and returns its string once. refuses with
+    /// `device_not_active` unless this device is active in a proven, non-retired, non-frozen
+    /// identity, and with `snapshot_changed` if the device history kept moving while the file
+    /// was read.
     pub async fn export_file(&self, scope: BackupScope) -> Result<BackupFile, PeerBackupError> {
         let ctx = self.ctx();
         ctx.ensure_hydrated().await?;
-        for _ in 0..FENCE_TRIES {
-            let ops = device_ops(ctx).await?;
-            let (payload, mut summary) = snapshot(ctx, scope).await?;
-            if op_ids(&device_ops(ctx).await?) != op_ids(&ops) {
-                continue;
-            }
-            summary.device_ops = ops.len() as u64;
-            let (profile, avatar) = profile_value(ctx, payload.profile).await?;
-            summary.avatar = avatar;
-            let mut plaintext = payload.rest;
-            plaintext.insert("identity".into(), Value::String(key_text(ctx.key())?));
-            plaintext.insert(
-                "created_at".into(),
-                Value::from(ctx.options.clock.now().get()),
-            );
-            plaintext.insert(
-                "device_ops".into(),
-                serde_json::to_value(&ops).map_err(PeerError::from)?,
-            );
-            plaintext.insert("profile".into(), profile);
-            let sealed = seal_file(&Value::Object(plaintext), scope, &mut BackupRng::Os)
-                .map_err(BackupReason::from)?;
-            return Ok(BackupFile {
-                bytes: sealed.bytes,
-                recovery_code: sealed.code.text(),
+        let (stored, _) = load(ctx).await?;
+        let set = ctx.device_set(ctx.key()).await.ok().flatten();
+        let mut maintenance = stored.maintenance.and_then(|stored| {
+            let wrap_key = stored.wrap_key()?;
+            let armed = set.as_ref()?.backup.iter().any(|entry| {
+                entry.key == stored.backup_key.key && entry.status == BackupKeyStatus::Armed
+            });
+            armed.then_some((stored.backup_key, wrap_key))
+        });
+        let mut recovery_code = None;
+        if maintenance.is_none() {
+            let (text, made) = make_code(ctx).await?;
+            recovery_code = Some(text);
+            maintenance = Some((made.backup_key.clone(), made.wrap_key));
+        }
+        let (backup_key, mut wrap_key) = maintenance.expect("made above");
+        let relays = hubs(ctx).await.map_err(PeerBackupError::from);
+        let result = match relays {
+            Ok(relays) => seal(ctx, scope, &backup_key, &wrap_key, relays).await,
+            Err(error) => Err(error),
+        };
+        wrap_key.fill(0);
+        match result {
+            Ok((bytes, summary)) => Ok(BackupFile {
+                bytes,
+                recovery_code,
                 scope,
                 summary,
-            });
+            }),
+            Err(error) => {
+                // a code nobody saw must not stay current, so the next export makes one it shows.
+                if recovery_code.is_some() {
+                    forget(ctx, &backup_key.key).await?;
+                }
+                Err(error)
+            }
         }
-        Err(BackupReason::SnapshotChanged.into())
     }
+}
+
+/// seals one snapshot under `wrap_key`; `relays` become the file's `relay_hubs`.
+pub(super) async fn seal(
+    ctx: &Arc<Context>,
+    scope: BackupScope,
+    backup_key: &SealedBackupKey,
+    wrap_key: &[u8; 32],
+    mut relays: Vec<PeerKey>,
+) -> Result<(Vec<u8>, BackupExportSummary), PeerBackupError> {
+    let mut relays: Vec<String> = relays
+        .drain(..)
+        .map(|relay| key_text(&relay))
+        .collect::<Result<_, _>>()?;
+    relays.sort();
+    relays.dedup();
+    if relays.len() > MAX_HUBS {
+        relays.truncate(MAX_HUBS);
+    }
+    for _ in 0..FENCE_TRIES {
+        let ops = device_ops(ctx).await?;
+        let set = derive_device_set(ctx.key(), &ops).map_err(PeerError::from)?;
+        if !set
+            .backup
+            .iter()
+            .any(|entry| entry.key == backup_key.key && entry.status == BackupKeyStatus::Armed)
+        {
+            return Err(PeerBackupError::refused(
+                BackupReason::Failed,
+                "the backup key is not armed; make a new recovery code",
+            ));
+        }
+        let (payload, mut summary) = snapshot(ctx, scope).await?;
+        let names = device_names(ctx, &ops).await?;
+        if op_ids(&device_ops(ctx).await?) != op_ids(&ops) {
+            continue;
+        }
+        summary.device_ops = ops.len() as u64;
+        let (profile, avatar) = profile_value(ctx, payload.profile).await?;
+        summary.avatar = avatar;
+        let mut plaintext = payload.rest;
+        plaintext.insert("identity".into(), Value::String(key_text(ctx.key())?));
+        plaintext.insert(
+            "created_at".into(),
+            Value::from(ctx.options.clock.now().get()),
+        );
+        plaintext.insert(
+            "device_ops".into(),
+            serde_json::to_value(&ops).map_err(PeerError::from)?,
+        );
+        plaintext.insert(
+            "backup_key".into(),
+            serde_json::to_value(backup_key).map_err(PeerError::from)?,
+        );
+        plaintext.insert("relay_hubs".into(), json!(relays));
+        plaintext.insert("device_names".into(), Value::Array(names));
+        plaintext.insert("profile".into(), profile);
+        let bytes = seal_file(
+            &Value::Object(plaintext),
+            scope,
+            wrap_key,
+            &mut BackupRng::Os,
+        )
+        .map_err(BackupReason::from)?;
+        return Ok((bytes, summary));
+    }
+    Err(BackupReason::SnapshotChanged.into())
+}
+
+/// private device names and icons for keys in the history, sorted by key.
+async fn device_names(ctx: &Context, ops: &[DeviceOp]) -> Result<Vec<Value>, PeerError> {
+    let keys: BTreeSet<String> = ops
+        .iter()
+        .map(|op| key_text(&op.statement.key))
+        .collect::<Result<_, _>>()?;
+    let mut names: Vec<(String, Value)> = ctx
+        .read_device_appearances()
+        .await?
+        .into_iter()
+        .filter(|(key, _)| keys.contains(key))
+        .filter(|(_, appearance)| appearance.label.is_some() || appearance.icon.is_some())
+        .map(|(key, appearance)| {
+            let mut value = Map::new();
+            value.insert("key".into(), Value::String(key.clone()));
+            if let Some(label) = appearance.label {
+                value.insert("label".into(), Value::String(label));
+            }
+            if let Some(icon) = appearance.icon {
+                value.insert("icon".into(), serde_json::to_value(icon)?);
+            }
+            Ok((key, Value::Object(value)))
+        })
+        .collect::<Result<_, PeerError>>()?;
+    names.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(names.into_iter().map(|(_, value)| value).collect())
 }
 
 fn op_ids(ops: &[DeviceOp]) -> Vec<&str> {
@@ -185,7 +292,7 @@ async fn device_ops(ctx: &Context) -> Result<Vec<DeviceOp>, PeerBackupError> {
             || statement.deps.len() > MAX_DEPS
             || !statement.deps.iter().all(|dep| hex_id(dep))
             || !statement.deps.windows(2).all(|pair| pair[0] < pair[1])
-            || (op.accepted.is_some() && statement.kind != DeviceOpKind::AddKey)
+            || (op.accepted.is_some() && !statement.kind.accepts())
         {
             return Err(PeerError::Invalid("device history is not portable").into());
         }
@@ -248,10 +355,10 @@ async fn read(
         avatar: ExportAvatar::None,
     };
     rest.insert("friends".into(), Value::Array(friends));
+    let apps = apps(tx).await?;
+    summary.apps = apps.len() as u64;
+    rest.insert("apps".into(), Value::Array(apps));
     if scope == BackupScope::Full {
-        let apps = apps(tx).await?;
-        summary.apps = apps.len() as u64;
-        rest.insert("apps".into(), Value::Array(apps));
         let groups = groups(tx, me, ctx.options.clock.now()).await?;
         summary.groups = groups.len() as u64;
         rest.insert("groups".into(), Value::Array(groups));
@@ -285,6 +392,15 @@ async fn settings(tx: &mut dyn SocialTransaction) -> Result<Value, PeerError> {
         ("requests", strict::<RequestsAnswer>(&values, "requests")?),
         ("knocks", strict::<KnockAudience>(&values, "knocks")?),
     ] {
+        // the file carries knocks only as `friends` or `off`.
+        if name == "knocks"
+            && !matches!(
+                value.as_ref().and_then(Value::as_str),
+                Some("friends" | "off")
+            )
+        {
+            continue;
+        }
         if let Some(value) = value {
             out.insert(name.into(), value);
         }
@@ -474,7 +590,7 @@ async fn profile_value(
     Ok((
         json!({
             "name": profile.name,
-            "bio": profile.bio,
+            "bio": profile.bio.filter(|bio| !bio.is_empty()),
             "accent": profile.accent,
             "avatar": avatar,
         }),

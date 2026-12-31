@@ -148,7 +148,9 @@ pub(super) async fn tick(ctx: &Context) -> Result<(), PeerError> {
     let Some(chat) = ctx.options.chat.as_ref() else {
         return Ok(());
     };
-    let social = ctx.read(ctx.scope(std::iter::empty::<&PeerKey>())).await?;
+    // an empty scope loads no edges: the friends come from the peers this device knows.
+    let known = ctx.state.lock().await.known.clone();
+    let social = ctx.read(ctx.scope(known.iter())).await?;
     let friends: Vec<PeerKey> = social
         .edges
         .iter()
@@ -200,11 +202,12 @@ pub(super) async fn send_content(
     Ok(())
 }
 
-/// answers one ticket frame from `from`; only a friend or a sibling is answered, anyone else's
-/// stream is closed so its dialer does not wait.
+/// answers one ticket frame from `device` of `from`; only a friend or a sibling is answered,
+/// anyone else's stream is closed so its dialer does not wait.
 pub(super) async fn answer(
     ctx: &Context,
     from: &PeerKey,
+    device: &PeerKey,
     stream: &dyn Stream,
     message: SealTicketsMessage,
 ) -> Result<(), PeerError> {
@@ -214,7 +217,7 @@ pub(super) async fn answer(
             Ok(())
         }
         SealTicketsMessage::Offer { bundles, .. } => learn(ctx, from, bundles).await,
-        SealTicketsMessage::Request { .. } => Ok(stream.send(offer(ctx).await?).await?),
+        SealTicketsMessage::Request { .. } => Ok(stream.send(offer(ctx, device).await?).await?),
     }
 }
 
@@ -231,9 +234,10 @@ async fn known(ctx: &Context, identity: &PeerKey) -> bool {
     }
 }
 
-async fn offer(ctx: &Context) -> Result<Vec<u8>, PeerError> {
+/// this device's offer for the peer device `to`: tickets issued to it alone.
+async fn offer(ctx: &Context, to: &PeerKey) -> Result<Vec<u8>, PeerError> {
     let bundles = match ctx.options.chat.as_ref() {
-        Some(chat) => chat.seal.offer(ctx.options.clock.now()).await,
+        Some(chat) => chat.seal.offer(to, ctx.options.clock.now()).await,
         None => Vec::new(),
     };
     encode(SealTicketsMessage::Offer {
@@ -318,7 +322,7 @@ async fn exchange(ctx: &Context, identity: &PeerKey, device: &PeerKey) -> Result
     let Some(stream) = greet(ctx, identity, device).await? else {
         return Ok(());
     };
-    stream.0.send(offer(ctx).await?).await?;
+    stream.0.send(offer(ctx, device).await?).await?;
     let request = SealTicketsMessage::Request {
         v: SEAL_TICKETS_VERSION,
         devices: Vec::new(),

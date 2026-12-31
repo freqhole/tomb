@@ -234,6 +234,35 @@ it("shows an app asking to connect as an inbox row until it is answered", async 
   } finally { await nancy.close(); }
 });
 
+it("projects one informational app-added row per item and reads it like any row", async () => {
+  const clock = createManualClock();
+  const identity = cast.sluggo.key;
+  const store = createMemorySocialStore(peerCoreSnapshot(identity));
+  const { peer, core } = assemblePeer({
+    identity: { key: identity, card: cast.sluggo.card }, store,
+    transport: createLoopbackNetwork({ clock }).transportFor(identity), clock, signer: castSigner("sluggo"),
+    ids: createSeqIds("sluggo"), presence: { audience: "nobody" }, reachability: "open",
+  });
+  try {
+    await peer.idle();
+    for (let index = 0; index < 2; index++) {
+      await createSocialInboxStore(store).insertReceived({
+        id: RecordIdSchema.parse("app-added-a"), kind: "app-added", app: "wall", from: cast.nancy.key, to: [identity],
+        rev: 1, v: 1, updated_at: clock.now(), deleted_at: null, expiresAt: UnixMillisSchema.parse(NO_EXPIRY_AT),
+        state: "new", summary: { title: "wall" }, open: [], actions: ["dismiss"], ext: {}, extra: {},
+      });
+    }
+    await core.refresh();
+    await peer.idle();
+    const added = await rows(peer.inbox.list({ kind: "app-added" }));
+    expect(added).toHaveLength(1);
+    expectSource("appAdded", added[0]);
+    expect(added[0].summary).toMatchObject({ key: "inbox-notification-app-added", values: { app: "wall" } });
+    expect(await peer.notifications.markRead(added[0].id)).toEqual({ ok: true });
+    expect((await peer.snapshot()).inbox.unread).toBe(0);
+  } finally { await peer.close(); }
+});
+
 it("persists ignore through the owning service instead of reducing it to a display state", async () => {
   const { peers: { nancy, sluggo }, env } = buildWorld(["nancy", "sluggo"]);
   try {

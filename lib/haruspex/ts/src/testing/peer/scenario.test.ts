@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import { castKey } from "./cast.js";
-import { createScenarioStepper, expectScenarioPasses, parseDuration, parseScenario, runScenario } from "./scenario.js";
+import { createScenarioStepper, expandScenario, expectScenarioPasses, parseDuration, parseScenario, runScenario, variationsToRun, VARIATIONS, varyScenario } from "./scenario.js";
 import { buildScenarioWorld } from "./scenario-world.js";
 import { buildAddressWorld } from "./world.js";
 import { previousPeers } from "./declared.js";
@@ -251,4 +251,45 @@ it("steps on demand, preserves failed results, and rewinds without mutating the 
   expect(cursor.index).toBe(0);
   expect(cursor.done).toBe(false);
   expect(events).toEqual([["nancy", "deny", {}], ["advance", 60_000], "settle"]);
+});
+
+it("expands use blocks and rejects repeats, unknown blocks and conflicting setup", () => {
+  const blocks: Record<string, unknown> = {
+    "nancy-has-a-phone": { name: "nancy-has-a-phone", cast: ["nancy", "nancy.phone"], peers: { "nancy.phone": { identity: "nancy", device: "phone" } }, steps: [] },
+    "nancy-and-sluggo-are-friends": { name: "nancy-and-sluggo-are-friends", cast: ["nancy", "sluggo"], steps: [{ settle: true }] },
+  };
+  const readBlock = (name: string) => {
+    if (!(name in blocks)) throw new Error(`unknown block ${name}`);
+    return blocks[name];
+  };
+  const expand = (use: string[], peers = {}) => expandScenario({ name: "composed", cast: ["sluggo"], use, peers, steps: [{ offline: "nancy.phone" }] }, readBlock);
+  expect(expand(["nancy-has-a-phone", "nancy-and-sluggo-are-friends"])).toEqual({
+    name: "composed", cast: ["sluggo", "nancy", "nancy.phone"],
+    peers: { "nancy.phone": { identity: "nancy", device: "phone" } },
+    steps: [{ settle: true }, { offline: "nancy.phone" }],
+  });
+  expect(() => expand(["nancy-has-a-phone", "nancy-has-a-phone"])).toThrow("listed twice");
+  expect(() => expand(["nobody-is-here"])).toThrow("unknown block nobody-is-here");
+  expect(() => expand(["nancy-has-a-phone"], { "nancy.phone": { device: "laptop" } }))
+    .toThrow("block nancy-has-a-phone conflicts with an earlier setting at peers.nancy.phone.device");
+  expect(() => expand(["nancy-has-a-phone"], { "nancy.phone": { device: "phone" } })).not.toThrow();
+});
+
+it("applies variations to an expanded scenario", () => {
+  const scenario = { name: "varied", cast: ["nancy", "sluggo"], steps: [], variations: ["one-silent-peer"] };
+  expect(parseScenario(scenario).variations).toEqual(["one-silent-peer"]);
+  expect(() => parseScenario({ ...scenario, variations: ["one-loud-peer"] })).toThrow();
+  expect(varyScenario(scenario, "one-older-peer")).toMatchObject({ peers: { sluggo: { previous: true } } });
+  expect(varyScenario(scenario, "one-silent-peer")).toMatchObject({
+    cast: ["nancy", "sluggo", "fritzi"],
+    steps: [{ peer: "fritzi", expect: { friends: { $length: 0 } } }],
+  });
+  expect(varyScenario({ ...scenario, cast: ["nancy"] }, "one-older-peer")).toMatch("does not fit this cast");
+  expect(varyScenario({ ...scenario, peers: { sluggo: { sends: "tampered-deadline" } } }, "one-older-peer"))
+    .toMatch("older wire form");
+  for (const name of ["through-relay-hub", "two-hubs"]) {
+    expect(VARIATIONS.find((variation) => variation.name === name)?.unsupported).toBeTruthy();
+    expect(() => varyScenario(scenario, name)).toThrow("not supported yet");
+  }
+  expect(variationsToRun(scenario, " one-older-peer,one-silent-peer ").map(({ name }) => name)).toEqual(["one-silent-peer", "one-older-peer"]);
 });

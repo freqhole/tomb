@@ -23,8 +23,12 @@ export interface RelayKindRow {
   readonly delivery: "queue" | "slot" | "queue_or_slot";
   /** the target form the kind accepts; any other is refused target_not_allowed. */
   readonly target: "identity" | "device" | "locator";
-  /** write_key_on_hub: a hub-class relay takes any peer with a valid write-key proof, a friend relay its friends. */
-  readonly handOver: "friends" | "write_key_on_hub";
+  /**
+   * write_key_on_hub: a hub-class relay takes any peer with a valid write-key proof, a friend relay its friends.
+   * applicant: any authenticated applicant carrying the target authority's signed delegation to this
+   * relay hub for the named app; it needs no app role and gains none.
+   */
+  readonly handOver: "friends" | "write_key_on_hub" | "applicant";
   readonly caps: RelayKindCaps;
 }
 
@@ -87,6 +91,15 @@ export const RELAY_KINDS: readonly RelayKindRow[] = [
       maxItemsPerTarget: 1,
       poolBytes: 256 * MIB,
     },
+  },
+  {
+    kind: "haruspex:admission",
+    suites: ["x25519-hkdf-sha256-aes128gcm"],
+    delivery: "queue",
+    target: "identity",
+    handOver: "applicant",
+    // no per-peer cap: the relay hub counts 4 per applicant identity per app instead.
+    caps: { maxPayloadBytes: 16 * KIB, maxTtlMs: 30 * DAY_MS, maxItemsPerTarget: 200 },
   },
 ];
 

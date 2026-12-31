@@ -14,12 +14,22 @@ pub const DEVICE_SYNC_FEATURE: &str = "device-sync";
 /// 6 adds per-entry inbox state; notification policy is an additive settings field.
 /// 7 adds per-thread chat mute state. 8 adds joined apps and private device appearance.
 /// 9 adds per-thread chat clears (`chat_clear`), so a removal's deleted conversation follows.
-pub const DEVICE_SYNC_VERSION: u32 = CHAT_CLEAR_VERSION;
+/// 10 adds group memberships and owned groups (`peer_group_membership`, `peer_group`), so an
+/// invite answered on one device is answered on all of them.
+pub const DEVICE_SYNC_VERSION: u32 = GROUP_VERSION;
+const GROUP_VERSION: u32 = 10;
 const CHAT_CLEAR_VERSION: u32 = 9;
 pub(crate) const JOINED_APP_VERSION: u32 = 8;
 const DEVICE_APPEARANCE_VERSION: u32 = 8;
 pub(crate) const DEVICE_APPEARANCE: &str = "device_appearance";
 pub(crate) const JOINED_APP_KIND: &str = "peer_joined_app";
+pub(crate) const GROUP_KIND: &str = "peer_group";
+pub(crate) const MEMBERSHIP_KIND: &str = "peer_group_membership";
+
+/// stored opaque rows that sync whole: the value travels as is and the latest HLC wins.
+pub(crate) fn opaque_sync_kind(kind: &str) -> bool {
+    matches!(kind, JOINED_APP_KIND | GROUP_KIND | MEMBERSHIP_KIND)
+}
 pub(crate) const LABEL_CLOCKS_VERSION: u32 = 3;
 pub(crate) const MAX_BYTES: usize = 256 * 1024;
 pub(crate) const MAX_ITEMS: usize = 500;
@@ -56,6 +66,8 @@ pub enum SyncKind {
     IgnoredIdentity,
     InboxEntryState,
     PeerJoinedApp,
+    PeerGroupMembership,
+    PeerGroup,
 }
 
 impl SyncKind {
@@ -69,6 +81,7 @@ impl SyncKind {
             Self::IgnoredIdentity => version >= 5,
             Self::InboxEntryState => version >= 6,
             Self::PeerJoinedApp => version >= JOINED_APP_VERSION,
+            Self::PeerGroupMembership | Self::PeerGroup => version >= GROUP_VERSION,
             _ => true,
         }
     }
@@ -90,6 +103,12 @@ impl SyncItem {
                             .and_then(|key| key.canonical_text())
                             .is_ok_and(|key| key == authority)
                 });
+        }
+        if matches!(
+            self.kind,
+            SyncKind::PeerGroupMembership | SyncKind::PeerGroup
+        ) {
+            return !self.id.is_empty() && self.id.len() <= RecordLimits::DEFAULT.max_bytes;
         }
         !self.id.is_empty() && self.id.encode_utf16().count() <= 256
     }
@@ -295,6 +314,7 @@ pub(crate) static SYNC_MESSAGE_KINDS_V8: &[KindEntry<SyncMessage>] =
     &registry::<JOINED_APP_VERSION>();
 pub(crate) static SYNC_MESSAGE_KINDS_V9: &[KindEntry<SyncMessage>] =
     &registry::<CHAT_CLEAR_VERSION>();
+pub(crate) static SYNC_MESSAGE_KINDS_V10: &[KindEntry<SyncMessage>] = &registry::<GROUP_VERSION>();
 
 #[cfg(test)]
 #[test]

@@ -257,6 +257,7 @@ impl Context {
             #[cfg(feature = "test-utils")]
             state.presence.transitions.push((peer.clone(), true));
             self.fire(Timer::OutboxReachable(Some(peer.clone()), None));
+            self.ask_mutuals(Some(peer));
             if let Err(error) = self.beat_to(&mut state, peer).await {
                 self.finding("presence_send_failed", error);
             }

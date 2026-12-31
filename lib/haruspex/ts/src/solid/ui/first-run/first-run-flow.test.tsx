@@ -1,14 +1,70 @@
 // @vitest-environment jsdom
 
 import { render } from "solid-js/web";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { LocalPeer } from "../../../peer/api.js";
 import { createBootstrap } from "../../../peer/bootstrap/bootstrap.js";
 import { createRemoteBootstrap } from "../../../peer/bootstrap/remote.js";
 import type { BridgeReply, BridgeRequest } from "../../../peer/remote.js";
 import { createBootstrapTestPorts } from "../../../testing/bootstrap/ports.js";
 import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
+import { createManualClock } from "../../../testing/peer/clock.js";
+import { createLoopbackNetwork } from "../../../testing/peer/loopback.js";
 import { shareFragment } from "../../../share/codec.js";
 import { FirstRunFlow } from "./first-run-flow.jsx";
+import { SocialPanel } from "../social-panel/social-panel.jsx";
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+it("restores from a backup file after a refused code, a review and the one-device warning", async () => {
+  const clock = createManualClock();
+  const network = createLoopbackNetwork({ clock });
+  const phone = createBootstrap(createBootstrapTestPorts("nancy", { clock, network }).ports);
+  await phone.open();
+  await phone.createIdentity({ name: "nancy" });
+  const state = phone.state();
+  if (state.phase !== "ready") throw new Error("phone not ready");
+  const exported = await (state.peer as LocalPeer).backup.exportFile("small");
+  if (!exported.ok) throw new Error(exported.detail);
+  const laptop = createBootstrap(createBootstrapTestPorts("nancy.laptop", { clock, network }).ports);
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <FirstRunFlow bootstrap={laptop}>{peer => <SocialPanel peer={peer} />}</FirstRunFlow>, host);
+  const button = (text: string) => Array.from(host.querySelectorAll("button")).find(item => item.textContent === text);
+  const open = (code: string) => {
+    const file = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(file, "files", { configurable: true, value: [new File([exported.value.bytes as Uint8Array<ArrayBuffer>], "nancy.haruspex-backup")] });
+    const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+    input.value = code;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  };
+  try {
+    await vi.waitFor(() => expect(button("restore from a backup file")).toBeDefined());
+    button("restore from a backup file")!.click();
+    open("A".repeat(52));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain("that recovery code doesn't open this file."));
+    open(exported.value.recoveryCode!);
+    await vi.waitFor(() => expect(host.textContent).toContain("this sets up this device again."));
+    expect(host.textContent).toContain("no chat history in this backup");
+    button("restore")!.click();
+    // done lands on the panel's devices list, with the restored lines above it.
+    await vi.waitFor(() => expect(host.textContent).toContain("remove any device you no longer have."));
+    expect(host.textContent).toContain("your other devices and friends will see this device when they're next in touch.");
+    expect(host.textContent).toContain("no chat history in this backup");
+    expect(host.querySelector("h2")?.textContent).toBe("security and devices");
+    expect(button("finish setup")).toBeUndefined();
+  } finally {
+    dispose();
+    host.remove();
+    for (const bootstrap of [phone, laptop]) {
+      const ready = bootstrap.state();
+      if (ready.phase === "ready") await ready.peer.close();
+    }
+  }
+});
 
 it("renders a remote bootstrap and hands its ready peer to children", async () => {
   const capabilities = { connectExisting: true, restore: false };

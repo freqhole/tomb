@@ -12,6 +12,7 @@ import { CoreContext } from "../context.js";
 import { createPeerCoreStore } from "../ids.js";
 import { createOutbox } from "../outbox.js";
 import { createTrace } from "../trace.js";
+import { chooseFriendHubs } from "../profile/relay-hubs.js";
 import { createRelay } from "./relay.js";
 
 it("filters shared apps before key deduplication and caps failed attempts at three", async () => {
@@ -29,7 +30,7 @@ it("filters shared apps before key deduplication and caps failed attempts at thr
     relay: { store: createMemoryRelayStore() },
   }, createTrace(clock));
   ctx.outbox = createOutbox({
-    store: ctx.store, clock, limits: ctx.limits, track: work => ctx.track(work),
+    store: ctx.store, clock, limits: ctx.limits, track: work => ctx.track(work), friend: async () => false,
     changed() {}, failed() {}, attempted() {},
   });
   const relay = createRelay(ctx);
@@ -52,13 +53,13 @@ it("filters shared apps before key deduplication and caps failed attempts at thr
     }, DEFAULT_RECORD_LIMITS);
     await tx.commit();
     const item = { kind: "haruspex:friend-request", suite: "none", target, ttlMs: 60_000, payload: new Uint8Array() };
-    expect(await relay.handOffItem(item)).toBe(0);
+    expect(await relay.handOffItem(item)).toEqual([]);
     expect(dial.mock.calls.map(([to]) => to)).toEqual([first, key(35), key(36)]);
     dial.mockClear();
     await relay.handOffItem({ ...item, app: "c-duplicate" });
     expect(dial.mock.calls.map(([to]) => to)).toEqual([first]);
     dial.mockClear();
-    expect(await relay.handOffItem({ ...item, target: key(24) })).toBe(0);
+    expect(await relay.handOffItem({ ...item, target: key(24) })).toEqual([]);
     expect(dial).not.toHaveBeenCalled();
     await relay.handOffItem({ ...item, target: signer.key });
     expect(dial.mock.calls.map(([to]) => to)).toEqual([first, key(35), key(36)]);
@@ -74,4 +75,19 @@ it("filters shared apps before key deduplication and caps failed attempts at thr
   } finally {
     relay.close();
   }
+});
+
+it("collects only other friends' hubs for apps in use, within the cap", () => {
+  const key = (n: number) => ed25519Signer(new Uint8Array(32).fill(n)).key;
+  const [me, mine] = [key(1), key(2)];
+  const hubs = (apps: Record<string, string>) => ({ v: 1, apps });
+  const inUse = [{ app: "garden", key: mine }];
+  const disclosed = [
+    hubs({ garden: key(3), chess: key(4) }), hubs({ garden: mine }), hubs({ garden: me }), hubs({ garden: key(3) }),
+    { v: 2, apps: { garden: key(5) } }, hubs({ garden: "not a key" }),
+  ];
+  expect(chooseFriendHubs(me, inUse, disclosed)).toEqual([key(3)]);
+  expect(chooseFriendHubs(me, [], disclosed)).toEqual([]);
+  const many = [10, 11, 12, 13].map(n => hubs({ garden: key(n) }));
+  expect(chooseFriendHubs(me, inUse, many)).toEqual([key(10), key(11), key(12)]);
 });

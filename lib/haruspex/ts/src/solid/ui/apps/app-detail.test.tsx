@@ -3,6 +3,7 @@
 import { render } from "solid-js/web";
 import { afterEach, expect, it, vi } from "vitest";
 import { FREQHOLE_ROLE_HIERARCHY } from "../../../permissions/role-table.js";
+import { makeAdminRequestTrust } from "../../../testing/fixtures/knock-fixtures.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
 import { AppDetail, type AppDetailActions, type AppDetailProps } from "./app-detail.jsx";
 import { AppInviteSheet } from "./app-invite-sheet.jsx";
@@ -94,7 +95,7 @@ it("shows the admitted contact card and authority trust on the app page", () => 
     message: "",
     status: "pending",
     createdAt: 1,
-    trust: { requesterIdentity: "verified-agnes", friend: false, otherApps: [{ app: "skein", role: "viewer" }], newIdentity: false },
+    trust: makeAdminRequestTrust({ requesterIdentity: "verified-agnes", otherApps: [{ app: "skein", role: "viewer" }] }),
     profile: { name: "agnes ritz", bio: "paints comics", avatar: null, accent: 0 },
   }]);
   const host = mount(directory.apps[0]!, {});

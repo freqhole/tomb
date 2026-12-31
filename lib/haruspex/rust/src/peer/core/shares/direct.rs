@@ -185,7 +185,11 @@ impl Context {
             if wire.id != id {
                 return Err(ShareFailure::InvalidShare);
             }
-            self.receive_share(from, item).await?;
+            if item.kind == super::APP_ADDED {
+                self.receive_app_added(from, item).await?;
+            } else {
+                self.receive_share(from, item).await?;
+            }
             Ok(id)
         }
         .await;

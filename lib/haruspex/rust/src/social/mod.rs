@@ -57,6 +57,7 @@ pub use friend::blocked::{
 pub use friend::decide::{ContactCardEvent, LAST_SEEN_MIN_GAP_MS};
 pub use friend::labels::ContactCardInput;
 pub(crate) use friend::labels::{normalize_tag, valid_tag_list};
+pub(crate) use friend::mutuals;
 pub use policy::{
     effective_policy, AbuseLimits, AcceptConditionKind, AcceptSettings, BlockedHandling,
     BlockedMode, DigestSource, EffectiveSocialPolicy, GroupIdBounds, IndirectRequestMode,

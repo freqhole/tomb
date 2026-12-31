@@ -1,15 +1,20 @@
 // backup scenario commands: `enableBackup`, `disableBackup`, `rotateBackup`, `restoreBackup`,
-// `backupUsage` and `exportBackup`.
-// the recovery code an enable shows once is kept by cast name, so another peer can restore with
-// `codeFrom`; the view reports the status and the last restore. the twin of rust's
-// `testing/peer/world/backup.rs`.
+// `backupUsage`, `exportBackup` and the app copies: `setBackupCopy` (`app`, `on`),
+// `refreshBackupCopies` and `findBackupCopy` (`code` or `codeFrom`).
+// the recovery code an enable (or a first copy) shows once is kept by cast name, so another peer
+// can restore with `codeFrom`; the view reports the status, the last restore, the last copy found
+// and every app's copy switch. the twin of rust's `testing/peer/world/backup.rs`.
 
 import type { PeerKey } from "../../../identity/index.js";
 import type { LocalPeer } from "../../../peer/api.js";
 import type { BackupResult } from "../../../peer/backup.js";
+import { openBackup } from "../../../peer/core/backup/restore.js";
 import { isRefusal, matchRefusal, type Outcome } from "../refusal.js";
 
-const commands = ["enableBackup", "disableBackup", "rotateBackup", "restoreBackup", "backupUsage", "exportBackup"] as const;
+const commands = [
+  "enableBackup", "disableBackup", "rotateBackup", "restoreBackup", "backupUsage", "exportBackup",
+  "setBackupCopy", "refreshBackupCopies", "findBackupCopy",
+] as const;
 type BackupScenarioCommand = typeof commands[number];
 
 export function isBackupCommand(command: string): command is BackupScenarioCommand {
@@ -20,10 +25,17 @@ export function isBackupCommand(command: string): command is BackupScenarioComma
 const codes = new Map<string, string>();
 const restored = new Map<string, unknown>();
 const usages = new Map<string, unknown>();
+const found = new Map<string, unknown>();
 
 const ok = { ok: true as const };
 const check = (result: BackupResult<unknown>, refused: unknown): Outcome => isRefusal(refused) ? matchRefusal(result, refused)
   : result.ok ? ok : { ok: false, error: `${result.reason}: ${result.detail}` };
+
+function codeArg(command: string, args: Readonly<Record<string, unknown>>): string | Outcome {
+  if (typeof args.code === "string") return args.code;
+  if (typeof args.codeFrom !== "string") return { ok: false, error: `${command} needs code or codeFrom` };
+  return codes.get(args.codeFrom) ?? { ok: false, error: "no recovery code shown for that peer" };
+}
 
 export function createBackupScenario(
   name: string, peer: LocalPeer, keyOf: (value: unknown) => PeerKey | undefined, nameOf: (id: string) => string,
@@ -51,13 +63,8 @@ export function createBackupScenario(
         return check(await peer.backup.exportFile(args.scope ?? "small"), args.refused);
       }
       case "restoreBackup": {
-        let code: string;
-        if (typeof args.code === "string") code = args.code;
-        else if (typeof args.codeFrom === "string") {
-          const shown = codes.get(args.codeFrom);
-          if (shown === undefined) return { ok: false, error: "no recovery code shown for that peer" };
-          code = shown;
-        } else return { ok: false, error: "restoreBackup needs code or codeFrom" };
+        const code = codeArg(command, args);
+        if (typeof code !== "string") return code;
         restored.delete(name);
         const result = await peer.backup.restore(code);
         if (result.ok) {
@@ -98,18 +105,45 @@ export function createBackupScenario(
         }
         return check(result, args.refused);
       }
+      case "setBackupCopy": {
+        if (typeof args.app !== "string") return { ok: false, error: "setBackupCopy needs app" };
+        const result = await peer.backup.setCopy(args.app, args.on !== false);
+        if (result.ok && result.value.recoveryCode !== null) codes.set(name, result.value.recoveryCode);
+        return check(result, args.refused);
+      }
+      case "refreshBackupCopies":
+        return check(await peer.backup.refreshCopies(), args.refused);
+      case "findBackupCopy": {
+        const code = codeArg(command, args);
+        if (typeof code !== "string") return code;
+        found.delete(name);
+        const result = await peer.backup.findCopy(code);
+        if (result.ok) {
+          const opened = await openBackup(result.value.bytes, code);
+          opened.code.fill(0);
+          found.set(name, { hub: nameOf(result.value.hub), identity: nameOf(opened.payload.identity) });
+        }
+        return check(result, args.refused);
+      }
     }
   }
 
   async function view() {
     const status = await peer.backup.status();
     if (!status.ok) return { error: status.reason };
+    const copies = await peer.backup.copies();
+    if (!copies.ok) return { error: copies.reason };
     const { state, hub, seq, generation, pending, reason } = status.value;
     const last = restored.get(name);
     return {
       state, hub: hub === null ? null : nameOf(hub), seq, generation, pending,
       ...(reason !== null && { reason: reason.code }), ...(last !== undefined && { restored: last }),
       ...(usages.has(name) && { usage: usages.get(name) }),
+      ...(found.has(name) && { found: found.get(name) }),
+      codeStale: copies.value.codeStale,
+      copies: copies.value.copies.map((copy) => ({
+        app: copy.app, hub: nameOf(copy.hub), state: copy.state, ...(copy.reason !== null && { reason: copy.reason.code }),
+      })),
     };
   }
 

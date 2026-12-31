@@ -15,7 +15,10 @@ use crate::{
         decode_requester_knock_outcome_v1, encode_requester_knock_outcome_v1,
         kinds::knock::WireKnockScope, CoreMessage, FriendzMessage,
     },
-    social::{valid_request_intro, ContactProfile, Reachability, UnixMillis, REQUEST_PROFILE_KEY},
+    social::{
+        mutuals::{MutualsTicket, MUTUALS_TICKET_KEY},
+        valid_request_intro, ContactProfile, Reachability, UnixMillis, REQUEST_PROFILE_KEY,
+    },
 };
 
 use super::super::{
@@ -23,7 +26,7 @@ use super::super::{
     frame, Context, KnockAudience, PeerCore, PeerError, PeerFinding,
 };
 use super::intent::{Checked, Request as IntentRequest, STORED_CARD, STORED_INTENT};
-use crate::relay::admission::request::{Direct, Op, Text};
+use crate::relay::admission::request::{Direct, Op, Opened, Text};
 
 const MAX_PENDING: usize = 256;
 const MAX_PER_FRIEND: usize = 8;
@@ -393,10 +396,20 @@ impl PeerAccess<'_> {
         };
         match ctx.exchange_knock(to, &row).await {
             Ok(Some(Exchange::Ack)) => Ok(row.id),
-            _ => Err(KnockError::new(
-                Unreachable,
-                "knock pending without acknowledgement",
-            )),
+            result => {
+                // the authority is offline: its relay hub holds a sealed copy until it pulls.
+                #[cfg(feature = "seal")]
+                if let (Err(PeerError::Dial(_)), Some(app)) = (&result, app) {
+                    if let Err(error) = ctx.hand_off_request(to, app, &row).await {
+                        ctx.finding("admission_hand_off_failed", error);
+                    }
+                }
+                let _ = result;
+                Err(KnockError::new(
+                    Unreachable,
+                    "knock pending without acknowledgement",
+                ))
+            }
         }
     }
 
@@ -859,14 +872,49 @@ impl Context {
         }
     }
 
-    /// called only for a sender authenticated by the direct transport.
+    /// swaps a pending inbound knock's shortened message and card for the full ones.
+    async fn fill_shortened_knock(
+        &self,
+        store: &dyn KnockStore,
+        id: Uuid,
+        message: &str,
+        ext: Option<&crate::record::Ext>,
+    ) -> Result<(), PeerError> {
+        let Some(row) = store.get_knock(id).await? else {
+            return Ok(());
+        };
+        if row.direction != KnockDirection::Inbound || row.status != KnockStatus::Pending {
+            return Ok(());
+        }
+        let mut metadata = row.metadata.unwrap_or_else(|| json!({}));
+        match ext
+            .and_then(|ext| ext.get_raw(REQUEST_PROFILE_KEY))
+            .and_then(ContactProfile::from_request)
+        {
+            Some(card) => metadata[REQUEST_PROFILE_KEY] = serde_json::to_value(card)?,
+            None => {
+                if let Some(object) = metadata.as_object_mut() {
+                    object.remove(REQUEST_PROFILE_KEY);
+                }
+            }
+        }
+        store
+            .replace_pending_text(id, message.to_owned(), Some(metadata))
+            .await?;
+        Ok(())
+    }
+
+    /// called only for a sender authenticated by the direct transport, or with `held`: a sealed
+    /// copy the relay hub held, opened and checked by this authority, whose device stands in for
+    /// the transport. a held copy gets no reply; the applicant learns the outcome directly.
     pub(in crate::peer::core) async fn receive_knock(
         &self,
         from: &PeerKey,
         is_friend: bool,
         device: &PeerKey,
         message: CoreMessage,
-        stream: &dyn Stream,
+        stream: Option<&dyn Stream>,
+        held: Option<&Opened>,
     ) -> Result<bool, PeerError> {
         let Some(store) = self.options.knock_store.as_deref() else {
             return Ok(false);
@@ -912,6 +960,7 @@ impl Context {
         };
         if matches!(&message, CoreMessage::KnockRequest { app: Some(_), .. })
             && app_identity.is_none()
+            || held.is_some() && !matches!(&message, CoreMessage::KnockRequest { app: Some(_), .. })
         {
             return Ok(false);
         }
@@ -943,43 +992,79 @@ impl Context {
                             KnockScope::Resource { requested_role, .. } => *requested_role,
                             _ => None,
                         };
-                        let admission = self.addressed_scope(ext.as_ref(), app);
-                        let checked = self.check_intent(
-                            ext.as_ref(),
-                            Direct {
-                                scope: &admission,
-                                op: Op::Knock,
-                                role,
-                                code: None,
-                                applicant: identity,
-                                device,
-                            },
-                            &Text {
-                                card: ext
-                                    .as_ref()
-                                    .and_then(|ext| ext.get_raw(REQUEST_PROFILE_KEY))
-                                    .and_then(ContactProfile::from_request),
-                                message: message.clone(),
-                            },
-                        );
-                        match checked {
-                            Checked::Absent => None,
-                            Checked::Verified(intent) if intent.id == knock_id => {
-                                Some(intent.claim(true))
+                        if let Some(opened) = held {
+                            let intent = &opened.intent;
+                            if &intent.applicant != identity
+                                || intent.id != knock_id
+                                || intent.op != Op::Knock
+                                || intent.role != role
+                                || &intent.device != device
+                                || intent.app != app
+                                || &intent.authority != self.key()
+                            {
+                                return Ok(false);
                             }
-                            Checked::Verified(_) | Checked::Refused => return Ok(false),
+                            Some(intent.claim(!opened.shortened))
+                        } else {
+                            let admission = self.addressed_scope(ext.as_ref(), app);
+                            let checked = self.check_intent(
+                                ext.as_ref(),
+                                Direct {
+                                    scope: &admission,
+                                    op: Op::Knock,
+                                    role,
+                                    code: None,
+                                    applicant: identity,
+                                    device,
+                                },
+                                &Text {
+                                    card: ext
+                                        .as_ref()
+                                        .and_then(|ext| ext.get_raw(REQUEST_PROFILE_KEY))
+                                        .and_then(ContactProfile::from_request),
+                                    message: message.clone(),
+                                },
+                            );
+                            match checked {
+                                Checked::Absent => None,
+                                Checked::Verified(intent) if intent.id == knock_id => {
+                                    Some(intent.claim(true))
+                                }
+                                Checked::Verified(_) | Checked::Refused => return Ok(false),
+                            }
                         }
                     }
                     _ => None,
                 };
+                let mut known = false;
                 if let (Some(claim), Some(host)) = (&claim, self.options.resource_host.as_deref()) {
-                    // one request id, one request: a changed copy under a known id is refused.
-                    if host
-                        .admission_entry(claim)
-                        .await?
-                        .is_some_and(|entry| entry.fingerprint != claim.fingerprint)
-                    {
-                        return Ok(false);
+                    if let Some(entry) = host.admission_entry(claim).await? {
+                        // one request id, one request: a changed copy under a known id is refused.
+                        if entry.fingerprint != claim.fingerprint {
+                            return Ok(false);
+                        }
+                        known = true;
+                        if claim.full && !entry.full {
+                            // the full text of a request first taken in shortened (D22) replaces
+                            // the pending knock's text; the signed intent commits to it.
+                            self.fill_shortened_knock(
+                                store,
+                                inbound_id(&node_id, &knock_id),
+                                &message,
+                                ext.as_ref(),
+                            )
+                            .await?;
+                            host.record_admission(
+                                claim,
+                                &entry.outcome,
+                                self.options.clock.now().get(),
+                            )
+                            .await?;
+                        }
+                        // another copy of a request already taken in adds nothing.
+                        if held.is_some() {
+                            return Ok(true);
+                        }
                     }
                 }
                 let id = inbound_id(&node_id, &knock_id);
@@ -990,7 +1075,8 @@ impl Context {
                         || row.node_id != node_id
                         || wire_id(row) != Some(&knock_id)
                         || row.scope != scope
-                        || row.message != message
+                        // a held copy may have carried shortened text under the same request.
+                        || (!known && row.message != message)
                         || row
                             .metadata
                             .as_ref()
@@ -1073,6 +1159,15 @@ impl Context {
                     {
                         metadata[REQUEST_PROFILE_KEY] = serde_json::to_value(card)?;
                     }
+                    // a direct knock's lookup ticket; a relayed one gets no lookup.
+                    if let Some(ticket) = ext
+                        .as_ref()
+                        .filter(|_| app_identity.is_some() && held.is_none())
+                        .and_then(|ext| ext.get_raw(MUTUALS_TICKET_KEY))
+                        .filter(|ticket| MutualsTicket::read(ticket).is_some())
+                    {
+                        metadata[MUTUALS_TICKET_KEY] = ticket.clone();
+                    }
                     let inserted = store
                         .merge_knock(KnockRecord {
                             id,
@@ -1102,6 +1197,7 @@ impl Context {
                                 )
                                 .await?;
                             }
+                            self.ask_mutuals(None);
                         }
                         Ok(false) | Err(StoreError::DeletedKnockId | StoreError::Conflict(_)) => {
                             return Ok(false)
@@ -1143,9 +1239,11 @@ impl Context {
                         acker_node_id: text(self.key())?,
                         resource_id: None,
                     });
-                stream
-                    .send(frame::encode(&FriendzMessage::Core(reply))?)
-                    .await?;
+                if let Some(stream) = stream {
+                    stream
+                        .send(frame::encode(&FriendzMessage::Core(reply))?)
+                        .await?;
+                }
             }
             reply @ CoreMessage::KnockOutcome { .. } => {
                 let matched = self.apply_knock_outcome(from, &reply).await?;
@@ -1270,10 +1368,14 @@ impl Context {
                     message: row.message.clone(), scope: WireKnockScope::from_store(row.scope.clone()),
                     app: app.map(str::to_owned),
                     ext: match app {
-                        Some(_) => match self.stored_request(row.metadata.as_ref()) {
-                            Some(ext) => Some(ext),
-                            None => self.request_profile(to).await?,
-                        },
+                        Some(_) => {
+                            let mut ext = match self.stored_request(row.metadata.as_ref()) {
+                                Some(ext) => ext,
+                                None => self.request_profile(to).await?.unwrap_or_default(),
+                            };
+                            ext.set(MUTUALS_TICKET_KEY, self.mutuals_ticket(to, None).await?);
+                            Some(ext)
+                        }
                         None => None,
                     },
                     authority: if app.is_some() { self.app_request_proof().await? } else { None },

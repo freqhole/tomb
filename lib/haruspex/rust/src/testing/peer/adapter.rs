@@ -193,6 +193,7 @@ pub struct IncomingRequest {
     pub expires_at: Option<UnixMillis>,
     pub relayed: bool,
     pub shared_apps: Option<Value>,
+    pub mutual_friends: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]

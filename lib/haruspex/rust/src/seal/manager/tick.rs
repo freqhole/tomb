@@ -35,6 +35,7 @@ impl Seal {
         self.refill_into(now, &mut effects);
         self.expire(now, &mut effects);
         self.resync_behind(now, &mut effects);
+        self.book.expire_resync(now);
         effects
     }
 
@@ -250,6 +251,7 @@ impl Seal {
             thread_book.lineage = meta.lineage;
         }
         self.book.threads.insert(fresh.clone(), thread_book);
+        self.track_joined(&fresh, now);
         if let Some(book) = self.book.threads.get_mut(thread) {
             book.rekey_since = None;
         }

@@ -166,7 +166,7 @@
         "replies": ["hey! let's make a plan."],
         "commands": {
           "scope": "owner",
-          "enabled": ["/accept-next", "/decline-next", "/ignore-next", "/delay", "/status", "/offline", "/online", "/paint", "/share-wall", "/redeem-invite", "/ask-access", "/mode", "/help", "/reset", "/who", "/requests", "/approve", "/decline", "/send-request", "/unfriend", "/block", "/state", "/cast"]
+          "enabled": ["/accept-next", "/decline-next", "/ignore-next", "/delay", "/status", "/offline", "/online", "/paint", "/share-wall", "/redeem-invite", "/ask-access", "/approve-access", "/deny-access", "/invite-link", "/remove-member", "/leave-app", "/mode", "/help", "/reset", "/who", "/requests", "/approve", "/decline", "/send-request", "/unfriend", "/block", "/state", "/cast"]
         },
         "triggers": [
           { "phrase": "got a minute?", "match": "exact", "reply": "always, what's up?" }
@@ -190,7 +190,7 @@
         "behavior": "cycle",
         "replies": ["hi there!", "how's your day going?"],
         "reactions": ["laughing", "heart"],
-        "commands": { "scope": "owner", "enabled": ["/help", "/who", "/requests", "/approve", "/decline", "/send-request", "/redeem-invite", "/ask-access", "/state", "/cast"] }
+        "commands": { "scope": "owner", "enabled": ["/help", "/who", "/requests", "/approve", "/decline", "/send-request", "/unfriend", "/block", "/redeem-invite", "/ask-access", "/state", "/cast"] }
       },
       "presence": { "behavior": "flap", "onlineFor": "30s", "offlineFor": "10s" }
     },
@@ -217,13 +217,13 @@
       "friendRequest": { "answer": "accept" },
       "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status"] } }
     },
-    "yard-01": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve"] } } },
-    "yard-02": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve"] } } },
-    "yard-03": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve"] } } },
-    "yard-04": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve"] } } },
-    "yard-05": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve"] } } },
-    "yard-06": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve"] } } },
-    "yard-07": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve"] } } },
-    "yard-08": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve"] } } }
+    "yard-01": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve", "/ask-access", "/redeem-invite", "/leave-app"] } } },
+    "yard-02": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve", "/ask-access", "/redeem-invite", "/leave-app"] } } },
+    "yard-03": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve", "/ask-access", "/redeem-invite", "/leave-app"] } } },
+    "yard-04": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve", "/ask-access", "/redeem-invite", "/leave-app"] } } },
+    "yard-05": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve", "/ask-access", "/redeem-invite", "/leave-app"] } } },
+    "yard-06": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve", "/ask-access", "/redeem-invite", "/leave-app"] } } },
+    "yard-07": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve", "/ask-access", "/redeem-invite", "/leave-app"] } } },
+    "yard-08": { "friendRequest": { "answer": "never" }, "chat": { "behavior": "noReply", "commands": { "scope": "owner", "enabled": ["/help", "/state", "/status", "/approve", "/ask-access", "/redeem-invite", "/leave-app"] } } }
   }
 }

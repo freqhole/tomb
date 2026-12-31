@@ -340,6 +340,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
         versionNotices: wire.versionNotices ?? {},
         devices: wire.devices ?? { currentKey: wire.deviceKey === undefined ? key : peerKey(wire.deviceKey), now: 0 },
         requestOutbox,
+        mutualFriends: new Map(Object.entries(wire.mutualFriends ?? {}).map(([id, friends]) => [id, friends.map(peerKey)])),
       });
       supportsProfiles = wire.profile !== undefined;
       supportsOutbox = wire.outbox !== undefined;

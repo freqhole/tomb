@@ -240,6 +240,7 @@ it("projects access state and preserves a privileged knock refusal over the brid
   const trust = {
     requesterIdentity: KEYS.sluggo, friend: false,
     otherApps: [{ app: "shared", role: "viewer" }], newIdentity: false,
+    mutualFriends: ["irma"], otherApp: true, limited: false,
   };
   const profile = { name: "sluggo", bio: "draws comics", avatar: `blake3:${"a".repeat(64)}`, accent: 0 };
   const request = { id: "request", nodeId: KEYS.fritzi, name: "sluggo", message: "", status: "pending", createdAt: 1, trust };
@@ -892,7 +893,7 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
   });
 
   it("projects the fixture snapshot into the panel view-models", async () => {
-    const queued = { id: "butch-request", kind: "friend-request", target: KEYS.butch, payloadRef: '["nancy","request","10"]', status: "pending",
+    const queued = { id: "butch-request", kind: "friend-request", target: KEYS.butch, payloadRef: '["nancy","request","13"]', status: "pending",
       attempts: 1, maxAttempts: 5, nextAttemptAt: 1, expiresAt: 2, createdAt: 0, firstSentAt: 0, updatedAt: 1, lastError: "unreachable" };
     const peer = createRemotePeer(createLoopbackChannel(({ method }) => {
       if (method === "outboxList") return { ok: true, value: { items: [queued], next: null } };
@@ -957,6 +958,15 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
     const view = snapshot.requests.incoming.find(({ person }) => person.name === "rollo");
     expect(view?.relayed).toBe(true);
     expect(view?.sharedApps).toBeUndefined();
+  });
+
+  it("names the friends who know a request's sender", async () => {
+    const slug = "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d";
+    const wire = { ...(fixture("snapshot.json") as Record<string, unknown>), mutualFriends: { '["rollo","request","1"]': [slug] } };
+    const peer = createRemotePeer(snapshotChannel(() => ({ ok: true, value: wire })));
+    const { incoming } = (await peer.snapshot()).requests;
+    expect(incoming.find(({ person }) => person.name === "rollo")?.mutualFriends).toEqual(["slug"]);
+    expect(incoming.filter(({ mutualFriends }) => mutualFriends !== undefined)).toHaveLength(1);
   });
 
   it("advertises ignore and preserves the suppression finding", async () => {

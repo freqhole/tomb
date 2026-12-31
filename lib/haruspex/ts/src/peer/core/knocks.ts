@@ -15,7 +15,9 @@ import { dialIdentity, targets } from "./devices/dial.js";
 import { isFriend } from "./devices/directory.js";
 import { appRequestProof } from "./invites.js";
 import { requestProfile } from "./profile/index.js";
+import { mutualsTicketExt } from "./profile/mutuals.js";
 import { decodeWire, encodeWire } from "./relay/session.js";
+import { handOffRequest } from "./relay/admission.js";
 import { signIntent, STORED_CARD, STORED_INTENT, storedRequest } from "./admission.js";
 import { acceptAppAccess } from "./app-access.js";
 import { appPeerAllowed } from "./reachability/inbound.js";
@@ -28,6 +30,13 @@ const REPLY_TIMEOUT_MS = 5_000;
 const friend = async (ctx: CoreContext, from: PeerKey) => isFriend(liveEdge(await ctx.readSender(from), from)?.status);
 const validAppScope = (app: string | undefined, scope: KnockScope) => app === undefined ||
   (app.length > 0 && [...app].length <= 256 && scope.kind === "resource" && scope.resourceId === app);
+
+/** no device of the authority could be dialled: the one failure a relay hub copy answers. */
+class Undialled extends Error {
+  constructor() {
+    super("peer is not reachable");
+  }
+}
 
 export function createKnocks(ctx: CoreContext): KnockService {
   const store = ctx.options.knockStore;
@@ -68,7 +77,7 @@ export function createKnocks(ctx: CoreContext): KnockService {
     }
     const scope = WireKnockScopeSchema.parse(request.scope);
     const opened = await dialIdentity(ctx, authority);
-    if (!opened) throw new Error("peer is not reachable");
+    if (!opened) throw new Undialled();
     const { device, stream } = opened;
     const cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + REPLY_TIMEOUT_MS), () => stream.close());
     try {
@@ -77,7 +86,8 @@ export function createKnocks(ctx: CoreContext): KnockService {
       await stream.send(encodeWire({
         type: "knock-request", v: 1, nodeId: ctx.key, knockId: request.knockId,
         message: request.message ?? "", scope, app: request.app,
-        ext: request.app === undefined ? undefined : await appRequestExt(authority, request.knockId),
+        ext: request.app === undefined ? undefined
+          : { ...await appRequestExt(authority, request.knockId), ...await mutualsTicketExt(ctx, authority) },
         authority: request.app === undefined ? undefined : await appRequestProof(ctx),
       }));
       for await (const frame of stream.frames()) {
@@ -149,9 +159,27 @@ export function createKnocks(ctx: CoreContext): KnockService {
       }
       const knockId = ctx.ids.next("knock");
       const metadata = app === undefined ? undefined : await signedKnock(to, knockId, scope, message, app);
-      const { record, deliveryAck } = await sendKnock(store, transport, to, {
+      let undialled = false;
+      const { record, deliveryAck } = await sendKnock(store, {
+        ...transport,
+        async sendKnock(peer, request) {
+          try {
+            return await transport.sendKnock(peer, request);
+          } catch (error) {
+            undialled = error instanceof Undialled;
+            throw error;
+          }
+        },
+      }, to, {
         knockId, scope, message, ...(app === undefined ? {} : { app }), ...(metadata && { metadata }),
       }, ctx.clock.now());
+      if (!deliveryAck && undialled && app !== undefined) {
+        try {
+          await handOffRequest(ctx, to, app, record);
+        } catch (error) {
+          ctx.emergent("admission_hand_off_failed", error instanceof Error ? error.message : String(error), to);
+        }
+      }
       changed();
       return deliveryAck ? { ok: true as const, value: record.id } : failure("unreachable", "knock pending without acknowledgement");
     } catch (error) {

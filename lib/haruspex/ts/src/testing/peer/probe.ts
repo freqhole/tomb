@@ -1,10 +1,17 @@
 import { encodeLink, linkHello } from "../../devices/link/wire.js";
 import { AVATAR_FEATURES } from "../../avatar/messages.js";
+import { base64url } from "../../identity/foundation/base64url.js";
 import type { PeerKey } from "../../identity/index.js";
+import { inboxDeterministicId, type InboxItemDelivery } from "../../inbox/model.js";
+import { inboxDeliveryToWire } from "../../inbox/record.js";
 import { GROUP_FEATURES, type GroupMessage } from "../../peer/core/groups/wire.js";
 import { decodeWire, encodeWire, RELAY_PULL_FEATURE, type WireMessage } from "../../peer/core/relay/session.js";
+import { INBOX_ITEM_KIND } from "../../protocol/client/relay.js";
+import { INBOX_FEATURE, INBOX_VERSION } from "../../protocol/features.js";
 import type { KnockRequestMessage, ProfileResponseMessage } from "../../protocol/messages.js";
+import { canonicalJson } from "../../record/canonical.js";
 import { RELAY_ITEMS_FEATURE } from "../../relay/messages.js";
+import { RecordIdSchema, type UnixMillis } from "../../social/core/primitives.js";
 import type { Transport } from "../../transport/ports.js";
 
 export function createProbe(transport: Transport) {
@@ -153,7 +160,53 @@ export function createProbe(transport: Transport) {
       return { ok: true as const };
     },
     readAvatar: () => avatarReply,
+    /**
+     * sends one `app-added` inbox item claiming to come from `claim`, over a stream that carries
+     * this probe's real identity, and records `taken`, the refusal code, or `silent`.
+     */
+    async added(to: PeerKey, device: PeerKey, claim: PeerKey, app: string, now: number) {
+      relayReply = await sendAppAdded(transport, transport.self, device, {
+        sourceItemId: `app-added:${app}:probe`, app, from: claim, to, expiresAt: now + 86_400_000,
+      });
+      return { ok: true as const };
+    },
   };
+}
+
+/**
+ * one direct `app-added` exchange, as the sending authority runs it: hello with inbox 1, then
+ * one relay-items frame. returns `taken`, the refusal code, the odd reply, or `silent`.
+ */
+export async function sendAppAdded(
+  transport: Transport, sender: PeerKey, device: PeerKey,
+  notice: { sourceItemId: string; app: string; from: PeerKey; to: PeerKey; expiresAt: number },
+): Promise<unknown> {
+  const item: InboxItemDelivery = {
+    sourceItemId: RecordIdSchema.parse(notice.sourceItemId), kind: "app-added", app: notice.app, from: notice.from,
+    to: [notice.to], summary: { title: notice.app }, open: [], actions: ["dismiss"],
+    expiresAt: notice.expiresAt as UnixMillis, ext: {}, extra: {},
+  };
+  const id = inboxDeterministicId(sender, "app-added", item.sourceItemId);
+  if (!id.ok) throw new Error("invalid app-added source id");
+  const dial = await transport.dial(device);
+  if (!dial.ok) return "silent";
+  const { stream } = dial;
+  try {
+    const frames = stream.frames()[Symbol.asyncIterator]();
+    await stream.send(encodeWire({ type: "hello", v: 1, nodeId: transport.self,
+      capabilities: { browse: "knock", features: { [INBOX_FEATURE]: INBOX_VERSION } } }));
+    const first = await frames.next();
+    if (first.done || decodeWire(first.value)?.type !== "hello-ok") return "silent";
+    await stream.send(encodeWire({ type: "haruspex:relay-items", v: 1, items: [{
+      id: id.value, kind: INBOX_ITEM_KIND, payload: base64url(canonicalJson(inboxDeliveryToWire(item))),
+    }] }));
+    const response = await frames.next();
+    const reply = response.done ? undefined : decodeWire(response.value);
+    return reply === undefined ? "silent" : reply.type === "haruspex:relay-taken" ? "taken" :
+      reply.type === "error" ? reply.code : reply;
+  } finally {
+    stream.close();
+  }
 }
 
 /** profile ext namespaces as "name:version", sorted and comma-joined, for compact expectations. */

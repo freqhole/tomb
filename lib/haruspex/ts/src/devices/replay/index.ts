@@ -3,8 +3,9 @@ import { verifySignature } from "../../identity/verify-signature.js";
 import type { DeviceEntry, DeviceOp, DeviceOpStatement, DeviceSet, IdentityRef, OpRejection } from "../ops.js";
 import { ReadyIds } from "../order.js";
 import { understoodDeviceOp } from "../statement.js";
+import { decide, steps, type Decision, type Steps } from "./backup.js";
 import { inspect } from "./proof.js";
-import { saw, successionAnchor, understood, view, type Event, type Preview } from "./view.js";
+import { saw, successionAnchor, understood, type Event, type Preview } from "./view.js";
 
 export { hasDeviceOpProof } from "./proof.js";
 export { successionAnchor } from "./view.js";
@@ -29,15 +30,28 @@ export class DeviceHistoryTooLong extends Error {
 const rank = (reason?: OpRejection) => reason === undefined ? 3 :
   reason === "bad_acceptance" ? 2 : reason === "bad_signature" ? 1 : 0;
 
-function validate(statement: DeviceOpStatement, statuses: ReturnType<typeof view>["statuses"]): OpRejection | undefined {
+function validate(statement: DeviceOpStatement, past: Decision): OpRejection | undefined {
   const { kind, by, key } = statement;
+  const { statuses, standing, entries, dead, counted } = past;
   if (kind === "genesis") return;
+  const retired = [...standing].some((event) => event.statement.kind === "identity_retired");
+  const known = (target: IdentityRef) => statuses.has(target) || entries.has(target);
+  const entry = entries.get(key);
+  if (kind === "recover_key") {
+    const arms = counted.filter(({ statement: s }) => s.kind === "add_backup_key" && s.key === by);
+    const ended = counted.some(({ statement: s, index }) => (s.kind === "remove_key" && s.key === by) ||
+      (s.kind === "add_backup_key" && s.key !== by && !arms.some(({ past }) => saw(past, index))));
+    if (entries.get(by)?.status !== "armed" || ended || retired) return "signer_not_active";
+    return known(key) ? "key_already_known" : undefined;
+  }
   if (statuses.get(by)?.status !== "active") return "signer_not_active";
   if (!understoodDeviceOp(statement)) return;
   if (kind === "identity_retired") return;
   const target = statuses.get(key)?.status;
-  if (kind === "add_key") return target === undefined ? undefined : "key_already_known";
-  if (kind === "restore_key") return target === "suspended" ? undefined : "malformed";
+  if (kind === "add_backup_key") return retired ? "signer_not_active" : known(key) ? "key_already_known" : undefined;
+  if (kind === "add_key") return known(key) ? "key_already_known" : undefined;
+  if (kind === "restore_key") return target === "suspended" && !dead.has(key) ? undefined : "malformed";
+  if (entry) return entry.status === "armed" ? undefined : "malformed";
   if (target !== "active" && target !== "suspended") return "malformed";
   for (const [other, { status }] of statuses) if (other !== key && status === "active") return;
   return "would_leave_no_devices";
@@ -91,6 +105,7 @@ async function replay(
   const held = new Set(newer.keys());
   for (const id of held) for (const child of following.get(id) ?? []) held.add(child);
   const pasts = new Map<string, { index: number; past: Uint32Array }>();
+  const closed = new Map<string, Steps>();
   const valid: Event[] = [];
   const heads = new Set<string>();
   let index = 0;
@@ -108,12 +123,15 @@ async function replay(
     pasts.set(id, entry);
     if (!rejected.has(id) && statement) {
       const ancestors = valid.filter((event) => saw(past, event.index));
-      const { statuses } = view(identity, ancestors, preview);
+      const prior = statement.deps.map((dep) => closed.get(dep)).find((steps) => steps !== undefined);
+      const decision = decide(identity, ancestors, preview, prior);
       const reason = preview && ancestors.some((event) => successionAnchor(event.statement)?.target)
-        ? "malformed" : validate(statement, statuses);
+        ? "malformed" : validate(statement, decision);
       if (reason) rejected.set(id, reason);
       else {
-        valid.push({ id, ...entry, statement });
+        const event = { id, ...entry, statement };
+        valid.push(event);
+        closed.set(id, steps(identity, [...ancestors, event], preview, decision));
         for (const dep of statement.deps) heads.delete(dep);
         heads.add(id);
       }
@@ -124,7 +142,8 @@ async function replay(
       if (!count) ready.push(child);
     }
   }
-  const { statuses, standing } = view(identity, valid, preview);
+  const { statuses, standing, entries } = decide(identity, valid, preview, closed.get(valid.at(-1)?.id ?? ""));
+  const backup = [...entries.values()].sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
   const recognized = valid.filter((event) => understood(event.statement, preview));
   let rules = DEVICE_RULES;
   for (const { by, rules: required } of newer.values()) {
@@ -138,7 +157,7 @@ async function replay(
 
   const devices = new Map<IdentityRef, DeviceEntry>();
   for (const { statement: { kind, key, by, at } } of recognized) {
-    if ((kind === "genesis" || kind === "add_key") && !devices.has(key)) {
+    if ((kind === "genesis" || kind === "add_key" || kind === "recover_key") && !devices.has(key)) {
       devices.set(key, { key, ...statuses.get(key)!,
         addedBy: kind === "genesis" ? null : by, addedAt: at, removedBy: null, removedAt: null });
     }
@@ -152,7 +171,7 @@ async function replay(
   }
   return {
     identity, rules, retired: [...standing].some(({ statement }) => statement.kind === "identity_retired"),
-    devices: [...devices.values()], heads: [...heads].sort(),
+    devices: [...devices.values()], ...backup.length ? { backup } : {}, heads: [...heads].sort(),
     rejected: [...rejected.keys()].sort().map((id) => ({ id, reason: rejected.get(id)! })),
     degraded: recognized.filter((event) => !standing.has(event)).map(({ id }) => id).sort(),
   };

@@ -1,0 +1,27 @@
+{
+  "name": "chat-offline-backlog-does-not-block-online-friend",
+  "cast": ["nancy", "sluggo", "fritzi", "irma"],
+  "peers": { "nancy": { "limits": { "outboxPending": 2 } } },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "irma", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "irma" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "offline": "sluggo" },
+    { "offline": "fritzi" },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "hi sluggo" } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "fritzi", "text": "hi fritzi" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "outbox": { "pending": 2 } } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "irma", "text": "hi irma" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "irma" } },
+    { "peer": "nancy", "expect": { "chat": { "page": { "items": [{ "from": "nancy", "text": "hi irma", "status": "delivered" }] } } } },
+    { "peer": "irma", "expect": { "chat": { "threads": [{ "with": ["nancy"], "unread": 1, "last": "hi irma" }] } } }
+  ]
+}

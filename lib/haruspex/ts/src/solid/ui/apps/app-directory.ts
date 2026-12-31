@@ -25,14 +25,16 @@ export interface AppKnockView {
   /** unix ms or an ISO date. */
   receivedAt?: number | string;
   /**
-   * authority-projected trust: direct friendship, apps shared with the requester, and whether the
-   * identity is new to this authority. mutual friends are not currently provided by the facade.
+   * authority-projected trust: direct friendship, mutual friends, apps shared with the requester,
+   * and whether the identity is new to this authority. a second admin gets the limited view: only
+   * whether the person is new or also uses another app, without names or friendships.
    */
   trust?: {
     friend?: boolean;
     mutualFriends?: readonly string[];
     apps?: readonly string[];
     newIdentity?: boolean;
+    limited?: { otherApp: boolean };
   };
 }
 
@@ -96,11 +98,16 @@ export interface AppRelayView extends NonNullable<ConnectedAppView["relay"]> {
   storage?: StorageUsage;
 }
 
-/** an admin let this person in without a request; shown under notifications. needs: peer.appGrants */
+/**
+ * an admin let this person in without a request; shown under notifications. member rows read it
+ * from the `app-added` inbox notice, which carries no grant of its own.
+ */
 export interface AppAddedView {
   by: PersonView;
   /** unix ms or an ISO date. */
   at?: number | string;
+  /** the notice has not been marked read yet. */
+  unread?: boolean;
 }
 
 export interface AppView {

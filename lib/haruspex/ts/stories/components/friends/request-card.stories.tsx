@@ -31,6 +31,7 @@ export const Default: Story = {
 
 const states = {
   "incoming pending": { caption: "an introduction and mutual friends help you decide whether to accept, decline, block or ignore.", args: {} },
+  "incoming many mutual friends": { caption: "past three names the card says how many more friends know them.", args: { request: { ...incoming, mutualFriends: ["agnes", "butch", "fritzi", "irma", "rollo"] } } },
   "incoming accepted": { caption: "the request was accepted and no longer needs an action.", args: { request: { ...incoming, status: "accepted" } } },
   "incoming declined": { caption: "you declined the incoming request.", args: { request: { ...incoming, status: "declined" } } },
   "incoming blocked": { caption: "you blocked the sender from the request.", args: { request: { ...incoming, status: "blocked" } } },

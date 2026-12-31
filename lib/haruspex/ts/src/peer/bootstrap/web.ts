@@ -135,11 +135,11 @@ function createLazySeal(options: Parameters<typeof createManagedSeal>[0]): SealP
       if (!seal) return unavailable();
       return seal.open(sealed, now);
     },
-    async offer(now) {
+    async offer(to: PeerKey, now) {
       if (!real) await open();
       const seal = real;
       if (!seal) return unavailable();
-      return seal.offer(now);
+      return seal.offer(to, now);
     },
     async learn(identity: PeerKey, devices: readonly PeerKey[], bundles: readonly unknown[], now) {
       if (!real) await open();
@@ -473,7 +473,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
         createPeerSocialSnapshot(material.identity),
       );
     };
-    if (material.kind === "created") {
+    if (material.kind !== "linked") {
       card = { displayName: material.profile.name, bio: material.profile.bio ?? "" };
     } else {
       profileStore = socialStore();

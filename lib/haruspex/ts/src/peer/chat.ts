@@ -168,10 +168,11 @@ export interface ChatCarrierEnvelope {
 /** how far a carrier got: into the receiving device, or held by a relay for it. */
 export type CarrierReceipt = "delivered" | "held";
 
-/** the only thing a carrier accepts; a plaintext value is not assignable to it. */
+/** the only thing a carrier accepts; a plaintext value is not assignable to it. a held receipt may
+ * name the apps whose relay acked (`heldBy`). */
 export interface CiphertextCarrier {
   deliver(envelope: ChatCarrierEnvelope): Promise<
-    { readonly ok: true; readonly receipt: CarrierReceipt } | { readonly ok: false; readonly reason: string }
+    { readonly ok: true; readonly receipt: CarrierReceipt; readonly heldBy?: readonly string[] } | { readonly ok: false; readonly reason: string }
   >;
 }
 
@@ -241,14 +242,14 @@ export interface SealPort {
    * later call, once.
    */
   open(sealed: Ciphertext, now: number): Promise<OpenedItem>;
-  /** this device's ticket bundles to offer a peer, as json. */
-  offer?(now: number): Promise<readonly unknown[]>;
+  /** this device's ticket bundles to offer the peer device `to`, as json: its own tickets, never another device's. */
+  offer?(to: PeerKey, now: number): Promise<readonly unknown[]>;
   /**
    * `identity`'s active devices and the bundles that passed the carrier check; answers the items
    * the change makes (a device added or removed) and the kept items it made readable.
    */
   learn?(identity: PeerKey, devices: readonly PeerKey[], bundles: readonly unknown[], now: number): Promise<SealOutput>;
-  /** the devices among `devices` this seal holds no tickets of. */
+  /** the devices among `devices` this seal holds no tickets of, or has not yet offered the threads it asks to be added to again (R5). */
   lacking?(devices: readonly PeerKey[]): Promise<readonly PeerKey[]>;
   /** the manager's clock work (rotation, refill, expiry, retries); answers items to carry. */
   tick?(now: number): Promise<SealOutput>;

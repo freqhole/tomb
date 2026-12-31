@@ -22,8 +22,10 @@ export function withAdminRequestTrust(
           const { trust: projection, profile } = trusted.get(knock.id) ?? {};
           const view = { ...base, person: withRequestProfile(base.person, profile) };
           if (!projection) return view;
+          if (projection.limited) return { ...view, trust: { limited: { otherApp: projection.otherApp === true } } };
           const trust = {
             ...(projection.friend ? { friend: true } : {}),
+            ...(projection.mutualFriends?.length ? { mutualFriends: projection.mutualFriends } : {}),
             ...(projection.otherApps.length ? { apps: projection.otherApps.map(({ app: name }) => name) } : {}),
             ...(projection.newIdentity ? { newIdentity: true } : {}),
           };

@@ -184,6 +184,47 @@ impl PeerCore {
                 add(peer.clone(), EraseRecipient::Friend);
             }
         }
+        // before the removal: a relay hub that learns of it, from here or from a sibling, no
+        // longer serves this device, so the forgets and the backup retract go first.
+        {
+            let set = replay(ctx.key(), &devices.ops.list(ctx.key()).await?)?;
+            if set.retired || status(&set, &me) != Some(DeviceStatus::Active) {
+                return Err(DeviceChangeRefusal::NotActive.into());
+            }
+            if !destroy
+                && !set
+                    .devices
+                    .iter()
+                    .any(|entry| entry.key != me && entry.status == DeviceStatus::Active)
+            {
+                return Err(DeviceChangeRefusal::WouldLeaveNoDevices.into());
+            }
+        }
+        let mut forgot = Vec::new();
+        for (relay, _) in recipients
+            .iter()
+            .filter(|(_, to)| *to == EraseRecipient::Relay)
+        {
+            if forget_at(ctx, relay).await {
+                forgot.push(relay.clone());
+            }
+        }
+        #[cfg(feature = "backup")]
+        let backup = match super::super::backup::retract_for_erase(ctx).await {
+            Ok(results) => results
+                .into_iter()
+                .map(|(hub, reason)| EraseRetract {
+                    hub,
+                    outcome: reason.as_ref().map_or("retracted", |reason| reason.code()),
+                })
+                .collect(),
+            Err(error) => {
+                ctx.finding("backup_retract_failed", error);
+                Vec::new()
+            }
+        };
+        #[cfg(not(feature = "backup"))]
+        let backup = Vec::new();
         let mut retirement = Retirement {
             ctx,
             committed: false,
@@ -251,23 +292,7 @@ impl PeerCore {
         };
         let set = replay(ctx.key(), &ops)?;
         ops.retain(|op| !set.rejected.iter().any(|entry| entry.id == op.id));
-        #[cfg(feature = "backup")]
-        let backup = match super::super::backup::retract_for_erase(ctx).await {
-            Ok(results) => results
-                .into_iter()
-                .map(|(hub, reason)| EraseRetract {
-                    hub,
-                    outcome: reason.as_ref().map_or("retracted", |reason| reason.code()),
-                })
-                .collect(),
-            Err(error) => {
-                ctx.finding("backup_retract_failed", error);
-                Vec::new()
-            }
-        };
-        #[cfg(not(feature = "backup"))]
-        let backup = Vec::new();
-        let notified = announce(ctx, recipients, ops, progress).await?;
+        let notified = announce(ctx, recipients, ops, &forgot, progress).await?;
         *wiped = self.shutdown_and_wipe(wipe.as_ref()).await?;
         Ok(EraseReport {
             notified,
@@ -324,21 +349,22 @@ async fn forget_at(ctx: &super::Context, relay: &PeerKey) -> bool {
     )
 }
 
-/// sends `ops` to every recipient at once and stops waiting when the window closes.
+/// sends `ops` to every recipient at once and stops waiting when the window closes. a relay
+/// counts as sent only if it is in `forgot`.
 async fn announce(
     ctx: &Arc<super::Context>,
     recipients: Vec<(PeerKey, EraseRecipient)>,
     ops: Vec<crate::devices::DeviceOp>,
+    forgot: &[PeerKey],
     progress: Option<&(dyn Fn(&EraseNotice) + Send + Sync)>,
 ) -> Result<Vec<EraseNotice>, PeerError> {
     let mut sends = tokio::task::JoinSet::new();
     for (index, (peer, to)) in recipients.iter().cloned().enumerate() {
         let (ctx, ops) = (Arc::clone(ctx), ops.clone());
         let runtime = ctx.runtime.clone();
+        let forgot = to != EraseRecipient::Relay || forgot.contains(&peer);
         sends.spawn_on(
             async move {
-                // before the history: a relay that has seen it may no longer serve this device.
-                let forgot = to != EraseRecipient::Relay || forget_at(&ctx, &peer).await;
                 let stream = match to {
                     EraseRecipient::Device => ctx.dial(&peer).await.ok(),
                     _ => ctx.dial_identity(&peer).await.ok(),

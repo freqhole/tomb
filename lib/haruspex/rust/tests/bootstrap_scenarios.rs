@@ -113,12 +113,14 @@ impl World {
         let transport =
             transport.unwrap_or_else(|| Arc::new(self.network.transport_for(signer.key().clone())));
         let profile = match &material.origin {
-            BootstrapOrigin::Created { profile } => SenderProfile {
-                name: profile.name.clone(),
-                bio: profile.bio.clone(),
-                avatar: profile.avatar.clone(),
-                accent: None,
-            },
+            BootstrapOrigin::Created { profile } | BootstrapOrigin::Recovered { profile } => {
+                SenderProfile {
+                    name: profile.name.clone(),
+                    bio: profile.bio.clone(),
+                    avatar: profile.avatar.clone(),
+                    accent: None,
+                }
+            }
             BootstrapOrigin::Linked { bundle } => {
                 let card: ContactProfile = serde_json::from_value(json!(bundle.profile)).unwrap();
                 SenderProfile {
@@ -493,7 +495,11 @@ async fn bootstrap_bridge_calls() {
     let bridge = PeerBridge::from_bootstrap(bootstrap);
     let cases: Vec<Value> =
         serde_json::from_str(include_str!("../fixtures/peer/bootstrap-calls.json")).unwrap();
-    for case in cases {
+    for mut case in cases {
+        // the shared fixture describes a build without file restore.
+        if cfg!(feature = "backup") && case["reply"]["value"]["capabilities"].is_object() {
+            case["reply"]["value"]["capabilities"]["restore"] = json!(true);
+        }
         assert_eq!(
             bridge.handle(case["request"].clone()).await,
             case["reply"],
@@ -501,6 +507,78 @@ async fn bootstrap_bridge_calls() {
             case["request"]
         );
     }
+}
+
+#[cfg(feature = "backup")]
+#[tokio::test]
+async fn restore_from_a_file_recovers_the_identity_on_a_fresh_device() {
+    use haruspex::{
+        backup::BackupScope,
+        peer::{bootstrap::RestoreChoices, RecoveryCodeStatus},
+    };
+    let home = World::new(Setup::default(), false);
+    let nancy = home.bootstrap(cast_seed("nancy"));
+    nancy.open().await.unwrap();
+    nancy
+        .create_identity(CreateIdentityInput::new("nancy"))
+        .await
+        .unwrap();
+    let BootstrapState::Ready { peer } = nancy.state() else {
+        panic!("expected a ready peer");
+    };
+    let identity = home.store.records.find().await.unwrap().unwrap().identity;
+    let file = peer.backup().export_file(BackupScope::Small).await.unwrap();
+    let code = file.recovery_code.clone().unwrap();
+    // a newer code does not open the older file.
+    let other = peer.backup().new_recovery_code().await.unwrap();
+
+    let fresh = World::new(Setup::default(), false);
+    let phone = fresh.bootstrap(cast_seed("nancy.phone"));
+    phone.open().await.unwrap();
+    let bridge = PeerBridge::from_bootstrap(phone.clone());
+    let text = data_encoding::BASE64URL_NOPAD.encode(&file.bytes);
+    let refused = bridge
+        .handle(
+            json!({"method": "bootstrap_restore_file", "params": {"file": text, "code": other}}),
+        )
+        .await;
+    assert_eq!(refused["error"]["code"], "restore_refused", "{refused}");
+    assert_eq!(refused["error"]["refusal"], "code_invalid", "{refused}");
+    assert!(matches!(phone.state(), BootstrapState::Empty));
+    assert_eq!(fresh.store.writes.load(SeqCst), 0);
+
+    let preview = phone.preview_restore(&file.bytes, &code).await.unwrap();
+    assert_eq!(
+        (
+            preview.identity.clone(),
+            preview.name.as_str(),
+            preview.used
+        ),
+        (identity.clone(), "nancy", false)
+    );
+    assert_eq!(fresh.store.writes.load(SeqCst), 0);
+
+    let imported = phone
+        .restore_file(&file.bytes, &code, RestoreChoices::default())
+        .await
+        .unwrap();
+    assert_eq!((imported.scope, imported.threads), (BackupScope::Small, 0));
+    let BootstrapState::Ready { peer: restored } = phone.state() else {
+        panic!("expected a ready peer");
+    };
+    let material = fresh.store.records.find().await.unwrap().unwrap();
+    assert!(matches!(material.origin, BootstrapOrigin::Recovered { .. }));
+    assert_eq!(material.identity, identity);
+    assert_eq!(restored.profile_get().await.unwrap().card.name, "nancy");
+    let state = restored.backup().recovery_code().await.unwrap();
+    assert_eq!(state.state, RecoveryCodeStatus::Used);
+    assert_eq!(
+        phone
+            .restore_file(&file.bytes, &code, RestoreChoices::default())
+            .await
+            .unwrap_err(),
+        BootstrapError::IdentityExists
+    );
 }
 
 #[cfg(feature = "iroh")]

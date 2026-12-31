@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createIdbKnockStore } from "./idb.js";
+import { createMemoryKnockStore } from "./memory.js";
 import { KnockConflictError, KnockMergeConflictError } from "./types.js";
 import {
   acceptDecision,
@@ -226,6 +227,25 @@ describe("createIdbKnockStore", () => {
     expect(await store.getKnock("existing")).toMatchObject({ message: "original" });
     expect(await store.getKnock("other")).toBeNull();
   });
+
+  it.each([["idb", makeStore], ["memory", createMemoryKnockStore]] as const)(
+    "%s replaces a pending inbound text only until it is claimed or decided",
+    async (_name, make) => {
+      const store = make();
+      expect(await store.replacePendingText("missing", "full", undefined)).toBe(false);
+      expect(await store.mergeKnock(mergeRecord("short", { message: "cut", metadata: { app: "garden", card: 1 } })))
+        .toBe(true);
+      expect(await store.replacePendingText("short", "the full text", { app: "garden" })).toBe(true);
+      expect(await store.getKnock("short")).toMatchObject({ message: "the full text", metadata: { app: "garden" } });
+      expect(await store.claimDecision("short", acceptDecision)).toEqual(expect.any(String));
+      expect(await store.replacePendingText("short", "again", undefined)).toBe(false);
+      expect(await store.mergeKnock(mergeRecord("denied", { scope: { kind: "resource", resourceId: "other" } })))
+        .toBe(true);
+      await store.denyDecision("denied", denyDecision);
+      expect(await store.replacePendingText("denied", "again", undefined)).toBe(false);
+      expect(await store.getKnock("short")).toMatchObject({ message: "the full text" });
+    },
+  );
 
   it("does not reopen a same-id record after it becomes terminal", async () => {
     const store = makeStore();

@@ -17,13 +17,14 @@ export function countLimits(
     friends: edges.filter((edge) => isFriend(edge.status)).length,
     groups: groups ? groups.owned.length + groups.memberOf.length : 0,
     pendingInvites: groups ? pendingInvites(groups) : 0,
+    receivedInvites: groups ? groups.invites.length : 0,
     pendingRequests: snapshot.pendingRequests
       .filter((request) => request.deleted_at == null && request.status === "pending").length,
     tags: new Set(edges.flatMap((edge) => edge.tags)).size,
   };
 }
 
-/** invitations received plus invitations sent from owned groups and not yet answered. */
-export function pendingInvites({ owned, invites }: Pick<Groups, "owned" | "invites">): number {
-  return invites.length + owned.reduce((count, { body }) => count + body.pending.length, 0);
+/** invitations sent from owned groups and not yet answered. */
+export function pendingInvites({ owned }: Pick<Groups, "owned">): number {
+  return owned.reduce((count, { body }) => count + body.pending.length, 0);
 }

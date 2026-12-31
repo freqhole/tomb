@@ -1,0 +1,19 @@
+{
+  "name": "second-app-hub-holds-nothing-for-the-first-app",
+  "knownBug": "first-request-relay: a sender learns a person's apps only as a friend, so a first request is not relayed",
+  "cast": ["nancy", "oona", "rollo", "irma"],
+  "use": ["nancy-joins-garden-on-rollo", "nancy-joins-orchard-on-irma"],
+  "peers": {
+    "nancy": { "disclosedApps": ["garden", "orchard"] },
+    "oona": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } }
+  },
+  "steps": [
+    { "offline": "oona" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "oona" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": { "$length": 1 } } },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "garden", "target": "oona" }] } },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "irma", "target": "oona", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:mls", "suite": "mls-1", "payload": "YQ", "app": "garden" } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "refused", "reason": "app_not_allowed" } } }
+  ]
+}

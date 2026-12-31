@@ -1,69 +1,60 @@
-import { BackupRecovery, FirstRun, type BackupRecoveryView, type FirstRunProps } from "@freqhole/haruspex/solid/ui";
-import { createSignal, Show } from "solid-js";
+import { BackupRecovery } from "@freqhole/haruspex/solid/ui";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
-import { fn } from "storybook/test";
-import { statesStory } from "../../_support/states";
-import { firstRunFixtures } from "../first-run/fixtures";
+import { expect, fireEvent, fn, userEvent, waitFor, within } from "storybook/test";
+import { autoplay } from "../../_support/autoplay";
+import { storyTranslator } from "../../_support/pseudo";
+import { inState, statesStory } from "../../_support/states";
 
+type BackupArgs = Parameters<typeof BackupRecovery>[0];
 const demoCode = "DEMO-6984-3510";
 
-type BackupArgs = Omit<Parameters<typeof BackupRecovery>[0], "onRestore"> & {
-  onRestore: () => void; onFirstRunAction: FirstRunProps["onAction"]; onNameChange: FirstRunProps["onNameChange"];
-};
-
-function BackupDemo(args: BackupArgs) {
-  const [model, setModel] = createSignal<BackupRecoveryView>(args.model);
-  return (
-    <FirstRun model={firstRunFixtures.backup} onNameChange={args.onNameChange} onAction={args.onFirstRunAction} backup={<>
-      <Show when={model().status === "restore" || model().status === "restore-failed"}>
-        <p class="hx-flow-notice">use {demoCode} for this preview. do not enter a real recovery code.</p>
-      </Show>
-      <BackupRecovery
-        model={model()}
-        onAction={action => {
-          args.onAction(action);
-          if (action === "create") setModel({ status: "show-code", code: demoCode });
-          if (action === "saved") setModel({ status: "saved" });
-          if (action === "open-restore") setModel({ status: "restore" });
-          if (action === "cancel-restore") setModel({ status: "missing" });
-        }}
-        onCopy={args.onCopy}
-        onRestore={code => {
-          args.onRestore();
-          setModel(code === demoCode ? { status: "restored" } : { status: "restore-failed", detail: "that code did not match the demo backup." });
-        }}
-      />
-    </>} />
-  );
-}
-
 const meta = {
-  title: "Components/Devices/Sealed backup and recovery",
+  title: "Components/Devices/Backup file and recovery code",
   component: BackupRecovery,
   tags: ["autodocs"],
   parameters: {
-    docs: { description: { component: "fixture walkthrough only. to try the restore preview, enter DEMO-6984-3510; do not enter a real recovery code." } },
-    haruspex: { flow: "F18", needs: ["peer.sealedBackup"] },
+    docs: { description: { component: "fixture walkthrough only; do not enter a real recovery code." } },
+    haruspex: { flow: "F18", needs: ["peer.backup.exportFile", "bootstrap.restoreFile"] },
   },
-  args: { model: { status: "missing" }, onAction: fn(), onCopy: fn(), onRestore: fn(), onNameChange: fn(), onFirstRunAction: fn() },
-  render: BackupDemo,
+  args: { model: { status: "restore" }, onAction: fn(), onOpen: fn() },
 } satisfies Meta<BackupArgs>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Default: Story = {};
+export const Default: Story = {
+  play: autoplay(async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const form = within(canvasElement);
+    await userEvent.upload(form.getByLabelText(t("devices-backup-file")), new File([new Uint8Array([1, 2, 3])], "nancy.haruspex-backup"));
+    await userEvent.type(form.getByLabelText(t("devices-backup-code")), demoCode);
+    // the browser's own check does not see a file set by the test, so the form is submitted directly.
+    fireEvent.submit(form.getByRole("button", { name: t("devices-backup-open") }).closest("form")!);
+    await waitFor(() => expect(args.onOpen).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]), demoCode));
+  }),
+};
 
 const states = {
-  missing: { caption: "no backup yet; create one or restore from a recovery code.", args: {} },
-  creating: { caption: "the sealed backup is being made.", args: { model: { status: "creating" } } },
-  "create failed": { caption: "the backup could not be stored.", args: { model: { status: "create-failed", detail: "the instance could not store the backup." } } },
-  "show once": { caption: "the recovery code is shown once to copy or write down.", args: { model: { status: "show-code", code: demoCode } } },
-  saved: { caption: "the code is saved.", args: { model: { status: "saved" } } },
-  restore: { caption: "enter a recovery code to restore.", args: { model: { status: "restore" } } },
-  restoring: { caption: "the backup is being restored.", args: { model: { status: "restoring" } } },
-  "restore failed": { caption: "the code did not match the backup.", args: { model: { status: "restore-failed", detail: "that code did not match the demo backup." } } },
-  restored: { caption: "the backup is restored.", args: { model: { status: "restored" } } },
+  "show once": { caption: "a new recovery code, shown once to copy, scan or write down.", args: { model: { status: "show-code", code: demoCode } } },
+  restore: { caption: "choose a backup file and enter the recovery code.", args: {} },
+  opening: { caption: "the file is being opened.", args: { model: { status: "restoring" } } },
+  "wrong code": { caption: "the code or file was refused; try again.", args: { model: { status: "restore-failed", detail: "that code does not open this file." } } },
+  import: { caption: "import history into this identity.", args: { purpose: "import" } },
 } satisfies Record<string, { caption: string; args: Partial<BackupArgs> }>;
 
-export const States: Story = statesStory(states, BackupDemo);
+export const States: Story = {
+  ...statesStory(states, (args: BackupArgs) => <BackupRecovery {...args} />),
+  play: autoplay(async ({ canvasElement, args, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const once = inState(canvasElement, "show once");
+    await expect(once.getByText(t("devices-backup-save-code"))).toBeVisible();
+    await expect(once.getByText(t("devices-backup-once"))).toBeVisible();
+    await userEvent.click(once.getByRole("button", { name: t("devices-backup-saved-it") }));
+    await expect(args.onAction).toHaveBeenCalledWith("saved");
+    const opening = inState(canvasElement, "opening");
+    await expect(opening.getByRole("status")).toHaveTextContent(t("devices-backup-opening"));
+    await expect(opening.getByRole("button", { name: t("devices-backup-open") })).toBeDisabled();
+    await expect(inState(canvasElement, "wrong code").getByRole("alert")).toHaveTextContent("that code does not open this file.");
+    await expect(inState(canvasElement, "import").getByRole("button", { name: t("backup-import") })).toBeVisible();
+  }),
+};

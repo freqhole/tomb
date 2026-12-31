@@ -1,17 +1,13 @@
 {
   "name": "one-friend-asks-five-hosts",
   "cast": ["sluggo", "nancy", "fritzi", "irma", "butch", "rollo"],
+  "use": [
+    "nancy-and-sluggo-are-friends",
+    "sluggo-and-fritzi-are-friends",
+    "sluggo-and-irma-are-friends",
+    "sluggo-and-rollo-are-friends"
+  ],
   "steps": [
-    {"peer":"sluggo","do":"addFriend","args":{"to":"nancy"}},
-    {"peer":"sluggo","do":"addFriend","args":{"to":"fritzi"}},
-    {"peer":"sluggo","do":"addFriend","args":{"to":"irma"}},
-    {"peer":"sluggo","do":"addFriend","args":{"to":"rollo"}},
-    {"settle":true},
-    {"peer":"nancy","do":"acceptRequest","args":{"from":"sluggo"}},
-    {"peer":"fritzi","do":"acceptRequest","args":{"from":"sluggo"}},
-    {"peer":"irma","do":"acceptRequest","args":{"from":"sluggo"}},
-    {"peer":"rollo","do":"acceptRequest","args":{"from":"sluggo"}},
-    {"settle":true},
     {"peer":"irma","do":"updateSettings","args":{"patch":{"knocks":"off"}}},
     {"peer":"rollo","do":"block","args":{"peer":"sluggo"}},
     {"settle":true},

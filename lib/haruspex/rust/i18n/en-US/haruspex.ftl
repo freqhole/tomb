@@ -160,8 +160,27 @@ first-run-checking-title = checking this device
 first-run-checking-detail = please wait while this device is checked.
 first-run-backup-title = backup setup is not available
 first-run-backup-detail = this app does not currently have a backup flow.
-first-run-restoring-title = restore is not available
-first-run-restoring-detail = this app does not currently have a restore flow.
+first-run-link-first = have another device you can use? link it first.
+first-run-restore-title = restore from a backup file
+first-run-restore-detail = choose your backup file and enter, paste or scan your recovery code. this works offline.
+first-run-review-title = review your backup
+first-run-review-detail = this sets up this device again. it won't remove any other device or give you new access to apps.
+first-run-review-saved = { $name }, saved { $when }
+first-run-review-counts = friends: { $friends }. apps: { $apps }. groups: { $groups }. conversations: { $threads }. messages: { $messages }.
+first-run-review-used = this recovery code already set up a device.
+first-run-review-one-device = use this code on one device only. if it's used on two devices, only one of them will keep working.
+first-run-restoring-title = restoring your account
+first-run-restoring-detail = please wait while this device is set up from your backup.
+first-run-restored-detail = remove any device you no longer have.
+first-run-restored-in-touch = your other devices and friends will see this device when they're next in touch.
+first-run-restored-history-failed = your account is restored, but its history wasn't imported. you can import it later in settings → backup.
+first-run-refused-code-invalid = that recovery code doesn't open this file. check the code and the file, then try again.
+first-run-refused-file-unreadable = this file isn't a backup that can be read here.
+first-run-refused-code-unsupported = this recovery code needs a newer version
+first-run-refused-rules-too-new = this backup needs a newer version of the app.
+first-run-refused-no-longer-works = this recovery code no longer works. this device can’t be used for this account.
+first-run-refused-already-used = this recovery code was already used to set up another device, so this device can't use this account. if that device is yours, link this one from it. if it isn't, someone else has your code and a backup copy.
+first-run-restore-exists = this device is already set up. to restore a backup here, erase this device first in settings.
 first-run-error-title = could not set up your identity
 first-run-error-detail = you can try again or return to setup.
 first-run-error-identity-exists = an identity already exists on this device.
@@ -183,7 +202,8 @@ first-run-story-offer-label = link offer
 first-run-story-link-device = link this device
 first-run-action-start = get started
 first-run-action-create = create an identity
-first-run-action-restore = restore is not available
+first-run-action-restore = restore from a backup file
+first-run-action-confirm-restore = restore
 first-run-action-back = go back
 first-run-action-confirm-name = continue
 first-run-action-confirm-presence = create identity
@@ -305,6 +325,8 @@ apps-knock-wants = wants access to { $app }
 apps-knock-friend = your friend
 apps-knock-other-apps = already in your apps: { $apps }
 apps-knock-new = new to you: no friends or apps in common.
+apps-knock-coadmin-new = new
+apps-knock-coadmin-other-app = also uses another app
 apps-knock-approve = approve
 apps-knock-approve-as = approve as { $role }
 apps-knock-approve-role = choose the role for { $name }
@@ -468,7 +490,8 @@ profile-avatar-saving = saving your avatar
 profile-avatar-saved = avatar saved
 requests-card-incoming = incoming request: { $name }
 requests-card-outgoing = outgoing request: { $name }
-requests-card-mutual-friends = mutual friends: { $names }
+requests-card-mutual-friends = also knows { $names }
+requests-card-mutual-more = and { $count } more
 requests-card-context = request context
 requests-card-arrived-relay = arrived through a relay
 requests-card-arrived-direct = arrived directly
@@ -591,6 +614,7 @@ inbox-notification-app-consent = an app asked to connect to your account
 inbox-app-consents = apps asking to connect
 inbox-notification-admin-event = there is new activity for an app you administer
 inbox-notification-member-joined = { $name } joined { $app } as { $role }
+inbox-notification-app-added = { $name } added you to { $app }
 inbox-notification-app = an app sent you an update
 inbox-notification-system = there is a system update
 inbox-notification-security = review your account security
@@ -1038,7 +1062,8 @@ groups-error-limit-reached = the group has reached its limit.
 limits-friends = friend limit reached ({ $max }). remove a friend before adding or accepting another.
 limits-groups = group limit reached ({ $max }). leave or delete a group before creating or joining another.
 limits-group-members = group member and invite limit reached ({ $max }). remove a member or ask someone who isn't joining to decline their invitation.
-limits-pending-invites = pending invitation limit reached ({ $max }). answer an incoming invitation or wait for someone to answer yours.
+limits-pending-invites = pending invitation limit reached ({ $max }). wait for someone to answer an invitation you sent.
+limits-received-invites = received invitation limit reached ({ $max }). answer an invitation so new ones can arrive.
 limits-pending-requests = pending friend request limit reached ({ $max }). review your requests now; new requests push out the oldest unanswered ones.
 limits-tags = distinct tag limit reached ({ $max }). reuse an existing tag, or remove an unused tag from every friend it labels.
 limits-tags-per-friend = tag limit per friend reached ({ $max }). remove a tag from this friend before adding another.
@@ -1365,41 +1390,68 @@ devices-move-waiting-destination = waiting for the other identity to request the
 devices-move-linked = identities linked
 devices-move-declined = link declined; the identities stay separate
 devices-backup-region = backup and recovery
-devices-backup-title = encrypted backup
-devices-backup-intro = your backup is encrypted on this device before it leaves. you need the recovery code to open it.
-devices-backup-warning = if you lose every device without a backup, you'll need to start a fresh identity and add your friends again.
-devices-backup-create = create encrypted backup
-devices-backup-open-restore = restore with a code
-devices-backup-creating = creating encrypted backup
-devices-backup-save-code = save this recovery code somewhere safe. it won't be shown again.
+devices-backup-save-code = save this recovery code and/or QR code somewhere safe, like a password manager.
+devices-backup-same-thing = the text and the QR code are the same thing; either one restores, and the code also opens your backup file.
+devices-backup-once = use this code once, then make a new one and delete old backup files. it's still worth keeping the old code private, since with an old file it could still open your account.
 devices-backup-copy = copy recovery code
+devices-backup-qr = recovery QR code
 devices-backup-saved-it = i saved it
-devices-backup-saved = backup saved; keep your recovery code safe
-devices-backup-restore-intro = enter your recovery code to open the backup and restore your identity on this device.
+devices-backup-file = backup file
 devices-backup-code = recovery code
-devices-backup-restore = restore identity
+devices-backup-scan-instructions = point the camera at your recovery QR code.
+devices-backup-open = open backup
 devices-backup-cancel = cancel
-devices-backup-restoring = restoring identity
-devices-backup-restored = identity restored
+devices-backup-opening = opening your backup
+devices-recovery-code = recovery code
+devices-recovery-code-added = made { $when }
+devices-recovery-code-remove = remove recovery code
+devices-recovery-waiting = waiting for your other devices and friends
 
-# backup facade: states and the typed reasons of the new-device flow
-backup-state-on = backup is on
-backup-state-off = backup is not set up yet
-backup-state-opted-out = backup is off
-backup-state-no-hub = no relay is set up to hold your backup
-backup-last-ok = last backup { $when }
-backup-pending = changes since the last backup
-backup-no-recovery = if you lose all your devices and all your passkeys, security keys and recovery codes, your account cannot be restored. you can start a new account and add your friends again. keep a second passkey or a recovery code somewhere safe.
-backup-prf-unavailable = { $reason ->
-    [no_prf_extension] this passkey can't unlock a backup. use a recovery code or link from another device.
-    [unsupported_authenticator] this device or security key can't unlock a backup. use a recovery code or link from another device.
-    [salt_rejected] the passkey refused the backup request. use a recovery code or link from another device.
-    [ceremony_denied] the passkey request was cancelled
-   *[unknown] the passkey didn't unlock a backup. use a recovery code or link from another device.
+# backup file and recovery code, and the typed reasons of the backup facade
+backup-size = backup size
+backup-size-small = small
+backup-size-small-detail = profile, preferences, saved friends and joined apps
+backup-size-full = full
+backup-size-full-detail = also saved groups and chat history
+backup-size-both = both include what's needed to recover the account, not app content or saved device sign-ins.
+backup-private = only someone with your recovery code and a copy can open it or set up a device as you.
+backup-file-saved = the file is saved when you download it; it doesn't update itself.
+backup-download = download a backup file
+backup-downloading = making your backup file
+backup-downloaded = your backup file is ready. check that it's in your downloads.
+backup-avatar-missing = your picture isn't on this device, so it isn't in this backup.
+backup-code-none = no recovery code yet. downloading a backup file makes one.
+backup-code-armed = recovery code made { $when }
+backup-code-used = this recovery code was used to set up a device.
+backup-code-removed = this recovery code no longer works.
+backup-code-stale = a removed device can still read and change your saved copies until you make a new recovery code.
+backup-code-new = make a new recovery code
+backup-code-old-files = delete old backup files: with the old code they can still set up a device.
+backup-import = import history
+backup-import-linked = this only imports saved history.
+backup-imported = { $messages ->
+    [one] imported 1 message
+   *[other] imported { $messages } messages
+    } into { $threads ->
+    [one] 1 conversation.
+   *[other] { $threads } conversations.
     }
-backup-not-found = no backup found for this passkey or code
+backup-no-history = no chat history in this backup
+backup-skipped = { $count ->
+    [one] 1 conversation already had messages, so it was skipped.
+   *[other] { $count } conversations already had messages, so they were skipped.
+    }
+backup-wrong-account = this backup belongs to another account. to restore it here, erase this device first.
+backup-prf-unavailable = { $reason ->
+    [no_prf_extension] this passkey can't unlock a backup. use your recovery code or link from another device.
+    [unsupported_authenticator] this device or security key can't unlock a backup. use your recovery code or link from another device.
+    [salt_rejected] the passkey refused the backup request. use your recovery code or link from another device.
+    [ceremony_denied] the passkey request was cancelled
+   *[unknown] this backup can't be unlocked here. use your recovery code or link from another device.
+    }
+backup-not-found = no backup found for this code
 backup-bundle-invalid = the backup couldn't be opened
-backup-authorizer-not-registered = this passkey isn't allowed to add devices to your identity
+backup-authorizer-not-registered = this device isn't allowed to add devices to your identity
 backup-rules-too-new = your friends need to update before this device can join
 backup-hub-unreachable = couldn't reach the relay that holds your backup
 backup-recovery-code-invalid = that recovery code isn't valid. check it and try again.
@@ -1408,21 +1460,7 @@ backup-no-hub = add a relay to hold your backup
 backup-device-not-active = only an active device of your identity can save a backup file
 backup-snapshot-changed = your devices changed while saving. try again.
 backup-failed = backup didn't work. try again later.
-backup-hub = stored at { $name }
-backup-disable = turn off backup
-backup-rotate = replace recovery code
 backup-code-copy-failed = could not copy recovery code
-backup-preview-intro = enter your recovery code to open the backup for review.
-backup-preview-open = open backup
-backup-preview-summary = identity { $identityId }; friends: { $friends }; backup generation: { $generation }.
-backup-preview-not-applied = this backup has not been applied. applying it is not available here.
-backup-preview-close = close preview
-backup-usage-unavailable = this relay does not report backup storage usage here yet.
-backup-usage = { $used } of { $allowed } bytes used
-backup-bytes = { $count } bytes
-backup-datasets-title = backup dataset sizes
-backup-datasets-open = view dataset sizes
-backup-datasets-back = back to backup
 
 ## storage
 storage-title = storage

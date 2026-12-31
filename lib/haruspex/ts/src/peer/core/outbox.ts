@@ -47,6 +47,7 @@ export function createOutbox(options: {
   store: SocialStore;
   clock: Clock;
   limits: SocialLimits;
+  friend(tx: SocialTransaction, peer: PeerKey): Promise<boolean>;
   track(work: Promise<unknown>): Promise<void>;
   changed(event: OutboxChanged): void;
   failed(failure: OutboxFailure): void;
@@ -115,8 +116,13 @@ export function createOutbox(options: {
     const rows = await list(tx);
     if (rows.some(({ body }) => body.id === draft.id)) return error("invalid", "outbox id already exists");
     const pending = rows.filter(({ body }) => active(body) && body.expiresAt > now);
-    const limited = checkLimit(limits, "outboxPending", pending.length) ??
-      checkLimit(limits, "outboxPerTarget", pending.filter(({ body }) => body.target === target.peer_key).length);
+    const mine = pending.filter(({ body }) => body.target === target.peer_key).length;
+    // a friend's first waiting item sits outside the shared cap, so a backlog to others (offline
+    // friends, requests kept until answered) never starves a friend; storage stays under
+    // outboxPending plus the friends limit.
+    const shared = checkLimit(limits, "outboxPending", pending.length);
+    const limited = (shared && (mine > 0 || !await options.friend(tx, target.peer_key)) ? shared : undefined) ??
+      checkLimit(limits, "outboxPerTarget", mine);
     if (limited) return limited;
     await put(tx, body.data);
     return ok(body.data);
@@ -312,6 +318,9 @@ export function createOutbox(options: {
 
   return {
     api, insert, committed, enqueue,
+    /** every item of `kind`, finished ones too. */
+    items: (kind: string) => transaction(async (tx) => (await list(tx))
+      .filter(({ body }) => body.kind === kind).map(({ body }) => ok(body).value)),
     failedRows: () => transaction(async (tx) => (await list(tx))
       .filter(({ body }) => body.status === "failed")
       .map(({ row, body }) => ({ item: ok(body).value, at: row.updatedAt }))),

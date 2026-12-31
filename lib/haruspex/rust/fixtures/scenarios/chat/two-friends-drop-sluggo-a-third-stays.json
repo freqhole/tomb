@@ -1,0 +1,48 @@
+{
+  "name": "two-friends-drop-sluggo-a-third-stays",
+  "cast": ["nancy", "sluggo", "fritzi", "rollo"],
+  "use": ["nancy-and-sluggo-are-friends", "nancy-and-fritzi-are-friends", "sluggo-and-fritzi-are-friends", "sluggo-and-rollo-are-friends"],
+  "steps": [
+    { "peer": "nancy", "do": "seedChat", "args": { "thread": "n", "with": ["sluggo"], "messages": [
+      { "from": "sluggo", "text": "one", "at": 1000 },
+      { "from": "nancy", "text": "two", "at": 2000 }
+    ] } },
+    { "peer": "sluggo", "do": "seedChat", "args": { "thread": "n", "with": ["nancy"], "messages": [
+      { "from": "sluggo", "text": "one", "at": 1000 },
+      { "from": "nancy", "text": "two", "at": 2000 }
+    ] } },
+    { "peer": "fritzi", "do": "seedChat", "args": { "thread": "f", "with": ["sluggo"], "messages": [
+      { "from": "fritzi", "text": "seeds?", "at": 1000 }
+    ] } },
+    { "peer": "sluggo", "do": "seedChat", "args": { "thread": "f", "with": ["fritzi"], "messages": [
+      { "from": "fritzi", "text": "seeds?", "at": 1000 }
+    ] } },
+    { "peer": "rollo", "do": "seedChat", "args": { "thread": "r", "with": ["sluggo"], "messages": [
+      { "from": "rollo", "text": "found a beetle", "at": 1000 }
+    ] } },
+    { "peer": "sluggo", "do": "seedChat", "args": { "thread": "r", "with": ["rollo"], "messages": [
+      { "from": "rollo", "text": "found a beetle", "at": 1000 }
+    ] } },
+    { "peer": "nancy", "do": "removeFriend", "args": { "peer": "sluggo", "deleteConversation": false } },
+    { "peer": "fritzi", "do": "block", "args": { "peer": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "fritzi", "status": "accepted" }], "chat": { "page": { "texts": "ended,two,one" } } } },
+    { "peer": "nancy", "expect": { "friends": { "$length": 1 } } },
+    { "peer": "fritzi", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "fritzi", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }, { "peer": "sluggo", "status": "blocked" }], "chat": { "page": { "texts": "ended,seeds?" } } } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "rollo", "status": "accepted" }] } },
+    { "peer": "sluggo", "expect": { "friends": { "$length": 1 } } },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "sluggo", "expect": { "chat": { "page": { "texts": "ended,two,one" } } } },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "fritzi" } },
+    { "peer": "sluggo", "expect": { "chat": { "page": { "texts": "ended,seeds?" } } } },
+    { "peer": "sluggo", "do": "openChat", "args": { "with": "nancy", "refused": { "reason": "not_a_friend" } } },
+    { "peer": "sluggo", "do": "openChat", "args": { "with": "fritzi", "refused": { "reason": "not_a_friend" } } },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "rollo" } },
+    { "peer": "sluggo", "expect": { "chat": { "page": { "texts": "found a beetle" } } } },
+    { "peer": "rollo", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "rollo", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }], "chat": { "page": { "texts": "found a beetle" } } } },
+    { "peer": "rollo", "expect": { "friends": { "$length": 1 } } }
+  ]
+}

@@ -79,10 +79,12 @@ pub use history::{ChatReaction, ChatReply, ChatReplyState, ChatSendInput};
 pub(super) use receive::receive;
 #[cfg(feature = "seal")]
 pub(super) use receive::settle;
-#[cfg(feature = "backup")]
-pub(super) use records::{export_messages, list_threads};
 #[cfg(any(test, feature = "world"))]
-pub(crate) use records::{write_chat_history, ThreadRecord};
+pub(crate) use records::write_chat_history;
+#[cfg(any(test, feature = "world", feature = "backup"))]
+pub(crate) use records::ThreadRecord;
+#[cfg(feature = "backup")]
+pub(super) use records::{export_messages, import_conversation, list_threads};
 #[cfg(feature = "seal")]
 pub use seal::ManagedSeal;
 #[cfg(feature = "seal")]
@@ -166,6 +168,10 @@ pub struct StoredChatMessage {
     /// for a message this identity wrote: how far it got. absent on a message received.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<ChatMessageStatus>,
+    /// for a message this identity wrote that is `sent` but not delivered: the ids of the apps
+    /// whose relay holds it for the recipient. empty once the recipient has it.
+    #[serde(rename = "heldBy", default, skip_serializing_if = "Vec::is_empty")]
+    pub held_by: Vec<String>,
 }
 
 impl StoredChatMessage {
@@ -183,6 +189,7 @@ impl StoredChatMessage {
             edited: None,
             deleted: None,
             status: None,
+            held_by: Vec::new(),
         }
     }
 
@@ -379,12 +386,13 @@ impl ChatCarrierEnvelope {
     }
 }
 
-/// how far a carrier got: handed to the device itself, or held for it (a relay).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// how far a carrier got: handed to the device itself, or held for it by relays (the ids of the
+/// apps whose relay acked, possibly none when the carrier does not know them).
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CarrierReceipt {
     Delivered,
-    Held,
+    Held(Vec<String>),
 }
 
 /// the only thing a carrier accepts; a plaintext value is not one. `Err` means not now (retried).
@@ -502,8 +510,9 @@ pub trait SealPort: Send + Sync {
     /// an item kept to open later is taken once its keeping is stored, and its chats come out of
     /// a later call, once.
     async fn open(&self, sealed: &Ciphertext, now: UnixMillis) -> OpenedItem;
-    /// this device's ticket bundles to offer a peer, as json.
-    async fn offer(&self, _now: UnixMillis) -> Vec<serde_json::Value> {
+    /// this device's ticket bundles to offer the peer device `to`, as json: its own tickets,
+    /// never another device's.
+    async fn offer(&self, _to: &PeerKey, _now: UnixMillis) -> Vec<serde_json::Value> {
         Vec::new()
     }
     /// `identity`'s active devices and the bundles that passed the carrier check; answers the
@@ -517,7 +526,8 @@ pub trait SealPort: Send + Sync {
     ) -> SealOutput {
         SealOutput::default()
     }
-    /// the devices among `devices` this seal holds no tickets of.
+    /// the devices among `devices` this seal holds no tickets of, or has not yet offered the
+    /// threads it asks to be added to again (R5).
     async fn lacking(&self, _devices: &[PeerKey]) -> Vec<PeerKey> {
         Vec::new()
     }

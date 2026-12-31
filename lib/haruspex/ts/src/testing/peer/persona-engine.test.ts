@@ -1,11 +1,17 @@
 import { expect, it, vi } from "vitest";
 
+import { createMemoryKnockStore } from "../../knock/memory.js";
+import type { KnockRecord } from "../../knock/types.js";
+import type { PeerKey } from "../../identity/index.js";
+import { PeerAdminError, type PeerAdmin } from "../../peer/admin.js";
+import type { JoinedApp } from "../../peer/joined-apps/schema.js";
 import { cast, createSeqIds } from "./cast.js";
 import { createManualClock } from "./clock.js";
 import { CHAT_CONTENT_TYPE, type ChatEvent, type StoredChatMessage } from "../../peer/chat.js";
 import { start } from "./persona.js";
+import { buildAddressWorld } from "./world.js";
 import { personaSchema } from "../world/persona.js";
-import { personaCommandNames } from "../world/world.generated.js";
+import { personaCommandNames, world as castWorld } from "../world/world.generated.js";
 
 function makePeer() {
   let requests: { id: string; status: string; person: { id: typeof cast.sluggo.key; name: string } }[] = [];
@@ -15,6 +21,7 @@ function makePeer() {
   const messages: StoredChatMessage[] = [];
   const decisions: { id: string; decision: string }[] = [];
   const addFriendCalls: string[] = [];
+  const manageFriendCalls: unknown[][] = [];
   const sent: string[] = [];
   const reactions: { thread: string; message: string; key: string; on: boolean }[] = [];
   const profileUpdates: Parameters<NonNullable<Parameters<typeof start>[0]["profile"]["update"]>>[0][] = [];
@@ -71,7 +78,8 @@ function makePeer() {
       addFriendCalls.push(key);
       return { ok: true };
     },
-    async manageFriend() {
+    async manageFriend(key, action, options) {
+      manageFriendCalls.push([key, action, options]);
       return { ok: true };
     },
     profile: {
@@ -85,6 +93,7 @@ function makePeer() {
     peer,
     decisions,
     addFriendCalls,
+    manageFriendCalls,
     sent,
     reactions,
     profileUpdates,
@@ -117,7 +126,7 @@ it("gates admission commands and never echoes a failed invite", async () => {
   const bot = start({
     ...peer,
     invites: { redeem },
-    access: { knockForApp },
+    access: { knockForApp, respondToKnock: vi.fn(), leaveApp: vi.fn() },
   }, persona({ chat: {
     behavior: "noReply", commands: { scope: "owner", enabled: ["/redeem-invite", "/ask-access"] },
   } }), createManualClock(), createSeqIds("admission"), { owner: cast.sluggo.key });
@@ -548,6 +557,13 @@ it("runs every shared roster, request and director command through the persona e
     await say("/decline all", "declined 2 friend requests");
     await say("/send-request fritzi", "sent a friend request to fritzi");
     await say(`/send-request ${owner.split(":")[1].toUpperCase()}`, `sent a friend request to ${owner}`);
+    await say("/unfriend fritzi keep", "i unfriended fritzi.");
+    await say("/block sluggo", "i blocked sluggo.");
+    await say("/block sluggo now", "i couldn't use /block.");
+    expect(source.manageFriendCalls).toEqual([
+      [cast.fritzi.key, "remove", "keep-chat"],
+      [cast.sluggo.key, "block", undefined],
+    ]);
     await say("/accept-next", "accept-next");
     await say("/state", "state: mode noreply, next answer accept");
     await say("/cast nowhere /help", "i don't know that cast member");
@@ -559,5 +575,110 @@ it("runs every shared roster, request and director command through the persona e
   } finally {
     await handle.close();
     await targetHandle.close();
+  }
+});
+
+// the twin of rust's `host_answers_app_asks_by_name_without_an_admin_writer`: the fixture resource
+// host keeps grants but has no admin dispatch, so the persona answers the app knocks themselves.
+// ts `respondToKnock` has no resource grant store yet, so the host answers through the fixture
+// host the way the `answerKnock` step does.
+it("host answers app asks by name without an admin writer", async () => {
+  const world = buildAddressWorld(["nancy", "sluggo", "rollo"], undefined, {
+    nancy: { resourcePolicies: { wall: { v: 1, knock: "anyone", memberInvites: false } } },
+  }, () => ({ knockStore: createMemoryKnockStore() }));
+  const { peers: { nancy, sluggo, rollo }, adapters, network, clock } = world;
+  const wall = world.resourceHosts.get("nancy")!;
+  const owner = cast.oona.key;
+  const personaOf = (name: "nancy" | "sluggo" | "rollo") => personaSchema.parse(castWorld.personas[name]);
+  const roster = (["sluggo", "rollo"] as const).map((name) => ({ name, key: cast[name].key, persona: personaOf(name) }));
+  const host = start({ ...nancy, access: { ...nancy.access, async respondToKnock(id, decision, options) {
+    const row = (await nancy.snapshot()).access.knocksIn.find((knock) => knock.id === id);
+    return wall.answer("wall", { decision, ...options }, row?.nodeId as PeerKey | undefined);
+  } } }, { ...personaOf("nancy"), friendRequest: undefined }, clock, createSeqIds("app-host-nancy"), { owner, cast: roster });
+  try {
+    for (const name of ["sluggo", "rollo"] as const) {
+      await adapters.nancy.run("addFriend", { to: name });
+      await network.settle();
+      await adapters[name].run("acceptRequest", { from: "nancy" });
+      await network.settle();
+      expect(await world.peers[name].access.knockForApp("wall", nancy.key, { kind: "resource", resourceId: "wall" }))
+        .toMatchObject({ ok: true });
+    }
+    await network.settle();
+    for (const [text, expected] of [
+      ["/deny-access wall rollo", "i denied 1 access request."],
+      ["/deny-access wall rollo", "i don't have a matching access request."],
+      ["/approve-access wall nobody", "i couldn't find that cast member or peer key."],
+      ["/approve-access wall all", "i approved 1 access request."],
+      ["/invite-link wall", "i don't manage wall."],
+      ["/state", "asks out 0, joined apps none."],
+    ]) {
+      const reply = await host.runCommand(owner, text);
+      expect(reply.endsWith(expected), `${text}: ${reply}`).toBe(true);
+    }
+    await network.settle();
+    const outcome = async (peer: typeof sluggo) => (await peer.snapshot()).access.knocksOut.map(({ status }) => status);
+    expect(await outcome(sluggo)).toEqual(["accepted"]);
+    expect(await outcome(rollo)).toEqual(["denied"]);
+  } finally {
+    await host.close();
+    await Promise.all([nancy.close(), sluggo.close(), rollo.close()]);
+  }
+});
+
+it("decides asks, makes invite links and removes members through the app admin", async () => {
+  const { peer } = makePeer();
+  const decide = vi.fn(async () => undefined);
+  const generate = vi.fn(async () => ["word-code"]);
+  const remove = vi.fn(async (id: string) => {
+    if (id === "root") throw new PeerAdminError("root_protected", "root is structural");
+  });
+  const request = (id: string, name: string, nodeId: string) =>
+    ({ id, name, nodeId, message: "", status: "pending" as const, createdAt: 1 });
+  const admin = {
+    requests: { list: async () => [request("r1", "yard 01", cast.sluggo.key), request("r2", "fritzi", cast.fritzi.key)], decide },
+    invites: { generate },
+    members: { list: async () => [
+      { id: "root", name: "oona", role: "root", status: "active" },
+      { id: "m1", name: "yard 01", role: "viewer", status: "active" },
+    ], remove },
+  } as unknown as PeerAdmin;
+  const leaveApp = vi.fn(async () => ({ ok: true as const }));
+  const bot = start({
+    ...peer,
+    admin: async ({ id }) => id === "wall" ? admin : Promise.reject(new PeerAdminError("not_admin", "not admin")),
+    access: { knockForApp: vi.fn(), respondToKnock: vi.fn(), leaveApp },
+    snapshot: async () => ({
+      ...await peer.snapshot(),
+      access: { knocksIn: [], knocksOut: [{ status: "pending" }, { status: "accepted" }] as KnockRecord[],
+        joinedApps: ["wall", "necropolis", "wall"].map((app) => ({ app })) as JoinedApp[] },
+    }),
+  }, persona({ chat: { behavior: "noReply", commands: { scope: "owner", enabled: [...personaCommandNames] } } }),
+  createManualClock(), createSeqIds("app-admin"), { owner: cast.oona.key });
+  try {
+    for (const [text, expected] of [
+      ["/approve-access wall yard-01 member", "i approved 1 access request."],
+      ["/deny-access wall all", "i denied 2 access requests."],
+      ["/approve-access wall all owner", "i couldn't use that role."],
+      ["/invite-link wall 3 member", `send this to a bot: /redeem-invite ${cast.nancy.key} wall word-code`],
+      ["/invite-link wall x", "i couldn't use that invite count."],
+      ["/invite-link elsewhere", "i don't manage elsewhere."],
+      ["/remove-member wall yard-01", "i removed yard-01 from wall."],
+      ["/remove-member wall oona", "i can't remove oona from wall."],
+      ["/remove-member wall nobody", "i couldn't find that member."],
+      [`/leave-app ${cast.fritzi.key} wall`, "i left wall."],
+      ["/leave-app nowhere wall", "i couldn't find that app host."],
+      ["/state", "state: mode noreply, next answer none, pending incoming 0, outgoing 0, asks out 1, joined apps necropolis, wall."],
+    ]) {
+      expect(await bot.runCommand(cast.oona.key, text), text).toBe(`okay ${expected}`);
+    }
+    expect(decide.mock.calls).toEqual([
+      ["r1", { kind: "accept", role: "member" }], ["r1", { kind: "deny" }], ["r2", { kind: "deny" }],
+    ]);
+    expect(generate).toHaveBeenCalledWith({ role: "member", count: 1, expiresHours: 24, uses: 3 });
+    expect(remove.mock.calls).toEqual([["m1"], ["root"]]);
+    expect(leaveApp).toHaveBeenCalledWith(cast.fritzi.key, "wall");
+  } finally {
+    await bot.close();
   }
 });

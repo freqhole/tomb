@@ -337,10 +337,50 @@ async fn configured_contract(store: Arc<dyn KnockStore>, allowed: bool) {
     assert_eq!(store.merge_knock(incoming).await.is_ok(), allowed);
 }
 
+/// a pending inbound knock's text can be replaced; a decided or outbound one cannot.
+async fn replace_text_contract(store: Arc<dyn KnockStore>) {
+    let pending = create(store.as_ref(), "replace-peer", 100).await;
+    let card = Some(serde_json::json!({ "app": "garden", "bio": "full" }));
+    assert!(store
+        .replace_pending_text(pending.id, "full text".into(), card.clone())
+        .await
+        .unwrap());
+    let row = store.get_knock(pending.id).await.unwrap().unwrap();
+    assert_eq!((row.message.as_str(), row.metadata), ("full text", card));
+    assert!(!store
+        .replace_pending_text(Uuid::new_v4(), "x".into(), None)
+        .await
+        .unwrap());
+    store
+        .reject_decision(pending.id, decision(KnockStatus::Denied, "host", 101))
+        .await
+        .unwrap();
+    assert!(!store
+        .replace_pending_text(pending.id, "later".into(), None)
+        .await
+        .unwrap());
+    let outbound = store
+        .create_knock(
+            "replace-host",
+            KnockDirection::Outbound,
+            KnockScope::Browse,
+            String::new(),
+            100,
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(!store
+        .replace_pending_text(outbound.id, "x".into(), None)
+        .await
+        .unwrap());
+}
+
 async fn run_suite(store: Arc<dyn KnockStore>) {
     common_contract(Arc::clone(&store)).await;
     retry_contract(Arc::clone(&store)).await;
     malformed_history_contract(Arc::clone(&store)).await;
+    replace_text_contract(Arc::clone(&store)).await;
     concurrent_contract(store).await;
 }
 

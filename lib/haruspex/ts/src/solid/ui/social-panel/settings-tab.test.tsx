@@ -83,6 +83,28 @@ it.each(["eraseDevice", "destroyIdentity", "wipeLocal"] as const)("routes %s to 
   }
 });
 
+it("offers to erase this device's data after a refusal barred its restore", async () => {
+  const world = await buildDeviceWorld({ name: "settings refused", cast: ["nancy"], peers: {}, steps: [] });
+  const nancy = world.peers.nancy;
+  const snapshot = await nancy.snapshot();
+  const view = { ...snapshot, devices: { ...snapshot.devices, recovery: "no_longer_works" as const } };
+  const command = vi.spyOn(nancy.devices, "wipeLocal").mockResolvedValue({
+    ok: true, value: { notified: [], backup: [], wiped: true },
+  });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <SettingsTab view={view} panel={{ peer: nancy }}
+    run={async work => (await work()).ok} profile={() => null} update={() => {}} />, host);
+  try {
+    host.querySelector<HTMLButtonElement>('[data-settings-row="erase"]')!.click();
+    button(host, "erase this device's data").click();
+    expect(command).toHaveBeenCalledOnce();
+  } finally {
+    dispose();
+    host.remove();
+    await nancy.close();
+  }
+});
+
 it("lists devices, confirms removal, and accepts a link offer", async () => {
   const world = await buildDeviceWorld({
     name: "settings devices", cast: ["nancy", "nancy.phone", "nancy.tablet"],

@@ -112,7 +112,8 @@ impl Seal {
             .and_then(|book| book.lineage.iter().position(|state| state == &parent))
         else {
             if self.book.threads[&thread].expired_ids.contains(&parent) {
-                self.resync(&thread, now, effects);
+                let peer = self.book.threads[&thread].peer.clone();
+                self.resync(&thread, &peer, now, effects);
                 effects.taken.push(item.id.clone());
                 return Fate::Taken;
             }
@@ -327,7 +328,25 @@ impl Seal {
                 record,
             });
         }
+        self.track_joined(thread, now);
         self.settle(now, &mut Effects::default());
+    }
+
+    /// D48: when each current member of `thread` was first seen in it; a device that left and
+    /// came back is seen again from now, so it is never sent what was sealed before.
+    pub(super) fn track_joined(&mut self, thread: &str, now: u64) {
+        let Some(members) = unhex(thread).and_then(|id| self.device.members(&id).ok()) else {
+            return;
+        };
+        if let Some(book) = self.book.threads.get_mut(thread) {
+            book.joined
+                .retain(|device, _| members.iter().any(|member| member.device == *device));
+            book.readds
+                .retain(|device, _| members.iter().any(|member| member.device == *device));
+            for member in members {
+                book.joined.entry(member.device).or_insert(now);
+            }
+        }
     }
 
     fn revert_to(&mut self, thread: &str, state_at: usize) -> Result<(), SealError> {
@@ -422,7 +441,7 @@ impl Seal {
         match self.device.merge_own_with_record(&thread_id, now) {
             Ok((epoch, record)) => {
                 self.remember_merge(&intent.thread, &intent.hash, &parent, now, undo, record);
-                self.merged_own(
+                let readded = self.merged_own(
                     &intent.thread,
                     &intent.op,
                     intent.built_on_epoch,
@@ -430,6 +449,7 @@ impl Seal {
                     epoch,
                     effects,
                 );
+                self.resend_to_readded(&intent.thread, &readded, now, effects);
                 Ok(())
             }
             Err(error) => {
@@ -495,7 +515,8 @@ impl Seal {
         }
     }
 
-    pub(super) fn resync(&mut self, thread: &str, now: u64, effects: &mut Effects) {
+    /// R5: forgets the thread and asks to be added to it again, the ask counted against `by`.
+    pub(super) fn resync(&mut self, thread: &str, by: &str, now: u64, effects: &mut Effects) {
         let Some(id) = unhex(thread) else { return };
         if let Some(book) = self.book.threads.get_mut(thread) {
             book.archived = true;
@@ -518,7 +539,7 @@ impl Seal {
             effects.taken.push(orphan.item.id);
         }
         self.drop_thread_work(thread, effects);
-        self.book.resync.insert(thread.to_string());
+        self.book.ask_resync(thread, by, now);
         effects.emit.push(Notice::ThreadState {
             thread: thread.to_string(),
             state: "resync".into(),
@@ -532,7 +553,7 @@ impl Seal {
 
     pub(super) fn resync_behind(&mut self, now: u64, effects: &mut Effects) {
         let timeout = self.options.behind_timeout_ms;
-        let mut due: std::collections::BTreeSet<String> = self
+        let mut due: std::collections::BTreeMap<String, String> = self
             .book
             .threads
             .iter()
@@ -542,7 +563,7 @@ impl Seal {
                         .behind_since
                         .is_some_and(|since| since.saturating_add(timeout) <= now)
             })
-            .map(|(id, _)| id.clone())
+            .map(|(id, book)| (id.clone(), book.peer.clone()))
             .collect();
         for orphan in &self.book.orphans {
             if orphan.seen_at.saturating_add(timeout) > now {
@@ -552,11 +573,13 @@ impl Seal {
                 continue;
             };
             if self.device.epoch(&envelope.thread).is_none() {
-                due.insert(hex(&envelope.thread));
+                let thread = hex(&envelope.thread);
+                let peer = self.thread_peer(&thread).unwrap_or_default().to_string();
+                due.entry(thread).or_insert(peer);
             }
         }
-        for thread in due {
-            self.resync(&thread, now, effects);
+        for (thread, by) in due {
+            self.resync(&thread, &by, now, effects);
         }
     }
 }

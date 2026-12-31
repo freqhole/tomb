@@ -41,6 +41,18 @@ export function RequestCardSide(props: { at?: number; status?: JSX.Element }) {
 // the most destructive first (it sits at the start of the row), accept last at the end.
 const actions: readonly FriendRequestAction[] = ["block", "decline", "ignore", "accept"]; // needs: peer.ignoreRequest
 
+const MUTUAL_NAMES_SHOWN = 3;
+
+/** "also knows" with up to three of the user's own names for their friends, then how many more. */
+export function MutualFriends(props: { names: readonly string[]; class?: string }) {
+  const t = useT();
+  const more = () => props.names.length - MUTUAL_NAMES_SHOWN;
+  return <p class={joinClasses("hx-request-card__detail", props.class)}>
+    {t("requests-card-mutual-friends", { names: props.names.slice(0, MUTUAL_NAMES_SHOWN).join(", ") })}
+    <Show when={more() > 0}>{" "}{t("requests-card-mutual-more", { count: more() })}</Show>
+  </p>;
+}
+
 export function RequestCard(props: RequestCardProps) {
   const t = useT();
   const profiles = useContext(PersonProfiles);
@@ -63,7 +75,7 @@ export function RequestCard(props: RequestCardProps) {
           <p class="hx-request-card__detail">{t(relayed() ? "requests-card-arrived-relay" : "requests-card-arrived-direct")}</p>
         </Show>
         <Show when={mutualFriends()?.length ? mutualFriends() : undefined}>
-          {names => <p class={joinClasses("hx-request-card__detail", props.classes?.mutualFriends)}>{t("requests-card-mutual-friends", { names: names().join(", ") })}</p>}
+          {names => <MutualFriends names={names()} class={props.classes?.mutualFriends} />}
         </Show>
         <Show when={sharedApps()}>{shared => <Inline gap="xs">
           <span>{t("requests-card-apps-unverified")}</span>

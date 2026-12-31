@@ -7,7 +7,9 @@
 //! assumption (CHAT): pending CHAT-ORDER (HP-1): the whole intent life cycle of R4.
 
 use super::book::{Gated, Intent, IntentOut, IntentState, Op, StoredTicket, ThreadUndo};
-use super::types::{AckResult, Effects, Gate, IntentPolicy, Notice, OutId, DEFAULT_TTL_MS};
+use super::types::{
+    AckResult, DeviceKey, Effects, Gate, IntentPolicy, Notice, OutId, DAY_MS, DEFAULT_TTL_MS,
+};
 use super::Seal;
 use crate::seal::error::SealError;
 use crate::seal::model::{unhex, DeviceRef, Envelope, Ticket};
@@ -106,16 +108,17 @@ impl Seal {
                         .cloned()
                         .unwrap_or_default();
                     self.remember_merge(thread, &hash, &parent, now, undo, record);
-                    self.merged_own(thread, &op, epoch, &hash, merged, effects);
+                    let readded = self.merged_own(thread, &op, epoch, &hash, merged, effects);
+                    if let Some(mut welcome) = staged.welcome {
+                        welcome.state_ids = self.welcome_lineage(thread, &hash);
+                        self.welcome(effects, &welcome, &new, Vec::new());
+                    }
+                    self.resend_to_readded(thread, &readded, now, effects);
                 }
                 Err(error) => {
                     effects.errors.push(error);
                     return false;
                 }
-            }
-            if let Some(mut welcome) = staged.welcome {
-                welcome.state_ids = self.welcome_lineage(thread, &hash);
-                self.welcome(effects, &welcome, &new, Vec::new());
             }
             return true;
         }
@@ -162,6 +165,7 @@ impl Seal {
     }
 
     /// after this device's own commit was merged: remember it (R3 forks), and finish its op.
+    /// returns the devices it added again (R5), whose retained messages go out after the welcome.
     pub(super) fn merged_own(
         &mut self,
         thread: &str,
@@ -170,8 +174,9 @@ impl Seal {
         hash: &str,
         epoch: u64,
         effects: &mut Effects,
-    ) {
+    ) -> Vec<DeviceKey> {
         let keep = self.options.retention_epochs.saturating_add(1);
+        let mut readded = Vec::new();
         if let Some(book) = self.book.threads.get_mut(thread) {
             let lineage = &mut book.lineage;
             if let Some(state_id) = unhex(hash) {
@@ -182,11 +187,14 @@ impl Seal {
             }
             if let Op::Readd { device } = op {
                 book.readd.remove(device);
+                readded.push(device.clone());
             }
 
             if let Op::Change { adds, .. } = op {
                 for device in adds {
-                    book.readd.remove(device);
+                    if book.readd.remove(device).is_some() {
+                        readded.push(device.clone());
+                    }
                 }
             }
         }
@@ -195,6 +203,26 @@ impl Seal {
                 thread: thread.to_string(),
                 epoch,
             });
+        }
+        readded
+    }
+
+    /// R5 with R8: each device added again gets the thread's retained messages, sealed again.
+    /// D48: the re-add is counted for the device's daily limit.
+    pub(super) fn resend_to_readded(
+        &mut self,
+        thread: &str,
+        devices: &[DeviceKey],
+        now: u64,
+        effects: &mut Effects,
+    ) {
+        for device in devices {
+            if let Some(book) = self.book.threads.get_mut(thread) {
+                let times = book.readds.entry(device.clone()).or_default();
+                times.retain(|at| at.saturating_add(DAY_MS) > now);
+                times.push(now);
+            }
+            self.resend_to(thread, device, effects);
         }
     }
 

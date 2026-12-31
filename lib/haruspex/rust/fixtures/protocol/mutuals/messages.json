@@ -1,0 +1,65 @@
+{
+  "comment": "the haruspex:mutuals-query and haruspex:mutuals-reply kinds through the additional-kinds registry, read by rust and ts. a case with `items` gets `input.items` built before decoding: `count` copies of `ticket`, the first one with `first` merged over it (keys of `first` replace or add). a valid case decodes and re-encodes to its built input, an invalid case is rejected, an unsupported case is a later `v` the reader does not know (decoded as unsupported, never answered). `ticket` is the one in social/mutuals-ticket.json.",
+  "ticket": {
+    "v": 1,
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "handle": "HsOxR-wJLb5qzoehM79sR7-tirtP9M338FoCEHlr-ik",
+    "exp": 1767312000000,
+    "sig": { "suite": "ed25519-v1", "value": "Zxv0WvLTDJA4km5XHZ-3NMYucq2l_Gi_jj8F3cCULIiD01xoaqkYI0VUuUpABlEIZ-3bvYolQXjyYDx4hxbWDA" }
+  },
+  "valid": [
+    { "name": "a query of 16 tickets", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "mutuals-1" }, "items": { "count": 16 } },
+    {
+      "name": "a reply of 16 answers",
+      "input": {
+        "type": "haruspex:mutuals-reply", "v": 1, "requestId": "mutuals-1",
+        "known": [false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false]
+      }
+    }
+  ],
+  "invalid": [
+    { "name": "15 items", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "mutuals-1" }, "items": { "count": 15 } },
+    { "name": "17 items", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "mutuals-1" }, "items": { "count": 17 } },
+    { "name": "an extra field", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "mutuals-1", "hint": "fritzi" }, "items": { "count": 16 } },
+    { "name": "a ticket with an extra field", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "mutuals-1" }, "items": { "count": 16, "first": { "who": "fritzi" } } },
+    { "name": "a ticket of another version", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "mutuals-1" }, "items": { "count": 16, "first": { "v": 2 } } },
+    { "name": "a nonce of 15 bytes", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "mutuals-1" }, "items": { "count": 16, "first": { "nonce": "AAECAwQFBgcICQoLDA0O" } } },
+    { "name": "a padded handle", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "mutuals-1" }, "items": { "count": 16, "first": { "handle": "HsOxR-wJLb5qzoehM79sR7-tirtP9M338FoCEHlr-ik=" } } },
+    { "name": "a handle with non-canonical trailing bits", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "mutuals-1" }, "items": { "count": 16, "first": { "handle": "HsOxR-wJLb5qzoehM79sR7-tirtP9M338FoCEHlr-ij" } } },
+    { "name": "a negative exp", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "mutuals-1" }, "items": { "count": 16, "first": { "exp": -1 } } },
+    { "name": "a fractional exp", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "mutuals-1" }, "items": { "count": 16, "first": { "exp": 1.5 } } },
+    { "name": "an empty request id", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "" }, "items": { "count": 16 } },
+    { "name": "a request id of 65 characters", "input": { "type": "haruspex:mutuals-query", "v": 1, "requestId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }, "items": { "count": 16 } },
+    {
+      "name": "a reply of 15 answers",
+      "input": {
+        "type": "haruspex:mutuals-reply", "v": 1, "requestId": "mutuals-1",
+        "known": [false, false, true, false, false, false, false, false, false, false, false, false, false, false, false]
+      }
+    },
+    {
+      "name": "a reply answer that is not a boolean",
+      "input": {
+        "type": "haruspex:mutuals-reply", "v": 1, "requestId": "mutuals-1",
+        "known": [1, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false]
+      }
+    },
+    {
+      "name": "a reply with an extra field",
+      "input": {
+        "type": "haruspex:mutuals-reply", "v": 1, "requestId": "mutuals-1", "names": ["fritzi"],
+        "known": [false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false]
+      }
+    }
+  ],
+  "unsupported": [
+    { "name": "a query from a later version", "input": { "type": "haruspex:mutuals-query", "v": 2, "requestId": "mutuals-1" }, "items": { "count": 16 } },
+    {
+      "name": "a reply from a later version",
+      "input": {
+        "type": "haruspex:mutuals-reply", "v": 2, "requestId": "mutuals-1",
+        "known": [false, false, false, true, false, false, false, false, false, false, false, false, false, false, false, false]
+      }
+    }
+  ]
+}

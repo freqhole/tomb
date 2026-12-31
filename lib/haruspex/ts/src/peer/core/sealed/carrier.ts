@@ -66,10 +66,10 @@ export function createWireCarrier(ctx: CoreContext, greet: Greet): CiphertextCar
         ttlMs: relayKind(item.kind)?.caps.defaultTtlMs ?? 0, payload,
       }).catch(() => {
         log.warn("relay-failed", "relay delivery failed", { reason: "failed" });
-        return 0;
+        return [];
       });
-      if (!held) log.warn("delivery-refused", "sealed item not accepted", { reason: "unavailable" });
-      return held > 0 ? { ok: true, receipt: "held" } : { ok: false, reason: "no device or relay took the item" };
+      if (!held.length) log.warn("delivery-refused", "sealed item not accepted", { reason: "unavailable" });
+      return held.length ? { ok: true, receipt: "held", heldBy: held } : { ok: false, reason: "no device or relay took the item" };
     },
   };
 }

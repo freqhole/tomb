@@ -1,0 +1,20 @@
+{
+  "name": "sent-invites-do-not-block-received-invites",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "peers": { "nancy": { "limits": { "pendingInvites": 1 } } },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "fritzi", "do": "createGroup", "args": { "name": "book club" } },
+    { "peer": "fritzi", "do": "inviteToGroup", "args": { "name": "book club", "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "groups": { "invites": [{ "name": "book club", "owner": "fritzi" }] } } }
+  ]
+}

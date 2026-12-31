@@ -6,6 +6,7 @@ import { decodeShareToken, extractShareToken } from "../../../share/codec.js";
 import { createRemotePeer, type BridgeRequest } from "../../../peer/remote.js";
 import { RecordIdSchema, UnixMillisSchema } from "../../../social/core/primitives.js";
 import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
+import { makeAdminRequestTrust } from "../../../testing/fixtures/knock-fixtures.js";
 import { cast } from "../../../testing/peer/cast.js";
 import type { AppDirectory, AppView } from "./app-directory.js";
 import { createPeerAppDirectory, createPeerInviteDirectory } from "./peer-invite-directory.js";
@@ -146,12 +147,11 @@ describe("createPeerInviteDirectory", () => {
           message: "please let me in",
           status: "pending",
           createdAt: 1,
-          trust: {
+          trust: makeAdminRequestTrust({
             requesterIdentity: "identity-key-from-authority",
-            friend: false,
             otherApps: [{ app: "archive", role: "member" }],
             newIdentity: true,
-          },
+          }),
         }]),
       },
       members: {},

@@ -32,12 +32,25 @@ use crate::peer::Stream;
 struct Session {
     relay_agreed: bool,
     relay_app_info: bool,
+    /// the dedicated exchange that puts or pulls sealed admission copies.
+    relay_admission: bool,
     avatar_agreed: bool,
     groups_agreed: bool,
     inbox_agreed: bool,
     /// both sides advertised the ticket exchange; sealed items may come direct.
     sealed_agreed: bool,
     started: bool,
+}
+
+/// a hello that opens the dedicated admission exchange with a relay hub.
+fn admission_hello(capabilities: &crate::protocol::Capabilities) -> bool {
+    capabilities
+        .features
+        .contains_key(super::relay::RELAY_ADMISSION_FEATURE)
+        && capabilities
+            .features
+            .get(crate::protocol::RELAY_ITEMS_FEATURE)
+            .is_some_and(|version| *version >= 2)
 }
 
 impl Context {
@@ -187,6 +200,22 @@ impl Context {
             }
             return Ok(None);
         }
+        if let WireMessage::Mutuals(message) = wire {
+            let answered = match (&sender, message) {
+                (Sender::Friend(asker), Some(query)) if opening => {
+                    self.answer_mutuals(asker, frame.len(), query, stream)
+                        .await?
+                }
+                // a later version is understood as one and left unanswered.
+                (Sender::Friend(_), None) if opening => true,
+                _ => false,
+            };
+            if !answered {
+                self.drop_frame(frame);
+            }
+            stream.close();
+            return Ok(None);
+        }
         if let WireMessage::App { app, body } = wire {
             let verified = match sender {
                 Sender::Friend(identity) => Some(identity),
@@ -251,7 +280,7 @@ impl Context {
                     .refuses_version(&from, message.message_type(), stream, false)
                     .await
                 && self
-                    .receive_knock(&from, is_friend, device, *message, stream)
+                    .receive_knock(&from, is_friend, device, *message, Some(stream), None)
                     .await?
             {
                 return Ok(None);
@@ -333,9 +362,19 @@ impl Context {
                                 .is_some_and(|version| *version >= 2)))
                 || session.relay_app_info
                     && matches!(&wire, WireMessage::Relay(RelayMessage::Info { .. })));
+        // an applicant hands a sealed request to a relay hub it may not know, and an authority
+        // pulls the copies addressed to it; neither exchange admits the dialler as a contact.
+        let admission_exchange = !sibling
+            && (opening
+                && matches!(&wire, WireMessage::Core(message)
+                    if matches!(message.as_ref(), CoreMessage::Hello { capabilities, .. }
+                        if admission_hello(capabilities)))
+                || session.relay_admission
+                    && matches!(&wire, WireMessage::Relay(RelayMessage::Put { kind, .. })
+                        if kind == crate::relay::admission::KIND));
         let silent = if sibling {
             true
-        } else if relay_info_exchange {
+        } else if relay_info_exchange || admission_exchange {
             let snapshot = self.read(self.scope([&from])).await?;
             if snapshot.edges.iter().any(|edge| {
                 edge.deleted_at.is_none()
@@ -472,7 +511,10 @@ impl Context {
                     }
                 };
             }
-            WireMessage::Admin(_) | WireMessage::AppMembership(_) | WireMessage::App { .. } => {
+            WireMessage::Admin(_)
+            | WireMessage::AppMembership(_)
+            | WireMessage::Mutuals(_)
+            | WireMessage::App { .. } => {
                 unreachable!("app requests are admitted before peer dispatch")
             }
             WireMessage::Other | WireMessage::Devices(_) => {
@@ -482,7 +524,7 @@ impl Context {
             #[cfg(feature = "seal")]
             WireMessage::SealTickets(message) => {
                 if session.sealed_agreed {
-                    super::sealed::answer(self, from, stream, message).await?;
+                    super::sealed::answer(self, from, device, stream, message).await?;
                 } else {
                     stream.close();
                 }
@@ -523,6 +565,7 @@ impl Context {
                         .features
                         .get(crate::protocol::RELAY_ITEMS_FEATURE)
                         .is_some_and(|version| *version >= 2);
+                session.relay_admission = !sibling && admission_hello(&capabilities);
                 self.observe_version(from, &capabilities);
                 session.relay_agreed = !sibling
                     && super::relay::relay_configured(self)
@@ -566,9 +609,10 @@ impl Context {
                 if !silent && self.options.knock_store.is_some() {
                     self.fire(super::timers::Timer::KnockRefresh(from.clone()));
                 }
-                if !capabilities
-                    .features
-                    .contains_key(super::relay::RELAY_APP_INFO_FEATURE)
+                if !session.relay_admission
+                    && !capabilities
+                        .features
+                        .contains_key(super::relay::RELAY_APP_INFO_FEATURE)
                     && capabilities
                         .features
                         .get(crate::protocol::RELAY_ITEMS_FEATURE)
@@ -601,7 +645,14 @@ impl Context {
                             .refuses_version(from, RELAY_PULL_FEATURE, stream, silent)
                             .await
                     {
-                        super::relay::serve_target(self, from, device, stream).await?;
+                        super::relay::serve_target(
+                            self,
+                            from,
+                            device,
+                            stream,
+                            session.relay_admission,
+                        )
+                        .await?;
                         return Ok(true);
                     }
                     stream.close();
@@ -677,9 +728,14 @@ impl Context {
                     )
                     .map_err(PeerError::Invalid)?;
                     let request_id = id.as_str().to_owned();
-                    let apps = match &message {
-                        CoreMessage::FriendRequest { apps, .. } => apps.as_ref(),
-                        _ => None,
+                    let (apps, mutuals) = match &message {
+                        CoreMessage::FriendRequest { apps, ext, .. } => (
+                            apps.as_ref(),
+                            ext.as_ref().and_then(|ext| {
+                                ext.get_raw(crate::social::mutuals::MUTUALS_TICKET_KEY)
+                            }),
+                        ),
+                        _ => (None, None),
                     };
                     let result = match self.prove_direct(from, device, &evidence, event).await? {
                         Ok(proved) => {
@@ -694,7 +750,7 @@ impl Context {
                                 }
                             }
                             self.social()
-                                .receive_verified_direct(&scope, proved, now, &ids, apps)
+                                .receive_verified_direct(&scope, proved, now, &ids, apps, mutuals)
                                 .await
                         }
                         Err(error) => Err(error),
@@ -770,6 +826,10 @@ impl Context {
                                 if let Err(error) = self.beat_to(&mut state, from).await {
                                     self.finding("presence_send_failed", error);
                                 }
+                                self.greet_friend(from, Some(device));
+                            }
+                            if incoming_request && !silent {
+                                self.ask_mutuals(None);
                             }
                             return Ok(!silent);
                         }

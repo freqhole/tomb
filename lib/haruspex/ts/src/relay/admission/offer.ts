@@ -6,8 +6,8 @@
 import { z } from "zod";
 
 import { peerKeyText, SignatureWireSchema } from "../../devices/schema.js";
-import { fromBase64url } from "../../identity/foundation/base64url.js";
-import type { Signature } from "../../identity/signing.js";
+import { base64url, fromBase64url } from "../../identity/foundation/base64url.js";
+import type { Signature, Signer } from "../../identity/signing.js";
 import { verifySignature } from "../../identity/verify-signature.js";
 import { canonicalJson } from "../../record/canonical.js";
 import type { Result } from "../../social/core/contracts.js";
@@ -45,7 +45,7 @@ export interface Offer {
 const refuse = (error: AdmissionRefusal) => ({ ok: false, error }) as const;
 
 // rust serializes these statements with snake_case fields and the key as an array of numbers.
-function recipientBytes({ scope, suite, publicKey, generation, validUntilMs }: Offer["recipient"]) {
+export function recipientBytes({ scope, suite, publicKey, generation, validUntilMs }: Offer["recipient"]) {
   if (suite !== ADMISSION_SUITE || generation < 1 || !Number.isSafeInteger(generation) ||
       !Number.isSafeInteger(validUntilMs)) return undefined;
   return canonicalJson({ domain: RECIPIENT_DOMAIN, statement: {
@@ -53,7 +53,7 @@ function recipientBytes({ scope, suite, publicKey, generation, validUntilMs }: O
   } });
 }
 
-function delegationBytes({ scope, relay, validUntilMs }: Offer["delegation"]) {
+export function delegationBytes({ scope, relay, validUntilMs }: Offer["delegation"]) {
   if (!Number.isSafeInteger(validUntilMs)) return undefined;
   return canonicalJson({ domain: DELEGATION_DOMAIN, statement: { scope, relay, valid_until_ms: validUntilMs } });
 }
@@ -96,4 +96,18 @@ export async function decodeOffer(text: string, scope: Scope, nowMs: number): Pr
     ok: true,
     value: { recipient, recipientSig: token.recipientSig, delegation, delegationSig: token.delegationSig, validUntilMs },
   };
+}
+
+/** signs both statements and encodes the token; `sign` must be the scope endpoint's identity key. */
+export async function issueOffer(
+  recipient: Offer["recipient"], delegation: Offer["delegation"], sign: Signer["sign"],
+): Promise<string | undefined> {
+  const signed = [recipientBytes(recipient), delegationBytes(delegation)] as const;
+  if (signed[0] === undefined || signed[1] === undefined) return undefined;
+  const [recipientSig, delegationSig] = [await sign(signed[0]), await sign(signed[1])];
+  return base64url(canonicalJson({
+    v: 1, suite: recipient.suite, publicKey: base64url(recipient.publicKey), generation: recipient.generation,
+    validUntilMs: recipient.validUntilMs, recipientSig, relayApp: delegation.relay.app, relayKey: delegation.relay.key,
+    delegationValidUntilMs: delegation.validUntilMs, delegationSig,
+  }));
 }

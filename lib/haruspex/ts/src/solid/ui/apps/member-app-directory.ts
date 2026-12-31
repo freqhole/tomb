@@ -1,8 +1,9 @@
-import { createMemo, createResource, type Accessor } from "solid-js";
+import { createMemo, createResource, createSignal, onCleanup, type Accessor } from "solid-js";
+import type { PeerInbox } from "../../../inbox/read-model/contracts.js";
 import type { LocalPeer, PeerApps, PeerResult, PeerSnapshot } from "../../../peer/peer.js";
 import { logger } from "../../../log.js";
 import { parsePeerKey } from "../../../identity/foundation/index.js";
-import type { AppDirectory, AppView } from "./app-directory.js";
+import type { AppAddedView, AppDirectory, AppView } from "./app-directory.js";
 
 const log = logger("solid.apps.membership");
 const memberPrefix = "member:";
@@ -18,11 +19,28 @@ export const isMemberAppRowId = (id: string): boolean => memberAppRoute(id) !== 
 
 export function createMemberAppDirectory(
   snapshot: Accessor<Pick<PeerSnapshot, "access" | "friendHostedApps">>,
-  peer: { apps?: PeerApps; access?: LocalPeer["access"] },
+  peer: { apps?: PeerApps; access?: LocalPeer["access"]; inbox?: PeerInbox },
   nameOf: (authority: string) => string | undefined,
   run: (command: () => Promise<PeerResult>) => Promise<boolean>,
 ) {
   const access = () => snapshot().access;
+  // app-added notices not yet dismissed; each names the authority that sent it and the app.
+  const addedSource = peer.inbox?.list({ kind: "app-added", state: ["unread", "read"] });
+  const [addedRows, setAddedRows] = createSignal(addedSource?.items() ?? []);
+  if (addedSource) onCleanup(addedSource.subscribe(() => setAddedRows(addedSource.items())));
+  const added = createMemo(() => {
+    const rows = new Map<string, { app: string; authority: string; view: AppAddedView }>();
+    for (const row of addedRows()) {
+      const key = row.from && parsePeerKey(row.from.id);
+      if (!key?.ok || !row.app || !row.from) continue;
+      const id = memberAppRowId(key.peer_key, row.app);
+      if (!rows.has(id)) {
+        rows.set(id, { app: row.app, authority: key.peer_key,
+          view: { by: row.from, at: row.createdAt, unread: row.state === "unread" } });
+      }
+    }
+    return rows;
+  });
   const hosted = createMemo(() => {
     const rows = new Map<string, { app: string; authority: string; title: string }>();
     for (const [authority, apps] of Object.entries(snapshot().friendHostedApps ?? {})) {
@@ -59,16 +77,28 @@ export function createMemberAppDirectory(
       }
     },
   );
-  const apps = createMemo(() => new Map(Array.from(entries(), ([id, membership]): [string, AppView] => {
-    const registration = registrations.latest?.find(app => app.id === membership.app && app.relay?.key === membership.authority);
-    return [id, {
-      ...registration,
-      id,
-      name: membership.title ?? hosted().get(id)?.title ?? registration?.name ?? membership.app,
-      authority: nameOf(membership.authority) ?? membership.authority,
-      access: membership.access,
-    }];
-  })));
+  const apps = createMemo(() => {
+    const views = new Map(Array.from(entries(), ([id, membership]): [string, AppView] => {
+      const registration = registrations.latest?.find(app => app.id === membership.app && app.relay?.key === membership.authority);
+      return [id, {
+        ...registration,
+        id,
+        name: membership.title ?? hosted().get(id)?.title ?? registration?.name ?? membership.app,
+        authority: nameOf(membership.authority) ?? membership.authority,
+        access: membership.access,
+        ...added().has(id) && { added: added().get(id)!.view },
+      }];
+    }));
+    // an admin's grant lets this person in without a joined row; the notice still names the app.
+    for (const [id, row] of added()) {
+      if (views.has(id)) continue;
+      views.set(id, {
+        id, name: hosted().get(id)?.title ?? row.app, authority: nameOf(row.authority) ?? row.authority,
+        access: "member", added: row.view,
+      });
+    }
+    return views;
+  });
   const unjoined = (id: string, row: { app: string; authority: string; title?: string }): AppView => ({
     id, name: row.title ?? row.app, authority: nameOf(row.authority) ?? row.authority, access: "none",
   });

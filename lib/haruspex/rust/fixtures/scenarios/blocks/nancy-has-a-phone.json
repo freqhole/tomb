@@ -1,0 +1,8 @@
+{
+  "name": "nancy-has-a-phone",
+  "cast": ["nancy", "nancy.phone"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone" }
+  },
+  "steps": []
+}

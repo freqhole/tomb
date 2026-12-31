@@ -166,8 +166,8 @@ export function createChatScenario(
       })),
       ...(page && {
         page: {
-          items: page.items.map(({ id, author, text, sentAt, status, reply, reactions }) => ({
-            id, from: nameOf(author), text, at: sentAt, status: status ?? null,
+          items: page.items.map(({ id, author, text, sentAt, status, heldBy, reply, reactions }) => ({
+            id, from: nameOf(author), text, at: sentAt, status: status ?? null, heldBy: (heldBy ?? []).join(","),
             ...(reply && { reply }), reactions: reactions ?? [],
           })),
           // the page's order as one value, since an expected list matches in any order.

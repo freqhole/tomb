@@ -1,0 +1,33 @@
+{
+  "name": "four-friends-ask-host-answers-by-name",
+  "cast": ["nancy", "sluggo", "fritzi", "butch", "irma"],
+  "use": [
+    "nancy-and-sluggo-are-friends",
+    "nancy-and-fritzi-are-friends",
+    "nancy-and-butch-are-friends",
+    "nancy-and-irma-are-friends"
+  ],
+  "steps": [
+    {"peer":"sluggo","do":"knock","args":{"to":"nancy","scope":{"kind":"browse"}}},
+    {"peer":"fritzi","do":"knock","args":{"to":"nancy","scope":{"kind":"browse"}}},
+    {"peer":"butch","do":"knock","args":{"to":"nancy","scope":{"kind":"browse"}}},
+    {"peer":"irma","do":"knock","args":{"to":"nancy","scope":{"kind":"browse"}}},
+    {"peer":"nancy","expect":{"access":{"knocksIn":["pending","pending","pending","pending"],"inboxKnocks":4}}},
+    {"offline":"butch"},
+    {"peer":"nancy","do":"answerKnock","args":{"from":"irma","decision":"accept"}},
+    {"peer":"nancy","do":"answerKnock","args":{"from":"fritzi","decision":"deny"}},
+    {"peer":"nancy","do":"answerKnock","args":{"from":"butch","decision":"accept"}},
+    {"peer":"nancy","do":"answerKnock","args":{"from":"sluggo","decision":"accept"}},
+    {"peer":"irma","expect":{"access":{"knocksOut":["accepted"],"inboxOutcomes":1}}},
+    {"peer":"fritzi","expect":{"access":{"knocksOut":["denied"],"inboxOutcomes":1}}},
+    {"peer":"sluggo","expect":{"access":{"knocksOut":["accepted"],"inboxOutcomes":1}}},
+    {"peer":"butch","expect":{"access":{"knocksOut":["pending"],"inboxOutcomes":0}}},
+    {"online":"butch"},
+    {"peer":"nancy","do":"probe","args":{"to":"butch","message":"hello"}},
+    {"peer":"butch","expect":{"access":{"knocksOut":["accepted"],"inboxOutcomes":1}}},
+    {"peer":"nancy","expect":{"access":{"knocksIn":{"$length":4},"inboxKnocks":0}}},
+    {"peer":"irma","expect":{"access":{"knocksOut":{"$length":1}}}},
+    {"peer":"fritzi","expect":{"access":{"knocksOut":{"$length":1}}}},
+    {"peer":"sluggo","expect":{"access":{"knocksOut":{"$length":1}}}}
+  ]
+}

@@ -91,13 +91,14 @@ fn unusable(reason: Option<RelayAckReason>) -> bool {
     )
 }
 
-/// hands `item` to up to [`MAX_RELAYS`] relays; returns how many stored it (or held it already).
+/// hands `item` to up to [`MAX_RELAYS`] relays; returns the apps whose relay stored it (or held
+/// it already), each once, in the order they acked.
 pub(in crate::peer::core) async fn hand_off_item(
     ctx: &Context,
     item: &PreparedItem,
-) -> Result<usize, PeerError> {
+) -> Result<Vec<String>, PeerError> {
     let Some(_options) = relay_options(ctx) else {
-        return Ok(0);
+        return Ok(Vec::new());
     };
     let target = match &item.target {
         RelayTarget::Peer(peer) => Some(peer),
@@ -113,10 +114,10 @@ pub(in crate::peer::core) async fn hand_off_item(
         .into_iter()
         .filter(|(_, peer)| !refused.contains(&(peer.clone(), item.kind.clone())));
     let expected_id = item.id();
-    let mut accepted = 0;
+    let mut accepted: Vec<String> = Vec::new();
     for (app, relay) in relays.take(MAX_RELAYS) {
         let item = PreparedItem {
-            app: Some(app),
+            app: Some(app.clone()),
             ..item.clone()
         };
         let avatar = if matches!(
@@ -183,7 +184,9 @@ pub(in crate::peer::core) async fn hand_off_item(
                 return Ok(());
             }
             if result != RelayAckResult::Refused {
-                accepted += 1;
+                if !accepted.contains(&app) {
+                    accepted.push(app.clone());
+                }
                 return Ok(());
             }
             if unusable(reason) {
@@ -385,7 +388,7 @@ impl OutboxHandler for RelayOutbox {
             Err(error) => return OutboxDelivery::Retry(error.to_string()),
         };
         match hand_off_item(ctx, &prepared).await {
-            Ok(0) => OutboxDelivery::Retry("no relay held the item".into()),
+            Ok(apps) if apps.is_empty() => OutboxDelivery::Retry("no relay held the item".into()),
             Ok(_) => {
                 if let Err(error) = forget(ctx, &item.payload_ref).await {
                     ctx.finding("relay_outbox_failed", error);

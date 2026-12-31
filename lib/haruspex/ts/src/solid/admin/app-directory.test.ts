@@ -7,6 +7,7 @@ import type { AdminDispatch } from "../../admin/dispatch.js";
 import type { KnockRow } from "../../admin/knocks.js";
 import type { KnockStore, KnockTransport } from "../../knock/types.js";
 import { createRemotePeer, type BridgeRequest } from "../../peer/remote.js";
+import { makeAdminRequestTrust } from "../../testing/fixtures/knock-fixtures.js";
 import { cast, castDeviceSigner } from "../../testing/peer/cast.js";
 import { createLoopbackChannel } from "../../testing/peer/bridge-channel.js";
 import { createPeerAppDirectory, createPeerInviteDirectory } from "../ui/apps/peer-invite-directory.js";
@@ -92,7 +93,7 @@ describe("app directories", () => {
     let requests = ["approve", "deny", "ignore"].map(id => ({
       id, name: id, message: `please let me ${id}`, status: "pending", createdAt: 42,
       nodeId: cast.sluggo.key,
-      trust: { requesterIdentity: cast.rollo.key, newIdentity: false, friend: true, otherApps: [] },
+      trust: makeAdminRequestTrust({ requesterIdentity: cast.rollo.key, friend: true }),
     }));
     let members = [
       { id: "root", name: "nancy", role: "root", status: "active" },

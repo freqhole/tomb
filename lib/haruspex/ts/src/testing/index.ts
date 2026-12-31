@@ -40,7 +40,7 @@ export { world as castWorld } from "./world/world.generated.js";
 export { castSeed } from "./world/seed.js";
 export { createLoopbackNetwork } from "./peer/loopback.js";
 export { createHttpChannel } from "./peer/bridge-channel.js";
-export { createScenarioStepper, expectScenarioPasses, parseDuration, parseScenario, runScenario, settleScenario } from "./peer/scenario.js";
+export { createScenarioStepper, expandScenario, expectScenarioPasses, parseDuration, parseScenario, runScenario, settleScenario } from "./peer/scenario.js";
 export { buildAddressWorld, buildWorld, countingTransport, castDirectory, type SeededWorld, type SeededWorldOptions } from "./peer/world.js";
 export { buildScenarioWorld } from "./peer/scenario-world.js";
 export { expectDeclaredNotices, previousPeers, type DeclaredScenario } from "./peer/declared.js";

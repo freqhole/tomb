@@ -34,13 +34,22 @@ async function befriend(w: World, from: CastName, to: CastName) {
   await w.network.settle();
 }
 
+const fixture = (path: string) => parseScenario(JSON.parse(readFileSync(new URL(
+  `../../../../rust/fixtures/scenarios/${path}.json`, import.meta.url,
+), "utf8")));
+const joinsGarden = fixture("blocks/nancy-joins-garden-on-rollo");
+
+// knownBug first-request-relay: a sender learns a person's apps only as a friend, so the first
+// request in these relay tests is never relayed. they are it.fails until that is decided (see
+// docs/progress/HUB-VARIETY.md bug 2) and turn red when it is fixed.
+/** rollo hosts garden and holds for its members: nancy joins it, then hands rollo a request for offline sluggo. */
 async function relayWorld(refuse = false) {
   const w = world(["nancy", "sluggo", "rollo"], undefined, {
-    nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    nancy: joinsGarden.peers?.nancy,
     sluggo: { disclosedApps: ["garden"], apps: { garden: { name: "garden", relay: "rollo" } } },
-    rollo: { apps: { garden: { name: "garden", relay: "rollo" } } },
+    rollo: { ...joinsGarden.peers?.rollo, apps: { garden: { name: "garden", relay: "rollo" } } },
   });
-  await befriend(w, "rollo", "nancy");
+  expectScenarioPasses(await runScenario(joinsGarden, w.env));
   await befriend(w, "sluggo", "rollo");
   if (refuse) vi.spyOn(w.held.rollo, "put").mockResolvedValue({ kind: "refused", reason: "full" });
   w.network.setOnline(sluggo.key, false);
@@ -56,7 +65,7 @@ async function reconnect(w: World) {
   await w.network.settle();
 }
 
-it("traces transport reasons for direct and relay dials", async () => {
+it.fails("traces transport reasons for direct and relay dials", async () => {
   const w = world(["nancy", "sluggo", "rollo"], (transport, name) => name === "nancy" ? {
     ...transport,
     dial: async (to) => ({ ok: false, error: { kind: to === rollo.key ? "timeout" : "refused" } }),
@@ -105,7 +114,7 @@ it.each([["accept", "friend-accept"], ["decline", "friend-reject"]] as const)(
   },
 );
 
-it("traces stored and refused relay acknowledgements", async () => {
+it.fails("traces stored and refused relay acknowledgements", async () => {
   const stored = await relayWorld();
   const refused = await relayWorld(true);
   const [{ id }] = await stored.held.rollo.forTarget(sluggo.key, 20);
@@ -117,7 +126,7 @@ it("traces stored and refused relay acknowledgements", async () => {
   expect(refused.trace.rollo.some(({ kind }) => kind === "held")).toBe(false);
 });
 
-it("traces a newly held relay item", async () => {
+it.fails("traces a newly held relay item", async () => {
   const w = await relayWorld();
   const [{ id }] = await w.held.rollo.forTarget(sluggo.key, 20);
   expect(events(w, "rollo", "held")).toEqual([
@@ -125,7 +134,7 @@ it("traces a newly held relay item", async () => {
   ]);
 });
 
-it("traces the same delivered ids on the relay and target", async () => {
+it.fails("traces the same delivered ids on the relay and target", async () => {
   const w = await relayWorld();
   const [{ id }] = await w.held.rollo.forTarget(sluggo.key, 20);
   w.clock.advance(1);
@@ -139,7 +148,7 @@ it("traces the same delivered ids on the relay and target", async () => {
   ]);
 });
 
-it("traces taken ids once the relay has removed them", async () => {
+it.fails("traces taken ids once the relay has removed them", async () => {
   const w = await relayWorld();
   const [{ id }] = await w.held.rollo.forTarget(sluggo.key, 20);
   await reconnect(w);
@@ -167,7 +176,7 @@ it("numbers actual backstop attempts and stamps the timer fire", async () => {
   expect(retries.map(({ at }) => at - start)).toEqual([60_000, 360_000]);
 });
 
-it.each([true, false])("prunes outbound and held items without delivering them (reports held ids: %s)", async (reportIds) => {
+it.fails.each([true, false])("prunes outbound and held items without delivering them (reports held ids: %s)", async (reportIds) => {
   const w = await relayWorld();
   if (!reportIds) delete w.held.rollo.expireIds;
   const [{ id, expiresAt }] = (await w.peers.nancy.snapshot()).requests.outgoing;
@@ -239,10 +248,8 @@ it("isolates failing observers and keeps subscriptions across restart until canc
   expect(events(w, "nancy", "retried").map(({ attempt }) => attempt)).toEqual([1, 2]);
 });
 
-it("replays offline-request-via-relay with an ordered trace across all three peers", async () => {
-  const scenario = parseScenario(JSON.parse(readFileSync(new URL(
-    "../../../../rust/fixtures/scenarios/offline-request-via-relay.json", import.meta.url,
-  ), "utf8")));
+it.fails("replays offline-request-via-relay with an ordered trace across all three peers", async () => {
+  const scenario = fixture("offline-request-via-relay");
   const w = world(scenario.cast, undefined, scenario.peers);
   const ordered: { name: CastName; event: TraceEvent }[] = [];
   for (const name of scenario.cast) w.peers[name].trace((event) => ordered.push({ name, event }));

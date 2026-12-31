@@ -11,6 +11,106 @@ export { parseDuration, scenarioDurationSchema } from "./scenario-duration.js";
 
 const castNameSchema = z.enum(Object.values(cast).map(({ name }) => name));
 const fieldsSchema = z.record(z.string(), z.unknown());
+
+const relayHubJoin = "needs relay hub join: today a hub only holds for friends it admitted through an app knock, which would change the scenario's friend lists";
+
+/** opt-in rewrites a runner can apply to any scenario; `unsupported` explains why it is skipped today. */
+export const VARIATIONS: readonly { name: string; unsupported?: string }[] = [
+  { name: "through-relay-hub", unsupported: relayHubJoin },
+  { name: "two-hubs", unsupported: relayHubJoin },
+  { name: "one-older-peer" },
+  { name: "one-silent-peer" },
+];
+
+type Raw = Record<string, unknown>;
+
+function rawList(object: Raw, key: string): unknown[] {
+  const value = object[key];
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error(`${key} must be a list`);
+  return value;
+}
+
+function mergeSetup(into: Raw, from: unknown, source: string, path: string): void {
+  if (!isRecord(from)) throw new Error(`${source}: ${path} must be an object`);
+  for (const [key, value] of Object.entries(from)) {
+    const existing = into[key];
+    if (existing === undefined) into[key] = value;
+    else if (isRecord(existing) && isRecord(value)) mergeSetup(existing, value, source, `${path}.${key}`);
+    else if (JSON.stringify(existing) !== JSON.stringify(value)) {
+      throw new Error(`${source} conflicts with an earlier setting at ${path}.${key}`);
+    }
+  }
+}
+
+/**
+ * replaces `use` with the named blocks (plain `name`, `cast`, `peers`, `steps` files): casts join
+ * with the scenario's own order first, peer setups merge and must not disagree, and block steps run
+ * in `use` order before the scenario's own steps.
+ */
+export function expandScenario(input: unknown, readBlock: (name: string) => unknown): unknown {
+  if (!isRecord(input) || input.use === undefined) return input;
+  const { use, ...scenario } = input;
+  if (!Array.isArray(use) || !use.every((name) => typeof name === "string")) throw new Error("use must be a list of block names");
+  const cast = [...rawList(scenario, "cast")];
+  const peers: Raw = structuredClone((scenario.peers ?? {}) as Raw);
+  const steps: unknown[] = [];
+  use.forEach((name, index) => {
+    if (use.indexOf(name) !== index) throw new Error(`block ${name} is listed twice`);
+    const block = readBlock(name);
+    if (!isRecord(block)) throw new Error(`block ${name} must be a JSON object`);
+    if (block.name !== name) throw new Error(`block ${name} must be named ${name}`);
+    const extra = Object.keys(block).find((key) => !["name", "cast", "peers", "steps"].includes(key));
+    if (extra !== undefined) throw new Error(`block ${name} has unsupported field ${extra}`);
+    for (const address of rawList(block, "cast")) if (!cast.includes(address)) cast.push(address);
+    if (block.peers !== undefined) mergeSetup(peers, structuredClone(block.peers), `block ${name}`, "peers");
+    steps.push(...rawList(block, "steps"));
+  });
+  steps.push(...rawList(scenario, "steps"));
+  return { ...scenario, cast, ...(Object.keys(peers).length ? { peers } : {}), steps };
+}
+
+/** the older wire form does not send `expiresAt`, `requestDeadline` or `apps`, so these faults have nothing left to alter on an older peer. */
+const STRIPPED_FAULTS = ["tampered-deadline", "malformed-apps"];
+
+/**
+ * applies one supported variation to an expanded scenario; a string is the reason a runner skips
+ * it (it does not fit the cast, or it would undo the scenario's own fault).
+ */
+export function varyScenario(input: unknown, variation: string): Raw | string {
+  if (!isRecord(input) || !Array.isArray(input.cast)) throw new Error("scenario needs a cast");
+  const scenario = structuredClone(input) as Raw & { cast: string[]; steps: unknown[] };
+  if (variation === "one-older-peer") {
+    const older = scenario.cast.filter((address) => !address.includes("."))[1];
+    if (older === undefined) return "does not fit this cast: one person";
+    const peers = (scenario.peers ??= {}) as Raw;
+    const setup = peers[older] as Raw | undefined;
+    if (STRIPPED_FAULTS.includes(setup?.sends as string)) {
+      return "the older peer's sends fault alters a field the older wire form does not send";
+    }
+    peers[older] = { ...setup, previous: true };
+  } else if (variation === "one-silent-peer") {
+    const silent = Object.values(cast).map(({ name }) => name)
+      .find((name) => !scenario.cast.some((address) => address.split(".")[0] === name));
+    if (silent === undefined) return "does not fit this cast: every cast member is already used";
+    scenario.cast.push(silent);
+    scenario.steps.push({ peer: silent, expect: { friends: { $length: 0 }, requests: { incoming: { $length: 0 } } } });
+  } else {
+    const reason = VARIATIONS.find(({ name }) => name === variation)?.unsupported;
+    throw new Error(reason ? `${variation} is not supported yet: ${reason}` : `unknown variation ${variation}`);
+  }
+  return scenario;
+}
+
+/** the scenario's own variations, then the comma-separated `extra` list (`HARUSPEX_VARIATIONS`), without repeats. */
+export function variationsToRun(scenario: { variations?: readonly string[] }, extra = ""): typeof VARIATIONS {
+  const names = [...new Set([...(scenario.variations ?? []), ...extra.split(",").map((name) => name.trim()).filter(Boolean)])];
+  return names.map((name) => {
+    const variation = VARIATIONS.find((known) => known.name === name);
+    if (!variation) throw new Error(`unknown variation ${name} in HARUSPEX_VARIATIONS`);
+    return variation;
+  });
+}
 function scenarioSchema<Name extends CastAddress>(addresses: z.ZodType<Name>) {
   return z.strictObject({
     name: z.string(),
@@ -26,6 +126,10 @@ function scenarioSchema<Name extends CastAddress>(addresses: z.ZodType<Name>) {
       z.strictObject({ online: addresses }),
       z.strictObject({ restart: addresses }),
     ])),
+    knownBug: z.string().min(1).optional(),
+    variations: z.array(z.enum(VARIATIONS.map(({ name }) => name))).refine(
+      (names) => new Set(names).size === names.length, "a variation is listed twice",
+    ).optional(),
   });
 }
 
@@ -148,10 +252,15 @@ export async function runScenario<Name extends CastAddress>(scenario: Scenario<N
   const steps: ScenarioStepResult<Name>[] = [];
   const stepper = createScenarioStepper(scenario, env);
   for (let result = await stepper.next(); result; result = await stepper.next()) steps.push(result);
-  return { name: scenario.name, ok: steps.every(({ ok }) => ok), steps };
+  return { name: scenario.name, ok: steps.every(({ ok }) => ok), steps, knownBug: scenario.knownBug };
 }
 
+/** a scenario labelled `knownBug` must fail; once it passes the bug is fixed and the label has to go. */
 export function expectScenarioPasses(report: ScenarioReport<CastAddress>): void {
+  if (report.knownBug !== undefined) {
+    if (!report.ok) return;
+    throw new Error(`scenario "${report.name}" passes but is labelled known bug "${report.knownBug}": remove the label`);
+  }
   if (report.ok) return;
   const failures = report.steps.filter(({ ok }) => !ok).map(({ index, step, message }) =>
     `step ${index + 1} (${JSON.stringify(step)}): ${message ?? "failed"}`,

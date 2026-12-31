@@ -18,7 +18,7 @@ use crate::{
         link::{
             ExistingDevicePhase, ExistingDeviceState, LinkFailure, LinkOffer, LinkStage, LinkState,
         },
-        DeviceEntry, DeviceOp, DeviceOpStatement, DeviceSet, RejectedDeviceOp,
+        BackupKeyEntry, DeviceEntry, DeviceOp, DeviceOpStatement, DeviceSet, RejectedDeviceOp,
     },
     friend::FriendEdge,
     identity::{PeerKey, Signature},
@@ -84,6 +84,9 @@ pub(crate) struct BridgeSnapshot {
     pub(crate) devices: Option<BridgeDeviceSnapshot>,
     #[serde(rename = "registeredApps")]
     pub(crate) registered_apps: Vec<BridgeRegisteredApp>,
+    /// the friends who said they know each pending request's sender; absent while none did.
+    #[serde(rename = "mutualFriends", skip_serializing_if = "HashMap::is_empty")]
+    pub(crate) mutual_friends: HashMap<String, Vec<PeerKey>>,
     pub(crate) profile: PeerProfile,
     pub(crate) avatars: PeerMap<AvatarView>,
     #[serde(rename = "friendProfileExt")]
@@ -264,6 +267,11 @@ impl ZodSchema for DeviceSet {
             ("rules", &zod_count()),
             ("retired", zod_boolean()),
             ("devices", &zod_array(&DeviceEntry::zod_schema())),
+            // omitted from the wire when empty, never null.
+            (
+                "backup",
+                &format!("{}.optional()", zod_array(&BackupKeyEntry::zod_schema())),
+            ),
             ("heads", &zod_array(zod_string())),
             ("rejected", &zod_array(&RejectedDeviceOp::zod_schema())),
             ("degraded", &zod_array(zod_string())),

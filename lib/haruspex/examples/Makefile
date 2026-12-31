@@ -13,7 +13,7 @@ CLI_DATA = $(if $(DATA),$(abspath $(DATA)),$(CURDIR)/hello-cli/.data/$(INSTANCE_
 RUST_LOG ?= warn,haruspex=info
 export RUST_LOG
 
-.PHONY: help install seal-wasm smoke pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-cast-reset necropolis-rust necropolis-help check-necropolis-name
+.PHONY: help install seal-wasm smoke pwa check-data tauri cli tauri-bin clean-data necropolis necropolis-tauri necropolis-cli necropolis-hub necropolis-cast-reset necropolis-rust necropolis-help check-necropolis-name
 
 help:
 	@printf '%s\n' \
@@ -26,6 +26,7 @@ help:
 		'  make necropolis [NAME=sluggo]         start the web app as you, or as a seeded cast member' \
 		'  make necropolis-tauri [NAME=nancy]    start the desktop app as you, or as a cast member' \
 		'  make necropolis-cli                    host everyone and print friend links' \
+		'  make necropolis-hub [HUB_APP=necropolis-hub]  run a relay hub for one app, apart from any host' \
 		'  make necropolis-cast-reset            remove the hosted cast data only' \
 		'  make necropolis-help                  show necropolis run modes' \
 		'  make tauri-bin               build the Tauri release app' \
@@ -81,6 +82,9 @@ necropolis-tauri: check-necropolis-name
 necropolis-cli:
 	cargo run --manifest-path necropolis/cli/Cargo.toml -- cast-links $(if $(CAST),--cast "$(CAST)") $(if $(OWNER),--owner "$(OWNER)")
 
+necropolis-hub:
+	cargo run --manifest-path necropolis/cli/Cargo.toml -- relay-hub $(if $(HUB_APP),--app "$(HUB_APP)") $(if $(HUB_DATA),--data "$(HUB_DATA)") $(if $(OWNER),--owner "$(OWNER)")
+
 necropolis-cast-reset:
 	@if [ -L necropolis ] || [ -L necropolis/.data ] || [ -L necropolis/.data/cast ]; then \
 		echo "refusing to reset a symlinked cast path" >&2; exit 2; \
@@ -88,10 +92,9 @@ necropolis-cast-reset:
 	rm -rf necropolis/.data/cast
 
 necropolis-rust: check-necropolis-name seal-wasm
-	@if [ -z "$(NAME)" ]; then echo "NAME is required for the rust bridge (choose a cast member)" >&2; exit 2; fi
 	cargo build --manifest-path necropolis/cli/Cargo.toml
 	@token=$$(openssl rand -hex 16); \
-	cargo run --manifest-path necropolis/cli/Cargo.toml -- "$(NAME)" --serve-bridge "$(BRIDGE_PORT)" --token "$$token" & cli=$$!; \
+	cargo run --manifest-path necropolis/cli/Cargo.toml -- $(NAME) --serve-bridge "$(BRIDGE_PORT)" --token "$$token" & cli=$$!; \
 	trap 'kill $$cli' EXIT INT TERM; \
 	printf 'open http://127.0.0.1:%s/?bridge=http://127.0.0.1:%s&token=%s\n' "$(NECROPOLIS_PORT)" "$(BRIDGE_PORT)" "$$token"; \
 	npm --prefix necropolis/web run dev -- --port "$(NECROPOLIS_PORT)" --bypass-lock
@@ -105,9 +108,10 @@ necropolis-help:
 		'    optional: CAST=nancy,sluggo limits the cast; OWNER=key1,key2 enables owner commands' \
 		'    OWNER=any opens bot commands for this run only (local testing)' \
 		'  make necropolis-cast-reset                remove hosted cast data after stopping the CLI' \
-		'  make necropolis-rust NAME=nancy           start the web app on the rust peer [BRIDGE_PORT=7357]' \
+		'  make necropolis-hub [HUB_APP=necropolis-hub] [HUB_DATA=dir] [OWNER=key]  run a relay hub; another HUB_APP or HUB_DATA starts a second hub' \
+		'  make necropolis-rust [NAME=nancy]         start the web app on the rust peer [BRIDGE_PORT=7357]' \
 		'  without NAME the web and desktop apps run as your own persisted identity (first-run setup)' \
-		'  NAME selects a seeded cast member that runs in memory; the rust bridge mode requires it'
+		'  NAME selects a seeded cast member that runs in memory; without it the rust bridge starts a fresh identity, removed on ctrl-c'
 
 tauri-bin:
 	cd hello-tauri && cargo tauri build --no-bundle

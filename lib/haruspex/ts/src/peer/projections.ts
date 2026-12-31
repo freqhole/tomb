@@ -1,4 +1,5 @@
 import type { DeviceOp, DeviceSet } from "../devices/ops.js";
+import type { RecoveryStatus } from "../devices/recovery.js";
 import type { DeviceAppearance } from "../devices/schema.js";
 import type { PeerKey } from "../identity/index.js";
 import type { PersonView } from "../panel/view-models/add-friend.js";
@@ -19,6 +20,7 @@ export interface DeviceProjectionInput {
     readonly ops: readonly DeviceOp[];
     readonly frozen: boolean;
     readonly rulesTooNew: boolean;
+    readonly recovery?: RecoveryStatus | null;
   };
   /** each device's own activity entry, by device key, as synced between siblings. */
   readonly activity?: ReadonlyMap<string, DeviceActivity>;
@@ -70,5 +72,6 @@ export function projectDevices({ currentKey, history, now, activity, appearance 
       notices.push({ id, key, origin: by, at, kind: "removed", canUndo: false });
     }
   }
-  return { currentKey, entries, frozen, retired, rulesTooNew, disputedRemovals, notices: retainNotices(notices, now) };
+  return { currentKey, entries, frozen, retired, rulesTooNew, disputedRemovals, notices: retainNotices(notices, now),
+    ...(history?.recovery && { recovery: history.recovery }) };
 }

@@ -20,6 +20,10 @@ it("projects only the current authenticated friend's bounded hosted apps", async
         { id: "wall", name: "Necropolis" },
         { id: "wall", name: "duplicate" },
         { id: "é".repeat(129), name: "invalid id" },
+        { id: "door", name: "the door", admission: "Ab_-09" },
+        { id: "gate", name: "spaced evidence", admission: "not a token" },
+        { id: "empty", name: "empty evidence", admission: "" },
+        { id: "long", name: "long evidence", admission: "a".repeat(2_049) },
       ] } },
     }));
     dial.stream.close();
@@ -36,7 +40,7 @@ it("projects only the current authenticated friend's bounded hosted apps", async
     expect((await sluggo.snapshot()).friendHostedApps).toBeUndefined();
     await advertise(nancy, 1);
     expect((await sluggo.snapshot()).friendHostedApps).toEqual({
-      [nancy.key]: [{ id: "wall", name: "Necropolis" }],
+      [nancy.key]: [{ id: "wall", name: "Necropolis" }, { id: "door", name: "the door", admission: "Ab_-09" }],
     });
     await advertise(nancy, 2);
     expect((await sluggo.snapshot()).friendHostedApps).toBeUndefined();
@@ -120,7 +124,8 @@ it("retries a refused catch-up on the next bare heartbeat and remembers the rece
     expect(frames.map(decodeWire)).toContainEqual(expect.objectContaining({
       type: "hello-ok", nodeId: nancy.key,
       capabilities: expect.objectContaining({
-        profileRevision: "a5014d1fb21a1859bc88e817e550b35bd9d59802e9ef29ae627611300d6f5013",
+        // the revision covers the friends-only mutuals key, which is random per person.
+        profileRevision: expect.stringMatching(/^[0-9a-f]{64}$/),
       }),
     }));
     network.setOnline(sluggo.key, false);

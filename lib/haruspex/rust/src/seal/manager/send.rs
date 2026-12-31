@@ -75,6 +75,7 @@ impl Seal {
             content_type: content_type.to_string(),
             body: body.to_vec(),
             at: now,
+            sealed_at: None,
         });
         loop {
             let count = self
@@ -153,6 +154,35 @@ impl Seal {
             let Ok(members) = self.device.members(&thread_id) else {
                 continue;
             };
+            // D48: only the devices that were in the thread (or the one it moves from) when the
+            // message was last sealed get it again; one added since gets no earlier history
+            let sealed = message.sealed_at.unwrap_or(message.at);
+            let was_in = |thread: &str, device: &str| {
+                self.book
+                    .threads
+                    .get(thread)
+                    .and_then(|book| book.joined.get(device))
+                    .is_some_and(|joined| *joined <= sealed)
+            };
+            let count = members.len();
+            let members: Vec<DeviceRef> = members
+                .into_iter()
+                .filter(|member| {
+                    was_in(&primary, &member.device) || was_in(&message.thread, &member.device)
+                })
+                .collect();
+            // the seal time stays put unless a move reached every member: then the newest join
+            // in the new thread, so a later re-add sends it again only to those who got it here
+            let joins = self.book.threads.get(&primary).map(|book| &book.joined);
+            let sealed_at = match joins {
+                Some(joins) if primary != message.thread && members.len() == count => members
+                    .iter()
+                    .map(|member| joins.get(&member.device).copied())
+                    .collect::<Option<Vec<u64>>>()
+                    .and_then(|times| times.into_iter().max())
+                    .or(message.sealed_at),
+                _ => message.sealed_at,
+            };
             let mut envelope =
                 match self
                     .device
@@ -169,6 +199,59 @@ impl Seal {
             self.put_to(effects, &envelope, &members, DEFAULT_TTL_MS);
             self.book.sent[index].thread = primary;
             self.book.sent[index].state_id = hex(&state_id);
+            self.book.sent[index].sealed_at = sealed_at;
+        }
+    }
+
+    /// R5 with R8: a device added again lost what was sealed to it before (it fell behind or lost
+    /// its state), so the thread's retained messages are sealed again for it alone, after the
+    /// re-add merged. D48: only those sealed at or after the device first joined the thread; a
+    /// device with no join time gets none. a copy it already read is a duplicate the chat layer
+    /// drops by id.
+    pub(super) fn resend_to(&mut self, thread: &str, device: &str, effects: &mut Effects) {
+        let Some(thread_id) = unhex(thread) else {
+            return;
+        };
+        let Some((state_id, joined)) = self.book.threads.get(thread).and_then(|book| {
+            let state = unhex(book.lineage.last()?)?;
+            Some((<[u8; 32]>::try_from(state).ok()?, *book.joined.get(device)?))
+        }) else {
+            return;
+        };
+        let Some(target) = self
+            .device
+            .members(&thread_id)
+            .ok()
+            .and_then(|members| members.into_iter().find(|member| member.device == device))
+        else {
+            return;
+        };
+        let retained: Vec<SentMessage> = self
+            .book
+            .sent
+            .iter()
+            .filter(|sent| sent.thread == thread && sent.sealed_at.unwrap_or(sent.at) >= joined)
+            .cloned()
+            .collect();
+        for message in retained {
+            let mut envelope =
+                match self
+                    .device
+                    .seal(&thread_id, &message.content_type, &message.body)
+                {
+                    Ok(envelope) => envelope,
+                    Err(error) => {
+                        effects.errors.push(error);
+                        return;
+                    }
+                };
+            envelope.state_ids = vec![state_id];
+            self.put_to(
+                effects,
+                &envelope,
+                std::slice::from_ref(&target),
+                DEFAULT_TTL_MS,
+            );
         }
     }
 

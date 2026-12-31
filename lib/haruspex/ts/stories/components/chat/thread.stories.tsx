@@ -283,6 +283,8 @@ export const States: Story = {
   play: autoplay(async ({ canvasElement, globals }) => {
     const t = storyTranslator(globals.locale);
     await expect(await inState(canvasElement, "held by a relay").findByRole("img", { name: t("chat-held-by", { name: "freqhole" }) })).toBeVisible();
+    // a sent message no relay app took carries no held-by icon.
+    await expect(inState(canvasElement, "held by a relay").queryAllByRole("img", { name: /freqhole/ })).toHaveLength(1);
 
     const held = await inState(canvasElement, "group delivery states").findByRole("img", { name: t("chat-held-by", { name: "freqhole, skein" }) });
     const line = held.closest(".hx-chat-messages__readers")!;

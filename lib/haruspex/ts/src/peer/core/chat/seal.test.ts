@@ -17,7 +17,7 @@ async function linked(phoneKnowsLaptop: boolean) {
   const [nancy, sluggo] = [castKey("nancy"), castKey("sluggo")];
   const [writer, laptop, phone] = await Promise.all(([["nancy", nancy], ["laptop", sluggo], ["phone", sluggo]] as const).map(([name, identity]) =>
     createManagedSeal({ store: createMemorySealStore(), me: { seed: sha256(`ack:${name}`), identity }, options, rngSeed: sha256(`rng:${name}`) })));
-  await writer.learn(sluggo, [key(laptop), key(phone)], [...await laptop.offer(now), ...await phone.offer(now)], now);
+  await writer.learn(sluggo, [key(laptop), key(phone)], [...await laptop.offer(key(writer), now), ...await phone.offer(key(writer), now)], now);
   await phone.learn(nancy, [key(writer)], [], now);
   if (phoneKnowsLaptop) await phone.learn(sluggo, [key(laptop)], [], now);
   const items = [...await writer.seal(sluggo, "haruspex:chat", new TextEncoder().encode("hi"), now)];

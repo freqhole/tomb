@@ -594,4 +594,77 @@ impl Context {
         }
         Ok(answer)
     }
+
+    /// redeems a sealed copy the relay hub held, opened and checked by this authority. the
+    /// signing device stands in for the transport, the carried proof binds it to the applicant,
+    /// and the ledger keeps one outcome per request: the applicant later learns it by redeeming
+    /// the same request directly. `false`: refused or already answered.
+    #[cfg(feature = "seal")]
+    pub(in crate::peer::core) async fn redeem_held(
+        &self,
+        opened: &crate::relay::admission::request::Opened,
+    ) -> Result<bool, PeerError> {
+        let intent = &opened.intent;
+        let (Some(host), Some(code), Op::Redeem) = (
+            self.options.resource_host.as_deref(),
+            intent.code.as_deref(),
+            intent.op,
+        ) else {
+            return Ok(false);
+        };
+        if &intent.authority != self.key() || opened.proof.is_empty() {
+            return Ok(false);
+        }
+        let device = &intent.device;
+        let proof = Some(opened.proof.as_slice());
+        let _knocks = self.knock_lock.lock().await;
+        if self
+            .app_request_identity(device, false, device, proof)
+            .await?
+            .as_ref()
+            != Some(&intent.applicant)
+        {
+            return Ok(false);
+        }
+        let identity = &intent.applicant;
+        let now_ms = self.options.clock.now().get();
+        if !self.invite_failures.lock().unwrap().has_room(
+            identity,
+            now_ms,
+            INVITE_FAILURES_PER_CALLER,
+            INVITE_FAILURES_TOTAL,
+        ) {
+            return Ok(false);
+        }
+        let _directory = self.directory.gate.lock().await;
+        let Some(verified) = self
+            .verified_app_request(identity, device, false, proof)
+            .await?
+        else {
+            return Ok(false);
+        };
+        let answer = host
+            .redeem_invite_once(
+                &Resource::app(&intent.app),
+                code,
+                identity,
+                Some(device),
+                opened.text.card.as_ref(),
+                &intent.claim(!opened.shortened),
+                now_ms / 1000,
+            )
+            .await?;
+        if answer.status == AppInviteStatus::Joined {
+            self.keep_app_request_proof(identity, &verified).await?;
+            self.changed();
+        } else if answer.status != AppInviteStatus::Available {
+            self.invite_failures.lock().unwrap().allow_with_limits(
+                identity,
+                now_ms,
+                usize::MAX,
+                usize::MAX,
+            );
+        }
+        Ok(answer.status == AppInviteStatus::Joined)
+    }
 }

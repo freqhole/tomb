@@ -479,7 +479,8 @@ export const RelayPutSchema = z.object({
   write_pub: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(256).optional()),
   seq: z.number().int().nonnegative(),
   sig: SignatureWireSchema
-}).optional())
+}).optional()),
+  admission: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(2048).regex(/^[A-Za-z0-9_-]+$/).optional())
 }).refine((frame) => frame.v >= 2 || frame.payload.length <= 21846, { message: 'a version 1 payload is at most 16384 bytes' });
 export type RelayPut = z.infer<typeof RelayPutSchema>;
 

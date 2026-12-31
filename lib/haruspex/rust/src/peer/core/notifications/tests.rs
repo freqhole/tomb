@@ -400,6 +400,60 @@ async fn shared_notification_policy_and_read_reach_sibling_without_realert() {
 }
 
 #[tokio::test]
+async fn app_added_item_is_one_informational_row() {
+    let key = Arc::new(Ed25519Signer::from_seed(&[22; 32]));
+    let admin = Ed25519Signer::from_seed(&[23; 32]).key().clone();
+    let clock = ManualClock::default();
+    let network = LoopbackNetwork::default();
+    let options = PeerOptions::new(
+        SenderProfile {
+            name: "sluggo".into(),
+            bio: None,
+            avatar: None,
+            accent: None,
+        },
+        Arc::new(MemorySocialStore::new(key.key().clone()).unwrap()),
+        Arc::new(network.transport_for(key.key().clone())),
+        key.clone(),
+        Arc::new(clock.clone()),
+        Arc::new(SeqIds::new("app-added")),
+    );
+    let peer = PeerCore::open(options).unwrap();
+    peer.idle().await.unwrap();
+    peer.inner.ensure_hydrated().await.unwrap();
+    let mut item = share("app-added-a", &admin, key.key(), clock.now().get());
+    item.body.kind = "app-added".into();
+    item.body.app = "wall".into();
+    item.body.open = Vec::new();
+    item.body.actions = vec![crate::inbox::InboxAction::Dismiss];
+    for _ in 0..2 {
+        peer.inner.inbox().insert_received(&item).await.unwrap();
+    }
+    peer.inbox().refresh();
+    peer.idle().await.unwrap();
+    let rows = peer
+        .inbox()
+        .list(InboxListOptions {
+            filter: InboxFilter {
+                kind: Some(InboxSelection::One("app-added".into())),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .items;
+    let [row] = rows.as_slice() else {
+        panic!("expected one app-added row, got {rows:?}");
+    };
+    assert_source(row, "appAdded");
+    assert_eq!(row.summary.key, "inbox-notification-app-added");
+    assert_eq!(row.summary.values["app"], "wall");
+    peer.notifications().mark_read(&row.id).await.unwrap();
+    assert_eq!(peer.snapshot().await.unwrap().inbox.unread, 0);
+}
+
+#[tokio::test]
 async fn shared_notification_limit_and_expired_outbox_emit_distinct_events() {
     use crate::{
         peer::{

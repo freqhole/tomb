@@ -75,7 +75,7 @@ describe("bootstrap state schema", () => {
     expect(bootstrapStateSchema.safeParse(linking({ ...offer, words: null })).success).toBe(false);
     expect(bootstrapStateSchema.safeParse(linking({ ...offer, words: ["a"] })).success).toBe(false);
     expect(bootstrapStateSchema.safeParse(linking({ ...offer, text: "" })).success).toBe(false);
-    expect(bootstrapStateSchema.safeParse({ phase: "empty", capabilities: { ...capabilities, restore: true } }).success).toBe(false);
+    expect(bootstrapStateSchema.safeParse({ phase: "empty", capabilities: { ...capabilities, restore: "yes" } }).success).toBe(false);
     expect(bootstrapStateSchema.safeParse({ phase: "failed", error: { reason: "seed_requires_memory" }, capabilities }).success).toBe(false);
     expect(bootstrapStateSchema.safeParse({ phase: "failed", error: { reason: "invalid_profile", field: "bio", error: "x" }, capabilities }).success).toBe(false);
   });
@@ -217,7 +217,7 @@ describe("snapshot schema", () => {
     expect(Object.keys(snapshotBaseSchema.shape)).toEqual([
       "key", "deviceKey", "connection", "name", "edges", "pendingRequests", "outboundRequests", "online", "audience", "reachability",
       "settings", "access", "localAppHosts", "limits", "outbox", "inbox", "shares", "findings", "groups", "chat", "sealStatus", "sealed", "groupAvatars",
-      "appVisibility", "reactions", "deviceOps", "deviceLink", "wipe", "devices", "registeredApps", "friendHostedApps",
+      "appVisibility", "reactions", "deviceOps", "deviceLink", "wipe", "devices", "registeredApps", "mutualFriends", "friendHostedApps",
     ]);
     const parsed = snapshotBaseSchema.safeParse({ ...minimal, name: 1, findings: 1 });
     expect(parsed.success ? [] : parsed.error.issues.map((issue) => issue.path.join("."))).toEqual(["name", "findings"]);

@@ -36,6 +36,15 @@ pub(crate) use core::proof::sign_outbound as sign_fixture_message;
 pub use core::ManagedSeal;
 #[cfg(feature = "test-utils")]
 pub(crate) use core::{chat_id, pair_thread, write_chat_history, ThreadRecord};
+#[cfg(feature = "backup")]
+pub use core::{
+    open_backup, preview_backup, recover_from_backup, BackupCopies, BackupCopy, BackupCopyChanged,
+    BackupCopyFound, BackupCopyState, BackupDatasetUsage, BackupEnabled, BackupExportSummary,
+    BackupFile, BackupHubUsage, BackupImported, BackupPreview, BackupReason, BackupRestored,
+    BackupState, BackupStatus, BackupUsage, ChatImport, ExportAvatar, OpenedBackup, PeerBackup,
+    PeerBackupError, PrfUnavailable, Recovered, RecoveryCodeState, RecoveryCodeStatus,
+    RestoreRefusal, RestoreRefused,
+};
 pub use core::{
     AppData, AppDataListener, AppSend, APP_DATA_MAX_BYTES, APP_DATA_PER_SENDER_PER_MINUTE,
     APP_DATA_SUBSCRIBERS_PER_APP,
@@ -54,18 +63,12 @@ pub use core::{
     RequestsAnswer, ScopedError, ScopedPeer, SettingLock, SettingLocks, SettingName, SettingsPatch,
     VersionNotice, WipePort, ERASE_WINDOW_MS, PEER_CORE_APP,
 };
-#[cfg(feature = "backup")]
-pub use core::{
-    BackupDatasetUsage, BackupEnabled, BackupExportSummary, BackupFile, BackupHubUsage,
-    BackupReason, BackupRestored, BackupState, BackupStatus, BackupUsage, ExportAvatar, PeerBackup,
-    PeerBackupError, PrfUnavailable,
-};
 pub use core::{
     CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatDeleteScope, ChatDeletion, ChatEdited,
     ChatError, ChatErrorCode, ChatEvent, ChatListener, ChatMessageStatus, ChatPage, ChatReaction,
     ChatReceiver, ChatReply, ChatReplyState, ChatSendInput, Ciphertext, CiphertextCarrier,
-    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealOutput, SealPort, SealStatus,
-    SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
+    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealOutput, SealPort,
+    SealStatus, SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
     CHAT_UNREAD_SCAN,
 };
 pub use core::{

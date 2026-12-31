@@ -9,7 +9,7 @@ import type { DeltaOperation, OpaqueSocialRecord, SocialDelta, SocialSnapshot, S
 import { RecordIdSchema } from "../social/core/primitives.js";
 import { isJsonValue } from "../social/policy/json.js";
 import { encodeHlc, parseHlc, receive, tick, type Hlc } from "./hlc.js";
-import { mergeRecord, stampLabels, type SyncKind, type SyncRecord } from "./merge.js";
+import { isOpaqueSyncKind, mergeRecord, OPAQUE_SYNC_KINDS, stampLabels, type OpaqueSyncKind, type SyncKind, type SyncRecord } from "./merge.js";
 import { decideNotices, retainNotices, type SyncNotice } from "./notices.js";
 import { equalValue, isSocialSyncRecord, parseSyncRecord, projectSocialRecord, toSocialSyncRecord, type DeviceActivity } from "./records.js";
 import { activityEntry, activityFields, chatClearFields, chatMuteFields, chatReadFields, noticeSchema, profileFields, settingsFields } from "./schema.js";
@@ -29,7 +29,8 @@ const MERGED_FIELDS = {
 const FIELDS_KINDS = ["own_profile", "peer_settings"] as const;
 const SOCIAL_KINDS = ["friend_edge", "pending_request", "outbound_request"] as const;
 const OPAQUE_KINDS = ["device_activity", "device_appearance", "chat_read", "chat_mute", "chat_clear", "ignored_identity", "inbox_entry_state"] as const;
-const JOINED_CLOCK = "sync_joined_app_clock";
+// the HLC of a whole-row kind lives beside its row, bound to the local revision it stamps.
+const clockKind = (kind: OpaqueSyncKind) => kind === JOINED_APP_KIND ? "sync_joined_app_clock" : `sync_${kind}_clock`;
 const noticeLimits = { ...DEFAULT_RECORD_LIMITS, maxBytes: 512 * 1024 };
 
 function socialRows({ edges, pendingRequests, outboundRequests }: SocialSnapshot): SocialSyncRecord[] {
@@ -128,24 +129,26 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
     }
     let captured = false;
     const before = local;
-    for (const row of await tx.listOpaque(JOINED_APP_KIND, DEFAULT_RECORD_LIMITS)) {
-      if (row.version !== 1) continue;
-      const { stamp, marked } = await joinedStamp(tx, row);
-      const record = projectJoined(row, stamp);
-      if (!record) continue;
-      records.set(rowKey(record), record);
-      if (captureJoined && !marked) {
-        await saveJoinedStamp(tx, record);
-        if (record.record.hlc > encodeHlc(local)) local = receive(local, stamp, clock.now());
-        captured = true;
+    for (const kind of OPAQUE_SYNC_KINDS) {
+      for (const row of await tx.listOpaque(kind, DEFAULT_RECORD_LIMITS)) {
+        if (row.version !== 1) continue;
+        const { stamp, marked } = await opaqueStamp(tx, kind, row);
+        const record = projectOpaque(kind, row, stamp);
+        if (!record) continue;
+        records.set(rowKey(record), record);
+        if (captureJoined && !marked) {
+          await saveStamp(tx, record);
+          if (record.record.hlc > encodeHlc(local)) local = receive(local, stamp, clock.now());
+          captured = true;
+        }
       }
     }
     if (before !== local) await putOpaque(tx, "sync_clock", encodeHlc(local), clock.now());
     return { social, records, captured };
   }
 
-  async function joinedStamp(tx: SocialTransaction, row: OpaqueSocialRecord) {
-    const marker = await tx.loadOpaque(JOINED_CLOCK, row.id, DEFAULT_RECORD_LIMITS);
+  async function opaqueStamp(tx: SocialTransaction, kind: OpaqueSyncKind, row: OpaqueSocialRecord) {
+    const marker = await tx.loadOpaque(clockKind(kind), row.id, DEFAULT_RECORD_LIMITS);
     const [revision, hlc] = Array.isArray(marker?.value) ? marker.value : [];
     const previous = typeof hlc === "string" ? parseHlc(hlc) : undefined;
     if (previous && revision === row.revision) return { stamp: previous, marked: true };
@@ -156,16 +159,38 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
     return { stamp, marked: false };
   }
 
-  function projectJoined(row: OpaqueSocialRecord, stamp: Hlc) {
-    return parseSyncRecord({ kind: JOINED_APP_KIND, record: {
+  function projectOpaque(kind: OpaqueSyncKind, row: OpaqueSocialRecord, stamp: Hlc) {
+    return parseSyncRecord({ kind, record: {
       id: row.id, v: row.version, rev: row.revision, updated_at: row.updatedAt, deleted_at: row.deletedAt,
       hlc: encodeHlc(stamp), origin: stamp[2], value: row.value,
     } });
   }
 
-  function saveJoinedStamp(tx: SocialTransaction, { record: { id, rev, hlc } }: SyncRecord) {
-    // the opaque joined row alone owns the value and deletion; bind this HLC to its local revision.
-    return putOpaque(tx, JOINED_CLOCK, [rev, hlc], clock.now(), undefined, id);
+  function saveStamp(tx: SocialTransaction, { kind, record: { id, rev, hlc } }: SyncRecord) {
+    // the opaque row alone owns the value and deletion; bind this HLC to its local revision.
+    return putOpaque(tx, clockKind(kind as OpaqueSyncKind), [rev, hlc], clock.now(), undefined, id);
+  }
+
+  /**
+   * stamps a whole-row write in its own transaction. without `previous` the row's mark decides:
+   * undefined when this revision is already stamped.
+   */
+  async function stampOpaque(tx: SocialTransaction, row: OpaqueSocialRecord, previous?: OpaqueSocialRecord | null) {
+    const kind = row.recordKind;
+    if (!isOpaqueSyncKind(kind) || row.version !== 1) return;
+    const before = previous === undefined ? row : previous;
+    if (before) {
+      const { stamp: held, marked } = await opaqueStamp(tx, kind, before);
+      if (previous === undefined && marked) return;
+      if (encodeHlc(held) > encodeHlc(local)) local = [held[0], held[1], device];
+    }
+    const stamp = tick(local, row.updatedAt);
+    const next = projectOpaque(kind, row, stamp);
+    if (!next) return;
+    local = stamp;
+    await saveStamp(tx, next);
+    await putOpaque(tx, "sync_clock", encodeHlc(local), row.updatedAt);
+    return next;
   }
 
   async function opaqueRows(tx: SocialTransaction, kind: typeof OPAQUE_KINDS[number]): Promise<SyncRecord[]> {
@@ -296,18 +321,17 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
       const { records } = await transact((tx) => all(tx, true), ({ captured }) => captured);
       return [...records.values()];
     },
-    async stampJoinedApp(tx: SocialTransaction, row: OpaqueSocialRecord, previous: OpaqueSocialRecord | null) {
-      if (previous) {
-        const { stamp } = await joinedStamp(tx, previous);
-        if (encodeHlc(stamp) > encodeHlc(local)) local = [stamp[0], stamp[1], device];
+    stampJoinedApp: (tx: SocialTransaction, row: OpaqueSocialRecord, previous: OpaqueSocialRecord | null) =>
+      stampOpaque(tx, row, previous),
+    /** stamps whole-row writes this transaction made that no other path stamped, for the commit to push. */
+    async stampWritten(tx: SocialTransaction, written: Iterable<readonly [string, string]>) {
+      const stamped: SyncRecord[] = [];
+      for (const [kind, id] of written) {
+        const row = await tx.loadOpaque(kind, RecordIdSchema.parse(id), DEFAULT_RECORD_LIMITS);
+        const next = row && await stampOpaque(tx, row);
+        if (next) stamped.push(next);
       }
-      const stamp = tick(local, row.updatedAt);
-      const next = projectJoined(row, stamp);
-      if (!next) return;
-      local = stamp;
-      await saveJoinedStamp(tx, next);
-      await putOpaque(tx, "sync_clock", encodeHlc(local), row.updatedAt);
-      return next;
+      return stamped;
     },
     fieldRecord: (kind: FieldsKind) => transact((tx) => readFieldRecord(tx, kind)),
     writeFields: (kind: FieldsKind, change: Record<string, unknown>) => transact((tx) => updateFields(tx, kind, change), Boolean),
@@ -422,17 +446,18 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
         if (!("record" in merged)) continue;
         result.truncated += merged.dropped ?? 0;
         let next = merged.restamp ? mark(merged.record, now) : merged.record;
-        if (next.kind === JOINED_APP_KIND) {
+        if (isOpaqueSyncKind(next.kind)) {
+          const { kind } = next;
           const { id, updated_at, deleted_at, value } = next.record;
           const key = RecordIdSchema.parse(id);
-          const previous = await tx.loadOpaque(JOINED_APP_KIND, key, DEFAULT_RECORD_LIMITS);
+          const previous = await tx.loadOpaque(kind, key, DEFAULT_RECORD_LIMITS);
           if ((previous && previous.version !== 1) || !isJsonValue(value)) { result.ignored++; continue; }
           const rev = (previous?.revision ?? -1) + 1;
-          await tx.compareExchangeOpaque(JOINED_APP_KIND, key, previous?.revision ?? null, {
-            id: key, recordKind: JOINED_APP_KIND, version: 1, value, updatedAt: updated_at, deletedAt: deleted_at, revision: rev,
+          await tx.compareExchangeOpaque(kind, key, previous?.revision ?? null, {
+            id: key, recordKind: kind, version: 1, value, updatedAt: updated_at, deletedAt: deleted_at, revision: rev,
           }, DEFAULT_RECORD_LIMITS);
           next = { ...next, record: { ...next.record, rev } };
-          await saveJoinedStamp(tx, next);
+          await saveStamp(tx, next);
         } else if (next.kind === "own_profile" || next.kind === "peer_settings" ||
             OPAQUE_KINDS.some((kind) => kind === next.kind)) {
           await putOpaque(tx, next.kind, next, now, undefined, next.record.id);

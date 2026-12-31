@@ -18,12 +18,14 @@ import { registerFriendOutbox, registerFriendRemoveOutbox, runCommand, type Core
 import { createOutbox } from "./outbox.js";
 import { createPresence } from "./presence/presence.js";
 import { loadSettings, storedRequests } from "./presence/settings.js";
-import { closeProfileRequests, readProfiles } from "./profile/index.js";
+import { closeProfileRequests, readProfiles, renewMutualsKey } from "./profile/index.js";
+import { mutualFriends } from "./profile/mutuals.js";
 import { readSettings } from "./settings/index.js";
 import type { PeerSettings } from "./settings/rules.js";
 import { createLinks, type LinkOfferOptions, type OpenLinkOffer } from "./devices/link.js";
 import { dialDevice } from "./devices/dial.js";
-import { registerRemovalOutbox } from "./devices/removal.js";
+import { recoveryAgreed, registerRemovalOutbox } from "./devices/removal.js";
+import { recoveryStatus } from "../../devices/recovery.js";
 import { createRelay } from "./relay/relay.js";
 import { createSealed } from "./sealed/service.js";
 import { send } from "./send.js";
@@ -37,7 +39,9 @@ import type { Cancel } from "../ports.js";
 import { createPeerApps, type AppConsent, type PeerApps, type ScopedPeer } from "../apps.js";
 import { createConsent } from "./consent.js";
 import type { EraseNotice, EraseReport, LocalPeer, PeerAccessSnapshot, PeerResult } from "../api.js";
-import { PEER_CORE_CALLER } from "./ids.js";
+import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
+import { isFriend } from "../projections.js";
+import { liveEdge } from "../../social/friend/edge.js";
 import { settingsFields } from "../../sync/records.js";
 import { createKnocks } from "./knocks.js";
 import { exchangeInvite } from "./invites.js";
@@ -51,7 +55,7 @@ import { CHAT_CONTENT_TYPE, type PeerChat, type SealedThread, type ThreadSummary
 import { createChat, readThreads } from "./chat/service.js";
 import type { PeerBackup } from "../backup.js";
 import { createBackup } from "./backup/service.js";
-import { announceErase, eraseRecipients } from "./devices/erase.js";
+import { announceErase, eraseRecipients, forgetRelays } from "./devices/erase.js";
 import type { OutboxChanged, OutboxCounts, OutboxKind, PeerOutbox } from "../outbox.js";
 import type { InboxCounts, PeerEvent, PeerInbox, PeerNotifications } from "../../inbox/read-model/contracts.js";
 import { createInboxService, type NotifyOptions } from "./notifications/service.js";
@@ -94,6 +98,8 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   /** the version notice for each peer whose reported release needs one, by peer key. */
   readonly versionNotices: ReturnType<CoreContext["versions"]["notices"]>;
   readonly devices: DeviceProjectionInput;
+  /** each pending request's friends who said they know the requester, kept in memory. */
+  readonly mutualFriends?: ReadonlyMap<string, readonly PeerKey[]>;
   readonly sync?: {
     readonly profile: SenderProfile;
     readonly notices: readonly SyncNotice[];
@@ -202,6 +208,8 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     current.avatars = createAvatarExchange(current, avatarStore);
     current.outbox = createOutbox({
       store: current.store, clock: current.clock, limits: current.limits, track: (work) => current.track(work),
+      friend: async (tx, peer) =>
+        isFriend(liveEdge(await tx.load(scopeFor(current.key, [peer], ["friend_edge"])), peer)?.status),
       changed(event) {
         chat.outboxChanged(current, event.item);
         for (const listener of [...outboxListeners]) {
@@ -509,7 +517,10 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         const result = await runCommand(current, command);
         if (!result.ok && result.reason === "limit_reached") limitNotice(result.limit);
         if (result.ok && (command.kind === "block" || command.kind === "remove" ||
-            (command.kind === "respondToRequest" && command.action === "block"))) await current.avatars.cleanup();
+            (command.kind === "respondToRequest" && command.action === "block"))) {
+          await current.avatars.cleanup();
+          await renewMutualsKey(current);
+        }
         await current.settled();
         return result;
       });
@@ -527,7 +538,12 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         const history = await current.devices!.readOwn();
         const active = history.set?.retired === false && history.set.devices.some(
           ({ key, status }) => key === options.transport.self && status === "active");
-        return { history, appearance: active ? await current.syncStore.appearances() : undefined };
+        const recovery = history.set &&
+          recoveryStatus(history.set, history.ops, options.transport.self, await recoveryAgreed(current, history.ops));
+        return {
+          history: { ...history, ...(recovery && { recovery }) },
+          appearance: active ? await current.syncStore.appearances() : undefined,
+        };
       });
       return {
         connection: current.retired ? "offline" : connection,
@@ -560,6 +576,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
           detail: `${suppressed} request${suppressed === 1 ? "" : "s"} suppressed`,
         }] : []],
         versionNotices: current.versions.notices(),
+        mutualFriends: mutualFriends(current),
         ...(current.sync ? { sync: {
           profile: { ...current.profile }, notices: await current.syncStore.notices(),
           lastSync: current.sync.lastSync(), wall: current.syncStore.wall(),
@@ -604,6 +621,20 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
             return { ok: true as const, notified: [], backup: [] };
           }
           const targets = await eraseRecipients(current);
+          const { set } = await current.devices.readOwn();
+          if (set?.retired || !set?.devices.some(entry => entry.key === me && entry.status === "active")) {
+            return { ok: false as const, reason: "not_active" as const, detail: "this device is not active" };
+          }
+          if (action !== "destroyIdentity" && !set.devices.some(entry => entry.key !== me && entry.status === "active")) {
+            return { ok: false as const, reason: "would_leave_no_devices" as const, detail: "cannot remove the last active device" };
+          }
+          // before the removal: a relay hub that learns of it, from here or from a sibling, no
+          // longer serves this device, so the forgets and the backup retract go first.
+          const forgotten = await forgetRelays(current, targets);
+          const retracted = await backup.retractForErase(current).catch((error: unknown) => {
+            current.emergent("backup_retract_failed", String(error));
+            return [];
+          });
           current.announcingRetirement = action === "destroyIdentity";
           const removed = action === "destroyIdentity"
             ? await current.devices.changeOwn(action, current.key, current.options.signer)
@@ -611,11 +642,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
           if (!removed.ok) return removed;
           if (current.announcingRetirement) await current.freezeIfRetired();
           const { ops } = await current.devices.ownHistory();
-          const retracted = await backup.retractForErase(current).catch((error: unknown) => {
-            current.emergent("backup_retract_failed", String(error));
-            return [];
-          });
-          return { ok: true as const, notified: await announceErase(current, targets, ops, progress),
+          return { ok: true as const, notified: await announceErase(current, targets, ops, forgotten, progress),
             backup: retracted.map(([hub, reason]) => ({ hub, outcome: reason?.code ?? "retracted" })) };
         });
         if (!erased.ok) return erased;

@@ -1,6 +1,6 @@
 // headless admission, the twin of rust `relay::admission`: the signed request inside the seal,
-// the authority's one-outcome rule and the relay hub's holding count. pure: no clock, store,
-// wire or transport; the seal itself (hpke) stays in rust for now. the shapes below mirror the
+// the seal frame (seal.ts), the authority's one-outcome rule and the relay hub's holding count.
+// pure: no clock, store, wire or transport. the shapes below mirror the
 // rust serde structs `Scope`, `request::Intent` and `request::Delivery`, pinned by
 // fixtures/relay/v2/admission-request.json. remove this folder to remove the feature.
 

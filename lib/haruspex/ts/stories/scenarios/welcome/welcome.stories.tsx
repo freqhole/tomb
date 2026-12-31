@@ -205,7 +205,7 @@ export const LocalProfile: Story = {
     await context.userEvent.click(reopened.getByRole("button", { name: storyTranslator(context.globals.locale)("chat-conversations-back") }));
     await context.userEvent.click(reopened.getByRole("tab", { name: "settings" }));
     await context.userEvent.click(reopened.getByRole("button", { name: new RegExp(`^${t("settings-hub-backup")}`) }));
-    await expect(await reopened.findByText(t("backup-state-no-hub"))).toBeVisible();
+    await expect(await reopened.findByText(t("backup-size-both"))).toBeVisible();
     await context.userEvent.click(reopened.getByRole("button", { name: t("settings-hub-back") }));
     await context.userEvent.click(reopened.getByRole("button", { name: new RegExp(`^${t("settings-hub-security")}`) }));
     await expect(reopened.getByText("nancy laptop")).toBeVisible();

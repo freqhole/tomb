@@ -290,6 +290,27 @@ impl Context {
         self.queue_sync(rows);
     }
 
+    /// stamps and pushes committed writes no write path stamped (group records), once the
+    /// caller's locks are released; a row it misses is still caught by the next session's capture.
+    pub(in crate::peer::core) fn queue_capture(&self) {
+        if self.sync_options().is_none() {
+            return;
+        }
+        let weak = self.weak.clone();
+        self.tasks.lock().unwrap().spawn_on(
+            async move {
+                if let Some(ctx) = weak.upgrade() {
+                    match ctx.capture_sync().await {
+                        Ok(rows) if rows.is_empty() => {}
+                        Ok(rows) => ctx.push_sync(rows).await,
+                        Err(error) => ctx.finding("sync_failed", error),
+                    }
+                }
+            },
+            &self.runtime,
+        );
+    }
+
     pub(in crate::peer::core) fn queue_sync(&self, rows: Vec<SyncRecord>) {
         if rows.is_empty() || self.sync_options().is_none() {
             return;

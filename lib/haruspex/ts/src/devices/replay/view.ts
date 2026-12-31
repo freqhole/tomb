@@ -34,7 +34,7 @@ export interface Event {
 export const saw = (past: Uint32Array, index: number): boolean =>
   (past[index >>> 5] & (1 << (index & 31))) !== 0;
 
-const concurrent = (a: Event, b: Event): boolean =>
+export const concurrent = (a: Event, b: Event): boolean =>
   a !== b && !saw(a.past, b.index) && !saw(b.past, a.index);
 
 export function group(map: Map<IdentityRef, Event[]>, key: IdentityRef, event: Event) {
@@ -43,8 +43,11 @@ export function group(map: Map<IdentityRef, Event[]>, key: IdentityRef, event: E
   else map.set(key, [event]);
 }
 
-/** members are valid events in causal order; standing must be recomputed for each view. */
-export function view(root: IdentityRef, members: readonly Event[], preview?: Preview) {
+/**
+ * members are valid events in causal order; standing must be recomputed for each view. a recovery
+ * stands only when `forced` holds it: which one stands is decided by `decide` in backup.ts.
+ */
+export function view(root: IdentityRef, members: readonly Event[], preview?: Preview, forced?: ReadonlySet<Event>) {
   members = members.filter((event) => understood(event.statement, preview));
   const adds = new Map<IdentityRef, Event[]>();
   const removals = new Map<IdentityRef, Event[]>();
@@ -52,12 +55,19 @@ export function view(root: IdentityRef, members: readonly Event[], preview?: Pre
   for (const event of members) {
     const { kind, key } = event.statement;
     if (kind === "remove_key") group(removals, key, event);
-    if (kind === "genesis" || kind === "add_key") group(adds, key, event);
+    if (kind === "genesis" || kind === "add_key" || kind === "recover_key") group(adds, key, event);
   }
 
   const standing = new Set<Event>();
   for (const event of members) {
     const { kind, by, key } = event.statement;
+    if (kind === "recover_key") {
+      if (forced?.has(event)) {
+        standing.add(event);
+        group(vouchers, key, event);
+      }
+      continue;
+    }
     if (by !== root && !vouchers.get(by)?.some((q) => saw(event.past, q.index))) continue;
     const removed = (signer: IdentityRef) => removals.get(signer)?.some((r) => concurrent(r, event));
     if (!(kind === "remove_key" && by === key) && removed(by)) continue;

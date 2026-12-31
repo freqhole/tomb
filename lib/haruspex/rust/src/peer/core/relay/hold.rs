@@ -176,6 +176,76 @@ async fn retract_slot(
         .await?)
 }
 
+/// checks a sealed admission copy before holding it: authority-signed evidence that delegates
+/// this hub, a copy sealed under it, and the authority's live role on the delegated app. the
+/// copy's target is the authority's identity key, which alone may pull it. ok: the app the copy
+/// is for, the caps and the expiry (the sealed deadline, within the kind's longest lifetime).
+#[cfg(feature = "seal")]
+async fn check_admission(
+    ctx: &Context,
+    options: &PeerRelayOptions,
+    row: &RelayKindRow,
+    (target, app, token): (&RelayTarget, Option<String>, Option<&str>),
+    payload: &[u8],
+    now: UnixMillis,
+) -> Result<Result<(String, RelayPolicy, UnixMillis), RelayAckReason>, PeerError> {
+    use crate::relay::admission::{deadline, offer::Offer, Scope, VerifiedBinding};
+    let (Some(token), RelayTarget::Peer(authority)) = (token, target) else {
+        return Ok(Err(RelayAckReason::BadProof));
+    };
+    let Some(app) = app else {
+        return Ok(Err(RelayAckReason::AppNotAllowed));
+    };
+    let now_ms = u64::try_from(now.get()).unwrap_or_default();
+    let scope = Scope {
+        endpoint: authority.clone(),
+        app: app.clone(),
+    };
+    let Ok(offer) = Offer::decode(token, &scope, now_ms) else {
+        return Ok(Err(RelayAckReason::BadProof));
+    };
+    let relay = &offer.delegation.relay;
+    if &relay.key != ctx.key() || !options.hosted_apps().contains(&relay.app) {
+        return Ok(Err(RelayAckReason::AppNotAllowed));
+    }
+    let held = offer.selection().and_then(|selection| {
+        VerifiedBinding::verify(
+            &selection,
+            (&offer.recipient, &offer.recipient_sig),
+            (&offer.delegation, &offer.delegation_sig),
+            now_ms,
+        )?
+        .check_held(payload, now_ms)
+    });
+    let Some(deadline) = held.ok().and_then(|()| deadline(payload)) else {
+        return Ok(Err(RelayAckReason::BadProof));
+    };
+    let role = match app_role(ctx, options, authority, &relay.app, now).await? {
+        Ok(role) => role,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let deadline = UnixMillis::new(i64::try_from(deadline).unwrap_or(MAX_UNIX_MILLIS))
+        .unwrap_or_else(|_| after(now, row.caps.max_ttl_ms));
+    Ok(Ok((
+        app,
+        kind_policy(options, row, Some(role)),
+        deadline.min(after(now, row.caps.max_ttl_ms)),
+    )))
+}
+
+/// without the seal feature this hub holds no admission copies.
+#[cfg(not(feature = "seal"))]
+async fn check_admission(
+    _ctx: &Context,
+    _options: &PeerRelayOptions,
+    _row: &RelayKindRow,
+    _put: (&RelayTarget, Option<String>, Option<&str>),
+    _payload: &[u8],
+    _now: UnixMillis,
+) -> Result<Result<(String, RelayPolicy, UnixMillis), RelayAckReason>, PeerError> {
+    Ok(Err(RelayAckReason::KindNotAllowed))
+}
+
 /// holds a put in the contract's refusal order: kind, suite, target form, size, ttl, the handing
 /// peer and its app role, the write-key proof and floor, then the per-kind and store caps. `None`:
 /// drop the stream (a forged friend statement).
@@ -194,6 +264,7 @@ pub(in crate::peer::core) async fn hold(
         slot,
         app,
         proof,
+        admission,
         ..
     } = put
     else {
@@ -238,6 +309,54 @@ pub(in crate::peer::core) async fn hold(
         return Ok(refuse(RelayAckReason::TooLarge));
     }
     let now = ctx.options.clock.now();
+    if kind == crate::relay::admission::KIND {
+        let checked = check_admission(
+            ctx,
+            options,
+            row,
+            (&target, app, admission.as_deref()),
+            &payload,
+            now,
+        )
+        .await?;
+        let (app, policy, expires_at) = match checked {
+            Ok(checked) => checked,
+            Err(reason) => return Ok(refuse(reason)),
+        };
+        let mut item = RelayItem::new(
+            kind,
+            target,
+            from.clone(),
+            payload,
+            expires_at,
+            from.clone(),
+            now,
+        );
+        item.suite = suite;
+        let granted = item
+            .expires_at
+            .get()
+            .min(after(now, policy.max_ttl_ms).get())
+            .saturating_sub(now.get());
+        // the hub cannot read the sealed request, so the per-applicant count is the depositing
+        // device's.
+        return Ok(
+            match options
+                .store
+                .put_admission(&item, &policy, &app, from)
+                .await?
+            {
+                RelayPutResult::Stored => ack(
+                    RelayAckResult::Stored,
+                    None,
+                    u64::try_from(granted).ok(),
+                    None,
+                ),
+                RelayPutResult::Duplicate => ack(RelayAckResult::Duplicate, None, None, None),
+                RelayPutResult::Refused { reason } => refuse(refused(reason)),
+            },
+        );
+    }
     let friend = friend_kind(&kind);
     let mut author = from.clone();
     let mut expires_at = after(
@@ -437,7 +556,13 @@ pub(in crate::peer::core) async fn serve(
             match by {
                 RelayGetBy::Id { ids } => {
                     for target in &mine {
-                        items.extend(store.get(target, &ids).await?);
+                        items.extend(
+                            store
+                                .get(target, &ids)
+                                .await?
+                                .into_iter()
+                                .filter(|item| item.kind != crate::relay::admission::KIND),
+                        );
                     }
                 }
                 RelayGetBy::Locator { kind, target } => {
@@ -478,7 +603,15 @@ pub(in crate::peer::core) async fn serve(
             let mut held = Vec::new();
             for (index, target) in mine.iter().enumerate().skip(start.0) {
                 let cursor = start.1.as_deref().filter(|_| index == start.0);
-                held.extend(store.list(target, cursor, limit + 1 - held.len()).await?);
+                // sealed admission copies leave only through the dedicated admission pull.
+                held.extend(
+                    store
+                        .list(target, cursor, usize::MAX)
+                        .await?
+                        .into_iter()
+                        .filter(|item| item.kind != crate::relay::admission::KIND)
+                        .take(limit + 1 - held.len()),
+                );
                 if held.len() > limit {
                     break;
                 }

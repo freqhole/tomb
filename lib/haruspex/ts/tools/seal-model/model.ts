@@ -43,6 +43,8 @@ export interface Rules {
   readonly vouched: boolean;
   /** nothing is sealed in a tree that holds a device the sender no longer allows. */
   readonly holdSend: boolean;
+  /** a message sealed again goes only to devices it was first sealed for (D48: no earlier history). */
+  readonly lateNone: boolean;
 }
 
 /** contracts 6.6 as written and implemented (rust/src/seal/manager). */
@@ -50,14 +52,14 @@ export const CURRENT: Rules = {
   hold: true, revert: false, ownUnacked: false, welcome: "ack", foreignAdd: false,
   keepRefused: false, stateIds: false, resend: false, replaceWelcome: false,
   implicitAck: false, deepWins: false, askUnjoined: false,
-  justifiedRemoves: false, vouched: false, holdSend: false,
+  justifiedRemoves: false, vouched: false, holdSend: false, lateNone: false,
 };
 
 export const PROPOSED: Rules = {
   hold: false, revert: true, ownUnacked: true, welcome: "ack", foreignAdd: true,
   keepRefused: true, stateIds: true, resend: true, replaceWelcome: true,
   implicitAck: true, deepWins: true, askUnjoined: true,
-  justifiedRemoves: true, vouched: true, holdSend: true,
+  justifiedRemoves: true, vouched: true, holdSend: true, lateNone: true,
 };
 
 export interface Scenario {
@@ -139,6 +141,8 @@ interface Msg {
   n: string;
   /** the members that must be able to read it. */
   to: string[];
+  /** the members it was first sealed for: nobody added later may read it (D48). */
+  first?: string[];
 }
 
 export interface State {
@@ -381,8 +385,11 @@ export class Model {
     if (this.rules.holdSend && members.some((x) => !allowed.includes(x))) return void (msg.n = "");
     msg.n = at;
     if (s.dev[d].knows && members.some((x) => !this.sc.after.includes(x))) msg.exposed = true;
-    msg.to = moved ? [...new Set([...msg.to, ...members])].sort() : [...members];
-    for (const to of members) if (to !== d && allowed.includes(to)) this.put(s, { to, k: "m", n: msg.n, f: d, m });
+    msg.first ??= [...members];
+    const first = msg.first;
+    const readers = this.rules.lateNone ? members.filter((x) => first.includes(x)) : members;
+    msg.to = moved ? [...new Set([...msg.to, ...readers])].sort() : [...readers];
+    for (const to of readers) if (to !== d && allowed.includes(to)) this.put(s, { to, k: "m", n: msg.n, f: d, m });
   }
 
   private orphan(s: State, d: string, item: Item) {
@@ -784,6 +791,8 @@ export class Model {
     for (const [m, msg] of s.msgs.entries()) {
       const leaked = this.sc.devices.filter((d) => msg.knew && !this.sc.after.includes(d) && s.dev[d].got.includes(m));
       if (leaked.length) return `leak: removed ${leaked.join(",")} read message #${m}`;
+      const late = this.sc.devices.filter((d) => msg.first && !msg.first.includes(d) && s.dev[d].got.includes(m));
+      if (late.length) return `late: ${late.join(",")} read message #${m} sealed before it was added`;
       if (msg.exposed) return `exposed: message #${m} was sealed where a removed device can read it`;
       if (!this.sc.after.includes(msg.by) || !this.alive(s, msg.by)) continue;
       if (msg.n === "" && this.primary(s, msg.by) !== undefined) return `unsent: message #${m} from ${msg.by} never sealed`;

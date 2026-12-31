@@ -155,7 +155,10 @@ impl ProfilePatch {
         };
         if let Some(ext) = self.ext {
             for (namespace, value) in ext {
-                if namespace.is_empty() || namespace == PROFILE_PRESENTATION_NAMESPACE {
+                if namespace.is_empty()
+                    || namespace == PROFILE_PRESENTATION_NAMESPACE
+                    || super::PEER_OWNED.contains(&namespace.as_str())
+                {
                     return Err(ProfileUpdateError::ExtInvalid);
                 }
                 if let Some(value) = value {

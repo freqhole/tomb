@@ -11,11 +11,18 @@ use AppExtensions
 use AppRegistration
 use AppSend
 use AvatarView
+use BackupCopies
+use BackupCopy
+use BackupCopyChanged
+use BackupCopyFound
+use BackupCopyState
 use BackupDatasetUsage
 use BackupEnabled
 use BackupExportSummary
 use BackupFile
 use BackupHubUsage
+use BackupImported
+use BackupPreview
 use BackupReason
 use BackupRestored
 use BackupState
@@ -36,6 +43,7 @@ use ChatEdited
 use ChatError
 use ChatErrorCode
 use ChatEvent
+use ChatImport
 use ChatListener
 use ChatMessageStatus
 use ChatPage
@@ -120,6 +128,7 @@ use NotificationPolicy
 use NotificationPreview
 use NotificationSink
 use NotificationUrgency
+use OpenedBackup
 use OpenedChat
 use OpenedItem
 use OutboxChangeHook
@@ -174,8 +183,13 @@ use QuietHours
 use RandomIds
 use Reachability
 use ReachableHandler
+use Recovered
+use RecoveryCodeState
+use RecoveryCodeStatus
 use RelayUse
 use RequestsAnswer
+use RestoreRefusal
+use RestoreRefused
 use ScopedError
 use ScopedPeer
 use SealOutput
@@ -208,5 +222,8 @@ use WipePort
 use admin
 use changed_event
 use load_or_create_key
+use open_backup
 use open_iroh_peer
 use open_iroh_transport
+use preview_backup
+use recover_from_backup

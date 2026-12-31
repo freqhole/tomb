@@ -37,7 +37,7 @@ fn all_shared_scenarios_have_known_steps_and_setup_fields() {
                 ScenarioStep::Restart { .. } => "restart",
             })
             .collect();
-        let raw: Value = serde_json::from_str(&text).unwrap();
+        let raw = expand_scenario(&text).unwrap();
         assert_eq!(raw["steps"].as_array().unwrap().len(), scenario.steps.len());
         let mut setup = BTreeSet::new();
         if let Some(peers) = raw["peers"].as_object() {
@@ -59,6 +59,7 @@ fn all_shared_scenarios_have_known_steps_and_setup_fields() {
         "agent",
         "features",
         "previous",
+        "newer",
         "sends",
         "reachability",
         "alters",
@@ -123,4 +124,93 @@ fn parser_rejects_unknown_keys_and_wrong_json_shapes() {
         peers[&CastName::Nancy].features.as_ref().unwrap()["relay"],
         1
     );
+}
+
+#[test]
+fn use_lists_blocks_before_the_scenario_steps() {
+    let scenario = parse_scenario(
+        r#"{"name":"composed","cast":["sluggo"],"use":["nancy-has-a-phone","nancy-and-sluggo-are-friends"],"steps":[{"offline":"nancy.phone"}]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        scenario.cast,
+        [CastName::Sluggo, CastName::Nancy, CastName::NancyPhone]
+    );
+    assert_eq!(scenario.steps.len(), 6);
+    assert!(matches!(
+        scenario.steps.last(),
+        Some(ScenarioStep::Offline { .. })
+    ));
+    assert!(scenario.peers.unwrap().contains_key(&CastName::NancyPhone));
+}
+
+#[test]
+fn use_rejects_repeats_unknown_blocks_and_conflicting_setup() {
+    for (uses, peers, error) in [
+        (
+            r#"["nancy-has-a-phone","nancy-has-a-phone"]"#,
+            "{}",
+            "listed twice",
+        ),
+        (
+            r#"["nobody-is-here"]"#,
+            "{}",
+            "unknown block nobody-is-here",
+        ),
+        (
+            r#"["nancy-has-a-phone"]"#,
+            r#"{"nancy.phone":{"identity":"nancy","device":"laptop"}}"#,
+            "block nancy-has-a-phone conflicts with an earlier setting at peers.nancy.phone.device",
+        ),
+    ] {
+        let message = parse_scenario(&format!(
+            r#"{{"name":"composed","use":{uses},"peers":{peers},"steps":[]}}"#
+        ))
+        .unwrap_err()
+        .to_string();
+        assert!(message.contains(error), "{message}");
+    }
+    assert!(parse_scenario(
+        r#"{"name":"composed","use":["nancy-has-a-phone"],"peers":{"nancy.phone":{"device":"phone"}},"steps":[]}"#
+    )
+    .is_ok());
+}
+
+#[test]
+fn variations_rewrite_the_expanded_scenario() {
+    let json = r#"{"name":"varied","variations":["one-silent-peer"],"use":["nancy-and-sluggo-are-friends"],"steps":[]}"#;
+    assert_eq!(
+        parse_scenario(json).unwrap().variations,
+        ["one-silent-peer"]
+    );
+    let older = vary_scenario(json, "one-older-peer").unwrap().unwrap();
+    assert_eq!(older.peers.unwrap()[&CastName::Sluggo].previous, Some(true));
+    let silent = vary_scenario(json, "one-silent-peer").unwrap().unwrap();
+    assert_eq!(silent.cast.last(), Some(&CastName::Fritzi));
+    assert!(matches!(
+        silent.steps.last(),
+        Some(ScenarioStep::Expect {
+            peer: CastName::Fritzi,
+            ..
+        })
+    ));
+    for unsupported in ["through-relay-hub", "two-hubs"] {
+        assert!(VARIATIONS
+            .iter()
+            .any(|variation| variation.name == unsupported && variation.unsupported.is_some()));
+        assert!(vary_scenario(json, unsupported).is_err());
+    }
+    assert!(vary_scenario(
+        r#"{"name":"alone","cast":["nancy"],"steps":[]}"#,
+        "one-older-peer"
+    )
+    .unwrap()
+    .is_err());
+    assert!(vary_scenario(
+        r#"{"name":"tamper","cast":["nancy","sluggo"],"peers":{"sluggo":{"sends":"tampered-deadline"}},"steps":[]}"#,
+        "one-older-peer"
+    )
+    .unwrap()
+    .is_err_and(|reason| reason.contains("older wire form")));
+    assert!(parse_scenario(&json.replace("one-silent-peer", "one-loud-peer")).is_err());
 }

@@ -236,6 +236,36 @@ const METHODS: &[(&str, Method)] = &[
     ("backup_export_file", |core, input| {
         Box::pin(backup::export_file(core, input))
     }),
+    #[cfg(feature = "backup")]
+    ("backup_recovery_code", |core, _| {
+        Box::pin(backup::recovery_code(core))
+    }),
+    #[cfg(feature = "backup")]
+    ("backup_new_recovery_code", |core, _| {
+        Box::pin(backup::new_recovery_code(core))
+    }),
+    #[cfg(feature = "backup")]
+    ("backup_revoke_recovery_code", |core, _| {
+        Box::pin(backup::revoke_recovery_code(core))
+    }),
+    #[cfg(feature = "backup")]
+    ("backup_import_file", |core, input| {
+        Box::pin(backup::import_file(core, input))
+    }),
+    #[cfg(feature = "backup")]
+    ("backup_copies", |core, _| Box::pin(backup::copies(core))),
+    #[cfg(feature = "backup")]
+    ("backup_set_copy", |core, input| {
+        Box::pin(backup::set_copy(core, input))
+    }),
+    #[cfg(feature = "backup")]
+    ("backup_refresh_copies", |core, _| {
+        Box::pin(backup::refresh_copies(core))
+    }),
+    #[cfg(feature = "backup")]
+    ("backup_find_copy", |core, input| {
+        Box::pin(backup::find_copy(core, input))
+    }),
     ("notifications_policy", |core, _| {
         Box::pin(notifications::policy(core))
     }),
@@ -486,6 +516,10 @@ pub struct BridgeError {
     pub max: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current: Option<usize>,
+    /// with code `restore_refused`: why the backup file restore wrote nothing.
+    #[cfg(feature = "backup")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<super::RestoreRefusal>,
 }
 
 impl BridgeError {
@@ -500,6 +534,8 @@ impl BridgeError {
             limit: None,
             max: None,
             current: None,
+            #[cfg(feature = "backup")]
+            refusal: None,
         }
     }
 
@@ -622,13 +658,55 @@ const BOOTSTRAP_METHODS: &[(&str, BootstrapMethod)] = &[
             Ok(Value::Null)
         })
     }),
+    #[cfg(feature = "backup")]
+    ("bootstrap_preview_restore", |bootstrap, input| {
+        Box::pin(async move {
+            let (bytes, code) = backup::FileInput::parse(input)?;
+            json_value(
+                bootstrap
+                    .preview_restore(&bytes, &code)
+                    .await
+                    .map_err(bootstrap_error)?,
+            )
+        })
+    }),
+    #[cfg(feature = "backup")]
+    ("bootstrap_restore_file", |bootstrap, input| {
+        Box::pin(async move {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Restore {
+                file: String,
+                code: String,
+                #[serde(default)]
+                choices: super::bootstrap::RestoreChoices,
+            }
+            let Restore {
+                file,
+                code,
+                choices,
+            } = params(input)?;
+            let bytes = backup::file_bytes(&file)?;
+            json_value(
+                bootstrap
+                    .restore_file(&bytes, &code, choices)
+                    .await
+                    .map_err(bootstrap_error)?,
+            )
+        })
+    }),
 ];
 
 fn bootstrap_error(error: BootstrapError) -> BridgeError {
     let mut reply = BridgeError::new(error.code(), &error);
-    if let BootstrapError::InvalidProfile { field, error } = error {
-        reply.field = Some(field);
-        reply.message = error;
+    match error {
+        BootstrapError::InvalidProfile { field, error } => {
+            reply.field = Some(field);
+            reply.message = error;
+        }
+        #[cfg(feature = "backup")]
+        BootstrapError::RestoreRefused { refusal, .. } => reply.refusal = Some(refusal),
+        _ => {}
     }
     reply
 }
@@ -637,6 +715,7 @@ fn bootstrap_state(bootstrap: &Bootstrap) -> Result<Value, BridgeError> {
     json_value(wire::backup::BridgeBootstrapState::new(
         bootstrap.state(),
         bootstrap.can_connect(),
+        bootstrap.can_restore(),
     ))
 }
 
@@ -928,6 +1007,7 @@ async fn snapshot(
         edges: snapshot_wire::SocialRecords(social.edges),
         pending_requests: snapshot_wire::SocialRecords(social.pending_requests),
         outbound_requests: snapshot_wire::SocialRecords(social.outbound_requests),
+        mutual_friends: snapshot.mutual_friends,
         online,
         audience: snapshot.audience,
         reachability: snapshot.reachability,

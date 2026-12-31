@@ -21,6 +21,8 @@ export type BridgeReply =
     readonly limit?: string;
     readonly max?: number;
     readonly current?: number;
+    /** with code `restore_refused`: why the backup file restore wrote nothing. */
+    readonly refusal?: string;
   } };
 
 export interface BridgeEvent {

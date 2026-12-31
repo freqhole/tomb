@@ -117,6 +117,7 @@ async function projectMessage(tx: SocialTransaction, message: StoredChatMessage,
   const { threadId: thread, id } = message;
   const marks = (await loadMarks(tx, id))?.body;
   const status = message.status && (read && compareOrdered(cursorOf(message), read) <= 0 ? "read" : marks?.status);
+  const heldBy = status === "sent" ? marks?.held_by : undefined;
   const reactions = projectReactions(marks?.reactions[thread] ?? []);
   let reply = message.reply;
   if (reply) {
@@ -125,7 +126,7 @@ async function projectMessage(tx: SocialTransaction, message: StoredChatMessage,
     const quote = parentMarks?.quotes[`${thread}/${id}`];
     reply = { to: reply.to, state: held ? held.deleted ? "deleted" : "held" : "missing", ...(quote !== undefined && { quote }) };
   }
-  return { ...message, ...(status && { status }), ...(reply && { reply }), ...(reactions.length > 0 && { reactions }) };
+  return { ...message, ...(status && { status }), ...(heldBy?.length && { heldBy }), ...(reply && { reply }), ...(reactions.length > 0 && { reactions }) };
 }
 
 const MARKS_KIND = "chat_marks";
@@ -137,6 +138,8 @@ const registerBody = z.strictObject({
 });
 const marksBody = z.strictObject({
   status: ChatMessageStatusSchema.optional(),
+  // the apps whose relay acked an item of this message for the recipient.
+  held_by: z.array(z.string()).optional(),
   recipient_read: OrderedCursorSchema.optional(),
   reactions: z.record(z.string(), z.array(registerBody)).default({}),
   quotes: z.record(z.string(), z.string()).default({}),
@@ -204,16 +207,23 @@ export async function applyReaction(tx: SocialTransaction, thread: string, messa
   return true;
 }
 
-/** records an own message's status; false when it already had it. */
-export async function putStatus(tx: SocialTransaction, thread: string, id: string, status: ChatMessageStatus, at: number): Promise<boolean> {
+/** records an own message's status and the apps whose relay holds it; false when nothing changed. */
+export async function putStatus(
+  tx: SocialTransaction, thread: string, id: string, status: ChatMessageStatus, at: number, held: readonly string[] = [],
+): Promise<boolean> {
   const message = await findMessage(tx, thread, id);
   if (!message || message.deleted) return false;
   const read = await recipientRead(tx, thread);
   if (read && compareOrdered(cursorOf(message), read) <= 0) return false;
   const previous = await loadMarks(tx, id);
-  const before = previous?.body.status;
-  if (before === status || before === "read" || (before === "delivered" && status !== "read")) return false;
-  await putMarks(tx, id, { ...(previous?.body ?? emptyMarks()), status }, previous?.row, at);
+  const marks = previous?.body ?? emptyMarks();
+  const before = marks.status;
+  const moves = !(before === status || before === "read" || (before === "delivered" && status !== "read"));
+  const added = held.filter((app, index) => !marks.held_by?.includes(app) && held.indexOf(app) === index);
+  if (!moves && !added.length) return false;
+  await putMarks(tx, id, {
+    ...marks, ...(moves && { status }), ...(added.length && { held_by: [...marks.held_by ?? [], ...added] }),
+  }, previous?.row, at);
   return true;
 }
 

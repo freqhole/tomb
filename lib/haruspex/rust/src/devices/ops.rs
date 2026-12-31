@@ -24,19 +24,32 @@ pub enum DeviceOpKind {
     RestoreKey,
     #[serde(rename = "identity_retired")]
     IdentityRetired,
+    /// an active device arms backup key `key`; it can later sign one recovery and nothing else.
+    #[serde(rename = "add_backup_key")]
+    AddBackupKey,
+    /// backup key `by` brings in the fresh device key `key`.
+    #[serde(rename = "recover_key")]
+    RecoverKey,
     /// a kind from newer rules; the statement keeps its name so the signed bytes round-trip.
     #[serde(skip)]
     Unknown,
 }
 
 impl DeviceOpKind {
-    const KNOWN: [(&str, Self); 5] = [
+    const KNOWN: [(&str, Self); 7] = [
         ("genesis", Self::Genesis),
         ("add_key", Self::AddKey),
         ("remove_key", Self::RemoveKey),
         ("restore_key", Self::RestoreKey),
         ("identity_retired", Self::IdentityRetired),
+        ("add_backup_key", Self::AddBackupKey),
+        ("recover_key", Self::RecoverKey),
     ];
+
+    /// the kinds whose new key signs the same statement bytes (`accepted`).
+    pub fn accepts(self) -> bool {
+        matches!(self, Self::AddKey | Self::AddBackupKey | Self::RecoverKey)
+    }
 }
 
 const MAX_DEVICE_OP_EXTENSION_BYTES: usize = 4096;
@@ -195,6 +208,12 @@ impl DeviceOpStatement {
             | DeviceOpKind::RestoreKey
             | DeviceOpKind::Unknown => !self.deps.is_empty(),
             DeviceOpKind::IdentityRetired => self.key == self.identity && !self.deps.is_empty(),
+            DeviceOpKind::AddBackupKey | DeviceOpKind::RecoverKey => {
+                self.rules.is_none()
+                    && self.key != self.by
+                    && self.key != self.identity
+                    && !self.deps.is_empty()
+            }
         }
     }
 }
@@ -276,6 +295,32 @@ pub struct RejectedDeviceOp {
     pub reason: OpRejection,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[non_exhaustive]
+pub enum BackupKeyStatus {
+    #[serde(rename = "armed")]
+    Armed,
+    #[serde(rename = "removed")]
+    Removed,
+    #[serde(rename = "used")]
+    Used,
+}
+
+/// a recovery-only backup key: never a device. armed until a revoke or a newer arm stands
+/// (`removed`) or a recovery with it stands (`used`, `recovered` = the fresh device key).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[non_exhaustive]
+pub struct BackupKeyEntry {
+    pub key: PeerKey,
+    pub status: BackupKeyStatus,
+    #[serde(rename = "addedBy")]
+    pub added_by: PeerKey,
+    #[serde(rename = "addedAt")]
+    pub added_at: UnixMillis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovered: Option<PeerKey>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct DeviceSet {
@@ -283,6 +328,9 @@ pub struct DeviceSet {
     pub rules: u16,
     pub retired: bool,
     pub devices: Vec<DeviceEntry>,
+    /// backup keys sorted by key; omitted from the wire when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub backup: Vec<BackupKeyEntry>,
     pub heads: Vec<String>,
     pub rejected: Vec<RejectedDeviceOp>,
     pub degraded: Vec<String>,

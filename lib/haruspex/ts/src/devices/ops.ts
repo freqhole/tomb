@@ -12,7 +12,8 @@ import type { UnixMillis } from "../social/core/primitives.js";
 /** the identity's name: the genesis device's peer key. never changes. */
 export type IdentityRef = PeerKey;
 
-export type DeviceOpKind = "genesis" | "add_key" | "remove_key" | "restore_key" | "identity_retired";
+export type DeviceOpKind =
+  | "genesis" | "add_key" | "remove_key" | "restore_key" | "identity_retired" | "add_backup_key" | "recover_key";
 
 /**
  * what is signed (RFC 8785 canonical json, domain-tagged `haruspex/device-op/v1`). a kind or field from
@@ -44,7 +45,7 @@ export interface DeviceOp {
   readonly statement: DeviceOpStatement;
   /** by `statement.by`. */
   readonly signature: Signature;
-  /** add_key only: by the new device over the same statement, proving it holds the key and consents. */
+  /** add_key, add_backup_key and recover_key only: by the new key over the same statement, proving it holds the key and consents. */
   readonly accepted?: Signature;
 }
 
@@ -71,6 +72,18 @@ export type OpRejection =
   | "would_leave_no_devices"
   | "malformed";
 
+/**
+ * a recovery-only backup key: never a device, never in `devices`. armed until a revoke or a newer
+ * arm stands (`removed`) or a recovery with it stands (`used`, `recovered` = the fresh device key).
+ */
+export interface BackupKeyEntry {
+  readonly key: PeerKey;
+  readonly status: "armed" | "removed" | "used";
+  readonly addedBy: PeerKey;
+  readonly addedAt: UnixMillis;
+  readonly recovered?: PeerKey;
+}
+
 /** the result of replaying a set of operations; a pure function of the set. */
 export interface DeviceSet {
   readonly identity: IdentityRef;
@@ -79,6 +92,8 @@ export interface DeviceSet {
   readonly retired: boolean;
   /** every key ever added, with its status; a removed key is never active again (a new device gets a new key). */
   readonly devices: readonly DeviceEntry[];
+  /** backup keys sorted by key; replay always fills it, sets from older sources may leave it out. */
+  readonly backup?: readonly BackupKeyEntry[];
   /** op ids no other valid op depends on: what a new op should list as `deps`. */
   readonly heads: readonly string[];
   /** valid operations without standing, including degraded heads. */

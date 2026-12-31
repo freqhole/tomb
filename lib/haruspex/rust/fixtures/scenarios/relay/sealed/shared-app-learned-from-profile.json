@@ -21,7 +21,7 @@
     { "peer": "sluggo", "do": "setProfile", "args": { "patch": { "ext": { "game": { "v": 1 } } } } },
     { "settle": true },
     { "peer": "nancy", "do": "probeProfile", "args": { "to": "sluggo" } },
-    { "peer": "nancy", "expect": { "profileReply": { "ext": "game:1" }, "relayPuts": [] } },
+    { "peer": "nancy", "expect": { "profileReply": { "ext": "game:1,haruspex.mutuals-key:1,haruspex.relay-hubs:1" }, "relayPuts": [] } },
     { "offline": "sluggo" },
     { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "through our shared app" } },
     { "settle": true },

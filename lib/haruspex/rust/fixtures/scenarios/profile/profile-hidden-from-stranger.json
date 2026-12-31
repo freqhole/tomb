@@ -13,7 +13,7 @@
     { "peer": "fritzi", "do": "probeProfile", "args": { "to": "nancy" } },
     { "peer": "fritzi", "expect": { "profileReply": { "name": "", "bio": "", "avatar": "", "accent": null, "ext": "" } } },
     { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
-    { "peer": "sluggo", "expect": { "profileReply": { "name": "nancy ritz", "bio": "draws comics", "accent": 3, "ext": "game:1" } } },
+    { "peer": "sluggo", "expect": { "profileReply": { "name": "nancy ritz", "bio": "draws comics", "accent": 3, "ext": "game:1,haruspex.mutuals-key:1" } } },
     { "peer": "nancy", "do": "setReachability", "args": { "reachability": "friends" } },
     { "peer": "fritzi", "do": "probeProfile", "args": { "to": "nancy" } },
     { "peer": "fritzi", "expect": { "profileReply": "silent" } },

@@ -67,6 +67,8 @@ export interface RelayDeliveryContext {
   readonly originProof: unknown;
   /** unsigned display data from a direct frame, not part of the statement. */
   readonly directApps?: unknown;
+  /** the requester's unsigned mutuals ticket from a direct frame; it carries its own signature. */
+  readonly directMutuals?: unknown;
 }
 
 function trustedSenderMatches(
@@ -344,6 +346,7 @@ export async function handleFriendRelay(
           ids,
           options.localProfile ?? null,
           deliveryValue?.directApps,
+          deliveryValue?.directMutuals,
         )
       : decideFriendRequestOutcome(snapshot, eventValue.event, effective.value, now, ids);
     if (!decision.ok) {

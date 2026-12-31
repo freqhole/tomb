@@ -1,0 +1,63 @@
+{
+  "name": "admin-added-notice",
+  "cast": ["nancy", "sluggo", "fritzi", "irma", "rollo", "butch", "oona"],
+  "peers": {
+    "nancy": {
+      "resourcePolicies": {"wall": {"v": 1, "knock": "friends", "memberInvites": false}}
+    },
+    "fritzi": {
+      "resourcePolicies": {"wall": {"v": 1, "knock": "friends", "memberInvites": false}}
+    },
+    "irma": {
+      "resourcePolicies": {"orchard": {"v": 1, "knock": "friends", "memberInvites": false}}
+    },
+    "oona": {"previous": true}
+  },
+  "use": [
+    "nancy-and-sluggo-are-friends",
+    "nancy-and-rollo-are-friends",
+    "nancy-and-butch-are-friends",
+    "nancy-and-oona-are-friends",
+    "sluggo-and-fritzi-are-friends",
+    "sluggo-and-irma-are-friends"
+  ],
+  "steps": [
+    {"peer":"nancy","do":"addMember","args":{"app":"wall","member":"sluggo","role":"member","queued":true}},
+    {"settle":true},
+    {"peer":"sluggo","expect":{"access":{"inboxAdded":1,"joinedApps":{"$length":0}}}},
+    {"peer":"sluggo","do":"checkAccess","args":{"at":"nancy","app":"wall","result":"granted"}},
+
+    {"peer":"nancy","do":"notifyAdded","args":{"app":"wall","member":"sluggo","queued":false}},
+    {"peer":"nancy","do":"addMember","args":{"app":"wall","member":"sluggo","role":"member"}},
+    {"settle":true},
+    {"peer":"sluggo","expect":{"access":{"inboxAdded":1}}},
+    {"peer":"nancy","expect":{"outbox":{"pending":0,"failed":0}}},
+
+    {"peer":"fritzi","do":"probeAdded","args":{"to":"sluggo","app":"wall","claim":"nancy"}},
+    {"peer":"fritzi","expect":{"relayReply":"invalid_share"}},
+    {"peer":"fritzi","do":"probeAdded","args":{"to":"sluggo","app":"wall"}},
+    {"peer":"fritzi","expect":{"relayReply":"invalid_share"}},
+    {"peer":"irma","do":"probeAdded","args":{"to":"sluggo","app":"orchard"}},
+    {"peer":"irma","expect":{"relayReply":"invalid_share"}},
+    {"settle":true},
+    {"peer":"sluggo","expect":{"access":{"inboxAdded":1}}},
+
+    {"peer":"rollo","do":"knock","args":{"to":"nancy","app":"wall","scope":{"kind":"resource","resourceId":"wall"}}},
+    {"settle":true},
+    {"peer":"nancy","do":"addMember","args":{"app":"wall","member":"rollo","queued":false}},
+    {"peer":"nancy","do":"answerKnock","args":{"app":"wall","from":"rollo","decision":"accept","role":"member"}},
+    {"settle":true},
+    {"peer":"rollo","expect":{"access":{"inboxAdded":0,"joinedApps":[{"authority":"nancy","app":"wall"}]}}},
+
+    {"peer":"nancy","do":"createInvite","args":{"app":"wall","code":"wall-for-butch-001"}},
+    {"peer":"butch","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-for-butch-001","result":"joined"}},
+    {"settle":true},
+    {"peer":"butch","expect":{"access":{"inboxAdded":0}}},
+
+    {"peer":"nancy","do":"addMember","args":{"app":"wall","member":"oona","queued":true}},
+    {"settle":true},
+    {"peer":"oona","expect":{"access":{"inboxAdded":0}}},
+    {"peer":"nancy","expect":{"outbox":{"pending":0,"failed":0}}},
+    {"peer":"nancy","expect":{"access":{"resourceRoles":{"wall":{"sluggo":"member","rollo":"member","butch":"viewer","oona":"viewer"}}}}}
+  ]
+}

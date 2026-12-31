@@ -1,7 +1,7 @@
 import type { PeerKey } from "../identity/index.js";
 import type { UnixMillis } from "../social/core/primitives.js";
 import {
-  boundLocator, checkBinding, checkRelayPut, heldExpiry, oldestFirst, replaces, tallyRelayHeld,
+  boundLocator, checkAdmission, checkBinding, checkRelayPut, heldExpiry, oldestFirst, replaces, tallyRelayHeld,
 } from "./policy.js";
 import type {
   RelayItem, RelayPolicy, RelayPutResult, RelayRefusal, RelaySlotBinding, RelayStore, RelayTarget,
@@ -16,6 +16,7 @@ export function createMemoryRelayStore(): RelayStore {
   const slots = new Map<string, RelaySlotBinding>();
   const slotExpiries = new Map<string, UnixMillis>();
   const gone = new Set<PeerKey>();
+  const admission = new Map<string, { readonly app: string; readonly applicant: PeerKey }>();
 
   function expireSlot(key: string, now: UnixMillis) {
     const expiresAt = slotExpiries.get(key);
@@ -96,5 +97,17 @@ export function createMemoryRelayStore(): RelayStore {
       return remove((held) => held.kind === kind && held.target === locator && held.slot === slot).length;
     },
     slot: async (kind, locator) => slots.get(slotKey(kind, locator)),
+    async putAdmission(item, policy, app, applicant) {
+      for (const key of admission.keys()) if (!items.has(key)) admission.delete(key);
+      const held = [...admission].flatMap(([key, entry]) => {
+        const stored = items.get(key);
+        return stored === undefined ? [] : [{ ...entry, target: stored.target, id: stored.id, expiresAt: stored.expiresAt }];
+      });
+      const checked = checkAdmission(held, item, app, applicant);
+      if (checked !== undefined) return checked;
+      const result = put(item, policy, undefined, false);
+      if (result.kind === "stored") admission.set(itemKey(item.target, item.id), { app, applicant });
+      return result;
+    },
   };
 }

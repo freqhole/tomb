@@ -181,7 +181,7 @@ impl Context {
     /// previous generation's private key is erased. waiting requests sealed to it are resent by
     /// their applicants once they see the new evidence.
     #[cfg(feature = "seal")]
-    async fn rotate_admission(
+    pub(in crate::peer::core) async fn rotate_admission(
         &self,
         app: &str,
         relay: Relay,
@@ -230,7 +230,7 @@ impl Context {
 #[cfg(feature = "seal")]
 impl super::knocks::PeerAccess<'_> {
     /// see `Context::rotate_admission`.
-    #[cfg_attr(not(test), allow(dead_code))] // called once the relay hub is chosen
+    #[cfg_attr(not(test), allow(dead_code))] // relay refresh rotates through the context
     pub(crate) async fn rotate_admission(
         &self,
         app: &str,
@@ -238,6 +238,244 @@ impl super::knocks::PeerAccess<'_> {
         valid_until_ms: u64,
     ) -> Result<(), PeerError> {
         self.0.rotate_admission(app, relay, valid_until_ms).await
+    }
+}
+
+/// where an applicant keeps the one sealed copy of a request it handed to a relay hub.
+#[cfg(feature = "seal")]
+const ADMISSION_COPY: &str = "peer_core_admission_copy";
+/// a pending request's hand-off mark, by knock id: whether its relay hub took the copy. a request
+/// whose mark says no is handed off again on the relay refresh tick.
+#[cfg(feature = "seal")]
+const ADMISSION_HANDED: &str = "peer_core_admission_handed";
+
+#[cfg(feature = "seal")]
+impl Context {
+    /// hands one pending request to the authority's relay hub and keeps the outcome as its mark.
+    pub(in crate::peer::core) async fn hand_off_request(
+        &self,
+        authority: &PeerKey,
+        app: &str,
+        row: &crate::knock::KnockRecord,
+    ) -> Result<bool, PeerError> {
+        let handed = self
+            .hand_to_relay_hub(
+                authority,
+                app,
+                &row.id.to_string(),
+                row.metadata.as_ref(),
+                &row.message,
+            )
+            .await;
+        let record =
+            crate::social::RecordId::new(row.id.to_string()).map_err(PeerError::Invalid)?;
+        let mut tx = self.options.store.begin().await?;
+        super::super::settings::put(
+            tx.as_mut(),
+            ADMISSION_HANDED,
+            &record,
+            self.options.clock.now(),
+            serde_json::json!({ "handed": matches!(handed, Ok(true)) }),
+        )
+        .await?;
+        tx.commit().await?;
+        handed
+    }
+
+    /// the relay refresh tick's applicant side: each pending app request whose hand-off did not
+    /// reach the relay hub goes again. a request never handed off (it was delivered) has no mark.
+    pub(in crate::peer::core) async fn retry_hand_offs(&self) -> Result<(), PeerError> {
+        use crate::knock::KnockDirection;
+        let Some(store) = self.options.knock_store.as_deref() else {
+            return Ok(());
+        };
+        for row in store
+            .list_pending()
+            .await?
+            .into_iter()
+            .filter(|row| row.direction == KnockDirection::Outbound)
+        {
+            let Some(app) = row
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata["app"].as_str())
+            else {
+                continue;
+            };
+            let Ok(authority) = PeerKey::parse(&row.node_id) else {
+                continue;
+            };
+            let record =
+                crate::social::RecordId::new(row.id.to_string()).map_err(PeerError::Invalid)?;
+            let mut tx = self.options.store.begin().await?;
+            let mark = tx
+                .load_opaque(
+                    ADMISSION_HANDED,
+                    &record,
+                    crate::record::RecordLimits::DEFAULT,
+                )
+                .await?;
+            tx.rollback().await;
+            if mark.is_some_and(|mark| mark.deleted_at.is_none() && mark.value["handed"] == false) {
+                if let Err(error) = self.hand_off_request(&authority, app, &row).await {
+                    self.finding("admission_hand_off_failed", error);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "seal")]
+impl Context {
+    /// hands one pending request to the authority's relay hub as a sealed copy, when the
+    /// authority's evidence (from its friend profile) names one. the copy is sealed once and
+    /// kept, so a retry resends the same bytes and the hub answers duplicate; a new generation
+    /// of the evidence seals a fresh copy. `Ok(false)`: the hub holds nothing for this request.
+    pub(in crate::peer::core) async fn hand_to_relay_hub(
+        &self,
+        authority: &PeerKey,
+        app: &str,
+        id: &str,
+        metadata: Option<&Value>,
+        message: &str,
+    ) -> Result<bool, PeerError> {
+        use crate::{
+            identity::signing::{base64url_decode, base64url_encode},
+            protocol::{RelayAckResult, RelayMessage},
+            relay::{
+                admission::{deadline, VerifiedBinding, KIND, SUITE},
+                RelayTarget,
+            },
+            social::RecordId,
+        };
+        let snapshot = self.read(self.scope([authority])).await?;
+        let (_, hosted) = self.friend_profile_ext(&snapshot).await?;
+        let Some(token) = hosted
+            .get(authority)
+            .and_then(|apps| apps.iter().find(|entry| entry.id == app))
+            .and_then(|entry| entry.admission.clone())
+        else {
+            return Ok(false);
+        };
+        let now = self.now_ms();
+        let scope = Scope {
+            endpoint: authority.clone(),
+            app: app.to_owned(),
+        };
+        let Ok(offer) = Offer::decode(&token, &scope, now) else {
+            return Ok(false);
+        };
+        let Ok(selection) = offer.selection() else {
+            return Ok(false);
+        };
+        let Ok(binding) = VerifiedBinding::verify(
+            &selection,
+            (&offer.recipient, &offer.recipient_sig),
+            (&offer.delegation, &offer.delegation_sig),
+            now,
+        ) else {
+            return Ok(false);
+        };
+        let record = RecordId::new(id).map_err(PeerError::Invalid)?;
+        let mut tx = self.options.store.begin().await?;
+        let kept = tx
+            .load_opaque(
+                ADMISSION_COPY,
+                &record,
+                crate::record::RecordLimits::DEFAULT,
+            )
+            .await?;
+        tx.rollback().await;
+        let kept = kept
+            .filter(|record| record.deleted_at.is_none())
+            .and_then(|record| base64url_decode(record.value["payload"].as_str()?))
+            .filter(|sealed| binding.check_held(sealed, now).is_ok());
+        let sealed = match kept {
+            Some(sealed) => sealed,
+            None => {
+                let Some(carried) = metadata
+                    .and_then(|metadata| metadata.get(STORED_INTENT))
+                    .and_then(|value| serde_json::from_value::<Carried>(value.clone()).ok())
+                    .filter(|carried| {
+                        &carried.intent.device == self.options.signer.key()
+                            && carried.intent.deadline_ms > now
+                    })
+                else {
+                    return Ok(false);
+                };
+                let card = metadata
+                    .and_then(|metadata| metadata.get(STORED_CARD))
+                    .filter(|card| !card.is_null())
+                    .and_then(|card| serde_json::from_value::<ContactProfile>(card.clone()).ok());
+                let Some(proof) = self.app_request_proof().await? else {
+                    return Ok(false);
+                };
+                let sealed = {
+                    let failed = std::cell::Cell::new(false);
+                    let sign = |bytes: &[u8]| {
+                        self.options.signer.sign(bytes).unwrap_or_else(|_| {
+                            failed.set(true);
+                            crate::identity::Signature {
+                                suite: String::new(),
+                                value: String::new(),
+                            }
+                        })
+                    };
+                    let sealed = binding.seal_request(
+                        &openmls_rust_crypto::RustCrypto::default(),
+                        (
+                            &carried.intent,
+                            &Text {
+                                card,
+                                message: message.to_owned(),
+                            },
+                            &proof,
+                        ),
+                        &sign,
+                        now,
+                    );
+                    sealed.ok().flatten().filter(|_| !failed.get())
+                };
+                let Some((sealed, _shortened)) = sealed else {
+                    return Ok(false);
+                };
+                let mut tx = self.options.store.begin().await?;
+                super::super::settings::put(
+                    tx.as_mut(),
+                    ADMISSION_COPY,
+                    &record,
+                    self.options.clock.now(),
+                    serde_json::json!({ "payload": base64url_encode(&sealed), "app": app }),
+                )
+                .await?;
+                tx.commit().await?;
+                sealed
+            }
+        };
+        let Some(remaining) = deadline(&sealed).and_then(|deadline| deadline.checked_sub(now))
+        else {
+            return Ok(false);
+        };
+        let put = RelayMessage::Put {
+            v: 2,
+            kind: KIND.to_owned(),
+            target: RelayTarget::Peer(authority.clone()).to_string(),
+            payload: base64url_encode(&sealed),
+            suite: Some(SUITE.to_owned()),
+            ttl_ms: Some(remaining),
+            slot: None,
+            app: Some(app.to_owned()),
+            proof: None,
+            admission: Some(token),
+        };
+        Ok(matches!(
+            super::super::relay::exchange(self, &offer.delegation.relay.key, &put).await,
+            Some(RelayMessage::Ack {
+                result: RelayAckResult::Stored | RelayAckResult::Duplicate,
+                ..
+            })
+        ))
     }
 }
 

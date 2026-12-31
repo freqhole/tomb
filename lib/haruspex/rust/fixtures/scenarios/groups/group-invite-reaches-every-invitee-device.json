@@ -1,0 +1,21 @@
+{
+  "name": "group-invite-reaches-every-invitee-device",
+  "cast": ["nancy", "sluggo", "sluggo.phone"],
+  "peers": {
+    "sluggo.phone": { "identity": "sluggo", "device": "phone" },
+    "nancy": { "knows": ["sluggo"] }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "groups": { "invites": [{ "name": "garden club", "owner": "nancy" }] } } },
+    { "peer": "sluggo.phone", "expect": { "groups": { "invites": [{ "name": "garden club", "owner": "nancy" }] } } }
+  ]
+}

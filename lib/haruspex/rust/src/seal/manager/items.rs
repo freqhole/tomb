@@ -232,6 +232,20 @@ impl Seal {
                 Fate::Orphan(None)
             }
             Err(SealError::AlreadyOpened) => Fate::Taken,
+            // a welcome naming a ticket this device no longer holds: ask to be added again at
+            // once (R5), so the sender re-adds this device from a fresh ticket. the ask is kept
+            // only when the welcome names a ticket issued to an allowed device, and counts
+            // against that device's identity (D49); the thread may be unknown here (D46).
+            Err(SealError::NoTicket)
+                if envelope.kind == EnvelopeKind::Welcome
+                    && self.device.epoch(&envelope.thread).is_none() =>
+            {
+                effects.errors.push(SealError::NoTicket);
+                if let Some(by) = self.welcome_sender(envelope, allowed) {
+                    self.resync(&thread_id, &by, now, effects);
+                }
+                Fate::Taken
+            }
             Err(error @ (SealError::UnknownSuite(_) | SealError::SuiteMismatch { .. })) => {
                 effects.errors.push(error);
                 Fate::Held
@@ -273,6 +287,18 @@ impl Seal {
         Some(Fate::Orphan(None))
     }
 
+    /// the identity of the allowed device (not this one) that one of this device's normal
+    /// tickets named in an unopened welcome was issued to.
+    fn welcome_sender(&self, envelope: &Envelope, allowed: &[DeviceRef]) -> Option<String> {
+        self.device
+            .welcome_tickets(envelope)
+            .iter()
+            .filter_map(|hash| self.book.issued_to(&hex(hash)))
+            .filter(|device| **device != self.me.device)
+            .find_map(|device| allowed.iter().find(|allowed| allowed.device == *device))
+            .map(|device| device.identity.clone())
+    }
+
     /// a welcome made this device a member: book the thread under the other identity in it,
     /// then add this identity's other devices if this device is their committer.
     fn joined(
@@ -292,10 +318,11 @@ impl Seal {
             .clone();
         let id = hex(thread);
         // a resynced thread is joined again under the same id (R5): its old book is replaced
-        self.book.resync.remove(&id);
+        self.book.resync_asks.remove(&id);
         let mut book = ThreadBook::new(&peer);
         book.lineage = lineage.iter().map(|state| hex(state)).collect();
         self.book.threads.insert(id.clone(), book);
+        self.track_joined(&id, now);
         effects.emit.push(Notice::ThreadReady {
             thread: id.clone(),
             peer,

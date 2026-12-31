@@ -137,6 +137,71 @@ pub(super) async fn relay(
     result
 }
 
+/// sends one `app-added` inbox item claiming to come from `claim`, over a stream that carries
+/// `from`'s real identity, and returns `taken`, the refusal code, or `silent`.
+pub(super) async fn added(
+    network: &LoopbackNetwork,
+    from: &PeerKey,
+    to: &PeerKey,
+    claim: &PeerKey,
+    app: &str,
+    now: i64,
+) -> Result<Value, String> {
+    use crate::{
+        identity::signing::base64url_encode,
+        inbox::{inbox_deterministic_id, InboxAction, InboxItemDelivery, InboxSummary},
+        protocol::{INBOX_FEATURE, INBOX_ITEM_KIND, INBOX_VERSION},
+        record::canonical_json,
+    };
+    let text = |key: &PeerKey| key.canonical_text().map_err(|error| error.to_string());
+    let source = format!("app-added:{app}:probe");
+    let item = InboxItemDelivery {
+        source_item_id: source.clone(),
+        kind: "app-added".into(),
+        app: app.to_owned(),
+        from: claim.clone(),
+        to: vec![to.clone()],
+        summary: InboxSummary::new(app),
+        offer: None,
+        open: Vec::new(),
+        actions: vec![InboxAction::Dismiss],
+        expires_at: now + 86_400_000,
+        ext: Default::default(),
+        extra: Default::default(),
+    };
+    let item = serde_json::to_value(&item).map_err(|error| error.to_string())?;
+    let payload = canonical_json(&item).map_err(|error| error.to_string())?;
+    let id =
+        inbox_deterministic_id(from, "app-added", &source).map_err(|error| format!("{error:?}"))?;
+    let stream = network
+        .probe_transport_for(from.clone())
+        .dial(to)
+        .await
+        .map_err(|error| error.to_string())?;
+    let result = async {
+        let hello = json!({
+            "type": "hello", "v": 1, "nodeId": text(from)?,
+            "capabilities": {"browse": "knock", "features": {INBOX_FEATURE: INBOX_VERSION}}
+        });
+        match exchange(stream.as_ref(), hello).await? {
+            Some(reply) if reply["type"] == "hello-ok" => {}
+            _ => return Ok(json!("silent")),
+        }
+        let items = json!({"type": "haruspex:relay-items", "v": 1, "items": [{
+            "id": id, "kind": INBOX_ITEM_KIND, "payload": base64url_encode(payload.as_bytes()),
+        }]});
+        Ok(match exchange(stream.as_ref(), items).await? {
+            Some(reply) if reply["type"] == "haruspex:relay-taken" => json!("taken"),
+            Some(reply) if reply["type"] == "error" => reply["code"].clone(),
+            Some(reply) => reply,
+            None => json!("silent"),
+        })
+    }
+    .await;
+    stream.close();
+    result
+}
+
 pub(super) async fn send(
     network: &LoopbackNetwork,
     from: &PeerKey,

@@ -71,6 +71,12 @@ struct Tick {
 }
 
 #[derive(Deserialize)]
+struct Issue {
+    device: DeviceKey,
+    now: u64,
+}
+
+#[derive(Deserialize)]
 struct Pending {
     thread: String,
 }
@@ -90,7 +96,8 @@ impl Seal {
 
     /// runs one manager method on a json input and returns its json output: `Effects` for the
     /// methods of contracts 6.1, `SealView` for `snapshot`, a list for `pending_devices`, a
-    /// `TicketBundle` for `bundle`.
+    /// `TicketBundle` for `bundle` (the shared one; `issue` answers effects whose publish ask
+    /// is the bundle for one device).
     pub fn call(&mut self, method: &str, input: &str) -> String {
         let result = match method {
             "on_devices" => parse(input)
@@ -106,6 +113,7 @@ impl Seal {
                 parse(input).map(|i: OnAck| effects_json(self.on_ack(i.out, i.result, i.now)))
             }
             "tick" => parse(input).map(|i: Tick| effects_json(self.tick(i.now))),
+            "issue" => parse(input).map(|i: Issue| effects_json(self.issue(&i.device, i.now))),
             "bundle" => parse(input).map(|i: Tick| to_json(&self.bundle(i.now))),
             "snapshot" => Ok(to_json(&self.snapshot())),
             "pending_devices" => {

@@ -35,6 +35,7 @@ createManualClock
 createMemoryBootstrapStore
 createScenarioStepper
 createSeqIds
+expandScenario
 expectDeclaredNotices
 expectScenarioPasses
 friendListStage

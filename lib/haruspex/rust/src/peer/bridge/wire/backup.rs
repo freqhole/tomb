@@ -71,10 +71,10 @@ pub(crate) enum BridgeBootstrapState {
 }
 
 impl BridgeBootstrapState {
-    pub(crate) fn new(state: BootstrapState, connect_existing: bool) -> Self {
+    pub(crate) fn new(state: BootstrapState, connect_existing: bool, restore: bool) -> Self {
         let capabilities = BridgeBootstrapCapabilities {
             connect_existing,
-            restore: false,
+            restore,
         };
         match state {
             BootstrapState::Checking => Self::Checking { capabilities },
@@ -94,7 +94,7 @@ impl BridgeBootstrapState {
 }
 
 #[cfg(feature = "backup")]
-pub(crate) use models::{BridgeBackupFile, BridgeBackupRestored};
+pub(crate) use models::{BridgeBackupCopyFound, BridgeBackupFile, BridgeBackupRestored};
 
 #[cfg(feature = "backup")]
 mod models {
@@ -107,10 +107,29 @@ mod models {
 
     use crate::backup::BackupScope;
     use crate::peer::{
+        BackupCopies, BackupCopy, BackupCopyChanged, BackupCopyFound, BackupCopyState,
         BackupDatasetUsage, BackupEnabled, BackupExportSummary, BackupFile, BackupHubUsage,
-        BackupReason, BackupRestored, BackupState, BackupStatus, BackupUsage, ExportAvatar,
-        PrfUnavailable,
+        BackupImported, BackupPreview, BackupReason, BackupRestored, BackupState, BackupStatus,
+        BackupUsage, ExportAvatar, PrfUnavailable, RecoveryCodeState, RecoveryCodeStatus,
+        RestoreRefusal,
     };
+
+    /// a copy found with a recovery code: the sealed file as unpadded base64url text, as
+    /// `BridgeBackupFile` carries it, and the relay hub that held it.
+    #[derive(Serialize, ZodSchema)]
+    pub(crate) struct BridgeBackupCopyFound {
+        file: String,
+        hub: crate::identity::PeerKey,
+    }
+
+    impl From<BackupCopyFound> for BridgeBackupCopyFound {
+        fn from(found: BackupCopyFound) -> Self {
+            Self {
+                file: crate::identity::signing::base64url_encode(&found.bytes),
+                hub: found.hub,
+            }
+        }
+    }
 
     /// an opened bundle; `BackupRestored` counts friends in `usize` and keeps datasets in a
     /// `BTreeMap`, neither of which has a zod schema. `serde_json` maps are sorted, so the
@@ -139,12 +158,13 @@ mod models {
     }
 
     /// a sealed `.haruspex-backup` file as unpadded base64url text, so the bridge carries one
-    /// bounded string instead of a json number per byte. the code is shown once, never stored.
+    /// bounded string instead of a json number per byte. the code is returned only when the
+    /// export made it, and is shown once.
     #[derive(Serialize, ZodSchema)]
     pub(crate) struct BridgeBackupFile {
         file: String,
         #[serde(rename = "recoveryCode")]
-        recovery_code: String,
+        recovery_code: Option<String>,
         scope: BackupScope,
         summary: BackupExportSummary,
     }
@@ -174,6 +194,16 @@ mod models {
         generator.add_schema::<ExportAvatar>("ExportAvatar");
         generator.add_schema::<BackupExportSummary>("BackupExportSummary");
         generator.add_schema::<BridgeBackupFile>("BridgeBackupFile");
+        generator.add_schema::<RecoveryCodeStatus>("RecoveryCodeStatus");
+        generator.add_schema::<RecoveryCodeState>("RecoveryCodeState");
+        generator.add_schema::<BackupImported>("BackupImported");
+        generator.add_schema::<BackupPreview>("BackupPreview");
+        generator.add_schema::<RestoreRefusal>("RestoreRefusal");
+        generator.add_schema::<BackupCopyState>("BackupCopyState");
+        generator.add_schema::<BackupCopy>("BackupCopy");
+        generator.add_schema::<BackupCopies>("BackupCopies");
+        generator.add_schema::<BackupCopyChanged>("BackupCopyChanged");
+        generator.add_schema::<BridgeBackupCopyFound>("BridgeBackupCopyFound");
     }
 
     #[cfg(test)]
@@ -378,12 +408,27 @@ mod tests {
         ];
         for (state, mut expected) in cases {
             expected["capabilities"] = capabilities.clone();
-            let actual = serde_json::to_value(BridgeBootstrapState::new(state, true)).unwrap();
+            let actual =
+                serde_json::to_value(BridgeBootstrapState::new(state, true, false)).unwrap();
             assert_eq!(actual, expected);
         }
         assert_eq!(
-            serde_json::to_value(BridgeBootstrapState::new(BootstrapState::Empty, false)).unwrap(),
-            json!({ "phase": "empty", "capabilities": { "connectExisting": false, "restore": false } }),
+            serde_json::to_value(BridgeBootstrapState::new(
+                BootstrapState::Empty,
+                false,
+                true
+            ))
+            .unwrap(),
+            json!({ "phase": "empty", "capabilities": { "connectExisting": false, "restore": true } }),
+        );
+        #[cfg(feature = "backup")]
+        assert_eq!(
+            serde_json::to_value(BootstrapError::RestoreRefused {
+                refusal: crate::peer::RestoreRefusal::AlreadyUsed,
+                detail: "x".into(),
+            })
+            .unwrap(),
+            json!({ "reason": "restore_refused", "refusal": "already_used", "detail": "x" }),
         );
     }
 

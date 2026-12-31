@@ -85,12 +85,51 @@ pub fn create_add_key(
     deps: Vec<String>,
     at: UnixMillis,
 ) -> Result<DeviceOp, DeviceOpError> {
+    introduce(identity, signer, new_device, deps, at, DeviceOpKind::AddKey)
+}
+
+/// arms backup key `backup`, which accepts; it can later sign one recovery and nothing else.
+pub fn create_add_backup_key(
+    identity: &IdentityRef,
+    signer: &Ed25519Signer,
+    backup: NewDevice<'_>,
+    deps: Vec<String>,
+    at: UnixMillis,
+) -> Result<DeviceOp, DeviceOpError> {
+    introduce(
+        identity,
+        signer,
+        backup,
+        deps,
+        at,
+        DeviceOpKind::AddBackupKey,
+    )
+}
+
+/// the armed backup key brings in the fresh device key, which accepts.
+pub fn create_recover_key(
+    identity: &IdentityRef,
+    backup: &Ed25519Signer,
+    fresh: NewDevice<'_>,
+    deps: Vec<String>,
+    at: UnixMillis,
+) -> Result<DeviceOp, DeviceOpError> {
+    introduce(identity, backup, fresh, deps, at, DeviceOpKind::RecoverKey)
+}
+
+fn introduce(
+    identity: &IdentityRef,
+    signer: &Ed25519Signer,
+    new_device: NewDevice<'_>,
+    deps: Vec<String>,
+    at: UnixMillis,
+    kind: DeviceOpKind,
+) -> Result<DeviceOp, DeviceOpError> {
     let key = match &new_device {
         NewDevice::Signer(signer) => signer.key(),
         NewDevice::Accepted { key, .. } => key,
     };
-    let statement =
-        DeviceOpStatement::key_change(identity, signer.key(), key, deps, at, DeviceOpKind::AddKey);
+    let statement = DeviceOpStatement::key_change(identity, signer.key(), key, deps, at, kind);
     sign(statement, signer, |bytes| {
         Some(match new_device {
             NewDevice::Signer(new_device) => new_device.sign(bytes),

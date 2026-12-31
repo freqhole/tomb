@@ -15,7 +15,7 @@
     { "peer": "nancy", "do": "answerGroupInvite", "args": { "name": "pond watch", "answer": "accept", "refused": { "reason": "limit_reached", "limit": "groups", "max": 1, "current": 1 } } },
     { "settle": true },
     { "peer": "nancy", "expect": { "groups": { "owned": { "$length": 1 }, "memberOf": { "$length": 0 }, "invites": { "$length": 1 } } } },
-    { "peer": "nancy", "expect": { "limits": { "effective": { "groups": 1 }, "current": { "groups": 1, "pendingInvites": 1 } } } },
+    { "peer": "nancy", "expect": { "limits": { "effective": { "groups": 1 }, "current": { "groups": 1, "pendingInvites": 0, "receivedInvites": 1 } } } },
     { "peer": "sluggo", "expect": { "groups": { "owned": [{ "name": "pond watch", "members": { "$length": 0 }, "pendingInvites": [{ "peer": "nancy" }] }] } } }
   ]
 }

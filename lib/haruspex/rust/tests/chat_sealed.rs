@@ -5,52 +5,66 @@
 use std::{fs, path::Path};
 
 use haruspex::testing::peer::{
-    build_sealed_peer_world, cast_key, parse_scenario, CastName, ScenarioStepper,
+    build_sealed_peer_world, cast_key, parse_scenario, vary_scenario, CastName, Scenario,
+    ScenarioStepper,
 };
 use serde_json::json;
 
 #[tokio::test]
 async fn sealed_chat_scenarios() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios/chat/sealed");
-    let mut paths: Vec<_> = fs::read_dir(dir)
-        .unwrap()
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios");
+    let mut paths: Vec<_> = ["chat/sealed", "relay/sealed"]
+        .into_iter()
+        .flat_map(|folder| fs::read_dir(dir.join(folder)).unwrap())
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .collect();
     paths.sort();
-    paths.push(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("fixtures/scenarios/relay/shared-app-learned-from-profile.json"),
-    );
     assert!(!paths.is_empty(), "no sealed chat scenarios");
     let mut failures = Vec::new();
     for path in paths {
-        let scenario = parse_scenario(&fs::read_to_string(&path).unwrap())
-            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let text = fs::read_to_string(&path).unwrap();
+        let scenario =
+            parse_scenario(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let name = scenario.name.clone();
         assert_eq!(path.file_stem().unwrap().to_str().unwrap(), name);
-        let world = match build_sealed_peer_world(&scenario).await {
-            Ok(world) => world,
-            Err(error) => {
-                failures.push(format!("{name}: setup: {error}"));
-                continue;
+        let mut runs = vec![(name.clone(), scenario.clone())];
+        for variation in scenario.variations_to_run() {
+            let label = format!("{name} [{}]", variation.name);
+            match variation.unsupported {
+                Some(reason) => println!("{label} | skipped: {reason}"),
+                None => match vary_scenario(&text, variation.name) {
+                    Ok(Ok(varied)) => runs.push((label, varied)),
+                    Ok(Err(reason)) => println!("{label} | skipped: {reason}"),
+                    Err(error) => failures.push(format!("{label}: {error}")),
+                },
             }
-        };
-        let mut stepper = ScenarioStepper::new(&scenario, &world);
-        let failure = loop {
-            match stepper.next().await {
-                Ok(Some(step)) if !step.ok => {
-                    break Some(format!("step {}: {}", step.index, step.message.unwrap()));
-                }
-                Ok(Some(_)) => {}
-                Ok(None) => break None,
-                Err(error) => break Some(error.to_string()),
-            }
-        };
-        println!("{name} | {}", failure.as_deref().unwrap_or("passing"));
-        failures.extend(failure.map(|failure| format!("{name}: {failure}")));
+        }
+        for (label, scenario) in runs {
+            let failure = scenario.judge(run(&scenario).await);
+            println!("{label} | {}", failure.as_deref().unwrap_or("passing"));
+            failures.extend(failure.map(|failure| format!("{label}: {failure}")));
+        }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+async fn run(scenario: &Scenario) -> Option<String> {
+    let world = match build_sealed_peer_world(scenario).await {
+        Ok(world) => world,
+        Err(error) => return Some(format!("setup: {error}")),
+    };
+    let mut stepper = ScenarioStepper::new(scenario, &world);
+    loop {
+        match stepper.next().await {
+            Ok(Some(step)) if !step.ok => {
+                break Some(format!("step {}: {}", step.index, step.message.unwrap()));
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => break None,
+            Err(error) => break Some(error.to_string()),
+        }
+    }
 }
 
 #[tokio::test]

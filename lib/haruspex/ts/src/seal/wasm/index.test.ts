@@ -28,10 +28,17 @@ describe.skipIf(!inject("sealWasm"))("seal wasm loader (skipped until `npm run b
     expect(rows.at(-1)?.ms).toMatch(/commit null/);
   });
 
-  it.each(["rotation", "rekey", "tie-break", "resync", "takeover", "expiry"])(
+  it.each(["rotation", "rekey", "tie-break", "resync", "takeover", "expiry", "two-friends-one-ticket", "used-ticket-resync", "late-history", "readd-limit", "resync-flood"])(
     "replays the %s committer-rule scenario with the recorded effects",
     async (name) => {
       const scenario = fixture(name);
+      if (name === "resync-flood") {
+        const lists = scenario.steps
+          .flatMap((step: { expect?: { ask?: { type: string; bundle?: { resync?: string[] } }[] } }) => step.expect?.ask ?? [])
+          .filter((ask: { type: string }) => ask.type === "publish")
+          .map((ask: { bundle?: { resync?: string[] } }) => ask.bundle?.resync?.length ?? 0);
+        expect(Math.max(...lists)).toBe(8);
+      }
       if (name === "resync") {
         const created = scenario.steps
           .flatMap((step: { expect?: { emit?: { type: string; thread: string }[] } }) => step.expect?.emit ?? [])

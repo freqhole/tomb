@@ -73,6 +73,10 @@ export interface Scenario<Name extends CastAddress = CastName> {
   readonly name: string;
   readonly cast: readonly Name[];
   readonly steps: readonly ScenarioStep<Name>[];
+  /** names a known bug the scenario reproduces: the runner expects it to fail. */
+  readonly knownBug?: string;
+  /** variations a runner also tries after the plain scenario (see `VARIATIONS`). */
+  readonly variations?: readonly string[];
 }
 
 /** what an assertion sees: peers are cast names where known, otherwise the key text. */
@@ -100,6 +104,8 @@ export interface ScenarioView {
     readonly incoming: readonly {
       readonly from: string; readonly status: string; readonly expiresAt: number | null;
       readonly relayed?: boolean; readonly sharedApps?: SharedAppsView | null;
+      /** the names shown for "also knows", sorted, or null when none of the peer's friends said yes. */
+      readonly mutualFriends?: readonly string[] | null;
     }[];
     readonly outgoing: readonly {
       readonly to: string; readonly status: string; readonly expiresAt: number | null;
@@ -197,4 +203,5 @@ export interface ScenarioReport<Name extends CastAddress = CastName> {
   readonly name: string;
   readonly ok: boolean;
   readonly steps: readonly ScenarioStepResult<Name>[];
+  readonly knownBug?: string;
 }

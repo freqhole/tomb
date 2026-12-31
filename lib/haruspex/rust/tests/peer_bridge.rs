@@ -838,7 +838,30 @@ async fn bridge_fixtures_match_a_scenario_run() {
         .await
         .unwrap()["value"]
         .clone();
-    let snapshot = nancy.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    let mut snapshot = nancy.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    // a mutuals ticket carries a random nonce, a handle under a random key and a signature over
+    // the nonce: check their form, then swap them for the fixture's placeholders.
+    for request in snapshot["value"]["pendingRequests"].as_array_mut().unwrap() {
+        let Some(ticket) = request["extra"].get_mut("haruspex.mutuals") else {
+            continue;
+        };
+        for (path, len, placeholder) in [
+            ("/nonce", 22, "random-nonce"),
+            ("/handle", 43, "random-handle"),
+            ("/sig/value", 86, "random-sig"),
+        ] {
+            let field = ticket.pointer_mut(path).unwrap();
+            let text = field.as_str().unwrap();
+            assert!(
+                text.len() == len
+                    && text
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
+                "mutuals ticket {path} is not base64url of the right size: {text}"
+            );
+            *field = json!(placeholder);
+        }
+    }
     let mut expected_snapshot = fixture("snapshot.json");
     expected_snapshot["settings"] = settings;
     let expected = json!({ "ok": true, "value": expected_snapshot });
@@ -1219,7 +1242,7 @@ async fn configured_device_calls_use_the_device_directory() {
 #[cfg(feature = "backup")]
 #[tokio::test]
 async fn bridge_exports_a_backup_file_and_retracts_the_slot_on_destroy() {
-    use haruspex::backup::{open_file, BackupScope, RecoveryCode};
+    use haruspex::backup::{open_file, parse_recovery_string, BackupScope};
     let base64url_decode = |text: &str| data_encoding::BASE64URL_NOPAD.decode(text.as_bytes()).ok();
 
     let scenario = parse_scenario(
@@ -1258,12 +1281,16 @@ async fn bridge_exports_a_backup_file_and_retracts_the_slot_on_destroy() {
     assert_eq!(value["scope"], "full");
     assert_eq!(value["summary"]["friends"], 1);
     let bytes = base64url_decode(value["file"].as_str().unwrap()).unwrap();
-    let code = RecoveryCode::parse(value["recoveryCode"].as_str().unwrap()).unwrap();
+    let (code, _hubs) = parse_recovery_string(value["recoveryCode"].as_str().unwrap()).unwrap();
     let (scope, payload) = open_file(&bytes, &code).unwrap();
     assert_eq!(scope, BackupScope::Full);
-    assert!(
-        !payload.to_string().contains("backup-private-studio")
-            && !payload.to_string().contains("tablet")
+    // names are private: only `device_names` carries them, never the signed history.
+    assert!(!payload["device_ops"]
+        .to_string()
+        .contains("backup-private-studio"));
+    assert_eq!(
+        payload["device_names"],
+        json!([{"key":cast_key(CastName::NancyPhone),"label":"backup-private-studio","icon":"tablet"}])
     );
     assert_eq!(
         payload["friends"],

@@ -280,6 +280,28 @@ impl Device {
         )
     }
 
+    /// the tickets (hashes) a welcome names, read without opening it.
+    pub(super) fn welcome_tickets(&self, envelope: &Envelope) -> Vec<Vec<u8>> {
+        let Ok(message) = MlsMessageIn::tls_deserialize_exact(&envelope.body) else {
+            return Vec::new();
+        };
+        let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
+            return Vec::new();
+        };
+        welcome
+            .secrets()
+            .iter()
+            .filter_map(|secret| secret.new_member().tls_serialize_detached().ok())
+            .collect()
+    }
+
+    /// deletes the private half of one of this device's tickets, so nothing can join with it.
+    pub(super) fn drop_ticket(&self, hash: &[u8]) {
+        if let Ok(hash) = KeyPackageRef::tls_deserialize_exact(hash) {
+            let _ = self.provider.storage().delete_key_package(&hash);
+        }
+    }
+
     /// checks a ticket of another device: well formed, signed and naming a device in `allowed`.
     /// `None` when its lifetime does not cover `now` (dropped, not an error: contracts 3.4).
     pub(super) fn check_ticket(

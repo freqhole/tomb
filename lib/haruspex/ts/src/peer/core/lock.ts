@@ -4,7 +4,7 @@
 
 import type { SocialStore, SocialTransaction } from "../../social/core/contracts.js";
 import { SocialStoreError } from "../../social/core/store-error.js";
-import type { SyncRecord } from "../../sync/merge.js";
+import { isOpaqueSyncKind, type SyncRecord } from "../../sync/merge.js";
 import type { createSyncStore } from "../../sync/store.js";
 
 async function storeCall<T>(call: () => Promise<T>): Promise<T> {
@@ -19,6 +19,7 @@ async function storeCall<T>(call: () => Promise<T>): Promise<T> {
 export function serializeStore(store: SocialStore, onChange?: () => void, syncHooks?: () => {
   readonly scope: ReturnType<typeof createSyncStore>["scope"];
   readonly prepare: ReturnType<typeof createSyncStore>["prepare"];
+  readonly stampWritten: ReturnType<typeof createSyncStore>["stampWritten"];
   pushed(records: readonly SyncRecord[]): void;
 }): SocialStore {
   let tail: Promise<void> = Promise.resolve();
@@ -38,6 +39,8 @@ export function serializeStore(store: SocialStore, onChange?: () => void, syncHo
       let changed = false;
       const sync = syncHooks?.();
       const pushed: SyncRecord[] = [];
+      // whole-row synced writes, stamped just before the commit unless their writer already did.
+      const written = new Map<string, readonly [string, string]>();
       const closing = async (close: () => Promise<void>): Promise<void> => {
         try {
           await storeCall(close);
@@ -49,8 +52,11 @@ export function serializeStore(store: SocialStore, onChange?: () => void, syncHo
         load: (scope, mode) => storeCall(() => tx.load(scope, mode)),
         loadOpaque: (kind, id, limits) => storeCall(() => tx.loadOpaque(kind, id, limits)),
         listOpaque: (kind, limits) => storeCall(() => tx.listOpaque(kind, limits)),
-        compareExchangeOpaque: (kind, id, expected, next, limits) =>
-          storeCall(() => tx.compareExchangeOpaque(kind, id, expected, next, limits)),
+        compareExchangeOpaque: async (kind, id, expected, next, limits) => {
+          const done = await storeCall(() => tx.compareExchangeOpaque(kind, id, expected, next, limits));
+          if (sync && isOpaqueSyncKind(kind)) written.set(JSON.stringify([kind, id]), [kind, id]);
+          return done;
+        },
         async putOrdered(kind, stream, entry) {
           const added = await storeCall(() => tx.putOrdered(kind, stream, entry));
           changed ||= added;
@@ -77,6 +83,14 @@ export function serializeStore(store: SocialStore, onChange?: () => void, syncHo
           return result;
         },
         async commit() {
+          if (sync && written.size) {
+            try {
+              pushed.push(...await storeCall(() => sync.stampWritten(tx, written.values())));
+            } catch (error) {
+              await closing(() => tx.rollback());
+              throw error;
+            }
+          }
           await closing(() => tx.commit());
           if (changed) onChange?.();
           if (pushed.length) sync?.pushed(pushed);

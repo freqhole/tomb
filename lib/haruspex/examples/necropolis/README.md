@@ -127,15 +127,40 @@ networking is unavailable, the cast members still start with their seeded relati
 them offline. set `NANCY_PORT` or `SLUGGO_PORT` if the default ports are occupied. the script is
 manual and is not part of CI.
 
+## relay hub
+
+necropolis can run as a relay hub for one app id, in its own process apart from any app host:
+
+```sh
+make -C lib/haruspex/examples necropolis-hub HUB_APP=necropolis-hub
+# or: cargo run -p necropolis-cli -- relay-hub --app necropolis-hub [--data dir] [--owner key]
+```
+
+it prints one json line, `{relayHub, link, node, invite, data}`, then holds until ctrl-c. data
+defaults to `.data/hubs/<app>`. anyone who redeems the invite joins the app, and the hub becomes
+their relay hub for it: it holds sealed messages for members who are away, and sealed join
+requests for an app host that is away. a second hub is the same command with another
+`HUB_APP` (or `--app`), or with another `HUB_DATA` (or `--data`) for a second instance of the
+same app.
+
+the live check spawns the hub and proves both holds with three in-process members:
+
+```sh
+cargo test -p necropolis-cli --test relay_hub -- --ignored --nocapture
+```
+
 ## web ui on the rust peer
 
 ```sh
-make -C lib/haruspex/examples necropolis-rust NAME=nancy [PORT=5173] [BRIDGE_PORT=7357]
+make -C lib/haruspex/examples necropolis-rust [NAME=nancy] [PORT=5173] [BRIDGE_PORT=7357]
 ```
 
-this starts the seeded cli peer with `--serve-bridge <port> --token <token>`
+this starts the cli peer with `[name] --serve-bridge <port> --token <token>`
 (`haruspex::testing::serve_bridge`, loopback only) and the web dev server, then prints a url like
-`http://127.0.0.1:5173/?bridge=http://127.0.0.1:7357&token=...`. with a `bridge` parameter the
+`http://127.0.0.1:5173/?bridge=http://127.0.0.1:7357&token=...`. with a `NAME` the peer is that
+seeded cast member in memory; without one it is a fresh identity in a new directory under
+`.data/dev-bridge/` (removed on ctrl-c), so the web app starts with the first-run screens. the cli
+prints one json line with the bridge url and token (`--serve-bridge 0` picks a free port). with a `bridge` parameter the
 web app talks to that rust peer through `createHttpChannel` from `@freqhole/haruspex/testing`
 instead of opening its own peer, so the same ui runs on the rust peer without a desktop window.
 run a second pair with other `NAME`, `PORT` and `BRIDGE_PORT` values to see two rust peers.

@@ -7,7 +7,8 @@ import { Pane, Stage } from "../../_stage/stage";
 import { statesStory } from "../../_support/states";
 
 type Args = Parameters<typeof AccessRequest>[0] &
-  { onDecision: NonNullable<Parameters<typeof AppKnockCard>[0]["onDecision"]> } & Pick<Parameters<typeof PanelPopover>[0], "onSelect">;
+  { onDecision: NonNullable<Parameters<typeof AppKnockCard>[0]["onDecision"]> } & Pick<Parameters<typeof PanelPopover>[0], "onSelect"> &
+  { trust?: Parameters<typeof AppKnockCard>[0]["knock"]["trust"] };
 
 type Grant = Parameters<typeof GrantedAccess>[0]["grants"][number];
 
@@ -32,7 +33,7 @@ function KnockAndApproval(args: Args) {
         <PanelPopover ariaLabel={t("access-admin-inbox")} tabs={[{ id: "requests", label: t("inbox-tab-requests") }]} selected="requests" onSelect={args.onSelect}>
           <Show when={current() !== "draft" && current() !== "failed"} fallback={<p>{t("access-no-request")}</p>}>
             <AppKnockCard app={args.resource} roles={["viewer", "member", "admin"]} lifetime
-              knock={{ id: "oona", person: { ...people.oona, name: name() }, message: message() }}
+              knock={{ id: "oona", person: { ...people.oona, name: name() }, message: message(), trust: args.trust }}
               onDecision={current() === "pending" ? (decision, role, lifetime) => {
                 args.onDecision(decision, role, lifetime);
                 if (decision === "approve" && role && lifetime) setGrant({ role: role as Grant["role"], lifetime });
@@ -66,6 +67,8 @@ export const Default: Story = {};
 const states = {
   ask: { caption: "oona writes a knock; the admin has nothing to review yet.", args: {} },
   "awaiting approval": { caption: "the knock is pending; the admin sees the same card as the app's requests, with role and lifetime.", args: { status: "pending" } },
+  "mutual friends": { caption: "the app's owner sees which of their friends also know the person asking.", args: { status: "pending", trust: { mutualFriends: [people.fritzi.name, people.rollo.name] } } },
+  "second admin": { caption: "another admin sees only that the person also uses another app, never whose friend they are.", args: { status: "pending", trust: { limited: { otherApp: true } } } },
   approved: { caption: "approved; the admin sees the granted access.", args: { status: "approved" } },
   denied: { caption: "the admin denied the knock.", args: { status: "denied" } },
   expired: { caption: "the knock expired before a decision.", args: { status: "expired" } },

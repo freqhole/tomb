@@ -1,0 +1,26 @@
+{
+  "name": "admission-copy-through-relay-hub",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "peers": {
+    "nancy": {
+      "knows": ["sluggo", "rollo"],
+      "disclosedApps": ["club"],
+      "apps": { "club": { "name": "club", "relay": "rollo" }, "garden": "garden" },
+      "resourcePolicies": { "garden": { "v": 1, "knock": "anyone", "memberInvites": false } }
+    },
+    "sluggo": { "knows": ["nancy"], "disclosedApps": ["garden"], "apps": { "garden": "garden" } },
+    "rollo": { "knows": ["nancy"], "resourcePolicies": { "club": { "v": 1, "knock": "friends", "memberInvites": false } } }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "knock", "args": { "to": "rollo", "app": "club", "scope": { "kind": "resource", "resourceId": "club" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "club", "decision": "accept", "role": "member" } },
+    { "settle": true }
+  ]
+}

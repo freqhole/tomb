@@ -14,7 +14,7 @@
     { "peer": "nancy", "expect": { "profile": { "ext": "game:2,notes:1" } } },
     { "peer": "sluggo", "expect": { "cards": { "nancy": { "ext": "game:2" } } } },
     { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
-    { "peer": "sluggo", "expect": { "profileReply": { "ext": "game:2" } } },
+    { "peer": "sluggo", "expect": { "profileReply": { "ext": "game:2,haruspex.mutuals-key:1" } } },
     { "peer": "fritzi", "do": "probeProfile", "args": { "to": "nancy" } },
     { "peer": "fritzi", "expect": { "profileReply": { "ext": "" } } },
     { "peer": "nancy", "do": "setProfile", "args": { "patch": { "ext": { "notes": null } } } },

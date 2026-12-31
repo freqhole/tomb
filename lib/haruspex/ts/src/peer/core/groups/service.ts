@@ -19,6 +19,7 @@ import { sendGroup } from "./direct.js";
 import { groupBytes, isGroupMessage } from "./wire.js";
 
 type GroupState = Awaited<ReturnType<typeof groupRecords>>;
+type Membership = GroupState["allMemberships"][number];
 
 const noGroup = groupFailure("not_found", "no such group");
 const noInvite = groupFailure("not_found", "no such pending group invitation");
@@ -75,44 +76,114 @@ export function createGroups(ctx: CoreContext): GroupPort {
     });
   }
 
-  async function notify(groupId: string, peers: readonly PeerKey[], notice: GroupNoticeKind): Promise<GroupResult> {
+  async function notify(groupId: string, peers: readonly PeerKey[]): Promise<GroupResult> {
     let missed = 0;
-    for (const peer of peers) {
-      const sent = await sendGroup(ctx, peer, { type: "haruspex:group-notice", v: 1, group_id: groupId, notice });
-      if (!sent.ok) missed++;
+    for (const target of peers) {
+      // a waiting notice sends the group as it is when it goes out, so one per member is enough.
+      if (await waiting("group-notice", target, groupId)) {
+        missed++;
+        continue;
+      }
+      const sent = await ctx.outbox.enqueue({ id: ctx.ids.next("group-notice"), kind: "group-notice", target, payloadRef: groupId });
+      if (!sent.ok || sent.value.status !== "delivered") missed++;
     }
     return missed === 0 ? { ok: true }
       : groupFailure("unreachable", `group changed locally; notice did not reach ${missed} member(s)`);
+  }
+
+  async function waiting(kind: string, target: PeerKey, payloadRef: string) {
+    const { items } = await ctx.outbox.api.list({ kind, target, status: "waiting", limit: 100 });
+    return items.some((item) => item.payloadRef === payloadRef);
+  }
+
+  /**
+   * answers the owner through the outbox; the reply goes out as the membership stands when it is
+   * sent. leaving while the accept still waits never reached the owner, so it becomes a decline.
+   */
+  async function reply(found: Membership, deleted: boolean): Promise<GroupResult> {
+    const { row, body } = found;
+    const { owner } = body;
+    if (!isFriend(liveEdge(await ctx.readSender(owner), owner)?.status)) {
+      return groupFailure("not_a_friend", "group messages may only be sent to an active friend");
+    }
+    const stage = (next: Membership["body"]) => (tx: SocialTransaction) => memberships.put(tx, next, now(), row, deleted);
+    if (await waiting("group-reply", owner, row.id)) {
+      await write(stage(deleted ? { ...body, status: "pending" } : body));
+      return { ok: true };
+    }
+    const sent = await ctx.outbox.enqueue({ id: ctx.ids.next("group-reply"), kind: "group-reply", target: owner, payloadRef: row.id },
+      stage(body));
+    if (!sent.ok) return sent.reason === "limit_reached" ? sent : groupFailure("failed", sent.detail);
+    ctx.options.onChange?.();
+    if (sent.value.status !== "failed") return { ok: true };
+    const reason = sent.value.lastError;
+    return reason === "unsupported" || reason === "not_a_friend" ? groupFailure(reason, "the group owner cannot receive the answer")
+      : groupFailure("failed", reason ?? "group answer was not delivered");
   }
 
   const owned = async (groupId: string) => (await read()).owned.find(({ body }) => body.groupId === groupId);
   type Owned = NonNullable<Awaited<ReturnType<typeof owned>>>;
   const save = (group: Owned, card: GroupCard) =>
     write((tx) => ownedGroups.put(tx, { ...group.body, card }, now(), group.row));
-  const announce = (group: Owned, card: GroupCard) =>
-    notify(group.body.groupId, group.body.members, { kind: "updated", card });
+  const announce = (group: Owned) => notify(group.body.groupId, group.body.members);
 
-  const registerOutbox = () => ctx.outbox.register("group-invite", {
-    async send(item) {
-      const group = await owned(item.payloadRef);
-      if (!group?.body.pending.some(({ id, peer }) => id === item.id && peer === item.target)) {
-        return { status: "cancelled" };
-      }
-      const sent = await sendGroup(ctx, item.target, {
-        type: "haruspex:group-invite", v: 1, group_id: item.payloadRef, invite_id: item.id, card: group.body.card,
-      });
-      return sent.ok ? { status: "accepted" }
-        : { status: sent.reason === "unreachable" ? "retry" : "fail", reason: sent.reason };
-    },
-    async cancel(tx, item) {
-      const group = (await groupRecords(tx, now())).owned.find(({ body }) => body.groupId === item.payloadRef);
-      if (!group) return;
-      const pending = group.body.pending.filter(({ id }) => id !== item.id);
-      if (pending.length !== group.body.pending.length) {
-        await ownedGroups.put(tx, { ...group.body, pending }, now(), group.row);
-      }
-    },
-  });
+  async function stored<T>(work: (tx: SocialTransaction) => Promise<T>): Promise<T> {
+    const tx = await ctx.store.begin();
+    try {
+      return await work(tx);
+    } finally {
+      await tx.rollback();
+    }
+  }
+
+  const failed = (sent: GroupResult) => sent.ok ? { status: "accepted" as const }
+    : { status: sent.reason === "unreachable" ? "retry" as const : "fail" as const, reason: sent.reason };
+
+  const registerOutbox = () => {
+    ctx.outbox.register("group-invite", {
+      async send(item) {
+        const group = await owned(item.payloadRef);
+        if (!group?.body.pending.some(({ id, peer }) => id === item.id && peer === item.target)) {
+          return { status: "cancelled" };
+        }
+        return failed(await sendGroup(ctx, item.target, {
+          type: "haruspex:group-invite", v: 1, group_id: item.payloadRef, invite_id: item.id, card: group.body.card,
+        }));
+      },
+      async cancel(tx, item) {
+        const group = (await groupRecords(tx, now())).owned.find(({ body }) => body.groupId === item.payloadRef);
+        if (!group) return;
+        const pending = group.body.pending.filter(({ id }) => id !== item.id);
+        if (pending.length !== group.body.pending.length) {
+          await ownedGroups.put(tx, { ...group.body, pending }, now(), group.row);
+        }
+      },
+    });
+    ctx.outbox.register("group-notice", {
+      async send(item) {
+        // the group as it stands now: retries and repeated changes collapse into one current notice.
+        const group = await stored(async (tx) => (await ownedGroups.list(tx)).find(({ body }) => body.groupId === item.payloadRef));
+        const notice: GroupNoticeKind = !group || group.row.deletedAt !== null ? { kind: "deleted" }
+          : group.body.members.includes(item.target) ? { kind: "updated", card: group.body.card } : { kind: "removed" };
+        const sent = await sendGroup(ctx, item.target, { type: "haruspex:group-notice", v: 1, group_id: item.payloadRef, notice });
+        // a member who is no longer a friend or cannot take groups has nothing left to hear.
+        return sent.ok || sent.reason === "unreachable" ? failed(sent) : { status: "cancelled" };
+      },
+    });
+    ctx.outbox.register("group-reply", {
+      async send(item) {
+        const found = await stored(async (tx) => (await memberships.list(tx)).find(({ row }) => row.id === item.payloadRef));
+        if (!found || found.body.owner !== item.target) return { status: "cancelled" };
+        const { row, body } = found;
+        const gone = row.deletedAt !== null;
+        const answer = body.status === "member" ? (gone ? "leave" : "accept") : gone ? "decline" : undefined;
+        if (answer === undefined) return { status: "cancelled" };
+        return failed(await sendGroup(ctx, body.owner, answer === "leave"
+          ? { type: "haruspex:group-reply", v: 1, group_id: body.groupId, answer }
+          : { type: "haruspex:group-reply", v: 1, group_id: body.groupId, invite_id: body.inviteId, answer }, body.device));
+      },
+    });
+  };
 
   const api: Required<PeerGroups> = {
     create: (name, { avatar, ...options } = {}) => command<string>(async () => {
@@ -135,7 +206,7 @@ export function createGroups(ctx: CoreContext): GroupPort {
       if (!card.success) return groupFailure("invalid_card", card.error.message);
       if (card.data.name === group.body.card.name) return { ok: true };
       await save(group, card.data);
-      return announce(group, card.data);
+      return announce(group);
     }),
     setAvatar: (groupId, picture) => command<void>(async () => {
       const group = await owned(groupId);
@@ -149,7 +220,7 @@ export function createGroups(ctx: CoreContext): GroupPort {
         await save(group, card);
         await ctx.avatars.cleanup();
       } else await ctx.avatars.writeGroup(picture, () => save(group, card));
-      return announce(group, card);
+      return announce(group);
     }),
     invite: (groupId, text) => command<string>(async () => {
       const parsed = parsePeerKey(text);
@@ -185,13 +256,13 @@ export function createGroups(ctx: CoreContext): GroupPort {
       if (!group.body.members.includes(friend)) return groupFailure("not_found", "friend is not a member");
       const members = group.body.members.filter((key) => key !== friend);
       await write((tx) => ownedGroups.put(tx, { ...group.body, members }, now(), group.row));
-      return notify(groupId, [friend], { kind: "removed" });
+      return notify(groupId, [friend]);
     }),
     delete: (groupId) => command<void>(async () => {
       const group = await owned(groupId);
       if (!group) return noGroup;
       await write((tx) => ownedGroups.put(tx, group.body, now(), group.row, true));
-      return notify(groupId, group.body.members, { kind: "deleted" });
+      return notify(groupId, group.body.members);
     }),
     respondToInvite: (inviteId, answer) => command<void>(async () => {
       if (answer !== "accept" && answer !== "decline") {
@@ -200,24 +271,15 @@ export function createGroups(ctx: CoreContext): GroupPort {
       const state = await read();
       const found = state.invites.filter(({ body }) => body.inviteId === inviteId);
       if (found.length !== 1) return noInvite;
-      const [{ row, body }] = found;
       const limited = answer === "accept" ? groupLimit(state) : undefined;
       if (limited) return limited;
-      const sent = await sendGroup(ctx, body.owner, { type: "haruspex:group-reply", v: 1,
-        group_id: body.groupId, invite_id: inviteId, answer });
-      if (!sent.ok) return sent;
-      await write((tx) => memberships.put(tx, { ...body, status: answer === "accept" ? "member" : "pending" },
-        now(), row, answer === "decline"));
-      return { ok: true };
+      const [{ row, body }] = found;
+      return reply({ row, body: { ...body, status: answer === "accept" ? "member" : "pending" } }, answer === "decline");
     }),
     leave: (groupId) => command<void>(async () => {
       const found = (await read()).memberOf.filter(({ body }) => body.groupId === groupId);
       if (found.length !== 1) return noGroup;
-      const [{ row, body }] = found;
-      const sent = await sendGroup(ctx, body.owner, { type: "haruspex:group-reply", v: 1, group_id: groupId, answer: "leave" });
-      if (!sent.ok) return sent;
-      await write((tx) => memberships.put(tx, body, now(), row, true));
-      return { ok: true };
+      return reply(found[0], true);
     }),
   };
 
@@ -243,12 +305,12 @@ export function createGroups(ctx: CoreContext): GroupPort {
           if (state.allMemberships.some(({ body }) => body.owner === from && body.inviteId === inviteId) ||
               [...state.invites, ...state.memberOf].some(({ body }) => body.owner === from && body.groupId === groupId)) return false;
           // an invitation is not a command, so past the limit it is dropped and counted, not refused.
-          const limited = inviteLimit(state);
+          const limited = checkLimit(ctx.limits, "receivedInvites", state.invites.length);
           if (limited) {
             ctx.emergent("group_limit_reached", limited.detail, from, inviteId);
             return false;
           }
-          await memberships.put(tx, { owner: from, inviteId, groupId, card, status: "pending",
+          await memberships.put(tx, { owner: from, inviteId, groupId, card, status: "pending", device,
             ...(expiresAt === undefined ? {} : { expiresAt }) }, at);
           return true;
         }

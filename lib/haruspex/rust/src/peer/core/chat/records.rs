@@ -189,6 +189,9 @@ async fn project_message(
                 if let Some(status) = marks.status {
                     message.status = Some(status);
                 }
+                if message.status == Some(ChatMessageStatus::Sent) {
+                    message.held_by = marks.held_by;
+                }
             }
             if let Some(registers) = marks.reactions.get(thread) {
                 message.reactions = super::reaction::project(registers)?;
@@ -216,6 +219,7 @@ async fn project_message(
             })
         {
             message.status = Some(ChatMessageStatus::Read);
+            message.held_by.clear();
         }
     }
     Ok(message)
@@ -368,6 +372,66 @@ pub(in crate::peer::core) async fn export_messages(
     }
     messages.reverse();
     Ok(messages)
+}
+
+/// writes one conversation from a backup file when its thread is absent here or holds no
+/// messages (tombstones count); false, writing nothing, when it is skipped: history is never
+/// merged. each message is `(message, edit nonce)`, the nonce present when it was edited.
+#[cfg(feature = "backup")]
+pub(in crate::peer::core) async fn import_conversation(
+    tx: &mut dyn SocialTransaction,
+    me: &PeerKey,
+    thread: &ThreadRecord,
+    messages: &[(StoredChatMessage, Option<String>)],
+) -> Result<bool, PeerError> {
+    let id = RecordId::new(&thread.thread_id).map_err(PeerError::Invalid)?;
+    let row = tx
+        .load_opaque(THREAD_KIND, &id, RecordLimits::DEFAULT)
+        .await?;
+    let held = match &row {
+        Some(row) if row.deleted_at.is_none() => load_thread(tx, &thread.thread_id).await?,
+        _ => None,
+    };
+    let empty = tx
+        .page_ordered(
+            MESSAGE_KIND,
+            &thread.thread_id,
+            &OrderedPage::Before {
+                cursor: None,
+                limit: 1,
+            },
+        )
+        .await?
+        .is_empty();
+    if !empty
+        || (row.is_some() && held.is_none())
+        || held.as_ref().is_some_and(|held| !held.members.contains(me))
+        || !thread.members.contains(me)
+    {
+        return Ok(false);
+    }
+    if held.is_none() {
+        put_thread(tx, thread).await?;
+    }
+    for (message, nonce) in messages {
+        let edit = match (&message.edited, nonce) {
+            (Some(edited), Some(nonce)) => Some(EditState {
+                rev: u8::try_from(edited.count)
+                    .map_err(|_| PeerError::Invalid("invalid chat message"))?,
+                at: edited.at,
+                nonce: nonce.clone(),
+            }),
+            (None, None) => None,
+            _ => return Err(PeerError::Invalid("invalid chat message")),
+        };
+        let record = ChatHistoryEntry {
+            message: message.clone(),
+            nonce: message.id.clone(),
+            edit,
+        };
+        put_record(tx, &record).await?;
+    }
+    Ok(true)
 }
 
 pub(super) async fn latest_visible(
@@ -548,6 +612,9 @@ pub(super) async fn put_thread(
 pub(super) struct Marks {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) status: Option<ChatMessageStatus>,
+    /// the apps whose relay acked an item of this message for the recipient.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) held_by: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) recipient_read: Option<ChatCursor>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -629,27 +696,37 @@ pub(super) async fn recipient_read(
         .and_then(|(marks, _)| marks.recipient_read))
 }
 
-/// records how far an own message got; answers false when it already was there.
+/// records how far an own message got and which apps' relays hold it; answers false when
+/// nothing changed. a status never moves back from delivered or read.
 pub(super) async fn put_status(
     tx: &mut dyn SocialTransaction,
     message: &str,
     status: ChatMessageStatus,
+    held: &[String],
     at: UnixMillis,
 ) -> Result<bool, PeerError> {
-    let previous = load_marks(tx, message).await?;
-    if previous.as_ref().is_some_and(|(current, _)| {
-        current.status == Some(status)
-            || matches!(current.status, Some(ChatMessageStatus::Read))
-            || (current.status == Some(ChatMessageStatus::Delivered)
-                && status != ChatMessageStatus::Read)
-    }) {
-        return Ok(false);
-    }
-    let (mut marks, previous) = match previous {
+    let (mut marks, previous) = match load_marks(tx, message).await? {
         Some((marks, row)) => (marks, Some(row)),
         None => (Marks::default(), None),
     };
-    marks.status = Some(status);
+    let mut changed = false;
+    if !(marks.status == Some(status)
+        || matches!(marks.status, Some(ChatMessageStatus::Read))
+        || (marks.status == Some(ChatMessageStatus::Delivered)
+            && status != ChatMessageStatus::Read))
+    {
+        marks.status = Some(status);
+        changed = true;
+    }
+    for app in held {
+        if !marks.held_by.contains(app) {
+            marks.held_by.push(app.clone());
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
     put_marks(tx, message, &marks, previous.as_ref(), at).await?;
     Ok(true)
 }

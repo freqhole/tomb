@@ -1,0 +1,28 @@
+{
+  "name": "vouches-drop-after-unfriend-and-block",
+  "cast": ["nancy", "sluggo"],
+  "use": [
+    "nancy-and-fritzi-are-friends", "nancy-and-rollo-are-friends", "nancy-and-irma-are-friends",
+    "sluggo-and-fritzi-are-friends", "sluggo-and-rollo-are-friends", "sluggo-and-irma-are-friends"
+  ],
+  "steps": [
+    { "peer": "fritzi", "do": "removeFriend", "args": { "peer": "sluggo" } },
+    { "peer": "rollo", "do": "block", "args": { "peer": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "irma", "status": "accepted" }] } },
+    { "peer": "sluggo", "expect": { "friends": { "$length": 1 } } },
+    { "peer": "fritzi", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }] } },
+    { "peer": "fritzi", "expect": { "friends": { "$length": 1 } } },
+    { "peer": "rollo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }, { "peer": "sluggo", "status": "blocked" }] } },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "open": [{ "from": "sluggo", "status": "pending", "mutualFriends": ["irma"] }] } } },
+    { "peer": "nancy", "expect": { "requests": { "open": [{ "from": "sluggo", "mutualFriends": { "$length": 1 } }] } } },
+    { "peer": "irma", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }, { "peer": "sluggo", "status": "accepted" }] } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }, { "peer": "irma", "status": "accepted" }] } },
+    { "peer": "sluggo", "expect": { "friends": { "$length": 2 } } },
+    { "peer": "fritzi", "expect": { "friends": { "$length": 1 } } }
+  ]
+}

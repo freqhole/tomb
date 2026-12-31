@@ -195,13 +195,24 @@ impl ChatWorld {
                     readable |= contains(&payload);
                 }
             }
-            readable |= contains(message.to_string().as_bytes());
+            readable |= any_string(&message, &mut |text| contains(text.as_bytes()));
         }
         let events = self.events.lock().unwrap().get(key).cloned();
         json!({
             "events": events.unwrap_or_default(),
             "wire": { "items": items, "taken": taken.intersection(&sealed_ids).count(), "ticketsTraded": offers > 0, "plaintext": readable },
         })
+    }
+}
+
+/// whether any string value in `value` passes `check`; field names are skipped so a key like
+/// `nonce` never reads as chat text.
+fn any_string(value: &Value, check: &mut impl FnMut(&str) -> bool) -> bool {
+    match value {
+        Value::String(text) => check(text),
+        Value::Array(items) => items.iter().any(|item| any_string(item, check)),
+        Value::Object(fields) => fields.values().any(|item| any_string(item, check)),
+        _ => false,
     }
 }
 
@@ -525,6 +536,7 @@ impl CoreScenarioPeer {
                         "text": message.text,
                         "at": message.sent_at,
                         "status": message.status,
+                        "heldBy": message.held_by.join(","),
                         "reply": message.reply,
                         "reactions": message.reactions,
                     }))

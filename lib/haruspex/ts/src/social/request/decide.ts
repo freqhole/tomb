@@ -24,6 +24,7 @@ import {
   sendEffect,
 } from "../core/decide-shared.js";
 import { liveEdge, upsertEdge } from "../friend/edge.js";
+import { MUTUALS_TICKET_KEY, readTicket } from "../friend/mutuals.js";
 import { normalizeContactCard } from "../friend/labels.js";
 import type { UnixMillis } from "../core/primitives.js";
 import { RecordIdSchema, UnixMillisSchema } from "../core/primitives.js";
@@ -69,6 +70,7 @@ export function decideIncomingFriendRequest(
   ids: DecisionIds,
   localProfile: SenderProfile | null = null,
   directApps?: unknown,
+  directMutuals?: unknown,
 ): Result<Decision, SocialError> {
   const claimInfo = claimReference(ids, "incoming_friend_request", event.from, event.requestId);
   if (!claimInfo.ok) return claimInfo;
@@ -147,7 +149,9 @@ export function decideIncomingFriendRequest(
   const profileExt = event.introduction.accent == null
     ? {}
     : { presentation: { v: 1, accent: event.introduction.accent } };
-  const apps = event.source === "direct" && event.relayedBy === null ? requestApps(directApps) : [];
+  const direct = event.source === "direct" && event.relayedBy === null;
+  const apps = direct ? requestApps(directApps) : [];
+  const ticket = direct ? readTicket(directMutuals) : undefined;
   let pending;
   try {
     pending = pendingRequestFromWire({
@@ -157,7 +161,7 @@ export function decideIncomingFriendRequest(
       deleted_at: null,
       v: 1,
       ext: {},
-      extra: apps.length ? { [REQUEST_APPS_KEY]: apps } : {},
+      extra: { ...apps.length ? { [REQUEST_APPS_KEY]: apps } : {}, ...ticket ? { [MUTUALS_TICKET_KEY]: ticket } : {} },
       request_id: event.requestId,
       from: {
         key: event.from,

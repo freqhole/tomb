@@ -18,7 +18,7 @@
       "created_at": 1700000000000,
       "deleted_at": 1700000000000,
       "direction": "inbound",
-      "id": "[\"nancy\",\"edge\",\"15\"]",
+      "id": "[\"nancy\",\"edge\",\"19\"]",
       "iroh_node_id": null,
       "last_seen_at": null,
       "peer_key": "ed25519-v1:fabb9a248c58effa4452d05dec291f01e90e8b565b899026f6ca7a5d14bfffba",
@@ -35,7 +35,7 @@
       "created_at": 1700000000000,
       "deleted_at": null,
       "direction": "inbound",
-      "id": "[\"nancy\",\"edge\",\"17\"]",
+      "id": "[\"nancy\",\"edge\",\"21\"]",
       "iroh_node_id": null,
       "last_seen_at": null,
       "peer_key": "ed25519-v1:a17149aef5f28788e25a00d4ef892d4e44c5172fb3a9647abb78a08aa0c018d6",
@@ -125,7 +125,7 @@
   "sealed": [],
   "outbox": { "pending": 1, "failed": 0 },
   "limits": {
-    "friends": 1000, "groups": 64, "groupMembers": 256, "pendingInvites": 32, "pendingRequests": 100,
+    "friends": 1000, "groups": 64, "groupMembers": 256, "pendingInvites": 32, "receivedInvites": 32, "pendingRequests": 100,
     "tagsPerFriend": 16, "tags": 64, "inboxItems": 500, "shares": 200, "notificationDisplay": 99,
     "chatText": 4000, "chatPending": 200,     "chatThreads": 1000,
     "resolvedRequestRetentionDays": 90,
@@ -172,7 +172,7 @@
       "expires_at": 1705184000000,
       "ext": {},
       "extra": { "haruspex.request_introduction": "hi butch, it is nancy" },
-      "id": "[\"nancy\",\"request\",\"10\"]",
+      "id": "[\"nancy\",\"request\",\"13\"]",
       "rev": 0,
       "sent_at": 1700000000000,
       "status": "pending",
@@ -200,7 +200,15 @@
       "deleted_at": null,
       "expires_at": 1705184000000,
       "ext": {},
-      "extra": {},
+      "extra": {
+        "haruspex.mutuals": {
+          "exp": 1700604800000,
+          "handle": "random-handle",
+          "nonce": "random-nonce",
+          "sig": { "suite": "ed25519-v1", "value": "random-sig" },
+          "v": 1
+        }
+      },
       "from": {
         "card": { "bio": "finds a little wonder in every ordinary day.", "display_name": "oona goosepimple", "ext": {} },
         "key": "ed25519-v1:709a310465a56a05690bde7860683a0b788ce529352d1f9741ebf593c989f4ec"
@@ -221,7 +229,15 @@
       "deleted_at": null,
       "expires_at": 1705184000000,
       "ext": {},
-      "extra": {},
+      "extra": {
+        "haruspex.mutuals": {
+          "exp": 1700604800000,
+          "handle": "random-handle",
+          "nonce": "random-nonce",
+          "sig": { "suite": "ed25519-v1", "value": "random-sig" },
+          "v": 1
+        }
+      },
       "from": {
         "card": { "bio": "never lets a small mishap spoil a good laugh.", "display_name": "phil fumble", "ext": {} },
         "key": "ed25519-v1:fabb9a248c58effa4452d05dec291f01e90e8b565b899026f6ca7a5d14bfffba"
@@ -242,7 +258,16 @@
       "deleted_at": null,
       "expires_at": 1705184000000,
       "ext": {},
-      "extra": { "haruspex.request_apps": ["pond"] },
+      "extra": {
+        "haruspex.mutuals": {
+          "exp": 1700604800000,
+          "handle": "random-handle",
+          "nonce": "random-nonce",
+          "sig": { "suite": "ed25519-v1", "value": "random-sig" },
+          "v": 1
+        },
+        "haruspex.request_apps": ["pond"]
+      },
       "from": {
         "card": { "bio": "loves sharing his latest finds with friends.", "display_name": "rollo", "ext": {} },
         "key": "ed25519-v1:a2bf0b0b32e2b8534bff4f13b0a63e333e19c5e8163114527042978b1dd4a161"

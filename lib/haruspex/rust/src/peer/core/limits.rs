@@ -15,12 +15,12 @@ pub(super) fn count(social: &SocialSnapshot, groups: &PeerGroupsSnapshot) -> Soc
     SocialLimitCounts::new(
         friends(social),
         groups.owned.len() + groups.member_of.len(),
-        groups.invites.len()
-            + groups
-                .owned
-                .iter()
-                .map(|entry| entry.body["pending"].as_array().map_or(0, Vec::len))
-                .sum::<usize>(),
+        groups
+            .owned
+            .iter()
+            .map(|entry| entry.body["pending"].as_array().map_or(0, Vec::len))
+            .sum::<usize>(),
+        groups.invites.len(),
         social
             .pending_requests
             .iter()

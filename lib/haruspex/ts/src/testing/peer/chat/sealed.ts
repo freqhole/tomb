@@ -30,6 +30,13 @@ function contains(haystack: Uint8Array, needle: Uint8Array): boolean {
   return false;
 }
 
+/** every string value in a decoded frame; field names like `nonce` are not message text. */
+function strings(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (value === null || typeof value !== "object") return [];
+  return Object.values(value).flatMap(strings);
+}
+
 const derive = (purpose: string, name: string) => blake3(encoder.encode(`haruspex-cast-${purpose}:${name}`));
 
 /** a world of `names` whose peers chat through the real seal manager over the loopback network. */
@@ -104,7 +111,7 @@ export async function buildSealedChatWorld(scenario: DeclaredScenario<CastAddres
             if (payload && readable.some((text) => contains(payload, text))) plaintext = true;
             delete item.payload;
           }
-          if (readable.some((text) => contains(encoder.encode(JSON.stringify(message)), text))) plaintext = true;
+          if (readable.some((text) => strings(message).some((value) => contains(encoder.encode(value), text)))) plaintext = true;
         } catch {
           if (readable.some((text) => contains(frame, text))) plaintext = true;
         }

@@ -41,6 +41,11 @@ export interface LocalAdminSession {
    * enforces it on the resulting grant. absent means unsupported.
    */
   requestExpiry?(): Promise<AdminRequestExpiry>;
+  /**
+   * whether a relay hub run by this host holds for this app's members (`members`) or for nobody
+   * (`nobody`: every put naming it is refused `policy_off`). absent means `members`.
+   */
+  relayHoldFor?(): Promise<"members" | "nobody">;
 }
 
 export interface LocalAdminAuthority {

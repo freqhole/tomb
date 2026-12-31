@@ -6,7 +6,7 @@ it("reports capabilities without opening storage and refuses unavailable links",
   const { ports } = createBootstrapTestPorts("nancy");
   const find = vi.fn(ports.store.find);
   const bootstrap = createBootstrap({ ...ports, store: { ...ports.store, find }, link: undefined });
-  expect(bootstrap.capabilities()).toEqual({ connectExisting: false, restore: false });
+  expect(bootstrap.capabilities()).toEqual({ connectExisting: false, restore: true });
   expect(find).not.toHaveBeenCalled();
   expect(await bootstrap.open()).toEqual({ ok: true });
   expect(await bootstrap.connectExisting()).toEqual({ ok: false, reason: "link_unavailable" });
@@ -131,7 +131,7 @@ it("cancels while the link transport is being prepared and discards it when it a
       return { ...transport, discard() { transport.discard(); discarded(); } };
     },
   } });
-  expect(bootstrap.capabilities()).toEqual({ connectExisting: true, restore: false });
+  expect(bootstrap.capabilities()).toEqual({ connectExisting: true, restore: true });
   await bootstrap.open();
   const connecting = bootstrap.connectExisting();
   await preparing;

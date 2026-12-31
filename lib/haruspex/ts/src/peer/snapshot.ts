@@ -4,6 +4,7 @@ import type { FriendView } from "../panel/view-models/friend-list.js";
 import { requestDelivery, sharedApps, type IncomingFriendRequestView, type OutgoingFriendRequestView, type SharedAppsView } from "../panel/view-models/friend-requests.js";
 import type { SocialSnapshot } from "../social/core/contracts.js";
 import { DEFAULT_SOCIAL_LIMITS, type SocialLimits } from "../social/core/limits.js";
+import { mutualNames } from "../social/friend/mutuals.js";
 import type { ProfileStatus } from "../social/profile/profile.js";
 import { pendingCard } from "../social/request/decide.js";
 import { outboundIntroduction, requestApps, REQUEST_APPS_KEY } from "../social/request/wire.js";
@@ -86,7 +87,7 @@ function validHostedApps(apps: NonNullable<PeerSnapshot["friendHostedApps"]>[Pee
 }
 
 export function projectSnapshot(
-  { snapshot, avatars, profiles, identity, online, groups, groupAvatars, chat, sealed, sealStatus, registeredApps = [], audience, reachability, settings, limits, findings, devices, versionNotices, connection, requestOutbox = [] }: ProjectionInput,
+  { snapshot, avatars, profiles, identity, online, groups, groupAvatars, chat, sealed, sealStatus, registeredApps = [], audience, reachability, settings, limits, findings, devices, versionNotices, connection, requestOutbox = [], mutualFriends }: ProjectionInput,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -130,6 +131,10 @@ export function projectSnapshot(
 
   const incoming: IncomingFriendRequestView[] = [];
   const outgoing: OutgoingFriendRequestView[] = [];
+  const friendName = (key: PeerKey) => {
+    const edge = snapshot.edges.find((each) => each.peer_key === key && each.deleted_at == null);
+    return edge?.alias?.trim() || edge?.card?.name?.trim() || person(key).name;
+  };
   const attempts = new Map<string, { at: number; view: AddFriendViewModel }>();
   const unmapped = [...findings];
   for (const request of snapshot.pendingRequests) {
@@ -141,6 +146,7 @@ export function projectSnapshot(
     }
     const avatar = request.from.card?.avatar;
     const apps = request.relayed_by == null ? sharedApps(requestApps(request.extra[REQUEST_APPS_KEY]), registeredApps) : undefined;
+    const mutual = mutualFriends?.get(request.id);
     incoming.push({
       direction: "incoming", id: request.id, status,
       person: withRequestProfile(person(request.from.key), pendingCard(request) ?? undefined),
@@ -150,6 +156,7 @@ export function projectSnapshot(
       expiresAt: request.expires_at ?? undefined,
       image: avatar?.kind === "data_url" ? avatar.value : undefined,
       ...(apps && { sharedApps: apps }),
+      ...(mutual?.length && { mutualFriends: mutualNames(mutual, friendName) }),
     });
   }
   for (const request of snapshot.outboundRequests) {

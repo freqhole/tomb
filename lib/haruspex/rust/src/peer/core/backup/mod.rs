@@ -10,13 +10,15 @@ use zod_gen_derive::ZodSchema;
 
 use crate::{
     backup::{
-        add_slot, build, import, BackupError, BackupRng, BackupTarget, BuildInput, ControlRecord,
-        DatasetKey, DatasetRegistry, Datasets, KeySlot, RecoveryCode, SizePolicy, TargetKind,
+        add_slot, arm_backup_key, build, import, recovery_string, BackupError, BackupMaintenance,
+        BackupRng, BackupScope, BackupTarget, BuildInput, ControlRecord, DatasetKey,
+        DatasetRegistry, Datasets, KeySlot, RecoveryCode, SealedBackupKey, SizePolicy, TargetKind,
         Unlock, CONTROL_DATASET,
     },
+    devices::BackupKeyStatus,
     identity::{
         signing::{base64url_decode, base64url_encode},
-        PeerKey,
+        Ed25519Signer, PeerKey,
     },
     protocol::{RelayAckReason, RelayAckResult, RelayGetBy, RelayMessage, RELAY_LOCATOR_KIND},
     record::{canonical_json, RecordLimits},
@@ -24,10 +26,21 @@ use crate::{
     social::{OpaqueSocialRecord, RecordId, UnixMillis},
 };
 
-use super::{relay::used_app_relay_keys as hubs, Context, PeerCore, PeerError};
+use super::{
+    devices::{BackupChange, DeviceChangeRefusal},
+    relay::used_app_relay_keys as hubs,
+    Context, PeerCore, PeerError,
+};
 
+mod copies;
 mod export;
+mod restore;
+pub use copies::{BackupCopies, BackupCopy, BackupCopyChanged, BackupCopyFound, BackupCopyState};
 pub use export::{BackupExportSummary, BackupFile, ExportAvatar};
+pub use restore::{
+    open_backup, preview_backup, recover_from_backup, BackupPreview, ChatImport, OpenedBackup,
+    Recovered, RestoreRefusal, RestoreRefused,
+};
 
 const STATE_KIND: &str = "backup_state";
 const STATE_ID: &str = "local";
@@ -79,6 +92,10 @@ pub enum BackupReason {
     #[error("snapshot changed")]
     #[serde(rename = "snapshot_changed")]
     SnapshotChanged,
+    /// the file is another identity's; restoring it here needs this device erased first.
+    #[error("backup of another account")]
+    #[serde(rename = "wrong_account")]
+    WrongAccount,
     #[error("backup failed")]
     #[serde(rename = "failed")]
     Failed,
@@ -125,6 +142,7 @@ impl BackupReason {
             BackupReason::NoHub => "no_hub",
             BackupReason::DeviceNotActive => "device_not_active",
             BackupReason::SnapshotChanged => "snapshot_changed",
+            BackupReason::WrongAccount => "wrong_account",
             BackupReason::Failed => "failed",
         }
     }
@@ -144,7 +162,9 @@ impl BackupReason {
 impl From<BackupError> for BackupReason {
     fn from(error: BackupError) -> Self {
         match error {
-            BackupError::RecoveryCodeInvalid => BackupReason::RecoveryCodeInvalid,
+            BackupError::RecoveryCodeInvalid | BackupError::RecoveryCodeUnsupported => {
+                BackupReason::RecoveryCodeInvalid
+            }
             BackupError::BundleInvalid(_) => BackupReason::BundleInvalid,
             BackupError::TooLarge { .. } => BackupReason::BundleTooLarge,
             _ => BackupReason::Failed,
@@ -157,6 +177,12 @@ impl From<BackupError> for BackupReason {
 pub enum PeerBackupError {
     #[error(transparent)]
     Reason(#[from] BackupReason),
+    /// a reason with a detail worth showing.
+    #[error("{detail}")]
+    Refused {
+        reason: BackupReason,
+        detail: String,
+    },
     #[error(transparent)]
     Peer(#[from] PeerError),
 }
@@ -164,10 +190,63 @@ pub enum PeerBackupError {
 impl PeerBackupError {
     pub fn reason(&self) -> Option<&BackupReason> {
         match self {
-            PeerBackupError::Reason(reason) => Some(reason),
+            PeerBackupError::Reason(reason) | PeerBackupError::Refused { reason, .. } => {
+                Some(reason)
+            }
             PeerBackupError::Peer(_) => None,
         }
     }
+
+    fn refused(reason: BackupReason, detail: impl Into<String>) -> Self {
+        PeerBackupError::Refused {
+            reason,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// where the recovery code stands in device history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
+#[non_exhaustive]
+pub enum RecoveryCodeStatus {
+    /// there never was one.
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "armed")]
+    Armed,
+    /// revoked or replaced.
+    #[serde(rename = "removed")]
+    Removed,
+    /// a recovery with it stands.
+    #[serde(rename = "used")]
+    Used,
+}
+
+/// the recovery code as device history knows it: this device's own code, else an armed one,
+/// else the newest. `stale`: a device was removed after the code was made, so the app should
+/// offer to make a new one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
+#[non_exhaustive]
+pub struct RecoveryCodeState {
+    pub state: RecoveryCodeStatus,
+    /// the backup key, shown in the devices list as a recovery-only entry.
+    pub key: Option<PeerKey>,
+    #[serde(rename = "addedAt")]
+    pub added_at: Option<i64>,
+    pub stale: bool,
+}
+
+/// history imported from a file into this identity; conversations that already had messages
+/// are skipped whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
+#[non_exhaustive]
+pub struct BackupImported {
+    pub scope: BackupScope,
+    #[serde(rename = "createdAt")]
+    pub created_at: u64,
+    pub threads: u64,
+    pub messages: u64,
+    pub skipped: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
@@ -259,6 +338,48 @@ struct Stored {
     armed_at: Option<i64>,
     #[serde(default)]
     reason: Option<BackupReason>,
+    /// the armed backup key's maintenance material: export seals files under its wrap key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maintenance: Option<StoredMaintenance>,
+    /// the apps chosen to keep a copy of the backup file, and those still being removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    copies: Vec<copies::StoredCopy>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct StoredMaintenance {
+    backup_key: SealedBackupKey,
+    /// base64url.
+    wrap_key: String,
+    locator: String,
+    hubs: Vec<PeerKey>,
+    /// base64url; signs this code's app copies, so a new code also rotates it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    write_seed: Option<String>,
+}
+
+impl std::fmt::Debug for StoredMaintenance {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StoredMaintenance")
+            .field("backup_key", &self.backup_key.key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl StoredMaintenance {
+    fn new(maintenance: &BackupMaintenance) -> Self {
+        Self {
+            backup_key: maintenance.backup_key.clone(),
+            wrap_key: base64url_encode(&maintenance.wrap_key),
+            locator: maintenance.locator.clone(),
+            hubs: maintenance.hubs.clone(),
+            write_seed: Some(base64url_encode(&BackupRng::Os.draw::<32>())),
+        }
+    }
+
+    fn wrap_key(&self) -> Option<[u8; 32]> {
+        base64url_decode(&self.wrap_key)?.try_into().ok()
+    }
 }
 
 impl Stored {
@@ -950,6 +1071,176 @@ impl PeerBackup<'_> {
         }
         .into())
     }
+
+    /// where the recovery code stands in device history.
+    pub async fn recovery_code(&self) -> Result<RecoveryCodeState, PeerBackupError> {
+        code_state(self.ctx()).await
+    }
+
+    /// arms a new backup key, replacing any old one, and returns its recovery string once. old
+    /// files and copies still open for history but can no longer recover.
+    pub async fn new_recovery_code(&self) -> Result<String, PeerBackupError> {
+        let (text, _) = make_code(self.ctx()).await?;
+        Ok(text)
+    }
+
+    /// removes the armed backup key, so its code can no longer recover.
+    pub async fn revoke_recovery_code(&self) -> Result<RecoveryCodeState, PeerBackupError> {
+        let ctx = self.ctx();
+        let state = code_state(ctx).await?;
+        let key = match (&state.state, &state.key) {
+            (RecoveryCodeStatus::Armed, Some(key)) if ctx.options.devices.is_some() => key,
+            _ => {
+                return Err(PeerBackupError::refused(
+                    BackupReason::Failed,
+                    "there is no recovery code to remove",
+                ))
+            }
+        };
+        ctx.change_backup(BackupChange::Revoke(key))
+            .await
+            .map_err(change_refusal)?;
+        forget(ctx, key).await?;
+        ctx.changed();
+        code_state(ctx).await
+    }
+
+    /// imports a file's chat history into conversations that have none; the file must be this
+    /// identity's.
+    pub async fn import_file(
+        &self,
+        bytes: &[u8],
+        code: &str,
+    ) -> Result<BackupImported, PeerBackupError> {
+        let ctx = self.ctx();
+        let opened = open_backup(bytes, code).map_err(BackupReason::from)?;
+        if opened.identity() != ctx.key() {
+            return Err(PeerBackupError::refused(
+                BackupReason::WrongAccount,
+                "this backup belongs to another account",
+            ));
+        }
+        ctx.queue_recovery(
+            &opened.payload.device_ops,
+            opened.witnesses().cloned().collect(),
+        )
+        .await?;
+        let result =
+            restore::import_chat(ctx.options.store.as_ref(), ctx.key(), opened.chat()).await?;
+        if result.threads > 0 {
+            ctx.changed();
+        }
+        Ok(BackupImported {
+            scope: opened.scope,
+            created_at: opened.created_at(),
+            threads: result.threads,
+            messages: result.messages,
+            skipped: result.skipped,
+        })
+    }
+}
+
+const MAX_PRINTED_HUBS: usize = 8;
+
+fn change_refusal(error: PeerError) -> PeerBackupError {
+    match error {
+        PeerError::DeviceChange(DeviceChangeRefusal::NotActive) => {
+            BackupReason::DeviceNotActive.into()
+        }
+        PeerError::DeviceChange(refusal) => {
+            PeerBackupError::refused(BackupReason::Failed, refusal.to_string())
+        }
+        error => error.into(),
+    }
+}
+
+/// this device's own code first, else any armed one, else the newest.
+async fn code_state(ctx: &Arc<Context>) -> Result<RecoveryCodeState, PeerBackupError> {
+    let set = ctx.device_set(ctx.key()).await.ok().flatten();
+    let own = load(ctx)
+        .await?
+        .0
+        .maintenance
+        .map(|maintenance| maintenance.backup_key.key);
+    let entries = set
+        .as_ref()
+        .map(|set| set.backup.as_slice())
+        .unwrap_or_default();
+    let entry = entries
+        .iter()
+        .find(|entry| Some(&entry.key) == own.as_ref())
+        .or_else(|| {
+            entries
+                .iter()
+                .find(|entry| entry.status == BackupKeyStatus::Armed)
+        })
+        .or_else(|| entries.iter().max_by_key(|entry| entry.added_at.get()));
+    let Some(entry) = entry else {
+        return Ok(RecoveryCodeState {
+            state: RecoveryCodeStatus::None,
+            key: None,
+            added_at: None,
+            stale: false,
+        });
+    };
+    let stale = entry.status == BackupKeyStatus::Armed
+        && set.as_ref().is_some_and(|set| {
+            set.devices.iter().any(|device| {
+                device
+                    .removed_at
+                    .is_some_and(|removed| removed.get() >= entry.added_at.get())
+            })
+        });
+    Ok(RecoveryCodeState {
+        state: match entry.status {
+            BackupKeyStatus::Armed => RecoveryCodeStatus::Armed,
+            BackupKeyStatus::Used => RecoveryCodeStatus::Used,
+            _ => RecoveryCodeStatus::Removed,
+        },
+        key: Some(entry.key.clone()),
+        added_at: Some(entry.added_at.get()),
+        stale,
+    })
+}
+
+/// arms a new backup key in device history, queues the arm to the same witnesses as a removal
+/// and keeps the maintenance material. the code and the seed are erased on drop; the string is
+/// returned once.
+async fn make_code(ctx: &Arc<Context>) -> Result<(String, BackupMaintenance), PeerBackupError> {
+    let devices = ctx
+        .options
+        .devices
+        .as_ref()
+        .ok_or(BackupReason::DeviceNotActive)?;
+    let mut relays = hubs(ctx).await?;
+    relays.truncate(MAX_PRINTED_HUBS);
+    let armed = arm_backup_key(&devices.identity, &relays, &mut BackupRng::Os)
+        .map_err(BackupReason::from)?;
+    let backup = Ed25519Signer::from_seed(&armed.seed);
+    ctx.change_backup(BackupChange::Arm(&backup))
+        .await
+        .map_err(change_refusal)?;
+    let text = recovery_string(&armed.code, &armed.maintenance.hubs).map_err(BackupReason::from)?;
+    let (mut stored, revision) = load(ctx).await?;
+    stored.maintenance = Some(StoredMaintenance::new(&armed.maintenance));
+    save(ctx, &stored, revision).await?;
+    ctx.changed();
+    Ok((text, armed.maintenance.clone()))
+}
+
+/// forgets the stored maintenance when it is still `key`'s.
+async fn forget(ctx: &Context, key: &PeerKey) -> Result<(), PeerError> {
+    let (mut stored, revision) = load(ctx).await?;
+    if stored
+        .maintenance
+        .as_ref()
+        .is_none_or(|maintenance| &maintenance.backup_key.key != key)
+    {
+        return Ok(());
+    }
+    stored.maintenance = None;
+    save(ctx, &stored, revision).await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -973,6 +1264,7 @@ mod tests {
             BackupReason::NoHub,
             BackupReason::DeviceNotActive,
             BackupReason::SnapshotChanged,
+            BackupReason::WrongAccount,
             BackupReason::Failed,
         ];
         for reason in reasons {

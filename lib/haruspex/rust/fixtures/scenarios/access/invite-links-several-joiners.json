@@ -1,0 +1,26 @@
+{
+  "name": "invite-links-several-joiners",
+  "cast": ["nancy", "fritzi", "rollo", "butch", "irma"],
+  "peers": {
+    "nancy": {
+      "knows": ["fritzi", "rollo", "butch", "irma"],
+      "resourcePolicies": {"wall": {"v": 1, "knock": "anyone", "memberInvites": false}}
+    }
+  },
+  "steps": [
+    {"peer":"nancy","do":"createInvite","args":{"app":"wall","code":"wall-one-use-0001","uses":1}},
+    {"peer":"nancy","do":"createInvite","args":{"app":"wall","code":"wall-three-use-001","uses":3,"role":"member","ttlMs":3600000}},
+    {"peer":"fritzi","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-one-use-0001","result":"joined","role":"viewer"}},
+    {"peer":"rollo","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-one-use-0001","result":"used_up"}},
+    {"peer":"fritzi","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-one-use-0001","result":"joined","role":"viewer"}},
+    {"peer":"butch","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-three-use-001","result":"joined","role":"member"}},
+    {"peer":"irma","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"not-a-wall-code-01","result":"unavailable"}},
+    {"advance":"2h"},
+    {"peer":"irma","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-three-use-001","result":"expired"}},
+    {"peer":"nancy","expect":{"access":{"resourceRoles":{"wall":{"fritzi":"viewer","butch":"member"}}},"friends":{"$length":0}}},
+    {"peer":"fritzi","expect":{"access":{"joinedApps":[{"authority":"nancy","app":"wall"}]},"friends":{"$length":0}}},
+    {"peer":"butch","expect":{"access":{"joinedApps":[{"authority":"nancy","app":"wall"}]},"friends":{"$length":0}}},
+    {"peer":"rollo","expect":{"access":{"joinedApps":{"$length":0}},"friends":{"$length":0}}},
+    {"peer":"irma","expect":{"access":{"joinedApps":{"$length":0}},"friends":{"$length":0}}}
+  ]
+}

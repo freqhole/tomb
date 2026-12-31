@@ -89,9 +89,12 @@ pub use access::{
 pub use apps::{AppError, AppRegistration, PeerApps};
 #[cfg(feature = "backup")]
 pub use backup::{
-    BackupDatasetUsage, BackupEnabled, BackupExportSummary, BackupFile, BackupHubUsage,
-    BackupReason, BackupRestored, BackupState, BackupStatus, BackupUsage, ExportAvatar, PeerBackup,
-    PeerBackupError, PrfUnavailable,
+    open_backup, preview_backup, recover_from_backup, BackupCopies, BackupCopy, BackupCopyChanged,
+    BackupCopyFound, BackupCopyState, BackupDatasetUsage, BackupEnabled, BackupExportSummary,
+    BackupFile, BackupHubUsage, BackupImported, BackupPreview, BackupReason, BackupRestored,
+    BackupState, BackupStatus, BackupUsage, ChatImport, ExportAvatar, OpenedBackup, PeerBackup,
+    PeerBackupError, PrfUnavailable, Recovered, RecoveryCodeState, RecoveryCodeStatus,
+    RestoreRefusal, RestoreRefused,
 };
 #[cfg(feature = "test-utils")]
 pub(crate) use chat::chat_id;
@@ -103,8 +106,8 @@ pub use chat::{
     CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatDeleteScope, ChatDeletion, ChatEdited,
     ChatError, ChatErrorCode, ChatEvent, ChatListener, ChatMessageStatus, ChatPage, ChatReaction,
     ChatReceiver, ChatReply, ChatReplyState, ChatSendInput, Ciphertext, CiphertextCarrier,
-    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealOutput, SealPort, SealStatus,
-    SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
+    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealOutput, SealPort,
+    SealStatus, SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
     CHAT_UNREAD_SCAN,
 };
 pub use devices::erase::{
@@ -348,6 +351,8 @@ pub struct PeerSnapshot {
     pub friend_hosted_apps: HashMap<PeerKey, Vec<FriendHostedApp>>,
     /// each friend's status while it has not passed its `clearAt`.
     pub friend_status: HashMap<PeerKey, crate::social::ProfileStatus>,
+    /// the friends who said they know the requester, by pending request id.
+    pub mutual_friends: HashMap<String, Vec<PeerKey>>,
     pub version_notices: HashMap<PeerKey, VersionNotice>,
     pub groups: PeerGroupsSnapshot,
     /// chat threads with unread counts, the most recent activity first.
@@ -400,6 +405,7 @@ pub(super) struct Context {
     relay_watch: Mutex<Option<Cancel>>,
     avatar_exchanges: Mutex<HashMap<PeerKey, bool>>,
     profile_fetches: Mutex<HashSet<PeerKey>>,
+    mutuals: profile::MutualsState,
     weak: Weak<Self>,
     versions: reachability::version::Versions,
     directory: devices::Directory,
@@ -521,8 +527,11 @@ impl PeerCore {
                 ),
                 (outbound::REMOVE_OUTBOX, Arc::new(outbound::RemoveOutbox)),
                 (groups::GROUP_OUTBOX, Arc::new(groups::GroupOutbox)),
+                (groups::NOTICE_OUTBOX, Arc::new(groups::NoticeOutbox)),
+                (groups::REPLY_OUTBOX, Arc::new(groups::ReplyOutbox)),
                 (relay::RELAY_OUTBOX, Arc::new(relay::RelayOutbox)),
                 (chat::CHAT_OUTBOX, Arc::new(chat::ChatOutbox)),
+                (shares::APP_ADDED, Arc::new(shares::AddedOutbox)),
                 (
                     devices::removal::REMOVAL_OUTBOX,
                     Arc::new(devices::removal::RemovalOutbox),
@@ -533,6 +542,7 @@ impl PeerCore {
             relay_watch: Mutex::default(),
             avatar_exchanges: Mutex::default(),
             profile_fetches: Mutex::default(),
+            mutuals: profile::MutualsState::default(),
             weak: weak.clone(),
             versions: reachability::version::Versions::default(),
             directory: devices::Directory::default(),
@@ -696,6 +706,7 @@ impl PeerCore {
             friend_profile_ext,
             friend_hosted_apps,
             friend_status: self.inner.friend_statuses(&social).await?,
+            mutual_friends: self.inner.mutual_friends(),
             version_notices: self.inner.versions.notices(),
             groups,
             chat: self.chat().snapshot().await?,

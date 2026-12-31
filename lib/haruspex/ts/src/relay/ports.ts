@@ -116,6 +116,13 @@ export interface RelayStore {
   /** atomically consumes a verified seq and removes the slot item; stale or mismatched bindings remove nothing. */
   retractSlot(kind: RelayKind, locator: RelayLocator, slot: string, expectedWritePub: PeerKey, seq: number, now: UnixMillis): Promise<number>;
   slot(kind: RelayKind, locator: RelayLocator): Promise<RelaySlotBinding | undefined>;
+  /**
+   * a held request copy for `app` from `applicant` (the depositing device): refuses past 200 live
+   * copies for the target and app (`too_many_for_target`) or 4 from the applicant
+   * (`too_many_from_peer`), and a held id for another applicant or app (`bad_proof`), then applies
+   * `policy` like `put`, all at once. a duplicate keeps its expiry.
+   */
+  putAdmission(item: RelayItem, policy: RelayPolicy, app: string, applicant: PeerKey): Promise<RelayPutResult>;
 }
 
 /** local policy, owned by the user or the app; none of these are protocol constants. */

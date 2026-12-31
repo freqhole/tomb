@@ -11,6 +11,7 @@ import { heartbeatBody } from "../../../social/request/wire.js";
 import type { Cancel } from "../../ports.js";
 import type { CoreContext, Presence, PresenceOptions } from "../context.js";
 import { scopeFor } from "../ids.js";
+import { askMutuals } from "../profile/mutuals.js";
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 export const DEFAULT_STALE_AFTER_MS = 90_000;
@@ -81,6 +82,7 @@ export function createPresence(ctx: CoreContext, options: PresenceOptions = {}):
     if (ctx.trace.active) ctx.trace.emit({ kind: "presence", peer, online });
     if (online) {
       ctx.track(ctx.outbox.reachable(peer));
+      ctx.track(askMutuals(ctx, peer));
       if (!ctx.options.transport.subscribeReachable) ctx.appAccess.arrived(peer);
     }
   }

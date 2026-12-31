@@ -1,6 +1,7 @@
 import { createBootstrap, type BootstrapPorts } from "@freqhole/haruspex/peer/bootstrap";
+import type { LocalPeer } from "@freqhole/haruspex/peer";
 import { PROFILE_AVATAR_MAX_BYTES, PROFILE_BIO_MAX_CHARS } from "@freqhole/haruspex/social";
-import { createBootstrapTestPorts, createMemoryBootstrapStore } from "@freqhole/haruspex/testing";
+import { createBootstrapTestPorts, createLoopbackNetwork, createManualClock, createMemoryBootstrapStore } from "@freqhole/haruspex/testing";
 import { FirstRunFlow, SocialPanel, useT, Workspace } from "@freqhole/haruspex/solid/ui";
 import { createSignal, onCleanup } from "solid-js";
 import type { Meta, StoryObj } from "storybook-solidjs-vite";
@@ -255,6 +256,44 @@ export const IdentityAlreadyExistsHere: Story = {
     await expect(await scenario.store.find()).toEqual(scenario.material);
     await userEvent.click(canvas.getByRole("button", { name: t("first-run-action-open-existing") }));
     await expectPanelReady(canvasElement);
+  }),
+};
+
+// a small backup file from nancy's phone, and an empty laptop to restore it on.
+async function makeRestoreScenario() {
+  const clock = createManualClock();
+  const network = createLoopbackNetwork({ clock });
+  const phone = createBootstrap(createBootstrapTestPorts("nancy", { clock, network }).ports);
+  await phone.open();
+  await phone.createIdentity({ name: "nancy" });
+  const state = phone.state();
+  if (state.phase !== "ready") throw new Error("phone not ready");
+  const exported = await (state.peer as LocalPeer).backup.exportFile("small");
+  await state.peer.close();
+  if (!exported.ok) throw new Error(exported.detail);
+  const laptop = createBootstrap(createBootstrapTestPorts("nancy.laptop", { clock, network }).ports);
+  return { bootstrap: laptop as unknown as FlowBootstrap, file: exported.value.bytes as Uint8Array<ArrayBuffer>, code: exported.value.recoveryCode! };
+}
+
+// done lands on settings → devices with the restored lines; nothing else to press.
+export const RestoringFromABackupFile: Story = {
+  name: "restoring from a backup file",
+  loaders: [makeRestoreScenario],
+  render: (_args, { loaded }) => <FlowPane bootstrap={(loaded as Awaited<ReturnType<typeof makeRestoreScenario>>).bootstrap} />,
+  play: autoplay(async ({ canvasElement, loaded, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const scenario = loaded as Awaited<ReturnType<typeof makeRestoreScenario>>;
+    const canvas = within(canvasElement);
+    await userEvent.click(await canvas.findByRole("button", { name: t("first-run-action-restore") }));
+    await userEvent.upload(canvas.getByLabelText(t("devices-backup-file")), new File([scenario.file], "nancy.haruspex-backup"));
+    await userEvent.type(canvas.getByLabelText(t("devices-backup-code")), scenario.code);
+    fireEvent.submit(canvas.getByRole("button", { name: t("devices-backup-open") }).closest("form")!);
+    await userEvent.click(await canvas.findByRole("button", { name: t("first-run-action-confirm-restore") }));
+    await expect(await canvas.findByText(t("first-run-restored-detail"))).toBeVisible();
+    await expect(canvas.getByText(t("first-run-restored-in-touch"))).toBeVisible();
+    await expect(canvas.getByText(t("backup-no-history"))).toBeVisible();
+    await expect(canvas.getByRole("heading", { name: t("settings-hub-security") })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: t("first-run-action-finish") })).toBeNull();
   }),
 };
 

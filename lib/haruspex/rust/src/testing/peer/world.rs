@@ -10,6 +10,10 @@ mod link;
 mod probe;
 mod sync;
 
+pub(crate) use access::pending_knocks;
+#[cfg(all(test, feature = "iroh"))]
+pub(crate) use access::FixtureResourceHost;
+
 use std::{
     collections::BTreeMap,
     sync::{
@@ -319,41 +323,6 @@ async fn build_world(
                 .await
                 .map_err(display)?;
         }
-        for (&other, apps) in &disclosed_apps {
-            if other == name.identity() || apps.is_empty() {
-                continue;
-            }
-            let id = RecordId::new(
-                cast_key(other.identity())
-                    .canonical_text()
-                    .map_err(display)?,
-            )
-            .map_err(display)?;
-            let value = Value::Object(
-                apps.iter()
-                    .map(|app| (app.clone(), json!({"v": 1})))
-                    .collect(),
-            );
-            let row = OpaqueSocialRecord::new(
-                "peer_core_friend_ext".into(),
-                id.clone(),
-                0,
-                clock.now().get(),
-                None,
-                1,
-                value,
-            )
-            .map_err(display)?;
-            tx.compare_exchange_opaque(
-                "peer_core_friend_ext",
-                &id,
-                None,
-                row,
-                RecordLimits::DEFAULT,
-            )
-            .await
-            .map_err(display)?;
-        }
         tx.commit().await.map_err(display)?;
         if let Some(setup) = setup {
             let inbox = SocialInboxStore::for_peer(store.clone());
@@ -451,6 +420,7 @@ async fn build_world(
                     previous: setup
                         .is_some_and(|setup| setup.previous == Some(true))
                         .then(|| (name, clock.clone())),
+                    newer: setup.is_some_and(|setup| setup.newer == Some(true)),
                     group_version: setup
                         .and_then(|setup| setup.features.as_ref()?.get("groups").copied()),
                     sync_totals: sync_totals.clone(),
@@ -634,6 +604,12 @@ impl CoreScenarioPeer {
         let core = core.as_ref().ok_or("peer is closed")?;
         Ok(crate::peer::bridge_handle(core, request).await)
     }
+
+    /// the open core, for crate tests that reach past the bridge.
+    #[cfg(all(test, feature = "seal"))]
+    pub(crate) fn core_slot(&self) -> &Mutex<Option<PeerCore>> {
+        &self.core
+    }
 }
 
 #[async_trait]
@@ -764,6 +740,17 @@ impl ScenarioPeer for CoreScenarioPeer {
                         "expected profile refusal {expected:?}, got {actual:?}"
                     ));
                 }
+                Ok(())
+            }
+            // a relay hub that loses its data: everything it held is gone.
+            "loseHeldItems" => {
+                let end = UnixMillis::new(crate::social::MAX_UNIX_MILLIS).map_err(display)?;
+                self.options
+                    .relay
+                    .store
+                    .expire(end)
+                    .await
+                    .map_err(display)?;
                 Ok(())
             }
             "probeProfile" => {
@@ -1145,6 +1132,29 @@ impl ScenarioPeer for CoreScenarioPeer {
                 .filter(|code| *code == "avatar_invalid")
                 .count(),
         );
+        let mut mutual_friends = std::collections::HashMap::new();
+        for (id, friends) in &snapshot.mutual_friends {
+            let mut names = Vec::new();
+            for key in friends {
+                let edge =
+                    snapshot.social.edges.iter().find(|edge| {
+                        edge.deleted_at.is_none() && edge.peer_key.as_ref() == Some(key)
+                    });
+                let alias = edge.and_then(|edge| edge.alias.as_deref()).map(str::trim);
+                let card = edge
+                    .and_then(|edge| edge.card.as_ref())
+                    .map(|card| card.name.trim());
+                names.push(match alias.filter(|name| !name.is_empty()) {
+                    Some(name) => name.to_owned(),
+                    None => match card.filter(|name| !name.is_empty()) {
+                        Some(name) => name.to_owned(),
+                        None => name_of(key)?,
+                    },
+                });
+            }
+            names.sort();
+            mutual_friends.insert(id.clone(), names);
+        }
         for edge in snapshot
             .social
             .edges
@@ -1229,6 +1239,10 @@ impl ScenarioPeer for CoreScenarioPeer {
                         record.extra.get(REQUEST_APPS_KEY),
                     )
                 },
+                mutual_friends: mutual_friends
+                    .get(record.envelope.id.as_str())
+                    .filter(|names| !names.is_empty())
+                    .cloned(),
             });
         }
 

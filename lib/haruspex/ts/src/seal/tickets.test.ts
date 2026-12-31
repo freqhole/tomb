@@ -77,7 +77,6 @@ function suites(bundles: readonly unknown[]): Record<string, number> {
 
 class World {
   readonly managers = new Map<string, SealManager>();
-  readonly bundles = new Map<string, Json>();
   readonly keys = new Map<string, string>();
 
   identity(device: string): string {
@@ -112,8 +111,18 @@ class World {
     return [checked.refused.map(({ reason }) => reason), [...errors].sort()];
   }
 
+  /** `name`'s bundle for the device key `to`, from its `issue` call (the same unused tickets each time). */
+  issued(name: string, to: string): Json {
+    const effects = this.manager(name).call("issue", { device: to, now: scenario.now });
+    const ask = effects.ask.find((entry) => entry.type === "publish") as { bundle: Json } | undefined;
+    if (!ask) throw new Error(`${name}: no bundle issued`);
+    return ask.bundle;
+  }
+
+  /** the bundles a step carries: each named device's tickets issued to the step's receiving device. */
   outgoing(step: Json): Json[] {
-    const bundles = strings(step.bundles).map((name) => structuredClone(this.bundles.get(name)!));
+    const to = this.keys.get(step.to as string)!;
+    const bundles = strings(step.bundles).map((name) => this.issued(name, to));
     const first = bundles[0] as { tickets: { bytes: string }[]; identity: string };
     if (step.forge === true) {
       const bytes = first.tickets[0]!.bytes;
@@ -121,7 +130,7 @@ class World {
       const flipped = bytes[middle] === "A" ? "B" : "A";
       first.tickets[0]!.bytes = `${bytes.slice(0, middle)}${flipped}${bytes.slice(middle + 1)}`;
     }
-    if (typeof step.swap === "string") first.tickets = structuredClone(this.bundles.get(step.swap)!.tickets) as never;
+    if (typeof step.swap === "string") first.tickets = this.issued(step.swap, to).tickets as never;
     if (typeof step.identity === "string") first.identity = step.identity;
     return bundles;
   }
@@ -143,7 +152,6 @@ class World {
         expect(ask, at).toBeDefined();
         expect(suites([ask!.bundle]), at).toEqual(step.tickets);
         this.keys.set(name, ask!.bundle.device as string);
-        this.bundles.set(name, ask!.bundle);
         return;
       }
       case "devices": {

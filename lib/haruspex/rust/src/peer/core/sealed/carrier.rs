@@ -55,8 +55,8 @@ impl CiphertextCarrier for WireCarrier {
             proof: None,
         };
         match hand_off_item(&ctx, &prepared).await {
-            Ok(0) => Err("no device or relay took the item".into()),
-            Ok(_) => Ok(CarrierReceipt::Held),
+            Ok(apps) if apps.is_empty() => Err("no device or relay took the item".into()),
+            Ok(apps) => Ok(CarrierReceipt::Held(apps)),
             Err(error) => Err(error.to_string()),
         }
     }

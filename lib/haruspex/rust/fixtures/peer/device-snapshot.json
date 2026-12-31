@@ -13,6 +13,9 @@
   "deviceOps": true,
   "wipe": true,
   "devices": {
+    "appearance": {
+      "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d": { "app": { "name": "net.freqhole.haruspex" } }
+    },
     "currentKey": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
     "history": {
       "frozen": false,
@@ -79,7 +82,7 @@
   "limits": {
     "chatPending": 200, "chatText": 4000, "chatThreads": 1000, "friends": 1000,
     "groupMembers": 256, "groups": 64, "ignoredIdentityRetentionDays": 365, "inboxItems": 500,
-    "notificationDisplay": 99, "outboxPending": 500, "outboxPerTarget": 50, "pendingInvites": 32,
+    "notificationDisplay": 99, "outboxPending": 500, "outboxPerTarget": 50, "pendingInvites": 32, "receivedInvites": 32,
     "pendingRequests": 100, "resolvedRequestRetentionDays": 90, "shares": 200, "tags": 64, "tagsPerFriend": 16
   },
   "name": "nancy",

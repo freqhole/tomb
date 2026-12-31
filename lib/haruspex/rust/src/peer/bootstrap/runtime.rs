@@ -228,6 +228,11 @@ impl BootstrapRuntime for Runtime {
         options.on_change = self.options.on_change.clone();
         options.limits = self.options.limits;
         options.wipe = self.options.wipe.clone();
+        options.relay = self.options.relay.clone();
+        options.profile_disclosure = self.options.profile_disclosure.clone();
+        if let Some(store) = &self.options.knock_store {
+            options.knock_store = Some(store.clone());
+        }
         let peer = PeerCore::open(options).map_err(BootstrapError::failed)?;
         if let Some(status) = self.seed.as_ref().and_then(|seed| seed.profile().status) {
             let patch = crate::peer::ProfilePatch {
@@ -278,6 +283,15 @@ fn profile(
                 accent: profile.accent,
             },
             // the first-run answers are stored by `create_identity` through `settings_update`.
+            BootstrapSettings::default(),
+        )),
+        BootstrapOrigin::Recovered { profile } => Ok((
+            SenderProfile {
+                name: profile.name.clone(),
+                bio: profile.bio.clone(),
+                avatar: None,
+                accent: None,
+            },
             BootstrapSettings::default(),
         )),
         BootstrapOrigin::Linked { bundle } => {

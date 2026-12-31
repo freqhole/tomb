@@ -232,6 +232,34 @@ describe.each(adapters)("%s relay store", (_, create) => {
       runCase(create(), shared, storePolicy(policy, hub, name), steps));
   });
 
+  it("caps held request copies per app and depositing device", async () => {
+    const store = create();
+    const { carol: authority, p1: alice, p2: bob } = fixture.peers as Record<string, PeerKey>;
+    const policy = { ...DEFAULT_RELAY_POLICY, maxItems: 1000, maxPerPeer: 1000, maxPerTarget: 1000, maxTtlMs: 1_000_000 };
+    const put = (payload: string, from: PeerKey, app: string, expiresAt: number, now: number) => {
+      const bytes = utf8ToBytes(payload);
+      const item: RelayItem = {
+        id: relayItemId("haruspex:admission", bytes), kind: "haruspex:admission", target: authority!, from, payload: bytes,
+        expiresAt: expiresAt as UnixMillis, handedBy: from, receivedAt: now as UnixMillis, suite: "none",
+      };
+      return store.putAdmission(item, policy, app, from);
+    };
+    const refused = (reason: string) => ({ kind: "refused", reason });
+    expect(await put("short", alice!, "wall", 2000, 1000)).toEqual({ kind: "stored" });
+    for (const at of [1, 2, 3]) expect(await put(`a${at}`, alice!, "wall", 900_000, 1000)).toEqual({ kind: "stored" });
+    expect(await put("a1", alice!, "wall", 900_000, 1000)).toEqual({ kind: "duplicate" });
+    expect(await put("a1", bob!, "wall", 900_000, 1000)).toEqual(refused("bad_proof"));
+    expect(await put("a4", alice!, "wall", 900_000, 1000)).toEqual(refused("too_many_from_peer"));
+    expect(await put("a4", alice!, "door", 900_000, 1000)).toEqual({ kind: "stored" });
+    // the short-lived copy has expired: it no longer counts.
+    expect(await put("a5", alice!, "wall", 900_000, 3000)).toEqual({ kind: "stored" });
+    for (let at = 0; at < 196; at++) {
+      expect(await put(`b${at}`, `ed25519-v1:other-${at}` as PeerKey, "wall", 900_000, 3000), `copy ${at}`)
+        .toEqual({ kind: "stored" });
+    }
+    expect(await put("full", bob!, "wall", 900_000, 3000)).toEqual(refused("too_many_for_target"));
+  });
+
   it("applies the caps atomically under concurrent puts", async () => {
     const store = create();
     const policy = { ...DEFAULT_RELAY_POLICY, maxItems: 3 };

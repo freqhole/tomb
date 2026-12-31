@@ -1,4 +1,5 @@
 import type { DeviceEntry, DeviceOpStatement } from "../../devices/ops.js";
+import type { RecoveryStatus } from "../../devices/recovery.js";
 import type { DeviceAppearance } from "../../devices/schema.js";
 import type { PeerKey } from "../../identity/index.js";
 import type { DevicePlatform } from "../../sync/records.js";
@@ -35,6 +36,8 @@ export interface DeviceSnapshot {
   readonly disputedRemovals: readonly Pick<DeviceOpStatement, "by" | "key" | "at">[];
   /** recent signed changes originating on other devices. */
   readonly notices: readonly DeviceNotice[];
+  /** after a restore: no one has agreed to this device yet, or a refusal barred it. */
+  readonly recovery?: RecoveryStatus;
 }
 
 export interface DeviceListView {
@@ -55,6 +58,8 @@ export interface DeviceListView {
   }[];
   removingId?: string; // needs: peer.devices
   removedDevices?: DeviceListView["devices"]; // needs: peer.devices
+  /** after a restore: "waiting" until someone agrees to this device, or the refusal that barred it. */
+  recovery?: RecoveryStatus; // needs: peer.devices
 }
 
 export interface IdentityFrozenView {
@@ -90,13 +95,14 @@ export function deviceViews(snapshot: DeviceSnapshot): {
   readonly frozen: IdentityFrozenView | null;
   readonly rulesTooNew: boolean;
 } {
-  const { entries, currentKey, frozen, rulesTooNew, disputedRemovals } = snapshot;
+  const { entries, currentKey, frozen, rulesTooNew, disputedRemovals, recovery } = snapshot;
   const names = new Map(entries.map(({ key, label }) => [key, label ?? key]));
   return {
     list: {
       currentId: currentKey,
       devices: deviceListEntries({ devices: entries }),
       removedDevices: entries.filter(({ status }) => status === "removed").map(deviceListEntry),
+      ...(recovery && { recovery }),
     },
     frozen: frozen && !rulesTooNew ? {
       removals: disputedRemovals.map(({ by, key, at }) => ({
@@ -148,6 +154,6 @@ export interface IdentityMoveView {
 }
 
 export type BackupRecoveryView =
-  | { status: "missing" | "creating" | "saved" | "restore" | "restoring" | "restored" } // needs: peer.sealedBackup
+  | { status: "restore" | "restoring" } // needs: peer.sealedBackup
   | { status: "show-code"; code: string } // needs: peer.sealedBackup
-  | { status: "create-failed" | "restore-failed"; detail: string }; // needs: peer.sealedBackup
+  | { status: "restore-failed"; detail: string }; // needs: peer.sealedBackup

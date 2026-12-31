@@ -54,6 +54,13 @@ pub struct BootstrapOptions {
     pub admin_authority: Option<Arc<crate::sqlite::admin::SqliteAdminAuthority>>,
     /// the app this device runs (its app id), stated in the device's private appearance.
     pub app: Option<crate::peer::DeviceApp>,
+    /// relay hub use and holding (store, policy, hosted apps); `None` leaves relays off.
+    pub relay: Option<crate::peer::PeerRelayOptions>,
+    /// the app profile namespaces this device discloses, over the user's profile policy.
+    pub profile_disclosure: Option<crate::social::ProfilePolicy>,
+    /// the store of this device's app knocks (sent and received); `admin_authority` brings its
+    /// own, which this one replaces when both are set. `None` with no authority refuses knocks.
+    pub knock_store: Option<Arc<dyn crate::knock::KnockStore>>,
 }
 
 impl BootstrapOptions {
@@ -76,6 +83,9 @@ impl BootstrapOptions {
             wipe: None,
             admin_authority: None,
             app: None,
+            relay: None,
+            profile_disclosure: None,
+            knock_store: None,
         }
     }
 }

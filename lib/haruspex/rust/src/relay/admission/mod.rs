@@ -221,7 +221,11 @@ impl<'a> VerifiedBinding<'a> {
     pub(crate) fn seal_request(
         &self,
         crypto: &RustCrypto,
-        request: (&request::Intent, &request::Text, &[crate::devices::DeviceOp]),
+        request: (
+            &request::Intent,
+            &request::Text,
+            &[crate::devices::DeviceOp],
+        ),
         sign: &dyn Fn(&[u8]) -> Signature,
         now_ms: u64,
     ) -> Result<Option<(Vec<u8>, bool)>, Refusal> {

@@ -2,22 +2,19 @@
   "name": "device-removal-reaches-three-friends-and-a-host",
   "cast": ["nancy", "nancy.phone", "sluggo", "fritzi", "butch", "irma"],
   "peers": {
-    "nancy.phone": {"identity": "nancy", "device": "phone"},
     "irma": {
       "knows": ["nancy"],
       "reachability": "friends",
       "resourcePolicies": {"wall": {"v": 1, "knock": "anyone", "memberInvites": false}}
     }
   },
+  "use": [
+    "nancy-has-a-phone",
+    "nancy-and-sluggo-are-friends",
+    "nancy-and-fritzi-are-friends",
+    "nancy-and-butch-are-friends"
+  ],
   "steps": [
-    {"peer":"sluggo","do":"addFriend","args":{"to":"nancy"}},
-    {"peer":"fritzi","do":"addFriend","args":{"to":"nancy"}},
-    {"peer":"butch","do":"addFriend","args":{"to":"nancy"}},
-    {"settle":true},
-    {"peer":"nancy","do":"acceptRequest","args":{"from":"sluggo"}},
-    {"peer":"nancy","do":"acceptRequest","args":{"from":"fritzi"}},
-    {"peer":"nancy","do":"acceptRequest","args":{"from":"butch"}},
-    {"settle":true},
     {"peer":"irma","do":"subscribeAppData","args":{"app":"wall"}},
     {"peer":"nancy","do":"knock","args":{"to":"irma","app":"wall","scope":{"kind":"resource","resourceId":"wall"}}},
     {"settle":true},

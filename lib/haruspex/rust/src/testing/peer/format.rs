@@ -15,8 +15,11 @@ use crate::{
 
 use super::CastName;
 
+mod compose;
 #[cfg(test)]
 mod tests;
+
+pub use compose::{Variation, VARIATIONS};
 
 pub type Fields = Map<String, Value>;
 
@@ -33,6 +36,12 @@ pub struct Scenario {
     pub policy: Option<VersionPolicy>,
     #[serde(deserialize_with = "steps")]
     pub steps: Vec<ScenarioStep>,
+    /// names a known bug the scenario reproduces: the runner expects it to fail.
+    #[serde(default, rename = "knownBug")]
+    pub known_bug: Option<String>,
+    /// variations a runner also tries after the plain scenario.
+    #[serde(default, deserialize_with = "variations")]
+    pub variations: Vec<String>,
 }
 
 impl Scenario {
@@ -43,17 +52,98 @@ impl Scenario {
             steps,
             peers: None,
             policy: None,
+            known_bug: None,
+            variations: Vec::new(),
+        }
+    }
+
+    /// the scenario's own variations, then those named in the `HARUSPEX_VARIATIONS` environment
+    /// variable (comma separated), without repeats. panics on an unknown name in the variable.
+    pub fn variations_to_run(&self) -> Vec<&'static Variation> {
+        let extra = std::env::var("HARUSPEX_VARIATIONS").unwrap_or_default();
+        let mut names: Vec<&str> = self.variations.iter().map(String::as_str).collect();
+        for name in extra
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+        {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        names
+            .into_iter()
+            .map(|name| {
+                compose::variation(name)
+                    .unwrap_or_else(|| panic!("unknown variation {name} in HARUSPEX_VARIATIONS"))
+            })
+            .collect()
+    }
+
+    /// what a runner reports for a run that ended in `failure`: a labelled scenario must fail, and a
+    /// pass means the bug is fixed and the label has to go.
+    pub fn judge(&self, failure: Option<String>) -> Option<String> {
+        match (&self.known_bug, failure) {
+            (None, failure) => failure,
+            (Some(_), Some(_)) => None,
+            (Some(bug), None) => Some(format!(
+                "passes but is labelled known bug {bug:?}: remove the label"
+            )),
         }
     }
 }
 
 /// parses the shared JSON format, rejecting unrecognized scenario, setup and step fields.
 pub fn parse_scenario(input: &str) -> serde_json::Result<Scenario> {
+    let raw: Value = serde_json::from_str(input)?;
+    if raw.get("use").is_some() {
+        return from_expanded(compose::expand(raw).map_err(de::Error::custom)?);
+    }
     let mut json = serde_json::Deserializer::from_str(input);
     let Object(scenario) = Object::deserialize(&mut json)?;
     json.end()?;
     validate_cast(&scenario).map_err(de::Error::custom)?;
     Ok(scenario)
+}
+
+/// the scenario JSON with its `use` blocks spelled out, as a runner without block support reads it.
+pub fn expand_scenario(input: &str) -> serde_json::Result<Value> {
+    compose::expand(serde_json::from_str(input)?).map_err(de::Error::custom)
+}
+
+/// parses a scenario and applies one supported variation (see [`VARIATIONS`]); the inner `Err`
+/// is the reason a runner prints when it skips the variation (it does not fit the cast, or the
+/// older peer's own fault alters a field the older wire form does not send).
+pub fn vary_scenario(
+    input: &str,
+    variation: &str,
+) -> serde_json::Result<Result<Scenario, &'static str>> {
+    parse_scenario(input)?;
+    match compose::apply(variation, expand_scenario(input)?).map_err(de::Error::custom)? {
+        Ok(varied) => from_expanded(varied).map(Ok),
+        Err(reason) => Ok(Err(reason)),
+    }
+}
+
+fn from_expanded(value: Value) -> serde_json::Result<Scenario> {
+    let Object(scenario) = Object::deserialize(value)?;
+    validate_cast(&scenario).map_err(de::Error::custom)?;
+    Ok(scenario)
+}
+
+fn variations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let names = Vec::<String>::deserialize(deserializer)?;
+    for (index, name) in names.iter().enumerate() {
+        if compose::variation(name).is_none() {
+            return Err(de::Error::custom(format!("unknown variation {name}")));
+        }
+        if names[..index].contains(name) {
+            return Err(de::Error::custom(format!(
+                "variation {name} is listed twice"
+            )));
+        }
+    }
+    Ok(names)
 }
 
 fn validate_cast(scenario: &Scenario) -> Result<(), String> {
@@ -230,6 +320,7 @@ pub struct PeerSetup {
     pub features: Option<BTreeMap<String, i64>>,
     #[serde(default)]
     pub apps: BTreeMap<String, ScenarioApp>,
+    /// app namespaces the peer shows friends in its profile; others learn them only as friends.
     #[serde(default)]
     pub disclosed_apps: Vec<String>,
     #[serde(default)]
@@ -240,6 +331,11 @@ pub struct PeerSetup {
     pub removed_resources: BTreeMap<String, Vec<CastName>>,
     #[serde(default, deserialize_with = "present")]
     pub previous: Option<bool>,
+    /// the peer speaks a newer wire form: every frame carries a field (and its hello a feature)
+    /// this release does not know, and a message kind it does not know goes ahead of each
+    /// friend message.
+    #[serde(default, deserialize_with = "present")]
+    pub newer: Option<bool>,
     #[serde(default, deserialize_with = "present")]
     pub sends: Option<Sends>,
     #[serde(default, deserialize_with = "present")]

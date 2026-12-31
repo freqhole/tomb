@@ -332,26 +332,29 @@ export async function carry(current: CoreContext, emit: Emit, chat: PeerChatOpti
   const queue: ChatCarrierEnvelope[] = [...waiting];
   // a friend's device counts once it took every item for it here: a welcome alone is not the message.
   const reached = new Set<string>();
+  // the apps whose relay holds an item for the friend.
+  const held: string[] = [];
   let refused: string | undefined;
   while (queue.length > 0 && refused === undefined) {
     const envelope = queue.shift()!;
     const receipt = await carrier.deliver(envelope);
     const released = await chat.seal.acked(envelope.out, receipt.ok ? receipt.receipt : { reason: receipt.reason }, now);
-    if (receipt.ok) {
-      if (receipt.receipt === "delivered" && envelope.to === item.target) reached.add(envelope.device);
-    } else {
+    if (receipt.ok && envelope.to === item.target) {
+      if (receipt.receipt === "delivered") reached.add(envelope.device);
+      else held.push(...receipt.heldBy ?? []);
+    } else if (!receipt.ok) {
       queue.unshift(envelope);
       refused = receipt.reason;
     }
     queue.push(...released);
   }
   const delivered = [...reached].some((device) => !queue.some((left) => left.device === device));
-  const status = delivered ? "delivered" : "sent";
+  const status = delivered ? "delivered" : refused === undefined ? "sent" : "pending";
   const changed = await chatMutation(current, () => writing(current.store, async (tx) => {
     await putOut(tx, item.id, refused === undefined ? undefined : { items: queue, text }, row, now);
-    return text && (delivered || refused === undefined) && putStatus(tx, thread, item.id, status, now);
+    return text && (delivered || refused === undefined || held.length > 0) && putStatus(tx, thread, item.id, status, now, held);
   }));
-  if (changed) emit(current, { type: "chat.status", thread, message: item.id, status });
+  if (changed && status !== "pending") emit(current, { type: "chat.status", thread, message: item.id, status });
   if (refused !== undefined) {
     log.warn("carry-retry", "chat delivery will retry", { reason: "failed" });
     return { status: "retry", reason: refused };

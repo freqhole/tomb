@@ -3,8 +3,10 @@
 //! (datasets in, bundle bytes out) and `import` (bundle bytes in, datasets out).
 //!
 //! port: `build`, `import`, `add_slot`, `Unlock`, `RecoveryCode`, `DatasetRegistry`,
-//! `SizePolicy`, `ControlRecord`, `BackupRng`, the typed `BackupError`, and the
-//! `.haruspex-backup` file's `seal_file` / `open_file`. everything here is
+//! `SizePolicy`, `ControlRecord`, `BackupRng`, the typed `BackupError`, the
+//! `.haruspex-backup` file's `seal_file` / `open_file`, and the recovery layer
+//! (`recovery_string` / `parse_recovery_string`, `arm_backup_key`, `unwrap_backup_seed`,
+//! `BackupMaintenance`). everything here is
 //! pure: time, ids and randomness come in as parameters (`BackupRng::Seeded` in tests).
 //!
 //! never depends on: stores, the relay, the peer core, the clock or io. the relay put and the
@@ -19,6 +21,7 @@ mod control;
 mod datasets;
 mod file;
 mod import;
+mod recovery;
 mod slots;
 
 #[cfg(test)]
@@ -29,10 +32,14 @@ pub use bundle::{DatasetKey, EncryptedBundle, EncryptedRecord, KeySlot, BUNDLE_V
 pub use control::{BackupTarget, ControlRecord, TargetKind, CONTROL_DATASET};
 pub use datasets::{DatasetRegistry, DatasetRegistryError, DatasetSpec, Datasets, SizePolicy};
 pub use file::{
-    json_depth, open_file, seal_file, BackupScope, SealedFile, FILE_FORMAT, FILE_MAX_DEPTH, FILE_V,
+    json_depth, open_file, seal_file, BackupScope, FILE_FORMAT, FILE_MAX_DEPTH, FILE_V,
 };
 pub use import::{import, Imported};
-pub use slots::{add_slot, prf_salt, RecoveryCode, Unlock, BACKUP_LABEL};
+pub use recovery::{
+    arm_backup_key, parse_recovery_string, recovery_string, unwrap_backup_seed, ArmedBackupKey,
+    BackupMaintenance, SealedBackupKey, WrappedSeed,
+};
+pub use slots::{add_recovery_slot, add_slot, prf_salt, RecoveryCode, Unlock, BACKUP_LABEL};
 
 /// a typed backup failure; `code()` is the stable snake_case reason.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -41,6 +48,9 @@ pub enum BackupError {
     /// the recovery code text does not parse or its check group is wrong (before any kdf).
     #[error("recovery code invalid")]
     RecoveryCodeInvalid,
+    /// a recovery string of a newer version than this build reads.
+    #[error("recovery code unsupported")]
+    RecoveryCodeUnsupported,
     /// the bundle cannot be opened; nothing is imported.
     #[error("bundle invalid: {}", .0.code())]
     BundleInvalid(BundleInvalid),
@@ -60,6 +70,7 @@ impl BackupError {
     pub fn code(&self) -> &'static str {
         match self {
             BackupError::RecoveryCodeInvalid => "recovery_code_invalid",
+            BackupError::RecoveryCodeUnsupported => "recovery_code_unsupported",
             BackupError::BundleInvalid(_) => "bundle_invalid",
             BackupError::TooLarge { .. } => "bundle_too_large",
             BackupError::UnknownDataset(_) => "unknown_dataset",

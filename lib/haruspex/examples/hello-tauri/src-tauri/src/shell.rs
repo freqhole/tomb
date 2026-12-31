@@ -89,7 +89,7 @@ pub fn run() {
                 .unwrap_or_else(|| {
                     app.path()
                         .app_data_dir()
-                        .map(|path| path.join("hello-tauri").join(&name))
+                        .map(|path| path.join("haruspex").join(&name))
                         .unwrap_or_else(|_| std::path::PathBuf::from(".data").join(&name))
                 });
             tracing::info!(name = %name, path = %data_dir.display(), "starting tauri peer");
@@ -127,7 +127,7 @@ pub fn run() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("failed to start hello-tauri")
+        .expect("failed to start haruspex")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
                 if let Some(bridge) = app.try_state::<PeerBridge>() {

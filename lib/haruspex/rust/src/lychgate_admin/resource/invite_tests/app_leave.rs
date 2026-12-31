@@ -124,6 +124,61 @@ async fn app_access_keeps_offline_membership_but_reconciles_a_live_refusal() {
 }
 
 #[tokio::test]
+async fn a_silent_authority_does_not_hold_back_other_joined_app_rechecks() {
+    let setup = Setup::new().await;
+    let (authority, silent, sluggo) = (setup.key("agnes"), setup.key("nancy"), setup.key("sluggo"));
+    let other_host = setup.peer("nancy");
+    let member =
+        PeerCore::open(setup.peer_options("sluggo", setup.people["sluggo"].0.clone())).unwrap();
+    for (host, resource, key, role) in [
+        (setup.host(), wall(), authority.clone(), Role::Member),
+        (&other_host, other(), silent.clone(), Role::Viewer),
+    ] {
+        let app = resource.id.clone();
+        let code = host
+            .admin(resource)
+            .await
+            .unwrap()
+            .generate_invites(options(role), None)
+            .await
+            .unwrap()
+            .remove(0);
+        member
+            .invites()
+            .redeem(InviteInput::new(key, app, code))
+            .await
+            .unwrap();
+    }
+    // the silent authority is checked first, so a serial pass would never reach the other.
+    let joined = member.joined_apps().await.unwrap();
+    assert_eq!(joined[0].authority, silent);
+    assert!(request(&setup, &sluggo, "wall").await);
+    drop(other_host);
+    let _silent = setup
+        .net
+        .transport_for(silent.clone())
+        .on_stream(Arc::new(|_, stream| {
+            Box::pin(async move {
+                while let Ok(Some(_)) = stream.next_frame().await {}
+                Ok(())
+            })
+        }));
+    // coming back online rechecks every joined app.
+    setup.net.set_online(&sluggo, false);
+    setup.net.set_online(&sluggo, true);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while member.joined_apps().await.unwrap().len() != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the answering authority is reconciled while the silent one is pending");
+    setup.clock.advance(5_000).unwrap();
+    member.idle().await.unwrap();
+    assert_eq!(member.joined_apps().await.unwrap(), joined[..1]);
+}
+
+#[tokio::test]
 async fn app_leave_clears_only_the_confirmed_join_and_grant() {
     use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
     use crate::social::{SocialRecordKind, SocialScope};

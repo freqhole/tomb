@@ -1,6 +1,7 @@
 import {
-  boundLocator, checkBinding, checkRelayPut, heldExpiry, replaces, tallyRelayHeld,
+  boundLocator, checkAdmission, checkBinding, checkRelayPut, heldExpiry, replaces, tallyRelayHeld,
 } from "./policy.js";
+import type { PeerKey } from "../identity/index.js";
 import type { UnixMillis } from "../social/core/primitives.js";
 import type {
   RelayItem, RelayPolicy, RelayPutResult, RelayRefusal, RelaySlotBinding, RelayStore, RelayTarget,
@@ -19,6 +20,8 @@ const FORGOTTEN = "relay_forgotten";
 
 type ItemKey = [RelayTarget, string];
 type StoredSlot = RelaySlotBinding & { readonly expiresAt: UnixMillis };
+/** a held request copy keeps who deposited it, for the admission caps. */
+type StoredItem = RelayItem & { readonly admission?: { readonly app: string; readonly applicant: PeerKey } };
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -136,12 +139,18 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
   // at the default caps (1000 items), an index of running totals is the fix if that grows.
   async function putIn(
     items: IDBObjectStore, item: RelayItem, policy: RelayPolicy, proof: RelayRefusal | undefined, anySender: boolean,
+    admission?: StoredItem["admission"],
   ): Promise<RelayPutResult> {
-    const held = await request(items.getAll()) as RelayItem[];
+    const held = await request(items.getAll()) as StoredItem[];
+    const checked = admission === undefined ? undefined : checkAdmission(
+      held.flatMap((other) => other.admission === undefined ? [] : [{ ...other, ...other.admission }]),
+      item, admission.app, admission.applicant,
+    );
+    if (checked !== undefined) return checked;
     const result = checkRelayPut(item, policy, tallyRelayHeld(held, item, anySender), proof);
     if (result.kind === "stored") {
       for (const other of held) if (replaces(item, other, anySender)) items.delete(keyOf(other));
-      items.add({ ...item, expiresAt: heldExpiry(item, policy) });
+      items.add({ ...item, expiresAt: heldExpiry(item, policy), ...(admission !== undefined && { admission }) });
     }
     return result;
   }
@@ -214,5 +223,7 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
       const { expiresAt: _, ...binding } = bound;
       return binding;
     },
+    putAdmission: (item, policy, app, applicant) =>
+      write((items) => putIn(items, item, policy, undefined, false, { app, applicant })),
   };
 }

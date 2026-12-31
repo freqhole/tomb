@@ -231,6 +231,14 @@ async fn remote_admin_uses_live_app_authority_on_the_authenticated_stream() {
         .any(|row| row["id"] == nancy && row["role"] == "admin"));
     let rows = result(stream.as_ref(), json!({ "kind": "list_requests" })).await;
     assert_eq!(rows[0]["id"], pending.to_string());
+    // a second admin sees only "new" or "also uses another app" (d45).
+    assert_eq!(
+        rows[0]["trust"],
+        json!({
+            "requesterIdentity": requester, "friend": false, "otherApps": [],
+            "newIdentity": false, "mutualFriends": [], "otherApp": false, "limited": true,
+        })
+    );
     result(
         stream.as_ref(),
         json!({
@@ -836,6 +844,8 @@ async fn admin_projects_knock_trust_and_only_discloses_administered_apps() {
                 json!({
                     "requesterIdentity": identity, "friend": friend,
                     "otherApps": other_apps, "newIdentity": new_identity,
+                    "mutualFriends": [], "otherApp": other_apps != json!([]),
+                    "limited": false,
                 }),
             ));
         }

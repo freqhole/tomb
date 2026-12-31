@@ -16,6 +16,7 @@ const LOCATOR_INFO: &str = "haruspex/backup/locator/v1";
 const PASSKEY_WRAP_INFO: &str = "haruspex/dataset-key/v1/passkey-wrap";
 const RECOVERY_WRAP_INFO: &str = "haruspex/dataset-key/v1/recovery-wrap";
 const RECOVERY_SEED_INFO: &str = "haruspex/backup/recovery-seed/v1";
+const BACKUP_KEY_WRAP_INFO: &str = "haruspex/backup/backup-key-wrap/v1";
 const SLOT_AAD: &str = "haruspex-key-slot";
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_CHARS: usize = 52;
@@ -99,6 +100,22 @@ impl RecoveryCode {
 
     fn check(&self) -> [u8; 3] {
         Sha256::digest(self.0)[..3].try_into().expect("3 bytes")
+    }
+
+    /// the recovery-code slot's wrap key: what live devices keep to seal new files.
+    pub fn wrap_key(&self) -> [u8; 32] {
+        Unlock::RecoveryCode(self.clone()).kek()
+    }
+
+    /// the key that seals the backup key's signer seed in a file; only the code derives it.
+    pub fn backup_key_wrap_key(&self) -> [u8; 32] {
+        hkdf32(&hkdf32(&self.0, RECOVERY_SEED_INFO), BACKUP_KEY_WRAP_INFO)
+    }
+}
+
+impl Drop for RecoveryCode {
+    fn drop(&mut self) {
+        self.0.fill(0);
     }
 }
 
@@ -185,6 +202,51 @@ fn slot_aad(slot_id: Uuid, kind: &str, generation: u64) -> Vec<u8> {
     ])
 }
 
+fn unlock_kind(unlock: &Unlock) -> &'static str {
+    match unlock {
+        Unlock::Passkey { .. } => "passkey",
+        Unlock::RecoveryCode(_) => "recovery_code",
+    }
+}
+
+fn wrap(
+    kek: &[u8; 32],
+    kind: &str,
+    generation: u64,
+    key: &DatasetKey,
+    rng: &mut BackupRng,
+) -> (Uuid, [u8; 12], Vec<u8>) {
+    let slot_id = uuid::Builder::from_random_bytes(rng.draw()).into_uuid();
+    let nonce = rng.draw();
+    let wrapped_key = seal(
+        kek,
+        &nonce,
+        key.as_bytes(),
+        &slot_aad(slot_id, kind, generation),
+    );
+    (slot_id, nonce, wrapped_key)
+}
+
+/// a recovery-code slot wrapping `key` under a stored `wrap_key` (`RecoveryCode::wrap_key`), so
+/// a device that never holds the code can seal. draws the slot id then the nonce, as `add_slot`.
+pub fn add_recovery_slot(
+    wrap_key: &[u8; 32],
+    generation: u64,
+    key: &DatasetKey,
+    rng: &mut BackupRng,
+) -> KeySlot {
+    let (slot_id, nonce, wrapped_key) = wrap(wrap_key, "recovery_code", generation, key, rng);
+    KeySlot::RecoveryCode {
+        slot_id,
+        generation,
+        kdf_suite: suite(HKDF_SHA256),
+        wrap_suite: suite(AES_GCM),
+        salt: prf_salt(),
+        nonce,
+        wrapped_key,
+    }
+}
+
 /// wraps `key` for `unlock`. draws the slot id (16 bytes, as a v4 uuid) then the nonce.
 pub fn add_slot(
     unlock: &Unlock,
@@ -192,18 +254,8 @@ pub fn add_slot(
     key: &DatasetKey,
     rng: &mut BackupRng,
 ) -> KeySlot {
-    let slot_id = uuid::Builder::from_random_bytes(rng.draw()).into_uuid();
-    let nonce = rng.draw();
-    let kind = match unlock {
-        Unlock::Passkey { .. } => "passkey",
-        Unlock::RecoveryCode(_) => "recovery_code",
-    };
-    let wrapped_key = seal(
-        &unlock.kek(),
-        &nonce,
-        key.as_bytes(),
-        &slot_aad(slot_id, kind, generation),
-    );
+    let (slot_id, nonce, wrapped_key) =
+        wrap(&unlock.kek(), unlock_kind(unlock), generation, key, rng);
     match unlock {
         Unlock::Passkey {
             credential_id,

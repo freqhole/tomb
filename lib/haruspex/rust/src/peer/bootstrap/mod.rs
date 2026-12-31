@@ -5,6 +5,8 @@ mod file;
 mod link;
 #[cfg(feature = "iroh")]
 mod options;
+#[cfg(feature = "backup")]
+mod restore;
 #[cfg(feature = "iroh")]
 mod runtime;
 mod seed;
@@ -31,6 +33,8 @@ use super::{ChangeHook, Clock, PeerCore, RequestsAnswer, SettingsPatch, Transpor
 pub use file::FileBootstrapStore;
 #[cfg(feature = "iroh")]
 pub use options::{BootstrapOptions, BootstrapPaths};
+#[cfg(feature = "backup")]
+pub use restore::RestoreChoices;
 #[cfg(feature = "iroh")]
 pub use runtime::open_bootstrap;
 pub use seed::{Seed, SeedProfile, SeedStores};
@@ -148,6 +152,14 @@ pub enum BootstrapError {
     #[error("invalid {field:?}: {error}")]
     #[serde(rename = "invalid_profile")]
     InvalidProfile { field: ProfileField, error: String },
+    /// a backup file restore that wrote nothing; each refusal is a distinct screen.
+    #[cfg(feature = "backup")]
+    #[error("{detail}")]
+    #[serde(rename = "restore_refused")]
+    RestoreRefused {
+        refusal: super::RestoreRefusal,
+        detail: String,
+    },
 }
 
 impl BootstrapError {
@@ -167,6 +179,8 @@ impl BootstrapError {
             Self::UnknownCastName { .. } => "unknown_cast_name",
             Self::Failed { .. } => "failed",
             Self::InvalidProfile { .. } => "invalid_profile",
+            #[cfg(feature = "backup")]
+            Self::RestoreRefused { .. } => "restore_refused",
         }
     }
 }
@@ -204,8 +218,16 @@ impl BootstrapMaterial {
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum BootstrapOrigin {
-    Created { profile: CreateIdentityInput },
-    Linked { bundle: LinkBundle },
+    Created {
+        profile: CreateIdentityInput,
+    },
+    /// recovered from a backup file: the ops hold the recovery that vouches for `key`.
+    Recovered {
+        profile: CreateIdentityInput,
+    },
+    Linked {
+        bundle: LinkBundle,
+    },
 }
 
 #[async_trait]
@@ -322,6 +344,11 @@ impl Bootstrap {
 
     pub fn can_connect(&self) -> bool {
         self.0.ports.link.is_some()
+    }
+
+    /// whether this build can restore from a backup file.
+    pub fn can_restore(&self) -> bool {
+        cfg!(feature = "backup")
     }
 
     /// cancels linking and closes the active peer, if any.

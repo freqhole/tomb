@@ -1,15 +1,13 @@
 {
   "name": "group-avatar-hidden-from-non-member",
   "cast": ["nancy", "sluggo", "rollo", "fritzi"],
+  "variations": ["one-silent-peer", "one-older-peer"],
+  "use": [
+    "nancy-and-sluggo-are-friends",
+    "nancy-and-rollo-are-friends",
+    "nancy-and-fritzi-are-friends"
+  ],
   "steps": [
-    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
-    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
-    { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
-    { "settle": true },
-    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
-    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
-    { "peer": "fritzi", "do": "acceptRequest", "args": { "from": "nancy" } },
-    { "settle": true },
     { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club", "avatar": true } },
     { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo" } },
     { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "rollo" } },

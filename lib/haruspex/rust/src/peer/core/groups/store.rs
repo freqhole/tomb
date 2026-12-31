@@ -15,8 +15,23 @@ use crate::{
 
 use super::{GroupError, PeerError};
 
-pub(super) const OWNED_KIND: &str = "peer_group";
-pub(super) const MEMBERSHIP_KIND: &str = "peer_group_membership";
+pub(super) const OWNED_KIND: &str = crate::sync::messages::GROUP_KIND;
+pub(super) const MEMBERSHIP_KIND: &str = crate::sync::messages::MEMBERSHIP_KIND;
+
+/// whether a group row from a sibling is a sound record for its kind and key; a decline, leave
+/// or deletion keeps its last body, so tombstones are checked the same way.
+pub(in crate::peer::core) fn synced_value(kind: &str, id: &str, value: &Value) -> bool {
+    match kind {
+        OWNED_KIND => serde_json::from_value::<OwnedGroup>(value.clone())
+            .is_ok_and(|body| body.group_id == id && validate_owned(&body).is_ok()),
+        MEMBERSHIP_KIND => serde_json::from_value::<Membership>(value.clone()).is_ok_and(|body| {
+            body.owner.canonical_text().is_ok()
+                && membership_id(&body.owner, &body.invite_id) == id
+                && validate_membership(&body).is_ok()
+        }),
+        _ => false,
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
 #[serde(deny_unknown_fields)]
@@ -55,6 +70,10 @@ pub(crate) struct Membership {
     pub status: MembershipStatus,
     #[serde(rename = "expiresAt", default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<UnixMillis>,
+    /// the owner device that signed the invite; replies go to it, since group records live on
+    /// that device.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<PeerKey>,
 }
 
 #[derive(Debug, Clone)]
@@ -185,6 +204,7 @@ pub(crate) async fn seed_groups(
                     SeedGroupMembershipStatus::Member => MembershipStatus::Member,
                 },
                 expires_at: None,
+                device: None,
             };
             validate_membership(&body)?;
             let id = membership_id(&body.owner, &body.invite_id);
@@ -224,6 +244,19 @@ impl GroupRecords {
             invites: entries(self.invites),
         }
     }
+}
+
+/// one owned group, a tombstone included, so a queued notice can tell a deleted group apart.
+pub(super) async fn owned_any(
+    tx: &mut dyn SocialTransaction,
+    group_id: &str,
+) -> Result<Option<Entry<OwnedGroup>>, PeerError> {
+    let rows = tx.list_opaque(OWNED_KIND, RecordLimits::DEFAULT).await?;
+    Ok(
+        parse_rows::<OwnedGroup>(rows, |body| body.group_id.clone())?
+            .into_iter()
+            .find(|entry| entry.body.group_id == group_id),
+    )
 }
 
 pub(super) async fn read(

@@ -4,6 +4,7 @@
 import type { PeerKey } from "../../identity/index.js";
 import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import { createMemoryKnockStore } from "../../knock/memory.js";
+import type { KnockStore } from "../../knock/types.js";
 import { assemblePeer, type PeerOptions } from "../../peer/assemble.js";
 import type { PeerCore } from "../../peer/core/core.js";
 import type { LocalPeer } from "../../peer/peer.js";
@@ -153,16 +154,6 @@ export function buildAddressWorld<Name extends CastAddress>(
             value: Object.fromEntries(ownApps.map(app => [app, { v: 1 }])),
           }, DEFAULT_RECORD_LIMITS);
         }
-        for (const [other, apps] of disclosedApps) {
-          if (other === addressIdentity(name) || apps.length === 0) continue;
-          const id = RecordIdSchema.parse(cast[other].key);
-          const before = await tx.loadOpaque("peer_core_friend_ext", id, DEFAULT_RECORD_LIMITS);
-          await tx.compareExchangeOpaque("peer_core_friend_ext", id, before?.revision ?? null, {
-            recordKind: "peer_core_friend_ext", id, revision: (before?.revision ?? -1) + 1,
-            updatedAt: clock.now(), deletedAt: null, version: 1,
-            value: Object.fromEntries(apps.map(app => [app, { v: 1 }])),
-          }, DEFAULT_RECORD_LIMITS);
-        }
         await tx.commit();
       } catch (error) {
         await tx.rollback();
@@ -177,6 +168,7 @@ export function buildAddressWorld<Name extends CastAddress>(
   const signers = new Map(names.map((name) => [name, castAddressSigner(name)]));
   const addresses = new Map<string, string>([...signers].map(([name, signer]) => [signer.key, name]));
   const resourceHosts = new Map<Name, ReturnType<typeof createFixtureResourceHost>>();
+  const knockStores = new Map<Name, KnockStore>();
   const resourceScenario = names.some((name) => hasResourceSetup(setups?.[name]));
   const inferredHosted = new Map<string, string[]>();
   for (const name of names) {
@@ -193,12 +185,14 @@ export function buildAddressWorld<Name extends CastAddress>(
     const base = countingTransport(network.transportFor(signer.key), dials[name]);
     const options = peerOptions?.(name);
     const knockStore = options?.knockStore ?? (resourceScenario ? createMemoryKnockStore() : undefined);
+    if (knockStore) knockStores.set(name, knockStore);
     const transport = wrap ? wrap(base, name) : base;
     let host: ReturnType<typeof createFixtureResourceHost> | undefined;
     if (setup && hasResourceSetup(setup) && knockStore) {
       // a host without device options has one device: its identity key, with no history to replay.
       const devices = options?.devices ?? { identity: member.key, ops: createMemoryDeviceOpStore() };
-      host = createFixtureResourceHost(setup, stores[name], knockStore, clock, transport, devices, () => network.settle());
+      host = createFixtureResourceHost(setup, stores[name], knockStore, clock, transport, devices, () => network.settle(),
+        signer);
       resourceHosts.set(name, host);
     }
     return [name, assemblePeer({
@@ -219,6 +213,7 @@ export function buildAddressWorld<Name extends CastAddress>(
           .map(app => `ext:${app}` as const),
       }] },
       ...options,
+      ...(host && { adminAuthority: options?.adminAuthority ?? host.adminAuthority }),
       knockStore,
       relay: {
         store: setup?.alters === "expiry" ? extendingExpiry(held[name]) : held[name],
@@ -227,6 +222,7 @@ export function buildAddressWorld<Name extends CastAddress>(
             .filter(([, declaration]) => typeof declaration !== "string" && declaration.relay === name)
             .map(([app]) => app)),
         outbox: createMemoryRelayStore(),
+        ...(host && { admission: host.admission }),
       },
     })];
   })) as Record<Name, { peer: LocalPeer; core: PeerCore }>;
@@ -270,12 +266,17 @@ export function buildAddressWorld<Name extends CastAddress>(
     const adapter = adapters[name];
     adapters[name] = {
       ...adapter,
-      ...(resourceScenario && { async run(command, args) {
+      async run(command, args) {
+        // a relay hub that loses its data: everything it held is gone.
+        if (command === "loseHeldItems") {
+          await held[name].expire(UnixMillisSchema.parse(Number.MAX_SAFE_INTEGER));
+          return { ok: true };
+        }
         const result = await adapter.run(command, args);
         // resource policy checks on the next step need the completed friend outcome.
-        if (command === "acceptRequest" && result.ok) await settleScenario(env);
+        if (resourceScenario && command === "acceptRequest" && result.ok) await settleScenario(env);
         return result;
-      } }),
+      },
       async view() {
         return {
           ...await adapter.view(),
@@ -299,7 +300,7 @@ export function buildAddressWorld<Name extends CastAddress>(
       },
     };
   }
-  return { clock, network, peers, cores, adapters, env, stores, held, trace, orderedTrace };
+  return { clock, network, peers, cores, adapters, env, stores, held, trace, orderedTrace, resourceHosts, knockStores };
 }
 
 /** counts the dials a transport makes, to prove a peer stayed silent. */

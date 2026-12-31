@@ -28,12 +28,14 @@ import { dialDevice } from "../devices/dial.js";
 import { isFriend } from "../devices/directory.js";
 import { scopeFor } from "../ids.js";
 import { appAnswers, loadSettings, readAppStatuses } from "../presence/settings.js";
-import { checkPatch, disclosedCard, disclosedFields, extVersions, HOSTED_APPS_NAMESPACE, profileResponse, type OwnProfile, type ProfilePatch, type ProfileUpdateError } from "./rules.js";
+import { checkPatch, disclosedCard, disclosedFields, extVersions, FRIEND_EXT_KIND, HOSTED_APPS_NAMESPACE, profileResponse, type OwnProfile, type ProfilePatch, type ProfileUpdateError } from "./rules.js";
+import { mutualsKeyExt, rotateMutualsKey } from "./mutuals.js";
+import { appRelaysInUse } from "./relay-hubs.js";
 import { readHostedApps } from "./schema.js";
 
 const OWN_KIND = "peer_core_own_ext";
 const OWN_ID = RecordIdSchema.parse("own_ext");
-const FRIEND_KIND = "peer_core_friend_ext";
+const FRIEND_KIND = FRIEND_EXT_KIND;
 const FRIEND_STATUS_KIND = "peer_core_friend_status";
 const log = logger("peer.profile");
 
@@ -253,13 +255,16 @@ const selectProfile = (ctx: CoreContext, from: PeerKey, friendOnly = false) => t
   if (status === "blocked" || (friendOnly && !isFriend(status))) return;
   const fields = disclosedFields(snapshot.policy, ctx.options.profileDisclosure,
     { audiences: [isFriend(status) ? "friend" : "stranger"], groups: [] });
-  return { own: await readOwnProfile(ctx, tx), fields };
+  return { own: await readOwnProfile(ctx, tx), fields, accepted: status === "accepted", friend: isFriend(status) };
 });
 
 /** what a profile request from `from` gets: nothing for a blocked peer, otherwise the disclosed fields. */
 export async function profileReply(ctx: CoreContext, from: PeerKey, friendOnly = false) {
   const selected = await selectProfile(ctx, from, friendOnly);
-  if (selected) return profileResponse(selected.own, selected.fields);
+  if (selected) {
+    return profileResponse(selected.own, selected.fields, selected.accepted ? await mutualsKeyExt(ctx) : {},
+      selected.friend ? await appRelaysInUse(ctx) : []);
+  }
 }
 
 export async function requestProfile(ctx: CoreContext, to: PeerKey) {
@@ -310,17 +315,43 @@ export async function updateProfile(
   else if (Object.keys(checked.fields).length) await ctx.writeSyncFields("own_profile", checked.fields);
   if (checked.fields.avatar === null) await ctx.avatars.cleanup();
   if (checked.ext) await put(ctx, OWN_KIND, OWN_ID, checked.ext);
-  // friends learn the change now when reachable, otherwise from the next profile request; never by relay.
-  const body = profileResponse(await readOwnProfile(ctx),
-    disclosedFields(policy, ctx.options.profileDisclosure, { audiences: ["friend"], groups: [] }));
+  await pushProfile(ctx, snapshot);
+  ctx.options.onChange?.();
+  return { ok: true };
+}
+
+/** a new mutuals key after a remove or block, pushed to the remaining friends. */
+export async function renewMutualsKey(ctx: CoreContext) {
+  await rotateMutualsKey(ctx);
+  await pushProfile(ctx, await ctx.read());
+}
+
+/**
+ * a new friend gets the mutuals key now rather than at the next hello: our profile goes out, and with
+ * `device` we also ask for theirs (no revision equals "", so the request is always made).
+ */
+export async function greetFriend(ctx: CoreContext, peer: PeerKey, device?: PeerKey) {
+  const body = await profileReply(ctx, peer, true);
+  if (body) {
+    await ctx.send(peer, body).catch(() => {
+      log.warn("greet-failed", "profile greeting failed", { reason: "failed" });
+    });
+  }
+  if (device !== undefined) await observeProfileRevision(ctx, device, "");
+}
+
+/** friends learn a change now when reachable, otherwise from the next profile request; never by relay. */
+export async function pushProfile(ctx: CoreContext, snapshot: SocialSnapshot) {
+  const own = await readOwnProfile(ctx);
+  const fields = disclosedFields(snapshot.policy, ctx.options.profileDisclosure, { audiences: ["friend"], groups: [] });
+  const key = await mutualsKeyExt(ctx);
+  const hubs = await appRelaysInUse(ctx);
   for (const edge of snapshot.edges) {
     if (edge.deleted_at == null && edge.peer_key !== null && isFriend(edge.status)) {
-      ctx.track(ctx.send(edge.peer_key, body).catch(() => {
+      ctx.track(ctx.send(edge.peer_key, profileResponse(own, fields, edge.status === "accepted" ? key : {}, hubs)).catch(() => {
         log.warn("push-failed", "profile push failed", { reason: "failed" });
         return "failed";
       }));
     }
   }
-  ctx.options.onChange?.();
-  return { ok: true };
 }

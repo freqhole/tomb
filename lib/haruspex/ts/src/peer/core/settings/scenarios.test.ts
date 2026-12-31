@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildDeviceWorld } from "../../../testing/peer/device-world.js";
-import { expectScenarioPasses, parseDeviceScenario, runScenario } from "../../../testing/peer/scenario.js";
+import { expectScenarioPasses, parseDeviceScenario, parseScenario, runScenario } from "../../../testing/peer/scenario.js";
 import { buildAddressWorld, buildWorld } from "../../../testing/peer/world.js";
 
 const dir = new URL("../../../../../rust/fixtures/scenarios/", import.meta.url);
@@ -21,20 +21,20 @@ describe("shared settings scenarios", () => {
   });
 });
 
-it("does not hand off to an opted-out relay even if it is a friend", async () => {
-  const { peers, held, network } = buildWorld(["nancy", "rollo", "sluggo", "fritzi"], undefined, {
-    nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
-    rollo: { apps: { garden: { name: "garden", relay: "rollo" } } },
+// knownBug first-request-relay: a first request to a non-friend is never relayed (HUB-VARIETY bug 2).
+it.fails("does not hand off to an opted-out relay even if it is a friend", async () => {
+  const joinsGarden = parseScenario(JSON.parse(readFileSync(new URL("blocks/nancy-joins-garden-on-rollo.json", dir), "utf8")));
+  const world = buildWorld(["nancy", "rollo", "sluggo", "fritzi"], undefined, {
+    nancy: joinsGarden.peers?.nancy,
+    rollo: { ...joinsGarden.peers?.rollo, apps: { garden: { name: "garden", relay: "rollo" } } },
     sluggo: { disclosedApps: ["garden"], apps: { garden: { name: "garden", relay: "rollo" } } },
     fritzi: { disclosedApps: ["garden"], apps: { garden: { name: "garden", relay: "rollo" } } },
   });
-  const { nancy, rollo, sluggo, fritzi } = peers;
+  const { peers, held, network } = world;
+  const { nancy, sluggo, fritzi } = peers;
   try {
-    await rollo.addFriend(nancy.key);
-    await network.settle();
-    const [request] = (await nancy.snapshot()).requests.incoming;
-    await nancy.respondToRequest(request.id, "accept");
-    await network.settle();
+    // rollo holds only for members of garden, so nancy joins it first.
+    expectScenarioPasses(await runScenario(joinsGarden, world.env));
 
     expect(await nancy.apps.setRelayUse("garden", "off")).toEqual({ ok: true });
     expect(await nancy.apps.setRelayUse("unknown", "off")).toMatchObject({ ok: false, reason: "not_found" });

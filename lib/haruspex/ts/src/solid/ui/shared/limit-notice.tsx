@@ -10,6 +10,7 @@ const messages = {
   groups: "limits-groups",
   groupMembers: "limits-group-members",
   pendingInvites: "limits-pending-invites",
+  receivedInvites: "limits-received-invites",
   pendingRequests: "limits-pending-requests",
   tags: "limits-tags",
   tagsPerFriend: "limits-tags-per-friend",

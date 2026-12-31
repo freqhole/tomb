@@ -120,6 +120,28 @@ impl KnockStore for MemoryKnockStore {
         Ok(true)
     }
 
+    async fn replace_pending_text(
+        &self,
+        id: Uuid,
+        message: String,
+        metadata: Option<serde_json::Value>,
+    ) -> Result<bool, StoreError> {
+        let mut state = self.lock()?;
+        let Some(entry) = state.entries.get_mut(&id) else {
+            return Ok(false);
+        };
+        if entry.deleted
+            || entry.record.direction != KnockDirection::Inbound
+            || entry.record.status != KnockStatus::Pending
+            || matches!(entry.journal, Some(Journal::Claimed { .. }))
+        {
+            return Ok(false);
+        }
+        entry.record.message = message;
+        entry.record.metadata = metadata;
+        Ok(true)
+    }
+
     async fn claim_decision(
         &self,
         id: Uuid,

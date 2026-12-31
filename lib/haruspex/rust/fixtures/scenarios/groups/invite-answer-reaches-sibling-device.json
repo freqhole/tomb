@@ -1,0 +1,22 @@
+{
+  "name": "invite-answer-reaches-sibling-device",
+  "use": ["nancy-and-sluggo-are-friends", "nancy-has-a-phone"],
+  "steps": [
+    { "peer": "sluggo", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "sluggo", "do": "inviteToGroup", "args": { "name": "garden club", "to": "nancy" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "nancy.phone", "expect": { "groups": { "invites": [{ "name": "garden club", "owner": "sluggo" }] } } },
+    { "peer": "nancy", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "nancy.phone", "expect": { "groups": { "invites": { "$length": 0 }, "memberOf": [{ "name": "garden club", "owner": "sluggo" }] } } },
+    { "peer": "sluggo", "expect": { "groups": { "owned": [{ "name": "garden club", "members": { "$length": 1 } }] } } },
+    { "advance": "1s" },
+    { "peer": "nancy.phone", "do": "leaveGroup", "args": { "name": "garden club" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "nancy", "expect": { "groups": { "invites": { "$length": 0 }, "memberOf": { "$length": 0 } } } },
+    { "peer": "sluggo", "expect": { "groups": { "owned": [{ "name": "garden club", "members": { "$length": 0 } }] } } }
+  ]
+}

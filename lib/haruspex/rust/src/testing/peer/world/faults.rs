@@ -39,6 +39,7 @@ pub(super) struct Faults {
     pub wrong_avatar: bool,
     pub delayed_avatar: Option<ManualClock>,
     pub previous: Option<(CastName, ManualClock)>,
+    pub newer: bool,
     pub group_version: Option<i64>,
     pub sync_totals: Option<super::sync::SyncTotals>,
 }
@@ -241,9 +242,28 @@ impl Faults {
             || self.wrong_avatar
             || self.delayed_avatar.is_some()
             || self.previous.is_some()
+            || self.newer
             || self.group_version.is_some()
             || self.sync_totals.is_some()
     }
+}
+
+/// whether a frame is a relay-items batch carrying an `app-added` inbox item.
+fn carries_app_added(frame: &[u8]) -> bool {
+    let Ok(message) = serde_json::from_slice::<Value>(frame) else {
+        return false;
+    };
+    message["type"] == "haruspex:relay-items"
+        && message["items"].as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item["kind"] == crate::protocol::INBOX_ITEM_KIND
+                    && item["payload"]
+                        .as_str()
+                        .and_then(crate::identity::signing::base64url_decode)
+                        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                        .is_some_and(|item| item["kind"] == "app-added")
+            })
+        })
 }
 
 fn resign_group(message: &mut Value, name: CastName, recipient: &PeerKey) -> io::Result<()> {
@@ -293,7 +313,11 @@ impl Stream for AlterFrame {
                     body.remove(*field);
                 }
                 let mut core: CoreMessage = serde_json::from_value(message)?;
-                sign_fixture_message(&CastSigner(*name), &self.peer, &mut core, clock.now())
+                // the sender signs for the person it reaches, not the device that carries it.
+                let person = super::super::cast_by_key(&self.peer).map_or(&self.peer, |member| {
+                    super::super::cast_key(member.name.identity())
+                });
+                sign_fixture_message(&CastSigner(*name), person, &mut core, clock.now())
                     .map_err(io::Error::other)?;
                 message = serde_json::to_value(core)?;
             }
@@ -388,11 +412,42 @@ impl Stream for AlterFrame {
                 }
             }
         }
+        if self.faults.newer {
+            if matches!(
+                message["type"].as_str(),
+                Some("friend-request" | "friend-accept" | "friend-reject" | "friend-remove")
+            ) {
+                self.inner
+                    .send(serde_json::to_vec(
+                        &serde_json::json!({"type": "teleport", "v": 1}),
+                    )?)
+                    .await?;
+            }
+            if let Some(features) = message
+                .get_mut("capabilities")
+                .and_then(|capabilities| capabilities.get_mut("features"))
+                .and_then(Value::as_object_mut)
+            {
+                features.insert("teleport".to_owned(), 1.into());
+            }
+            if let Some(body) = message.as_object_mut() {
+                body.insert("future".to_owned(), 1.into());
+            }
+        }
         self.inner.send(serde_json::to_vec(&message)?).await
     }
 
     async fn next_frame(&self) -> io::Result<Option<Vec<u8>>> {
         let frame = self.inner.next_frame().await?;
+        if let Some(frame) = frame.as_ref().filter(|_| self.faults.previous.is_some()) {
+            if carries_app_added(frame) {
+                // an older build has no app-added intake: its share intake refuses the kind.
+                let refusal = serde_json::json!({"type": "error", "v": 1, "code": "invalid_share",
+                    "message": "invalid share"});
+                self.inner.send(serde_json::to_vec(&refusal)?).await?;
+                return Ok(None);
+            }
+        }
         if let Some(frame) = frame
             .as_ref()
             .filter(|_| self.faults.group_version == Some(1))

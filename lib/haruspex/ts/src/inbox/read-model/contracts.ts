@@ -7,7 +7,7 @@ export type InboxEntryState = typeof INBOX_STATES[number];
 export type InboxKind =
   | "friend-request" | "request-outcome" | "request-failed" | "group-invite" | "share"
   | "knock" | "knock-outcome" | "app-consent" | "admin-event" | "security" | "device-link" | "system"
-  | "chat-message"
+  | "chat-message" | "app-added"
   | `app:${string}/${string}`;
 type InboxMessageKey = Extract<MessageKey, `inbox-summary-${string}` | `inbox-notification-${string}` | "policy-update-required-detail">;
 export type InboxMessage = { [K in InboxMessageKey]: { key: K } &

@@ -25,7 +25,11 @@ use crate::{
     },
 };
 
-use super::{timers::Timer, Cancel, Context, PeerCore, PeerError};
+use super::{
+    limits::{is_friend, live_edge},
+    timers::Timer,
+    Cancel, Context, PeerCore, PeerError,
+};
 
 const STORAGE: &str = "peer_outbox";
 const DAY: i64 = 86_400_000;
@@ -492,11 +496,21 @@ impl Context {
     /// the items of `kind` still waiting to be sent.
     pub(super) async fn outbox_active(&self, kind: &str) -> Result<Vec<OutboxItem>, PeerError> {
         Ok(self
+            .outbox_items(kind)
+            .await?
+            .into_iter()
+            .filter(OutboxItem::active)
+            .collect())
+    }
+
+    /// every item of `kind`, finished ones too.
+    pub(super) async fn outbox_items(&self, kind: &str) -> Result<Vec<OutboxItem>, PeerError> {
+        Ok(self
             .outbox_rows()
             .await?
             .into_iter()
             .map(|row| row.stored.item)
-            .filter(|item| item.active() && item.kind == kind)
+            .filter(|item| item.kind == kind)
             .collect())
     }
 
@@ -536,13 +550,21 @@ impl Context {
             rows.iter()
                 .filter(|row| row.stored.item.active() && row.stored.item.expires_at > now)
         };
-        self.check_limit(SocialLimitName::OutboxPending, pending().count())?;
-        self.check_limit(
-            SocialLimitName::OutboxPerTarget,
-            pending()
-                .filter(|row| row.stored.item.target == draft.target)
-                .count(),
-        )?;
+        let mine = pending()
+            .filter(|row| row.stored.item.target == draft.target)
+            .count();
+        // a friend's first waiting item sits outside the shared cap, so a backlog to others
+        // (offline friends, requests kept until answered) never starves a friend; storage stays
+        // under outboxPending plus the friends limit.
+        if let Err(error) = self.check_limit(SocialLimitName::OutboxPending, pending().count()) {
+            if mine > 0
+                || !live_edge(&tx.load(&self.scope([&draft.target])).await?, &draft.target)
+                    .is_some_and(is_friend)
+            {
+                return Err(error.into());
+            }
+        }
+        self.check_limit(SocialLimitName::OutboxPerTarget, mine)?;
         let range = expires_at.get() - now.get();
         let max_attempts = policy.and_then(|h| h.max_attempts()).unwrap_or_else(|| {
             let mut offset = 0_i64;

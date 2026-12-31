@@ -1,0 +1,52 @@
+{
+  "name": "held-by-apps",
+  "cast": ["nancy", "sluggo", "rollo", "fritzi"],
+  "peers": {
+    "nancy": { "disclosedApps": ["garden", "books"], "apps": { "garden": { "name": "garden", "relay": "rollo" }, "books": { "name": "books", "relay": "fritzi" } } },
+    "sluggo": { "disclosedApps": ["garden", "books"], "apps": { "garden": { "name": "garden", "relay": "rollo" }, "books": { "name": "books", "relay": "fritzi" } } },
+    "rollo": { "resourcePolicies": { "garden": { "v": 1, "knock": "friends", "memberInvites": false } } },
+    "fritzi": { "resourcePolicies": { "books": { "v": 1, "knock": "friends", "memberInvites": false } } }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "knock", "args": { "to": "rollo", "app": "garden", "scope": { "kind": "resource", "resourceId": "garden" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "chat": { "sealed": [{ "with": "sluggo", "state": "ready" }] } } },
+    { "advance": "2m" },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "while you were out" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "chat": {
+      "page": { "items": [{ "from": "nancy", "text": "while you were out", "status": "sent", "heldBy": "garden" }] }
+    } } },
+    { "offline": "nancy" },
+    { "online": "sluggo" },
+    { "advance": "2m" },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "sluggo", "expect": { "chat": { "page": { "items": [{ "from": "nancy", "text": "while you were out" }] } } } },
+    { "peer": "sluggo", "do": "markRead", "args": { "thread": "f329d1fc20ad25a4c352ada30c1ad751", "upTo": "latest" } },
+    { "online": "nancy" },
+    { "advance": "2m" },
+    { "settle": true },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "chat": {
+      "page": { "items": [{ "text": "while you were out", "status": "read", "heldBy": "" }] }
+    } } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "welcome back" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "chat": {
+      "page": { "items": [{ "text": "welcome back", "status": "delivered", "heldBy": "" }] }
+    } } }
+  ]
+}

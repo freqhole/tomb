@@ -165,6 +165,14 @@ pub trait KnockStore: Send + Sync {
     /// the caller must authorize the source before merging; authentication
     /// alone is insufficient.
     async fn merge_knock(&self, record: KnockRecord) -> Result<bool, StoreError>;
+    /// replaces an unprocessed inbound pending knock's message and metadata, for the full text
+    /// of a request first taken in shortened. `false`: no such knock has that id.
+    async fn replace_pending_text(
+        &self,
+        knock_id: Uuid,
+        message: String,
+        metadata: Option<serde_json::Value>,
+    ) -> Result<bool, StoreError>;
     /// enforces the dedup rule: one active (pending) knock per node id +
     /// scope. returns `StoreError::Conflict` if one already exists.
     /// `metadata` is stored and returned as-is, never interpreted; pass

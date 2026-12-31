@@ -132,6 +132,9 @@ export interface KnockStore {
    *  or granted resources. returns false for an existing identity or pending
    *  node + scope duplicate without overwriting existing records. */
   mergeKnock(record: KnockRecord): Promise<boolean>;
+  /** replaces an unclaimed inbound pending knock's message and metadata, for the full text of a
+   *  request first taken in shortened. false: no such knock has that id. */
+  replacePendingText(id: string, message: string, metadata: KnockRecord["metadata"]): Promise<boolean>;
   getKnock(id: string): Promise<KnockRecord | null>;
   /** all pending, locally visible knock records, newest first. */
   listPending(): Promise<KnockRecord[]>;

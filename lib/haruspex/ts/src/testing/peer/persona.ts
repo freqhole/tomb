@@ -1,9 +1,14 @@
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
+import { FREQHOLE_ROLE_HIERARCHY, type FreqholeRole } from "../../permissions/index.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
-import type { LocalPeer } from "../../peer/api.js";
+import type { LocalPeer, PeerAccessSnapshot } from "../../peer/api.js";
+import {
+  PeerAdminError, type AdminFailureReason, type AdminRequest, type GrantableAdminRole,
+} from "../../peer/admin.js";
 import type { ChatEvent, StoredChatMessage } from "../../peer/chat.js";
 import { personaCommandNames } from "../world/world.generated.js";
 import type { Clock, IdSource } from "../../peer/ports.js";
+import { sentBy } from "./resource-host.js";
 import { parseDuration } from "./scenario-duration.js";
 import type { Persona } from "../world/persona.js";
 
@@ -28,15 +33,38 @@ export interface PersonaStartOptions {
 }
 type PersonaPeer = Pick<LocalPeer, "key" | "subscribe" | "respondToRequest" | "addFriend" | "manageFriend"> & {
   readonly invites?: Pick<LocalPeer["invites"], "redeem">;
-  readonly access?: Pick<LocalPeer["access"], "knockForApp">;
+  readonly access?: Pick<LocalPeer["access"], "knockForApp" | "respondToKnock" | "leaveApp">;
+  readonly admin?: LocalPeer["admin"];
   snapshot(): Promise<{ readonly requests: {
     readonly incoming: readonly { readonly id: string; readonly status: string; readonly person: { readonly id: string; readonly name: string } }[];
     readonly outgoing: readonly { readonly status: string }[];
     readonly pendingCount: number;
-  } }>;
+  }; readonly access?: Pick<PeerAccessSnapshot, "knocksIn" | "knocksOut" | "joinedApps"> }>;
   readonly chat: Pick<LocalPeer["chat"], "subscribe" | "messages" | "send" | "react">;
   readonly profile: Pick<LocalPeer["profile"], "update">;
 };
+/** a requester named by cast name, peer key, or `all`. */
+type Requester = "all" | { readonly name: string; readonly key?: PeerKey };
+
+const words = (value: string) => value.match(/[\p{L}\p{N}_]+/gu)?.map((word) => word.toLowerCase()) ?? [];
+/** compares names by their words, so `yard-01` matches `yard 01`. */
+function sameName(left: string, right: string): boolean {
+  const [a, b] = [words(left), words(right)];
+  return a.length > 0 && a.length === b.length && a.every((word, index) => word === b[index]);
+}
+const roleOf = (text = "viewer") => Object.hasOwn(FREQHOLE_ROLE_HIERARCHY, text.toLowerCase())
+  ? text.toLowerCase() as FreqholeRole : undefined;
+const adminRefused = (error: unknown, ...reasons: AdminFailureReason[]) =>
+  error instanceof PeerAdminError && reasons.includes(error.reason);
+const answered = (approve: boolean, count: number) =>
+  `i ${approve ? "approved" : "denied"} ${count} access request${count === 1 ? "" : "s"}.`;
+
+/** the summary of asks still out and apps this peer joined, as in rust's `access_state`. */
+function accessState(access: Pick<PeerAccessSnapshot, "knocksOut" | "joinedApps"> | undefined): string {
+  const asks = access?.knocksOut.filter(({ status }) => status === "pending").length ?? 0;
+  const apps = [...new Set(access?.joinedApps?.map(({ app }) => app))].sort();
+  return `asks out ${asks}, joined apps ${apps.length ? apps.join(", ") : "none"}`;
+}
 
 export function start(
   peer: PersonaPeer, personaInput: Persona, clock: Clock, ids: IdSource, options: PersonaStartOptions = {},
@@ -202,7 +230,6 @@ export function start(
   }
 
   function matchesWords(text: string, phrase: string): boolean {
-    const words = (value: string) => value.match(/[\p{L}\p{N}_]+/gu)?.map((word) => word.toLowerCase()) ?? [];
     const wanted = words(phrase);
     const actual = words(text);
     return wanted.length > 0 && actual.some((_, index) =>
@@ -212,6 +239,96 @@ export function start(
 
   function matchesTrigger(text: string, trigger: PersonaTrigger): boolean {
     return trigger.match === "exact" ? trigger.phrase === text : matchesWords(text, trigger.phrase);
+  }
+
+  function requesterOf(text: string): Requester {
+    if (text.toLowerCase() === "all") return "all";
+    const parsed = parsePeerKey(text);
+    return { name: text, key: cast?.find(({ name }) => sameName(name, text))?.key ?? (parsed.ok ? parsed.peer_key : undefined) };
+  }
+
+  const matchesRequest = (from: Requester, request: AdminRequest) => from === "all" ||
+    (from.key !== undefined && (request.nodeId === from.key || request.trust?.requesterIdentity === from.key)) ||
+    sameName(request.name, from.name);
+
+  /** the twin of rust's `host_access_command`: undefined when this peer doesn't administer the app. */
+  async function hostAccessCommand(name: string, [app, ...rest]: readonly string[]): Promise<string | undefined> {
+    const admin = await peer.admin?.({ kind: "app", id: app }).catch((error: unknown) => {
+      if (adminRefused(error, "not_admin", "not_found", "not_implemented")) return undefined;
+      throw error;
+    });
+    if (!admin) return undefined;
+    if (name === "/approve-access" && (rest.length === 1 || rest.length === 2) || name === "/deny-access" && rest.length === 1) {
+      const approve = name === "/approve-access";
+      const role = roleOf(rest[1]);
+      if (!role) return "i couldn't use that role.";
+      const from = requesterOf(rest[0]);
+      const matched = (await admin.requests.list(false)).filter((request) => matchesRequest(from, request));
+      if (matched.length === 0) return "i don't have a matching access request.";
+      for (const { id } of matched) {
+        await admin.requests.decide(id, approve ? { kind: "accept", role: role as GrantableAdminRole } : { kind: "deny" });
+      }
+      return answered(approve, matched.length);
+    }
+    if (name === "/invite-link" && rest.length <= 2) {
+      const [uses, roleText] = rest;
+      if (uses !== undefined && !(/^\+?\d+$/u.test(uses) && Number(uses) <= 0xffffffff)) {
+        return "i couldn't use that invite count.";
+      }
+      const role = roleOf(roleText);
+      if (!role) return "i couldn't use that role.";
+      const [code] = await admin.invites.generate({
+        role: role as GrantableAdminRole, count: 1, expiresHours: 24, ...(uses !== undefined && { uses: Number(uses) }),
+      }).catch((error: unknown) => {
+        if (adminRefused(error, "invalid_options", "invalid_role")) return [];
+        throw error;
+      });
+      return code ? `send this to a bot: /redeem-invite ${peer.key} ${app} ${code}` : "i couldn't make that invite.";
+    }
+    if (name === "/remove-member" && rest.length === 1) {
+      const [member] = rest;
+      const found = (await admin.members.list()).find((row) =>
+        row.status === "active" && (row.id === member || sameName(row.name, member)));
+      if (!found) return "i couldn't find that member.";
+      return admin.members.remove(found.id).then(() => `i removed ${member} from ${app}.`, (error: unknown) => {
+        if (adminRefused(error, "root_protected", "last_admin")) return `i can't remove ${member} from ${app}.`;
+        throw error;
+      });
+    }
+    return `i couldn't use ${name}.`;
+  }
+
+  /** answers app knocks on a peer with no admin writer for the app, the same selector as `answerKnock.from`. */
+  async function answerKnocks(approve: boolean, app: string, fromText: string, role?: string): Promise<string> {
+    const from = requesterOf(fromText);
+    if (from !== "all" && from.key === undefined) return "i couldn't find that cast member or peer key.";
+    const key = from === "all" ? undefined : from.key;
+    const pending = (await peer.snapshot()).access?.knocksIn.filter((row) =>
+      row.status === "pending" && row.metadata?.app === app && sentBy(row, key)) ?? [];
+    if (pending.length === 0) return "i don't have a matching access request.";
+    for (const { id } of pending) {
+      const result = await peer.access?.respondToKnock(id, approve ? "accept" : "deny", approve && role ? { role } : {});
+      if (!result?.ok) throw new Error(`persona knock answer failed: ${result ? `${result.reason}: ${result.detail}` : "no access"}`);
+    }
+    return answered(approve, pending.length);
+  }
+
+  /** runs an app host command here, through the host director, or on plain app knocks. */
+  async function hostAccess(author: PeerKey, name: string, parts: readonly string[], text: string): Promise<string> {
+    const [app, from, roleText] = parts;
+    const hosted = await hostAccessCommand(name, parts);
+    if (hosted !== undefined) return hosted;
+    // a cast name would route the command back into a persona, not to an app host.
+    if (options.director && !cast?.some(({ name: member }) => member.toLowerCase() === app.toLowerCase())) {
+      const reply = await options.director(author, app, text);
+      if (reply !== undefined) return reply;
+    }
+    if (name === "/invite-link" || name === "/remove-member") return `i don't manage ${app}.`;
+    const approve = name === "/approve-access";
+    if (parts.length !== 2 && !(approve && parts.length === 3)) return `i couldn't use ${name}.`;
+    const role = roleText === undefined ? undefined : roleOf(roleText);
+    if (roleText !== undefined && !role) return "i couldn't use that role.";
+    return answerKnocks(approve, app, from, role);
   }
 
   async function commandReplyFor(author: PeerKey, text: string): Promise<string> {
@@ -429,6 +546,21 @@ export function start(
         confirmation = `i ${commandName === "/block" ? "blocked" : "unfriended"} ${parts[0]}.`;
         break;
       }
+      case "/approve-access":
+      case "/deny-access":
+      case "/invite-link":
+      case "/remove-member":
+        if (parts.length === 0) return commandReply(`i couldn't use ${name}.`);
+        confirmation = await hostAccess(author, commandName, parts, text);
+        break;
+      case "/leave-app": {
+        if (parts.length !== 2) return commandReply("i couldn't use /leave-app.");
+        const authority = parsePeerKey(parts[0]);
+        if (!authority.ok) return commandReply("i couldn't find that app host.");
+        const result = await peer.access?.leaveApp(authority.peer_key, parts[1]).catch(() => undefined);
+        confirmation = result?.ok ? `i left ${parts[1]}.` : `i couldn't leave ${parts[1]}.`;
+        break;
+      }
       case "/state": {
         if (parts.length !== 0) return commandReply("i couldn't use /state.");
         const snapshot = await peer.snapshot();
@@ -436,7 +568,7 @@ export function start(
         const outgoing = snapshot.requests.outgoing.filter(({ status }) =>
           status === "pending" || status === "queued offline",
         ).length;
-        confirmation = `state: mode ${modeName(chat?.behavior)}, next answer ${policyName(nextRequest ?? persona.friendRequest)}, pending incoming ${incoming}, outgoing ${outgoing}.`;
+        confirmation = `state: mode ${modeName(chat?.behavior)}, next answer ${policyName(nextRequest ?? persona.friendRequest)}, pending incoming ${incoming}, outgoing ${outgoing}, ${accessState(snapshot.access)}.`;
         break;
       }
       case "/cast": {

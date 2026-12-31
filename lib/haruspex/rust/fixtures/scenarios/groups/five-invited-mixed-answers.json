@@ -1,19 +1,15 @@
 {
   "name": "five-invited-mixed-answers",
   "cast": ["nancy", "sluggo", "fritzi", "butch", "irma", "rollo"],
+  "variations": ["one-silent-peer", "one-older-peer"],
+  "use": [
+    "nancy-and-sluggo-are-friends",
+    "nancy-and-fritzi-are-friends",
+    "nancy-and-butch-are-friends",
+    "nancy-and-irma-are-friends",
+    "nancy-and-rollo-are-friends"
+  ],
   "steps": [
-    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
-    { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
-    { "peer": "nancy", "do": "addFriend", "args": { "to": "butch" } },
-    { "peer": "nancy", "do": "addFriend", "args": { "to": "irma" } },
-    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
-    { "settle": true },
-    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
-    { "peer": "fritzi", "do": "acceptRequest", "args": { "from": "nancy" } },
-    { "peer": "butch", "do": "acceptRequest", "args": { "from": "nancy" } },
-    { "peer": "irma", "do": "acceptRequest", "args": { "from": "nancy" } },
-    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
-    { "settle": true },
     { "peer": "rollo", "do": "block", "args": { "peer": "nancy" } },
     { "settle": true },
     { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },

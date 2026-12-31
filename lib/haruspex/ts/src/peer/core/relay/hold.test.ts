@@ -63,7 +63,7 @@ async function toRollo(world: ReturnType<typeof buildWorld>, from: CastName, mes
   return acks;
 }
 
-async function signedRequest(world: ReturnType<typeof buildWorld>, signer: CastName): Promise<RelayMessage> {
+async function signedRequest(world: ReturnType<typeof buildWorld>, signer: CastName, app?: string): Promise<RelayMessage> {
   const now = world.clock.now();
   const decoded = decodeFriendzMessage(friendRequestBody({
     from: cast.nancy.key,
@@ -82,7 +82,25 @@ async function signedRequest(world: ReturnType<typeof buildWorld>, signer: CastN
     kind: "haruspex:friend-request",
     target: cast.sluggo.key,
     payload: base64url(friendPayload(binding, signature)),
+    ...(app !== undefined && { app }),
   };
+}
+
+/** rollo hosts garden, where nancy holds a member role and sluggo none. */
+function gardenWorld() {
+  return buildAddressWorld<CastName>(["rollo", "nancy", "sluggo"], undefined, {
+    nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
+  }, (name) => name !== "rollo" ? {} : {
+    adminAuthority: {
+      withResource: async (resource, run) => resource.kind === "app" && resource.id === "garden"
+        ? run({
+          identity: cast.rollo.key,
+          roleOf: async (identity) => identity === cast.nancy.key ? "member" : null,
+          dispatch: { dispatchOrThrow: async () => { throw new Error("unused"); } },
+        })
+        : undefined,
+    },
+  }) as ReturnType<typeof buildWorld>;
 }
 
 describe("app relay provider state", () => {
@@ -221,7 +239,7 @@ describe("app relay provider state", () => {
   });
 });
 
-describe("holding items for friends", () => {
+describe("holding items for members", () => {
 
   it("omits the inline avatar and the unsigned apps hint from the relayed payload", async () => {
     const prefix = "data:abc;base64,";
@@ -248,17 +266,16 @@ describe("holding items for friends", () => {
   });
 
   it("stores a signed request under its signed deadline and refuses a forged one", async () => {
-    const world = buildWorld(["rollo", "nancy", "sluggo"]);
-    await friendsWithRollo(world, "nancy");
-    const forged = await toRollo(world, "nancy", await signedRequest(world, "fritzi"));
+    const world = gardenWorld();
+    const forged = await toRollo(world, "nancy", await signedRequest(world, "fritzi", "garden"));
     expect(forged).toEqual([]);
     expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toHaveLength(0);
 
-    const put = await toRollo(world, "nancy", await signedRequest(world, "nancy"));
+    const put = await toRollo(world, "nancy", await signedRequest(world, "nancy", "garden"));
     expect(put).toMatchObject([{ result: "stored" }]);
     const [item] = await world.held.rollo.forTarget(cast.sluggo.key, 20);
     expect(item).toMatchObject({ from: cast.nancy.key, handedBy: cast.nancy.key, expiresAt: world.clock.now() + 30 * DAY_MS });
-    expect(await toRollo(world, "nancy", await signedRequest(world, "nancy"))).toMatchObject([{ result: "duplicate" }]);
+    expect(await toRollo(world, "nancy", await signedRequest(world, "nancy", "garden"))).toMatchObject([{ result: "duplicate" }]);
   });
 
 
@@ -269,16 +286,24 @@ describe("holding items for friends", () => {
     expect(await toRollo(world, "nancy", opaque, false)).toHaveLength(0);
     expect((await world.peers.rollo.snapshot()).findings.map((item) => item.code)).toContain("relay_not_agreed");
     expect(await toRollo(world, "nancy", opaque)).toMatchObject([{ result: "refused", reason: "kind_not_allowed" }]);
+    // a sealed join request is held only under the authority's delegation of this relay hub.
+    expect(await toRollo(world, "nancy", {
+      ...opaque, kind: "haruspex:admission", suite: "x25519-hkdf-sha256-aes128gcm",
+    })).toMatchObject([{ result: "refused", reason: "bad_proof" }]);
     expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toHaveLength(0);
   });
 
-  it("holds a sealed kind under its row, granting its default ttl", async () => {
-    const world = buildWorld(["rollo", "nancy", "sluggo"]);
-    await friendsWithRollo(world, "nancy");
+  it("holds a sealed kind under its row for a member of a named hosted app, granting its default ttl", async () => {
+    const world = gardenWorld();
     const sealed: RelayMessage = {
       type: "haruspex:relay-put", v: 2, kind: "haruspex:mls", suite: "mls-1", target: cast.sluggo.key, payload: "aGk",
     };
-    expect(await toRollo(world, "nancy", sealed)).toMatchObject([{ v: 2, result: "stored", granted_ttl_ms: 30 * DAY_MS }]);
+    expect(await toRollo(world, "nancy", sealed)).toMatchObject([{ result: "refused", reason: "app_not_allowed" }]);
+    expect(await toRollo(world, "nancy", { ...sealed, app: "books" })).toMatchObject([{ result: "refused", reason: "app_not_allowed" }]);
+    expect(await toRollo(world, "sluggo", { ...sealed, app: "garden", target: cast.nancy.key }))
+      .toMatchObject([{ result: "refused", reason: "not_a_member" }]);
+    expect(await toRollo(world, "nancy", { ...sealed, app: "garden" }))
+      .toMatchObject([{ v: 2, result: "stored", granted_ttl_ms: 30 * DAY_MS }]);
     expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toMatchObject([{ kind: "haruspex:mls", suite: "mls-1" }]);
   });
 
@@ -312,9 +337,8 @@ describe("holding items for friends", () => {
   });
 
   it("expires an old binding before verifying a new first-bind put", async () => {
-    const world = buildWorld(["rollo", "nancy"]);
+    const world = gardenWorld();
     try {
-      await friendsWithRollo(world, "nancy");
       const store = world.held.rollo;
       const target = `locator:${"02".repeat(32)}` as RelayLocator;
       const now = world.clock.now();

@@ -6,6 +6,8 @@ pub(crate) use store::{
     seed_groups, SeedGroupMembership, SeedGroupMembershipStatus, SeedGroupRecord,
 };
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -31,6 +33,7 @@ pub(crate) use store::{
 };
 
 pub(super) use store::put as put_record;
+pub(super) use store::synced_value;
 
 /// the live owned groups and joined memberships inside the caller's transaction; a corrupt row
 /// is an error and a tombstone is skipped.
@@ -53,6 +56,10 @@ pub use store::PeerGroupsSnapshot;
 
 pub(super) const GROUP_OUTBOX: &str = "group-invite";
 pub(super) struct GroupOutbox;
+pub(super) const NOTICE_OUTBOX: &str = "group-notice";
+pub(super) struct NoticeOutbox;
+pub(super) const REPLY_OUTBOX: &str = "group-reply";
+pub(super) struct ReplyOutbox;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
 #[non_exhaustive]
@@ -193,7 +200,7 @@ impl PeerCore {
 
     pub async fn rename_group(&self, group_id: &str, name: &str) -> Result<(), GroupError> {
         let ctx = &self.inner;
-        let _guard = ctx.group_lock.lock().await;
+        let guard = ctx.group_lock.lock().await;
         active(ctx).await?;
         let records = current(ctx).await.map_err(failed)?;
         let group = records
@@ -209,15 +216,10 @@ impl PeerCore {
             return Ok(());
         }
         let mut next = group.body.clone();
-        next.card = next_card.clone();
+        next.card = next_card;
         put_owned(ctx, &next, Some(&group.row), false).await?;
-        notify(
-            ctx,
-            group_id,
-            &next.members,
-            GroupNoticeKind::Updated { card: next_card },
-        )
-        .await
+        drop(guard);
+        notify(ctx, group_id, &next.members).await
     }
 
     /// sets or clears (`None`) an owned group's picture and tells its members.
@@ -227,7 +229,7 @@ impl PeerCore {
         picture: Option<&str>,
     ) -> Result<(), GroupError> {
         let ctx = &self.inner;
-        let _guard = ctx.group_lock.lock().await;
+        let guard = ctx.group_lock.lock().await;
         active(ctx).await?;
         let records = current(ctx).await.map_err(failed)?;
         let group = records
@@ -242,15 +244,8 @@ impl PeerCore {
         let mut next = group.body.clone();
         next.card.avatar = None;
         put_with_picture(ctx, &mut next, picture, Some(&group.row)).await?;
-        notify(
-            ctx,
-            group_id,
-            &next.members,
-            GroupNoticeKind::Updated {
-                card: next.card.clone(),
-            },
-        )
-        .await
+        drop(guard);
+        notify(ctx, group_id, &next.members).await
     }
 
     pub async fn invite_to_group(
@@ -339,6 +334,7 @@ impl PeerCore {
         let item = match staged {
             Ok(item) => {
                 tx.commit().await.map_err(failed)?;
+                ctx.queue_capture();
                 item
             }
             Err(error) => {
@@ -389,22 +385,18 @@ impl OutboxHandler for GroupOutbox {
         }) else {
             return OutboxDelivery::Cancelled;
         };
-        match direct::send(
-            ctx,
-            &item.target,
-            json!({
-                "type": "haruspex:group-invite", "v": 1, "group_id": item.payload_ref,
-                "invite_id": item.id, "card": group.body.card,
-            }),
+        delivery(
+            direct::send(
+                ctx,
+                &item.target,
+                json!({
+                    "type": "haruspex:group-invite", "v": 1, "group_id": item.payload_ref,
+                    "invite_id": item.id, "card": group.body.card,
+                }),
+                None,
+            )
+            .await,
         )
-        .await
-        {
-            Ok(()) => OutboxDelivery::Accepted,
-            Err(error) if error.code == GroupErrorCode::Unreachable => {
-                OutboxDelivery::Retry("unreachable".into())
-            }
-            Err(error) => OutboxDelivery::Fail(error.code.as_str().into()),
-        }
     }
 
     async fn cancel(
@@ -449,7 +441,7 @@ impl PeerCore {
         friend: PeerKey,
     ) -> Result<(), GroupError> {
         let ctx = &self.inner;
-        let _guard = ctx.group_lock.lock().await;
+        let guard = ctx.group_lock.lock().await;
         active(ctx).await?;
         let records = current(ctx).await.map_err(failed)?;
         let group = records
@@ -466,12 +458,13 @@ impl PeerCore {
         let mut next = group.body.clone();
         next.members.retain(|member| member != &friend);
         put_owned(ctx, &next, Some(&group.row), false).await?;
-        notify(ctx, group_id, &[friend], GroupNoticeKind::Removed {}).await
+        drop(guard);
+        notify(ctx, group_id, &[friend]).await
     }
 
     pub async fn delete_group(&self, group_id: &str) -> Result<(), GroupError> {
         let ctx = &self.inner;
-        let _guard = ctx.group_lock.lock().await;
+        let guard = ctx.group_lock.lock().await;
         active(ctx).await?;
         let records = current(ctx).await.map_err(failed)?;
         let group = records
@@ -480,13 +473,8 @@ impl PeerCore {
             .find(|entry| entry.body.group_id == group_id)
             .ok_or_else(GroupError::not_found)?;
         put_owned(ctx, &group.body, Some(&group.row), true).await?;
-        notify(
-            ctx,
-            group_id,
-            &group.body.members,
-            GroupNoticeKind::Deleted {},
-        )
-        .await
+        drop(guard);
+        notify(ctx, group_id, &group.body.members).await
     }
 
     pub async fn respond_to_group_invite(
@@ -495,7 +483,7 @@ impl PeerCore {
         answer: GroupAnswer,
     ) -> Result<(), GroupError> {
         let ctx = &self.inner;
-        let _guard = ctx.group_lock.lock().await;
+        let guard = ctx.group_lock.lock().await;
         active(ctx).await?;
         let answer = match answer {
             GroupAnswer::Accept => MembershipStatus::Member,
@@ -519,37 +507,15 @@ impl PeerCore {
         if answer == MembershipStatus::Member {
             group_limit(ctx, &records)?;
         }
-        let answer_wire = if answer == MembershipStatus::Member {
-            "accept"
-        } else {
-            "decline"
-        };
-        direct::send(
-            ctx,
-            &entry.body.owner,
-            json!({
-                "type": "haruspex:group-reply",
-                "v": 1,
-                "group_id": entry.body.group_id,
-                "invite_id": invite_id,
-                "answer": answer_wire,
-            }),
-        )
-        .await?;
         let mut next = entry.body.clone();
         next.status = answer;
-        put_membership(
-            ctx,
-            &next,
-            Some(&entry.row),
-            answer == MembershipStatus::Pending,
-        )
-        .await
+        let deleted = answer == MembershipStatus::Pending;
+        reply(ctx, guard, &next, &entry.row, deleted).await
     }
 
     pub async fn leave_group(&self, group_id: &str) -> Result<(), GroupError> {
         let ctx = &self.inner;
-        let _guard = ctx.group_lock.lock().await;
+        let guard = ctx.group_lock.lock().await;
         active(ctx).await?;
         let records = current(ctx).await.map_err(failed)?;
         let mut found = records
@@ -560,18 +526,7 @@ impl PeerCore {
         if found.next().is_some() {
             return Err(GroupError::failed("duplicate group membership"));
         }
-        direct::send(
-            ctx,
-            &entry.body.owner,
-            json!({
-                "type": "haruspex:group-reply",
-                "v": 1,
-                "group_id": group_id,
-                "answer": "leave",
-            }),
-        )
-        .await?;
-        put_membership(ctx, &entry.body, Some(&entry.row), true).await
+        reply(ctx, guard, &entry.body, &entry.row, true).await
     }
 }
 
@@ -610,7 +565,7 @@ pub(super) async fn receive(
             {
                 false
             } else if let Err(limited) =
-                ctx.check_limit(SocialLimitName::PendingInvites, pending_count(&records))
+                ctx.check_limit(SocialLimitName::ReceivedInvites, records.invites.len())
             {
                 // an invitation is not a command: past the limit it is dropped and counted.
                 ctx.finding("group_limit_reached", limited);
@@ -623,6 +578,7 @@ pub(super) async fn receive(
                     card: frame.card.clone(),
                     status: MembershipStatus::Pending,
                     expires_at: frame.expires_at,
+                    device: Some(device.clone()),
                 };
                 store::validate_membership(&body)
                     .map_err(|_| PeerError::Invalid("invalid group membership record"))?;
@@ -747,6 +703,7 @@ pub(super) async fn receive(
     };
     if changed {
         tx.commit().await?;
+        ctx.queue_capture();
         if let Some(row) = notice_entry {
             ctx.add_inbox_entry(row);
         }
@@ -885,12 +842,11 @@ fn group_limit(ctx: &Context, records: &GroupRecords) -> Result<(), LimitReached
 }
 
 fn pending_count(records: &GroupRecords) -> usize {
-    records.invites.len()
-        + records
-            .owned
-            .iter()
-            .map(|entry| entry.body.pending.len())
-            .sum::<usize>()
+    records
+        .owned
+        .iter()
+        .map(|entry| entry.body.pending.len())
+        .sum::<usize>()
 }
 
 async fn current(ctx: &Context) -> Result<GroupRecords, PeerError> {
@@ -985,6 +941,7 @@ async fn put_owned(
     }
     tx.commit().await.map_err(failed)?;
     ctx.changed();
+    ctx.queue_capture();
     Ok(())
 }
 
@@ -1013,24 +970,36 @@ async fn put_membership(
     }
     tx.commit().await.map_err(failed)?;
     ctx.changed();
+    ctx.queue_capture();
     Ok(())
 }
 
-async fn notify(
-    ctx: &Context,
-    group_id: &str,
-    peers: &[PeerKey],
-    notice: GroupNoticeKind,
-) -> Result<(), GroupError> {
+/// queues a notice for each member; the notice says what the group is when it goes out, so a
+/// member who already has one waiting gets nothing new. unreachable when a member missed the
+/// first attempt; the outbox keeps retrying.
+async fn notify(ctx: &Arc<Context>, group_id: &str, peers: &[PeerKey]) -> Result<(), GroupError> {
+    let waiting = ctx.outbox_active(NOTICE_OUTBOX).await.map_err(failed)?;
     let mut missed = 0;
     for peer in peers {
-        let frame = json!({
-            "type": "haruspex:group-notice",
-            "v": 1,
-            "group_id": group_id,
-            "notice": notice,
-        });
-        if direct::send(ctx, peer, frame).await.is_err() {
+        if waiting.iter().any(|item| {
+            item.status == OutboxStatus::Waiting
+                && item.target == *peer
+                && item.payload_ref == group_id
+        }) {
+            missed += 1;
+            continue;
+        }
+        let draft = OutboxDraft {
+            id: ctx.options.ids.next(NOTICE_OUTBOX),
+            kind: NOTICE_OUTBOX.into(),
+            target: peer.clone(),
+            payload_ref: group_id.into(),
+            expires_at: None,
+        };
+        let delivered = enqueue(ctx, draft, None, ())
+            .await
+            .is_ok_and(|item| item.status == OutboxStatus::Delivered);
+        if !delivered {
             missed += 1;
         }
     }
@@ -1041,6 +1010,183 @@ async fn notify(
             GroupErrorCode::Unreachable,
             format!("group changed locally; notice did not reach {missed} member(s)"),
         ))
+    }
+}
+
+/// a membership write staged with a queued item: the body, the row it replaces, and whether it is
+/// a tombstone.
+type Staged<'a> = (&'a Membership, &'a OpaqueSocialRecord, bool);
+
+/// inserts the item (and the staged write) in one transaction, releases `held` (the group lock),
+/// then makes the first attempt.
+async fn enqueue(
+    ctx: &Arc<Context>,
+    draft: OutboxDraft,
+    stage: Option<Staged<'_>>,
+    held: impl Send,
+) -> Result<OutboxItem, PeerError> {
+    ctx.outbox_start().await?;
+    let mut tx = ctx.options.store.begin().await?;
+    let staged = async {
+        let item = ctx.outbox_insert(tx.as_mut(), draft).await?;
+        if let Some((body, previous, deleted)) = stage {
+            stage_membership(ctx, tx.as_mut(), body, previous, deleted).await?;
+        }
+        Ok::<_, PeerError>(item)
+    }
+    .await;
+    let item = match staged {
+        Ok(item) => {
+            tx.commit().await?;
+            item
+        }
+        Err(error) => {
+            tx.rollback().await;
+            return Err(error);
+        }
+    };
+    if stage.is_some() {
+        ctx.changed();
+        ctx.queue_capture();
+    }
+    drop(held);
+    ctx.outbox_committed(item).await
+}
+
+async fn stage_membership(
+    ctx: &Context,
+    tx: &mut dyn SocialTransaction,
+    body: &Membership,
+    previous: &OpaqueSocialRecord,
+    deleted: bool,
+) -> Result<(), PeerError> {
+    store::validate_membership(body)
+        .map_err(|_| PeerError::Invalid("invalid group membership record"))?;
+    let id = store::membership_id(&body.owner, &body.invite_id);
+    store::put(
+        tx,
+        store::MEMBERSHIP_KIND,
+        &id,
+        body,
+        Some(previous),
+        ctx.options.clock.now(),
+        deleted,
+    )
+    .await
+}
+
+/// answers the owner through the outbox; the reply says what the membership is when it goes out.
+/// leaving while the accept still waits never reached the owner, so it becomes a decline.
+async fn reply(
+    ctx: &Arc<Context>,
+    held: impl Send,
+    body: &Membership,
+    previous: &OpaqueSocialRecord,
+    deleted: bool,
+) -> Result<(), GroupError> {
+    direct::require_friend(ctx, &body.owner).await?;
+    let id = store::membership_id(&body.owner, &body.invite_id);
+    let waiting = ctx.outbox_active(REPLY_OUTBOX).await.map_err(failed)?;
+    if waiting.iter().any(|item| {
+        item.status == OutboxStatus::Waiting && item.target == body.owner && item.payload_ref == id
+    }) {
+        let mut next = body.clone();
+        if deleted {
+            next.status = MembershipStatus::Pending;
+        }
+        return put_membership(ctx, &next, Some(previous), deleted).await;
+    }
+    let draft = OutboxDraft {
+        id: ctx.options.ids.next(REPLY_OUTBOX),
+        kind: REPLY_OUTBOX.into(),
+        target: body.owner.clone(),
+        payload_ref: id,
+        expires_at: None,
+    };
+    let sent = enqueue(ctx, draft, Some((body, previous, deleted)), held)
+        .await
+        .map_err(outbox_error)?;
+    if sent.status != OutboxStatus::Failed {
+        return Ok(());
+    }
+    Err(match sent.last_error.as_deref() {
+        Some("unsupported") => GroupError::unsupported(),
+        Some("not_a_friend") => GroupError::not_a_friend(),
+        Some(reason) => GroupError::failed(reason),
+        None => GroupError::failed("group answer was not delivered"),
+    })
+}
+
+fn delivery(result: Result<(), GroupError>) -> OutboxDelivery {
+    match result {
+        Ok(()) => OutboxDelivery::Accepted,
+        Err(error) if error.code == GroupErrorCode::Unreachable => {
+            OutboxDelivery::Retry("unreachable".into())
+        }
+        Err(error) => OutboxDelivery::Fail(error.code.as_str().into()),
+    }
+}
+
+#[async_trait]
+impl OutboxHandler for NoticeOutbox {
+    async fn send(&self, ctx: &Context, item: &OutboxItem) -> OutboxDelivery {
+        // the group as it stands now: retries and repeated changes collapse into one notice.
+        let group = async {
+            let mut tx = ctx.options.store.begin().await?;
+            let group = store::owned_any(tx.as_mut(), &item.payload_ref).await;
+            tx.rollback().await;
+            group
+        }
+        .await;
+        let notice = match group {
+            Err(error) => return OutboxDelivery::Retry(error.to_string()),
+            Ok(Some(group)) if group.row.deleted_at.is_none() => {
+                if group.body.members.contains(&item.target) {
+                    GroupNoticeKind::Updated {
+                        card: group.body.card,
+                    }
+                } else {
+                    GroupNoticeKind::Removed {}
+                }
+            }
+            Ok(_) => GroupNoticeKind::Deleted {},
+        };
+        let frame = json!({
+            "type": "haruspex:group-notice", "v": 1, "group_id": item.payload_ref, "notice": notice,
+        });
+        match direct::send(ctx, &item.target, frame, None).await {
+            // a member who is no longer a friend or cannot take groups has nothing left to hear.
+            Err(error) if error.code != GroupErrorCode::Unreachable => OutboxDelivery::Cancelled,
+            result => delivery(result),
+        }
+    }
+}
+
+#[async_trait]
+impl OutboxHandler for ReplyOutbox {
+    async fn send(&self, ctx: &Context, item: &OutboxItem) -> OutboxDelivery {
+        let found = match current(ctx).await {
+            Ok(records) => records.all_memberships.into_iter().find(|entry| {
+                entry.row.id.as_str() == item.payload_ref && entry.body.owner == item.target
+            }),
+            Err(error) => return OutboxDelivery::Retry(error.to_string()),
+        };
+        let Some(store::Entry { row, body }) = found else {
+            return OutboxDelivery::Cancelled;
+        };
+        let gone = row.deleted_at.is_some();
+        let frame = match (body.status, gone) {
+            (MembershipStatus::Member, true) => json!({
+                "type": "haruspex:group-reply", "v": 1, "group_id": body.group_id, "answer": "leave",
+            }),
+            (MembershipStatus::Member, false) | (MembershipStatus::Pending, true) => json!({
+                "type": "haruspex:group-reply", "v": 1, "group_id": body.group_id,
+                "invite_id": body.invite_id,
+                "answer": if gone { "decline" } else { "accept" },
+            }),
+            (MembershipStatus::Pending, false) => return OutboxDelivery::Cancelled,
+        };
+        delivery(direct::send(ctx, &body.owner, frame, body.device.as_ref()).await)
     }
 }
 

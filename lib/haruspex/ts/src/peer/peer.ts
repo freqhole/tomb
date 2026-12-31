@@ -34,7 +34,7 @@ export type { PeerShares, ShareCounts, ShareDraft, ShareFailure, ShareFilter, Sh
 export {
   backupCatalogKey, type BackupEnabled, type BackupReason, type BackupReasonCode, type BackupRestored, type BackupResult,
   type BackupDatasetUsage, type BackupHubUsage, type BackupState, type BackupStatus, type BackupUsage, type PeerBackup,
-  type PrfUnavailable,
+  type PrfUnavailable, type BackupExportSummary, type BackupFile, type BackupImported, type BackupScope, type RecoveryCodeState,
 } from "./backup.js";
 export type {
   InboxCounts, InboxEntry, InboxEntryState, InboxFilter, InboxKind, InboxListOptions, InboxListSource, InboxMessage,

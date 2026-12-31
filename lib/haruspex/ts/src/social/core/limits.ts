@@ -8,7 +8,7 @@
 // | friends             | 1000    | 1     | 5000    | decision taken; ceiling is the device link bundle (5000 edges) |
 // | groups              | 64      | 1     | 256     | the group limit; groups owned plus groups joined            |
 // | groupMembers        | 256     | 1     | 256     | members plus pending invites of one owned group (record)    |
-// | pendingInvites      | 32      | 1     | 32      | invites received plus invites sent and unanswered (record)  |
+// | pendingInvites      | 32      | 1     | 32      | invites sent from owned groups and unanswered (record)      |
 // | pendingRequests     | 100     | 1     | 1000    | the pending request cap; past it the oldest is ignored      |
 // | tagsPerFriend       | 16      | 1     | 16      | tags on one friend (record)                                 |
 // | tags                | 64      | 1     | 256     | decision taken; distinct tags over all friends              |
@@ -18,8 +18,9 @@
 // | chatText            | 4000    | 1     | 4000    | characters in one chat message (record)                     |
 // | chatPending         | 200     | 1     | 200     | chat messages queued unsent in one thread                   |
 // | chatThreads         | 1000    | 1     | 5000    | chat threads kept; the same numbers as friends              |
-// | outboxPending       | 500     | 1     | 500     | local requests waiting to be delivered                      |
+// | outboxPending       | 500     | 1     | 500     | waiting requests; a friend's first one is outside it        |
 // | outboxPerTarget     | 50      | 1     | 50      | local requests waiting on one target identity               |
+// | receivedInvites     | 32      | 1     | 256     | group invitations received and not answered                 |
 
 export interface SocialLimits {
   readonly friends: number;
@@ -37,6 +38,7 @@ export interface SocialLimits {
   readonly chatThreads: number;
   readonly outboxPending: number;
   readonly outboxPerTarget: number;
+  readonly receivedInvites: number;
   /** days from resolution before accepted, declined and ignored requests are cleared. */
   readonly resolvedRequestRetentionDays: number;
   /** days from the last explicit ignore before the identity can send new requests again. */
@@ -51,7 +53,7 @@ export const DEFAULT_SOCIAL_LIMITS: SocialLimits = {
   friends: 1000, groups: 64, groupMembers: 256, pendingInvites: 32, pendingRequests: 100,
   tagsPerFriend: 16, tags: 64, inboxItems: 500, shares: 200, notificationDisplay: 99,
   chatText: 4000, chatPending: 200, chatThreads: 1000,
-  outboxPending: 500, outboxPerTarget: 50,
+  outboxPending: 500, outboxPerTarget: 50, receivedInvites: 32,
   resolvedRequestRetentionDays: 90, ignoredIdentityRetentionDays: 365,
 };
 
@@ -71,6 +73,7 @@ export const SOCIAL_LIMIT_BOUNDS: { readonly [Name in SocialLimitName]: { readon
   chatThreads: { min: 1, max: 5000 },
   outboxPending: { min: 1, max: 500 },
   outboxPerTarget: { min: 1, max: 50 },
+  receivedInvites: { min: 1, max: 256 },
   resolvedRequestRetentionDays: { min: 1, max: 3650 },
   ignoredIdentityRetentionDays: { min: 1, max: 3650 },
 };
@@ -80,6 +83,7 @@ export interface SocialLimitCounts {
   readonly friends: number;
   readonly groups: number;
   readonly pendingInvites: number;
+  readonly receivedInvites: number;
   readonly pendingRequests: number;
   readonly tags: number;
 }

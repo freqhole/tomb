@@ -507,23 +507,28 @@ async fn chat_status_updates_preserve_other_marks() {
     records::put_marks(tx.as_mut(), "message", &marks, None, now)
         .await
         .unwrap();
+    let held = ["garden".to_owned()];
     assert!(
-        records::put_status(tx.as_mut(), "message", ChatMessageStatus::Sent, now)
+        records::put_status(tx.as_mut(), "message", ChatMessageStatus::Sent, &held, now)
             .await
             .unwrap()
     );
     assert!(
-        !records::put_status(tx.as_mut(), "message", ChatMessageStatus::Sent, now)
+        !records::put_status(tx.as_mut(), "message", ChatMessageStatus::Sent, &held, now)
             .await
             .unwrap()
     );
+    assert!(records::put_status(
+        tx.as_mut(),
+        "message",
+        ChatMessageStatus::Delivered,
+        &[],
+        now
+    )
+    .await
+    .unwrap());
     assert!(
-        records::put_status(tx.as_mut(), "message", ChatMessageStatus::Delivered, now)
-            .await
-            .unwrap()
-    );
-    assert!(
-        !records::put_status(tx.as_mut(), "message", ChatMessageStatus::Failed, now)
+        !records::put_status(tx.as_mut(), "message", ChatMessageStatus::Failed, &[], now)
             .await
             .unwrap()
     );
@@ -532,6 +537,7 @@ async fn chat_status_updates_preserve_other_marks() {
         .unwrap()
         .unwrap();
     assert_eq!(marks.status, Some(ChatMessageStatus::Delivered));
+    assert_eq!(marks.held_by, held);
     assert_eq!(marks.quotes["reply"], "untrusted quote");
     assert!(tx
         .load_opaque(

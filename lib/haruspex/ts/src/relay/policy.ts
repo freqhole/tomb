@@ -4,6 +4,7 @@
 
 import type { PeerKey } from "../identity/index.js";
 import type { UnixMillis } from "../social/core/primitives.js";
+import { MAX_HELD_PER_APP, MAX_HELD_PER_APPLICANT } from "./admission/holding.js";
 import type {
   RelayItem, RelayLocator, RelayPolicy, RelayPutResult, RelayRefusal, RelaySlotBinding, RelayVerifiedProof,
 } from "./ports.js";
@@ -77,6 +78,46 @@ export function heldExpiry(item: RelayItem, policy: RelayPolicy): UnixMillis {
 /** oldest first, ties by id, as the idb target index orders them. */
 export const oldestFirst = (a: RelayItem, b: RelayItem): number =>
   a.receivedAt - b.receivedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** a held request copy as the admission caps count it: the app it is for and who deposited it. */
+export interface HeldAdmission {
+  readonly target: RelayItem["target"];
+  readonly id: string;
+  readonly expiresAt: UnixMillis;
+  readonly app: string;
+  readonly applicant: PeerKey;
+}
+
+/** the hub's caps on held request copies, given the live copies for the app and those from the applicant. */
+export function admissionRefusal(forApp: number, fromApplicant: number): RelayRefusal | undefined {
+  if (forApp >= MAX_HELD_PER_APP) return "too_many_for_target";
+  if (fromApplicant >= MAX_HELD_PER_APPLICANT) return "too_many_from_peer";
+  return undefined;
+}
+
+/**
+ * the admission rules a store applies before its normal put: a live held id is a duplicate for
+ * the same app and applicant, `bad_proof` otherwise; then the per-app and per-applicant caps.
+ * undefined: go on with the normal put.
+ */
+export function checkAdmission(
+  held: Iterable<HeldAdmission>, item: RelayItem, app: string, applicant: PeerKey,
+): RelayPutResult | undefined {
+  let forApp = 0;
+  let fromApplicant = 0;
+  for (const other of held) {
+    if (other.target !== item.target || other.expiresAt <= item.receivedAt) continue;
+    if (other.id === item.id) {
+      return other.app === app && other.applicant === applicant
+        ? { kind: "duplicate" } : { kind: "refused", reason: "bad_proof" };
+    }
+    if (other.app !== app) continue;
+    forApp += 1;
+    if (other.applicant === applicant) fromApplicant += 1;
+  }
+  const reason = admissionRefusal(forApp, fromApplicant);
+  return reason === undefined ? undefined : { kind: "refused", reason };
+}
 
 /** a bound slot names a locator; any other target is a caller bug, not a refusal. */
 export function boundLocator(item: RelayItem): RelayLocator {

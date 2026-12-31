@@ -8,6 +8,7 @@
 .hx-security-devices h3, .hx-security-flow h2, .hx-security-flow p { margin: 0; overflow-wrap: anywhere; }
 .hx-security-device__icon { display: grid; place-items: center; inline-size: 2.5rem; block-size: 2.5rem; border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); color: var(--hx-accent); }
 .hx-security-device { display: flex; align-items: center; gap: var(--hx-space-3); min-inline-size: 0; }
+.hx-security-device__recovery > div { flex: 1; min-inline-size: 0; }
 .hx-security-devices__footer { position: sticky; inset-block-end: 0; z-index: var(--hx-layer-sticky); padding-block: var(--hx-space-3); background: var(--hx-surface-panel); }
 .hx-security-device__name { display: grid; gap: var(--hx-space-2); min-inline-size: 0; }
 .hx-security-flow label:not([data-hxp]) { display: grid; gap: var(--hx-space-2); min-inline-size: 0; }

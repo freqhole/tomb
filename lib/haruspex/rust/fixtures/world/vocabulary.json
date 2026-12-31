@@ -67,6 +67,63 @@
         "additionalProperties": false
       }
     },
+    "/approve-access": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "app": { "type": "string" },
+          "from": { "type": "string" },
+          "role": { "type": "string", "enum": ["viewer", "member"] }
+        },
+        "required": ["app", "from"],
+        "additionalProperties": false
+      }
+    },
+    "/deny-access": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "app": { "type": "string" },
+          "from": { "type": "string" }
+        },
+        "required": ["app", "from"],
+        "additionalProperties": false
+      }
+    },
+    "/invite-link": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "app": { "type": "string" },
+          "uses": { "type": "integer", "minimum": 0 },
+          "role": { "type": "string", "enum": ["viewer", "member"] }
+        },
+        "required": ["app"],
+        "additionalProperties": false
+      }
+    },
+    "/remove-member": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "app": { "type": "string" },
+          "member": { "type": "string" }
+        },
+        "required": ["app", "member"],
+        "additionalProperties": false
+      }
+    },
+    "/leave-app": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "authority": { "type": "string" },
+          "app": { "type": "string" }
+        },
+        "required": ["authority", "app"],
+        "additionalProperties": false
+      }
+    },
     "/mode": {
       "args": {
         "type": "object",

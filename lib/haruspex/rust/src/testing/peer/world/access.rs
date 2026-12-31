@@ -9,34 +9,55 @@ use uuid::Uuid;
 
 use crate::{
     acl::{
-        AdmissionClaim, AdmissionEntry, AdmissionReceipt, Resource, ResourceHost, ResourcePolicy,
-        Role, RoleGrant, Subject,
+        AdmissionClaim, AdmissionEntry, AdmissionHostKey, AdmissionReceipt, Resource, ResourceHost,
+        ResourcePolicy, Role, RoleGrant, Subject,
     },
     error::StoreError,
     identity::PeerKey,
     inbox::read_model::InboxCounts,
+    invite::{policy::InviteUsage, AppInviteAnswer, AppInviteStatus},
     knock::{KnockDecision, KnockStatus, KnockStore},
-    peer::{AppExtensions, ConsentAccess, KnockAnswerOptions, PeerCore, PeerError},
+    peer::{AppExtensions, ConsentAccess, InviteInput, KnockAnswerOptions, PeerCore, PeerError},
     protocol::kinds::knock::WireKnockScope,
     record::ExtRegistry,
 };
 
 use super::{cast_key, display, match_refusal, CastName, CoreScenarioPeer, Fields};
 
+/// pending incoming app knocks, optionally for one app and one requester key text.
+pub(crate) fn pending_knocks<'a>(
+    rows: &'a [crate::knock::KnockRecord],
+    app: Option<&'a str>,
+    from: Option<&'a str>,
+) -> impl Iterator<Item = &'a crate::knock::KnockRecord> + 'a {
+    rows.iter().filter(move |row| {
+        let metadata = |field: &str| {
+            row.metadata
+                .as_ref()
+                .and_then(|metadata| metadata[field].as_str())
+        };
+        row.status == KnockStatus::Pending
+            && app.is_none_or(|app| metadata("app") == Some(app))
+            && from.is_none_or(|from| row.node_id == from || metadata("identity") == Some(from))
+    })
+}
+
 #[derive(Default)]
 struct ResourceState {
     policies: HashMap<Resource, ResourcePolicy>,
     grants: HashMap<(Resource, String), RoleGrant>,
     ledger: HashMap<(String, String, &'static str, String), AdmissionEntry>,
+    admission_keys: HashMap<String, AdmissionHostKey>,
+    invites: HashMap<(Resource, String), (Role, InviteUsage)>,
 }
 
-pub(super) struct FixtureResourceHost {
+pub(crate) struct FixtureResourceHost {
     state: tokio::sync::Mutex<ResourceState>,
     knocks: Arc<crate::knock::MemoryKnockStore>,
 }
 
 impl FixtureResourceHost {
-    pub(super) fn new(
+    pub(crate) fn new(
         policies: &BTreeMap<String, ResourcePolicy>,
         blocked: &BTreeMap<String, Vec<CastName>>,
         removed: &BTreeMap<String, Vec<CastName>>,
@@ -77,6 +98,8 @@ impl FixtureResourceHost {
                     .collect(),
                 grants,
                 ledger: HashMap::new(),
+                admission_keys: HashMap::new(),
+                invites: HashMap::new(),
             }),
             knocks,
         })
@@ -90,6 +113,134 @@ impl FixtureResourceHost {
             .iter()
             .map(|((resource, identity), grant)| (resource.clone(), identity.clone(), grant.role))
             .collect()
+    }
+
+    async fn create_invite(&self, app: &str, code: &str, role: Role, usage: InviteUsage) {
+        let mut state = self.state.lock().await;
+        let key = (Resource::app(app.to_owned()), code.to_owned());
+        state.invites.insert(key, (role, usage));
+    }
+
+    /// an explicit admin grant: lets `identity` in at `role` with no knock and no invite.
+    async fn add_member(
+        &self,
+        app: &str,
+        identity: String,
+        role: Role,
+        now: i64,
+    ) -> Result<(), String> {
+        let mut state = self.state.lock().await;
+        let resource = Resource::app(app.to_owned());
+        if !state.policies.contains_key(&resource) {
+            return Err("app is not hosted here".to_owned());
+        }
+        let key = (resource.clone(), identity);
+        match state.grants.get(&key) {
+            Some(grant) if grant.role == Role::Blocked => {
+                return Err("blocked identity cannot be added".to_owned());
+            }
+            // an existing live grant stays as it is, so a repeated add changes nothing.
+            Some(grant) if grant.removed_at.is_none() && grant.role >= Role::Viewer => {
+                return Ok(());
+            }
+            _ => {}
+        }
+        state.grants.insert(
+            key,
+            RoleGrant {
+                subject: Subject::Identity {
+                    identity_id: Uuid::new_v4(),
+                },
+                resource,
+                role,
+                granted_by: "fixture-admin".to_owned(),
+                granted_at: now,
+                expires_at: None,
+                removed_at: None,
+            },
+        );
+        Ok(())
+    }
+
+    /// marks a live grant removed, as the host admin would; a later redeem or knock sees it.
+    async fn remove_member(&self, app: &str, identity: String, now: i64) -> Result<(), String> {
+        let mut state = self.state.lock().await;
+        let grant = state
+            .grants
+            .get_mut(&(Resource::app(app.to_owned()), identity))
+            .filter(|grant| grant.removed_at.is_none() && grant.role >= Role::Viewer)
+            .ok_or("no live member to remove")?;
+        grant.removed_at = Some(now);
+        Ok(())
+    }
+
+    /// the sqlite `answer_on` order, in memory: no unknown, blocked or removed caller learns
+    /// anything, a live member at the code's role joins without a use, then the code's state.
+    async fn answer_invite(
+        &self,
+        resource: &Resource,
+        code: &str,
+        caller: &PeerKey,
+        now: i64,
+        redeem: bool,
+    ) -> Result<AppInviteAnswer, StoreError> {
+        let Ok(caller) = caller.canonical_text() else {
+            return Ok(AppInviteAnswer::unavailable());
+        };
+        let mut state = self.state.lock().await;
+        let Some((role, usage)) = state
+            .invites
+            .get(&(resource.clone(), code.to_owned()))
+            .copied()
+        else {
+            return Ok(AppInviteAnswer::unavailable());
+        };
+        let key = (resource.clone(), caller);
+        let standing = state.grants.get(&key);
+        if !state.policies.contains_key(resource)
+            || standing
+                .is_some_and(|grant| grant.role == Role::Blocked || grant.removed_at.is_some())
+        {
+            return Ok(AppInviteAnswer::unavailable());
+        }
+        let joined = |role| AppInviteAnswer {
+            status: AppInviteStatus::Joined,
+            role: Some(role),
+            expires_at: None,
+            bound: false,
+        };
+        if let Some(live) = standing
+            .filter(|grant| grant.expires_at.is_none_or(|at| at > now) && grant.role >= role)
+        {
+            return Ok(joined(live.role));
+        }
+        let status = AppInviteStatus::from(usage.availability(now));
+        if !redeem || status != AppInviteStatus::Available {
+            return Ok(AppInviteAnswer {
+                status,
+                role: Some(role),
+                expires_at: usage.expires_at,
+                bound: false,
+            });
+        }
+        if let Some((_, usage)) = state.invites.get_mut(&(resource.clone(), code.to_owned())) {
+            usage.use_count += 1;
+        }
+        state.grants.insert(
+            key,
+            RoleGrant {
+                subject: Subject::Identity {
+                    identity_id: Uuid::new_v4(),
+                },
+                resource: resource.clone(),
+                role,
+                granted_by: format!("invite:{code}"),
+                granted_at: now,
+                expires_at: None,
+                removed_at: None,
+            },
+        );
+        Ok(joined(role))
     }
 }
 
@@ -136,6 +287,60 @@ impl ResourceHost for FixtureResourceHost {
             entry.full |= claim.full;
         }
         Ok(())
+    }
+
+    async fn admission_key(&self, app: &str) -> Result<Option<AdmissionHostKey>, StoreError> {
+        Ok(self.state.lock().await.admission_keys.get(app).cloned())
+    }
+
+    async fn rotate_admission_key(
+        &self,
+        key: &AdmissionHostKey,
+        _now_ms: i64,
+    ) -> Result<(), StoreError> {
+        let mut state = self.state.lock().await;
+        if state
+            .admission_keys
+            .get(&key.app)
+            .is_some_and(|held| held.generation >= key.generation)
+        {
+            return Err(StoreError::Conflict(
+                "stale admission key generation".to_owned(),
+            ));
+        }
+        state.admission_keys.insert(key.app.clone(), key.clone());
+        Ok(())
+    }
+
+    async fn inspect_invite(
+        &self,
+        resource: &Resource,
+        code: &str,
+        caller: &PeerKey,
+        now: i64,
+    ) -> Result<AppInviteAnswer, StoreError> {
+        self.answer_invite(resource, code, caller, now, false).await
+    }
+
+    async fn redeem_invite(
+        &self,
+        resource: &Resource,
+        code: &str,
+        caller: &PeerKey,
+        now: i64,
+    ) -> Result<AppInviteAnswer, StoreError> {
+        self.answer_invite(resource, code, caller, now, true).await
+    }
+
+    async fn redeem_invite_for_device(
+        &self,
+        resource: &Resource,
+        code: &str,
+        caller: &PeerKey,
+        _device: &PeerKey,
+        now: i64,
+    ) -> Result<AppInviteAnswer, StoreError> {
+        self.answer_invite(resource, code, caller, now, true).await
     }
 
     async fn policy(&self, resource: &Resource) -> Result<ResourcePolicy, StoreError> {
@@ -337,6 +542,14 @@ pub(super) fn is_command(command: &str) -> bool {
             | "writeExt"
             | "setAppActivity"
             | "setAppStatus"
+            | "createInvite"
+            | "redeemInvite"
+            | "removeMember"
+            | "addMember"
+            | "notifyAdded"
+            | "probeAdded"
+            | "leaveApp"
+            | "checkAccess"
     )
 }
 
@@ -391,21 +604,13 @@ impl CoreScenarioPeer {
             }
             "answerKnock" => {
                 let app = args.get("app").and_then(Value::as_str);
-                let id = core
-                    .snapshot()
-                    .await
-                    .map_err(display)?
-                    .knocks_in
-                    .iter()
-                    .find(|row| {
-                        row.status == KnockStatus::Pending
-                            && app.is_none_or(|app| {
-                                row.metadata
-                                    .as_ref()
-                                    .and_then(|metadata| metadata["app"].as_str())
-                                    == Some(app)
-                            })
-                    })
+                let from = args
+                    .get("from")
+                    .map(|_| key("from")?.canonical_text().map_err(display))
+                    .transpose()?;
+                let snapshot = core.snapshot().await.map_err(display)?;
+                let id = pending_knocks(&snapshot.knocks_in, app, from.as_deref())
+                    .next()
                     .ok_or("no pending knock")?
                     .id;
                 let decision = serde_json::from_value(input("decision")).map_err(display)?;
@@ -431,6 +636,106 @@ impl CoreScenarioPeer {
                     return match_refusal(refused, &actual);
                 }
                 result.map_err(display)?;
+            }
+            "addMember" | "notifyAdded" => {
+                let app = string("app")?;
+                let member = key("member")?;
+                if command == "addMember" {
+                    let host = self
+                        .options
+                        .resource_host
+                        .as_ref()
+                        .ok_or("peer hosts no fixture resources")?;
+                    let role = match args.get("role") {
+                        Some(role) => serde_json::from_value(role.clone()).map_err(display)?,
+                        None => Role::Viewer,
+                    };
+                    let now = self.options.clock.now().get();
+                    let identity = member.canonical_text().map_err(display)?;
+                    host.add_member(app, identity, role, now / 1000).await?;
+                }
+                let queued = core
+                    .access()
+                    .notify_app_added(&member, app)
+                    .await
+                    .map_err(display)?;
+                if let Some(expected) = args.get("queued").and_then(Value::as_bool) {
+                    if queued != expected {
+                        return Err(format!("expected queued {expected}, got {queued}"));
+                    }
+                }
+            }
+            "probeAdded" => {
+                let claim = match args.get("claim") {
+                    Some(_) => key("claim")?,
+                    None => self.options.signer.key().clone(),
+                };
+                let reply = super::probe::added(
+                    &self.network,
+                    self.options.signer.key(),
+                    &key("to")?,
+                    &claim,
+                    string("app")?,
+                    self.options.clock.now().get(),
+                )
+                .await?;
+                *self.relay_reply.lock().await = Some(reply);
+            }
+            "createInvite" | "removeMember" => {
+                let host = self
+                    .options
+                    .resource_host
+                    .as_ref()
+                    .ok_or("peer hosts no fixture resources")?;
+                let now = self.options.clock.now().get();
+                if command == "removeMember" {
+                    let member = key("member")?.canonical_text().map_err(display)?;
+                    return host.remove_member(string("app")?, member, now / 1000).await;
+                }
+                let role = match args.get("role") {
+                    Some(role) => serde_json::from_value(role.clone()).map_err(display)?,
+                    None => Role::Viewer,
+                };
+                let usage = InviteUsage {
+                    is_active: true,
+                    expires_at: args
+                        .get("ttlMs")
+                        .and_then(Value::as_i64)
+                        .map(|ttl| (now + ttl) / 1000),
+                    max_uses: args.get("uses").and_then(Value::as_i64).unwrap_or(0),
+                    use_count: 0,
+                };
+                host.create_invite(string("app")?, string("code")?, role, usage)
+                    .await;
+            }
+            "redeemInvite" => {
+                let input = InviteInput::new(
+                    key("at")?,
+                    string("app")?.to_owned(),
+                    string("code")?.to_owned(),
+                );
+                let actual = json!(core.invites().redeem(input).await.map_err(display)?);
+                let mut expected = json!({ "status": string("result")? });
+                if let Some(role) = args.get("role") {
+                    expected["role"] = role.clone();
+                }
+                if !super::super::runner::matches(&expected, &actual) {
+                    return Err(format!("expected invite {expected}, got {actual}"));
+                }
+            }
+            "leaveApp" => {
+                let result = core.leave_app(&key("at")?, string("app")?).await;
+                return super::refusal(result, args);
+            }
+            "checkAccess" => {
+                let request = json!({"method": "access_check_app", "params": {
+                    "authority": key("at")?.canonical_text().map_err(display)?,
+                    "app": string("app")?,
+                }});
+                let actual = crate::peer::bridge_handle(core, request).await;
+                if actual["value"] != input("result") {
+                    return Err(format!("expected access {}, got {actual}", input("result")));
+                }
             }
             "requestConsent" => {
                 let relay = args
@@ -583,5 +888,10 @@ pub(super) fn view(snapshot: &crate::peer::PeerSnapshot, now: i64) -> Value {
         "knocksOut": snapshot.knocks_out.iter().map(|row| row.status).collect::<Vec<_>>(),
         "inboxKnocks": count("knock"),
         "inboxOutcomes": count("knock-outcome"),
+        "inboxAdded": count("app-added"),
+        "joinedApps": snapshot.joined_apps.iter().map(|row| json!({
+            "authority": super::name_of(&row.authority).unwrap_or_default(),
+            "app": row.app,
+        })).collect::<Vec<_>>(),
     })
 }

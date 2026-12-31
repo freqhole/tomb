@@ -5,23 +5,45 @@ import { buildSealedChatWorld } from "../../testing/peer/chat/sealed.js";
 import { expectDeclaredNotices, previousPeers } from "../../testing/peer/declared.js";
 import { buildDeviceWorld } from "../../testing/peer/device-world.js";
 import { hasResourceSetup } from "../../testing/peer/resource-host.js";
-import { expectScenarioPasses, parseDeviceScenario, parseScenario, runScenario, settleScenario } from "../../testing/peer/scenario.js";
+import { expandScenario, expectScenarioPasses, parseDeviceScenario, parseScenario, runScenario, settleScenario, variationsToRun, varyScenario } from "../../testing/peer/scenario.js";
 import { buildAddressWorld, buildWorld } from "../../testing/peer/world.js";
 import { makeStore, setupKnockStoreTestEnvironment } from "../../testing/knock/idb.test-helpers.js";
 import { cast } from "../../testing/peer/cast.js";
 import type { DeclaredScenario } from "../../testing/peer/declared.js";
-import type { CastAddress, CastName } from "../../testing/peer/types.js";
+import type { CastAddress, CastName, Scenario } from "../../testing/peer/types.js";
 
 const scenarioDir = new URL("../../../../rust/fixtures/scenarios/", import.meta.url);
 const files = (dir: string) => readdirSync(new URL(`${dir}/`, scenarioDir))
   .filter((name) => name.endsWith(".json")).sort().map((name) => `${dir}/${name}`);
+const readJson = (file: string): unknown => JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8"));
+const readBlock = (name: string): unknown => {
+  try {
+    return readJson(`blocks/${name}.json`);
+  } catch {
+    throw new Error(`unknown block ${name}`);
+  }
+};
+/** a fixture with its `use` blocks spelled out, then the variation named in a `file [variation]` case label. */
+function load(label: string): unknown {
+  const [file, variation] = label.split(" [");
+  const raw = expandScenario(readJson(file), readBlock);
+  return variation === undefined ? raw : varyScenario(raw, variation.slice(0, -1));
+}
+/** each file plus a case per variation it lists or `HARUSPEX_VARIATIONS` names; unsupported or ill-fitting ones are skipped with their reason. */
+function cases(list: string[]): string[] {
+  return list.flatMap((file) => {
+    const raw = expandScenario(readJson(file), readBlock);
+    return [file, ...variationsToRun(raw as Scenario, process.env.HARUSPEX_VARIATIONS).flatMap(({ name, unsupported }) => {
+      const varied = unsupported ?? varyScenario(raw, name);
+      if (typeof varied !== "string") return [`${file} [${name}]`];
+      it.skip(`${file} [${name}]: ${varied}`);
+      return [];
+    })];
+  });
+}
 const retry = "devices/unverified-duplicate-gets-no-reply.json";
 const groupDevices = "groups/group-device-authority.json";
-const backupDevices = "backup/erase-device-retracts-backup.json";
-const relayProfile = "relay/shared-app-learned-from-profile.json";
-const rustOnlyRelayScenarios = new Set([
-  "relay/backup-needs-a-role.json", "relay/refuses-non-member.json", "relay/hold-for-nobody.json",
-]);
+const backupDevices = ["backup/erase-device-retracts-backup.json", "backup/backup-app-copies.json"];
 const needsDeviceWorld = ({ cast, peers }: DeclaredScenario<CastAddress>) =>
   cast.some(name => name.includes(".") || hasResourceSetup(peers?.[name]));
 
@@ -81,8 +103,8 @@ describe("shared access scenarios", () => {
       await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
     }
   });
-  it.each(files("access"))("%s", async (file) => {
-    const scenario = parseDeviceScenario(normalizeRelayFixture(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8"))));
+  it.each(cases(files("access")))("%s", async (file) => {
+    const scenario = parseDeviceScenario(normalizeRelayFixture(load(file)));
     const world = needsDeviceWorld(scenario) ? await buildDeviceWorld(scenario)
       : buildAddressWorld(scenario.cast, previousPeers(scenario), scenario.peers, (name) => {
         const extensions = new Map<string, unknown>([["hello_music", "fixture"]]);
@@ -104,8 +126,10 @@ describe("shared access scenarios", () => {
 });
 
 describe.skipIf(!inject("sealWasm"))("shared sealed chat scenarios through the real seal manager", () => {
-  it.each([...files("chat/sealed"), relayProfile])("%s", async (file) => {
-    const scenario = parseDeviceScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
+  // the real seal manager is wasm-bound and the circle scenario takes about 2s alone, so the default
+  // 5s timeout flakes when the full suite loads the machine.
+  it.each(cases([...files("chat/sealed"), ...files("relay/sealed")]))("%s", { timeout: 20_000 }, async (file) => {
+    const scenario = parseDeviceScenario(load(file));
     const world = await buildSealedChatWorld(scenario);
     try {
       expectScenarioPasses(await runScenario(scenario, world.env));
@@ -137,8 +161,8 @@ describe("shared scenarios through the peer facade", () => {
       await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
     }
   });
-  it.each([...files("."), ...files("relay").filter(file => file !== relayProfile && !rustOnlyRelayScenarios.has(file)), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("app-data"), ...files("outbox"), ...files("chat"), ...files("backup").filter((name) => name !== backupDevices), retry])("%s", async (file) => {
-    const raw = normalizeRelayFixture(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
+  it.each(cases([...files("."), ...files("relay"), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("app-data"), ...files("outbox"), ...files("chat"), ...files("mutuals"), ...files("backup").filter((name) => !backupDevices.includes(name)), retry]))("%s", async (file) => {
+    const raw = normalizeRelayFixture(load(file));
     const scenario = Array.isArray((raw as { cast?: unknown }).cast)
       && ((raw as { cast: unknown[] }).cast).some(address => typeof address === "string" && address.includes("."))
       ? parseDeviceScenario(raw)
@@ -166,8 +190,8 @@ describe("shared scenarios through the peer facade", () => {
     }
   });
 
-  it.each([...files("devices").filter((name) => name !== retry), groupDevices, backupDevices])("%s", async (file) => {
-    const scenario = parseDeviceScenario(JSON.parse(readFileSync(new URL(file, scenarioDir), "utf8")));
+  it.each(cases([...files("devices").filter((name) => name !== retry), groupDevices, ...backupDevices]))("%s", async (file) => {
+    const scenario = parseDeviceScenario(load(file));
     const world = await buildDeviceWorld(scenario);
     try {
       expectScenarioPasses(await runScenario(scenario, world.env));

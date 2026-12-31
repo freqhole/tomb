@@ -739,9 +739,27 @@ fn a_removal_statement_matches_the_shared_bytes_and_only_its_signing_device_coun
     };
     let own = signed(&nancy, None);
     assert!(verify_removal(&own, nancy.key(), &sluggo, at, nancy.key()));
-    assert!(!verify_removal(&own, nancy.key(), &sluggo, at + 1, nancy.key()));
+    assert!(!verify_removal(
+        &own,
+        nancy.key(),
+        &sluggo,
+        at + 1,
+        nancy.key()
+    ));
     assert!(!verify_removal(&own, nancy.key(), &sluggo, at, phone.key()));
     let linked = signed(&phone, Some(phone.key().clone()));
-    assert!(verify_removal(&linked, nancy.key(), &sluggo, at, phone.key()));
-    assert!(!verify_removal(&linked, nancy.key(), &sluggo, at, nancy.key()));
+    assert!(verify_removal(
+        &linked,
+        nancy.key(),
+        &sluggo,
+        at,
+        phone.key()
+    ));
+    assert!(!verify_removal(
+        &linked,
+        nancy.key(),
+        &sluggo,
+        at,
+        nancy.key()
+    ));
 }

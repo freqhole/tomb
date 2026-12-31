@@ -591,6 +591,11 @@ export const world = {
             "/share-wall",
             "/redeem-invite",
             "/ask-access",
+            "/approve-access",
+            "/deny-access",
+            "/invite-link",
+            "/remove-member",
+            "/leave-app",
             "/mode",
             "/help",
             "/reset",
@@ -671,6 +676,8 @@ export const world = {
             "/approve",
             "/decline",
             "/send-request",
+            "/unfriend",
+            "/block",
             "/redeem-invite",
             "/ask-access",
             "/state",
@@ -789,7 +796,10 @@ export const world = {
             "/help",
             "/state",
             "/status",
-            "/approve"
+            "/approve",
+            "/ask-access",
+            "/redeem-invite",
+            "/leave-app"
           ]
         }
       }
@@ -806,7 +816,10 @@ export const world = {
             "/help",
             "/state",
             "/status",
-            "/approve"
+            "/approve",
+            "/ask-access",
+            "/redeem-invite",
+            "/leave-app"
           ]
         }
       }
@@ -823,7 +836,10 @@ export const world = {
             "/help",
             "/state",
             "/status",
-            "/approve"
+            "/approve",
+            "/ask-access",
+            "/redeem-invite",
+            "/leave-app"
           ]
         }
       }
@@ -840,7 +856,10 @@ export const world = {
             "/help",
             "/state",
             "/status",
-            "/approve"
+            "/approve",
+            "/ask-access",
+            "/redeem-invite",
+            "/leave-app"
           ]
         }
       }
@@ -857,7 +876,10 @@ export const world = {
             "/help",
             "/state",
             "/status",
-            "/approve"
+            "/approve",
+            "/ask-access",
+            "/redeem-invite",
+            "/leave-app"
           ]
         }
       }
@@ -874,7 +896,10 @@ export const world = {
             "/help",
             "/state",
             "/status",
-            "/approve"
+            "/approve",
+            "/ask-access",
+            "/redeem-invite",
+            "/leave-app"
           ]
         }
       }
@@ -891,7 +916,10 @@ export const world = {
             "/help",
             "/state",
             "/status",
-            "/approve"
+            "/approve",
+            "/ask-access",
+            "/redeem-invite",
+            "/leave-app"
           ]
         }
       }
@@ -908,7 +936,10 @@ export const world = {
             "/help",
             "/state",
             "/status",
-            "/approve"
+            "/approve",
+            "/ask-access",
+            "/redeem-invite",
+            "/leave-app"
           ]
         }
       }
@@ -927,6 +958,11 @@ export const personaCommandNames = [
   "/share-wall",
   "/redeem-invite",
   "/ask-access",
+  "/approve-access",
+  "/deny-access",
+  "/invite-link",
+  "/remove-member",
+  "/leave-app",
   "/mode",
   "/help",
   "/reset",

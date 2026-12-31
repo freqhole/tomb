@@ -8,6 +8,7 @@ mod admission;
 pub mod link;
 mod memory;
 mod ops;
+mod recovery;
 mod replay;
 pub mod sqlite;
 mod statement;
@@ -18,13 +19,15 @@ pub use admission::{
 };
 pub use memory::MemoryDeviceOpStore;
 pub use ops::{
-    DeviceEntry, DeviceOp, DeviceOpError, DeviceOpKind, DeviceOpStatement, DeviceSet, DeviceStatus,
-    DeviceSuspensionReason, IdentityRef, OpRejection, RejectedDeviceOp,
+    BackupKeyEntry, BackupKeyStatus, DeviceEntry, DeviceOp, DeviceOpError, DeviceOpKind,
+    DeviceOpStatement, DeviceSet, DeviceStatus, DeviceSuspensionReason, IdentityRef, OpRejection,
+    RejectedDeviceOp,
 };
+pub(crate) use recovery::{dependency_closure, recovery_status, refusal_reply, RecoveryStatus};
 pub use replay::{derive_device_set, DEVICE_RULES};
 pub use statement::{
-    accept_add_key, create_add_key, create_genesis, create_remove_key, create_restore_key,
-    device_op_id, device_op_statement_bytes, NewDevice,
+    accept_add_key, create_add_backup_key, create_add_key, create_genesis, create_recover_key,
+    create_remove_key, create_restore_key, device_op_id, device_op_statement_bytes, NewDevice,
 };
 pub use store::DeviceOpStore;
 
@@ -34,6 +37,8 @@ pub(crate) fn proves_op(identity: &IdentityRef, op: &DeviceOp) -> bool {
 
 #[cfg(test)]
 mod authority_v1_tests;
+#[cfg(test)]
+mod backup_tests;
 #[cfg(all(test, feature = "test-utils"))]
 mod quota_tests;
 #[cfg(test)]

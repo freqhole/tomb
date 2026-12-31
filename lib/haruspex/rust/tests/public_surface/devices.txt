@@ -1,5 +1,7 @@
 mod link
 mod sqlite
+use BackupKeyEntry
+use BackupKeyStatus
 use DEVICE_RULES
 use DeviceAdmission
 use DeviceEntry
@@ -21,8 +23,10 @@ use OpRejection
 use RejectedDeviceOp
 use accept_add_key
 use admit_device_ops
+use create_add_backup_key
 use create_add_key
 use create_genesis
+use create_recover_key
 use create_remove_key
 use create_restore_key
 use derive_device_set

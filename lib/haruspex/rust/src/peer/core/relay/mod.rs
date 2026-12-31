@@ -28,6 +28,10 @@ use super::{
     Context, PeerError, PeerRelayOptions,
 };
 
+#[cfg(feature = "seal")]
+mod admission;
+#[cfg(all(test, feature = "seal"))]
+mod admission_tests;
 mod hand_off;
 mod hold;
 #[cfg(test)]
@@ -43,6 +47,11 @@ pub(super) const MAX_RELAYS: usize = 3;
 const WATCH_MS: i64 = 60_000;
 pub(super) const RELAY_PULL_FEATURE: &str = "relay-pull";
 pub(super) const RELAY_APP_INFO_FEATURE: &str = "relay-app-info";
+/// the dedicated exchange that puts or pulls sealed admission copies at a relay hub.
+pub(super) const RELAY_ADMISSION_FEATURE: &str = "relay-admission";
+/// how long one sealing key generation stays live; a refresh past half of it rotates.
+#[cfg(feature = "seal")]
+const ADMISSION_KEY_LIFETIME_MS: u64 = crate::relay::admission::MAX_LIFETIME_MS;
 const OUTBOX_POLICY: RelayPolicy = RelayPolicy {
     hold_for: RelayHoldFor::Friends,
     max_items: u64::MAX,
@@ -319,6 +328,14 @@ pub(super) async fn receive_items(
             }
             continue;
         }
+        if item.kind == crate::relay::admission::KIND {
+            // a copy this peer cannot open yet stays at the relay hub until it expires.
+            #[cfg(feature = "seal")]
+            if ctx.receive_held_admission(from, item).await {
+                taken.push(item.id.clone());
+            }
+            continue;
+        }
         if !matches!(
             item.kind.as_str(),
             "haruspex:friend-request" | "haruspex:friend-outcome"
@@ -464,11 +481,34 @@ fn agreed_relay(features: &BTreeMap<String, u32>) -> bool {
         .is_some_and(|version| *version >= 1)
 }
 
+/// the pulling device proves itself as `peer`: a friend's device, or, on a relay hub, the
+/// device of an app member it holds signed device evidence for (no friend edge needed).
+async fn proves_target(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<bool, PeerError> {
+    use super::devices::{AppDeviceIdentity, Sender};
+    Ok(match ctx.resolve_device(device).await? {
+        Sender::Friend(identity) => &identity == peer,
+        Sender::Unknown if hosts_apps(ctx) => matches!(
+            ctx.app_device_identity(device, None).await?,
+            AppDeviceIdentity::Active(ref identity) if identity == peer
+        ),
+        _ => false,
+    })
+}
+
+fn hosts_apps(ctx: &Context) -> bool {
+    relay_options(ctx)
+        .and_then(|options| options.hosted_apps.as_ref())
+        .is_some_and(|apps| !apps.is_empty())
+}
+
+/// serves held items to a puller. `admission`: the dedicated admission pull, which serves only
+/// the sealed admission copies addressed to the key the puller dialled from, and nothing else.
 pub(super) async fn serve_target(
     ctx: &Context,
     peer: &PeerKey,
     device: &PeerKey,
     stream: &dyn super::super::Stream,
+    admission: bool,
 ) -> Result<(), PeerError> {
     let Some(options) = relay_options(ctx) else {
         return Ok(());
@@ -476,19 +516,18 @@ pub(super) async fn serve_target(
     options.store.expire(ctx.options.clock.now()).await?;
     // items for the person, then sealed items for the device that pulls.
     let mut targets = vec![RelayTarget::Peer(peer.clone())];
-    if device != peer {
+    if admission {
+        targets = vec![RelayTarget::Peer(device.clone())];
+    } else if device != peer {
         targets.push(RelayTarget::Peer(device.clone()));
     }
-    let mut held = deliverable(ctx, options, &targets).await?;
+    let mut held = deliverable(ctx, options, &targets, admission).await?;
     if held.is_empty() {
         stream.close();
         return Ok(());
     }
     while !held.is_empty() {
-        if !matches!(
-            ctx.resolve_device(device).await?,
-            super::devices::Sender::Friend(ref identity) if identity == peer
-        ) {
+        if !admission && !proves_target(ctx, peer, device).await? {
             return Ok(());
         }
         let message = RelayMessage::Items {
@@ -531,7 +570,7 @@ pub(super) async fn serve_target(
         if taken.len() < held.len() {
             break;
         }
-        held = deliverable(ctx, options, &targets).await?;
+        held = deliverable(ctx, options, &targets, admission).await?;
     }
     stream.close();
     Ok(())
@@ -661,15 +700,26 @@ pub(super) async fn refresh_apps_for_relay(
     Ok(())
 }
 
+/// `admission` picks the sealed admission copies alone, else everything but them: those copies
+/// leave the relay hub only through the dedicated admission pull.
 async fn held_for(
     options: &PeerRelayOptions,
     targets: &[RelayTarget],
+    admission: bool,
 ) -> Result<Vec<RelayItem>, PeerError> {
     let mut held = Vec::new();
     for target in targets {
         let room = MAX_RELAY_BATCH - held.len();
         if room > 0 {
-            held.extend(options.store.for_target(target, room).await?);
+            held.extend(
+                options
+                    .store
+                    .for_target(target, usize::MAX)
+                    .await?
+                    .into_iter()
+                    .filter(|item| (item.kind == crate::relay::admission::KIND) == admission)
+                    .take(room),
+            );
         }
     }
     Ok(held)
@@ -679,8 +729,9 @@ async fn deliverable(
     ctx: &Context,
     options: &PeerRelayOptions,
     targets: &[RelayTarget],
+    admission: bool,
 ) -> Result<Vec<RelayItem>, PeerError> {
-    let mut held = held_for(options, targets).await?;
+    let mut held = held_for(options, targets, admission).await?;
     if !options
         .hosted_apps
         .as_ref()
@@ -720,7 +771,7 @@ async fn push_held(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<()
         RelayTarget::Peer(peer.clone()),
         RelayTarget::Peer(device.clone()),
     ];
-    if deliverable(ctx, options, &targets).await?.is_empty()
+    if deliverable(ctx, options, &targets, false).await?.is_empty()
         || !matches!(ctx.resolve_device(device).await?, super::devices::Sender::Friend(ref identity) if identity == peer)
     {
         return Ok(());
@@ -757,7 +808,7 @@ async fn push_held(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<()
                 ctx.observe_version(peer, &capabilities);
                 ctx.observe_profile_revision(peer, device, &capabilities);
                 if agreed_relay(&capabilities.features) {
-                    serve_target(ctx, peer, device, stream.0.as_ref()).await?;
+                    serve_target(ctx, peer, device, stream.0.as_ref(), false).await?;
                 }
             }
         }
@@ -811,7 +862,7 @@ pub(super) async fn hand_off(
         payload,
         proof: None,
     };
-    Ok(hand_off_item(ctx, &item).await? > 0)
+    Ok(!hand_off_item(ctx, &item).await?.is_empty())
 }
 
 /// used, currently providing app relays in registration order.
@@ -819,6 +870,11 @@ async fn used_app_relays(ctx: &Context) -> Result<Vec<(String, PeerKey)>, PeerEr
     let Some(_options) = relay_options(ctx) else {
         return Ok(Vec::new());
     };
+    app_relays_in_use(ctx).await
+}
+
+/// the app relays this peer has not turned off, whether or not it holds anything itself.
+pub(super) async fn app_relays_in_use(ctx: &Context) -> Result<Vec<(String, PeerKey)>, PeerError> {
     let stored = super::settings::load(ctx.options.store.as_ref()).await?;
     let apps = ctx
         .inbox()
@@ -959,74 +1015,103 @@ pub(super) async fn refresh(
     ctx: &std::sync::Arc<Context>,
     known: &HashSet<PeerKey>,
 ) -> Result<(), PeerError> {
+    // an authority keeps its sealing keys and pulls held requests whether or not it holds
+    // anything for others; an applicant hands off again the requests its relay hub missed.
+    #[cfg(feature = "seal")]
+    admission::refresh(ctx).await?;
+    #[cfg(feature = "seal")]
+    ctx.retry_hand_offs().await?;
     let Some(_options) = relay_options(ctx) else {
         return refresh_registered_app_providers(ctx).await;
     };
     hand_off::retry(ctx);
-    let _ = known;
     let peers = used_app_relay_keys(ctx).await?;
     for peer in peers.into_iter().take(MAX_RELAYS) {
-        let avatar = ctx.advertised_avatar(&peer).await?;
-        let (device, stream) = match ctx.dial_identity_device(&peer).await {
-            Ok(stream) => stream,
-            Err(PeerError::Dial(_)) => continue,
-            Err(error) => return Err(error),
-        };
-        let exchange = async {
-            let hello = CoreMessage::Hello {
-                v: 1,
-                node_id: ctx
-                    .key()
-                    .canonical_text()
-                    .map_err(|_| PeerError::Invalid("invalid local key"))?,
-                username: None,
-                avatar_blob_id: avatar,
-                capabilities: ctx
-                    .profile_capabilities(
-                        exchange_capabilities(ctx).with_feature(RELAY_PULL_FEATURE, 1),
-                        Some(&peer),
-                    )
-                    .await?,
-            };
-            stream.send(encode_frame(&hello)?).await?;
-            let Some(frame) = stream.next_frame().await? else {
-                return Ok::<_, PeerError>(());
-            };
-            let WireMessage::Core(message) = decode(&frame)? else {
-                return Ok(());
-            };
-            let CoreMessage::HelloOk {
-                capabilities,
-                avatar_blob_id,
-                ..
-            } = *message
-            else {
-                return Ok(());
-            };
-            ctx.observe_version(&peer, &capabilities);
-            ctx.observe_avatar_reply(&peer, &device, &capabilities, avatar_blob_id);
-            if !agreed_relay(&capabilities.features) {
-                return Ok(());
-            }
-            while let Some(frame) = stream.next_frame().await? {
-                let WireMessage::Relay(RelayMessage::Items { items, .. }) = decode(&frame)? else {
-                    break;
-                };
-                let ids = receive_items(ctx, &peer, &items).await?;
-                if ids.is_empty() {
-                    break;
-                }
-                stream
-                    .send(encode(&RelayMessage::Taken { v: 1, ids })?)
-                    .await?;
-            }
-            Ok(())
-        }
-        .await;
-        stream.close();
-        exchange?;
+        pull(ctx, &peer, false).await?;
+    }
+    // a friend on another relay hub for the same app holds there for this peer.
+    let snapshot = ctx.read(ctx.scope(known.iter())).await?;
+    for peer in ctx.friend_relay_hubs(&snapshot).await? {
+        pull(ctx, &peer, false).await?;
     }
     refresh_registered_app_providers(ctx).await
+}
+
+/// dials one relay hub and takes what it holds for this peer. `admission`: the dedicated
+/// admission pull, which brings only the sealed admission copies addressed to this key.
+async fn pull(
+    ctx: &std::sync::Arc<Context>,
+    peer: &PeerKey,
+    admission: bool,
+) -> Result<(), PeerError> {
+    let avatar = if admission {
+        None
+    } else {
+        ctx.advertised_avatar(peer).await?
+    };
+    let (device, stream) = match ctx.dial_identity_device(peer).await {
+        Ok(stream) => stream,
+        Err(PeerError::Dial(_)) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let exchange = async {
+        let capabilities = exchange_capabilities(ctx).with_feature(RELAY_PULL_FEATURE, 1);
+        let capabilities = if admission {
+            capabilities
+                .with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION)
+                .with_feature(RELAY_ADMISSION_FEATURE, 1)
+        } else {
+            ctx.profile_capabilities(capabilities, Some(peer)).await?
+        };
+        let hello = CoreMessage::Hello {
+            v: 1,
+            node_id: ctx
+                .key()
+                .canonical_text()
+                .map_err(|_| PeerError::Invalid("invalid local key"))?,
+            username: None,
+            avatar_blob_id: avatar,
+            capabilities,
+        };
+        stream.send(encode_frame(&hello)?).await?;
+        let Some(frame) = stream.next_frame().await? else {
+            return Ok::<_, PeerError>(());
+        };
+        let WireMessage::Core(message) = decode(&frame)? else {
+            return Ok(());
+        };
+        let CoreMessage::HelloOk {
+            capabilities,
+            avatar_blob_id,
+            ..
+        } = *message
+        else {
+            return Ok(());
+        };
+        ctx.observe_version(peer, &capabilities);
+        if !admission {
+            ctx.observe_avatar_reply(peer, &device, &capabilities, avatar_blob_id);
+        }
+        if !agreed_relay(&capabilities.features) {
+            return Ok(());
+        }
+        while let Some(frame) = stream.next_frame().await? {
+            let WireMessage::Relay(RelayMessage::Items { items, .. }) = decode(&frame)? else {
+                break;
+            };
+            let ids = receive_items(ctx, peer, &items).await?;
+            if ids.is_empty() {
+                break;
+            }
+            stream
+                .send(encode(&RelayMessage::Taken { v: 1, ids })?)
+                .await?;
+        }
+        Ok(())
+    }
+    .await;
+    stream.close();
+    exchange
 }
 
 pub(super) fn watch_delay() -> i64 {
@@ -1073,13 +1158,20 @@ pub(super) async fn exchange(
     message: &RelayMessage,
 ) -> Option<RelayMessage> {
     let stream = ctx.dial_identity(relay).await.ok()?;
+    let mut capabilities = local_capabilities(ctx);
+    if matches!(message, RelayMessage::Put { kind, .. } if kind == crate::relay::admission::KIND) {
+        // an applicant need not hold for anyone to hand its sealed request to a relay hub.
+        capabilities = capabilities
+            .with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION)
+            .with_feature(RELAY_ADMISSION_FEATURE, 1);
+    }
     let result = async {
         let hello = CoreMessage::Hello {
             v: 1,
             node_id: ctx.key().canonical_text().ok()?,
             username: None,
             avatar_blob_id: None,
-            capabilities: local_capabilities(ctx),
+            capabilities,
         };
         stream.send(encode_frame(&hello).ok()?).await.ok()?;
         let frame = stream.next_frame().await.ok()??;

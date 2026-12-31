@@ -1,0 +1,18 @@
+{
+  "name": "first-request-across-two-hubs-waits-for-direct",
+  "cast": ["nancy", "sluggo", "rollo", "butch"],
+  "use": ["nancy-joins-garden-on-rollo"],
+  "peers": {
+    "nancy": { "disclosedApps": ["garden"] },
+    "sluggo": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "butch" } } }
+  },
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": { "$length": 0 }, "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] } } },
+    { "online": "sluggo" },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } }
+  ]
+}

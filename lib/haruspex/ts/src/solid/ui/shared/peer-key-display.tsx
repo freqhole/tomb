@@ -11,7 +11,7 @@ import { CopyButton } from "./copy-button.jsx";
 
 const log = logger("solid.shared.peer-key");
 
-type PeerKeyKind = "peer-id" | "profile" | "link-offer" | "invite";
+type PeerKeyKind = "peer-id" | "profile" | "link-offer" | "invite" | "recovery";
 
 const LABELS = {
   "peer-id": { label: "friends-detail-peer-id", copy: "friends-detail-copy-id", copyName: "panel-copy-peer-id", qr: "panel-peer-id-qr-title", failed: "panel-copy-failed" },
@@ -19,6 +19,7 @@ const LABELS = {
   profile: { label: "friends-share-profile", copy: "friends-detail-copy-id", copyName: "friends-share-profile-copy", qr: "friends-share-profile-qr", failed: "friends-share-profile-copy-failed" },
   "link-offer": { label: "devices-link-offer", copy: "devices-link-copy", copyName: "devices-link-copy", qr: "devices-link-offer-qr", failed: "devices-link-copy-failed" },
   invite: { label: "apps-invite-link", copy: "apps-invite-copy", copyName: "apps-invite-copy", qr: "apps-invite-qr", failed: "apps-invite-copy-failed" },
+  recovery: { label: "devices-backup-code", copy: "devices-backup-copy", copyName: "devices-backup-copy", qr: "devices-backup-qr", failed: "backup-code-copy-failed" },
 } as const;
 
 export function PeerKeyDisplay(props: { value: string; kind?: PeerKeyKind; inlineQr?: boolean }) {

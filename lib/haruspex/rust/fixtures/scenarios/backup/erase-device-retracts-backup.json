@@ -18,6 +18,7 @@
     { "peer": "nancy", "do": "enableBackup" },
     { "settle": true },
     { "peer": "nancy", "expect": { "backup": { "state": "on", "seq": 1 } } },
+    { "advance": "1m" },
     { "peer": "nancy", "do": "eraseDevice", "args": { "report": {
       "notified": { "nancy.phone": ["device", "sent"], "rollo": ["relay", "sent"] },
       "backup": { "rollo": "retracted" }, "progress": 2, "wiped": true

@@ -1,7 +1,7 @@
 use crate::protocol::codec::{DeviceOpsMessage, DEVICE_OPS_KINDS};
 use crate::protocol::{
     decode_with_registry, encode_with_registry,
-    kinds::{admin, app_membership, avatar},
+    kinds::{admin, app_membership, avatar, mutuals},
     CodecError, CoreMessage, GroupMessage, RegisteredKind, RegisteredMessage, RelayMessage,
     SealTicketsMessage, GROUP_KINDS, RELAY_ITEM_KINDS, SEAL_TICKETS_KINDS,
 };
@@ -23,6 +23,8 @@ pub(super) enum WireMessage {
     Avatar(avatar::AvatarMessage),
     Devices(DeviceOpsMessage),
     Group(GroupMessage),
+    /// a mutuals query or reply; none for a later version this peer does not know.
+    Mutuals(Option<mutuals::MutualsMessage>),
     SealTickets(SealTicketsMessage),
     App {
         app: String,
@@ -41,7 +43,7 @@ impl WireMessage {
             Self::Group(message) => Some(message.message_type()),
             Self::SealTickets(message) => Some(message.message_type()),
             Self::AppMembership(message) => Some(message.message_type()),
-            Self::Admin(_) | Self::App { .. } | Self::Other => None,
+            Self::Mutuals(_) | Self::Admin(_) | Self::App { .. } | Self::Other => None,
         }
     }
 }
@@ -77,6 +79,12 @@ pub(super) fn decode_wire(frame: &[u8]) -> Result<WireMessage, CodecError> {
         return Ok(match decode_with_registry(value, app_membership::KINDS)? {
             RegisteredMessage::Registered(message) => WireMessage::AppMembership(message),
             _ => WireMessage::Other,
+        });
+    }
+    if mutuals::KINDS.iter().any(|entry| value["type"] == entry.ty) {
+        return Ok(match decode_with_registry(value, mutuals::KINDS)? {
+            RegisteredMessage::Registered(message) => WireMessage::Mutuals(Some(message)),
+            _ => WireMessage::Mutuals(None),
         });
     }
     if avatar::KINDS.iter().any(|entry| value["type"] == entry.ty) {
@@ -136,6 +144,13 @@ pub(super) fn encode_app_membership(
     encode(&encode_with_registry(
         &RegisteredMessage::Registered(message.clone()),
         app_membership::KINDS,
+    )?)
+}
+
+pub(super) fn encode_mutuals(message: mutuals::MutualsMessage) -> Result<Vec<u8>, CodecError> {
+    encode(&encode_with_registry(
+        &RegisteredMessage::Registered(message),
+        mutuals::KINDS,
     )?)
 }
 

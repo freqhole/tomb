@@ -1,0 +1,11 @@
+{
+  "name": "nancy-and-oona-are-friends",
+  "cast": ["nancy", "oona"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "oona" } },
+    { "settle": true },
+    { "peer": "oona", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "oona", "status": "accepted" }] } }
+  ]
+}

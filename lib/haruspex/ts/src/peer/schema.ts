@@ -126,7 +126,7 @@ import {
 const inboxKind = z.union([
   z.enum([
     "friend-request", "request-outcome", "request-failed", "group-invite", "share", "knock",
-    "knock-outcome", "app-consent", "admin-event", "security", "device-link", "system", "chat-message",
+    "knock-outcome", "app-consent", "admin-event", "security", "device-link", "system", "chat-message", "app-added",
   ]),
   z.custom<Extract<InboxKind, `app:${string}/${string}`>>((value) => typeof value === "string" && /^app:[^/]+\/.+$/.test(value)),
 ]);
@@ -139,10 +139,13 @@ const inboxMessage = z.union([
   inboxMessageBase.extend({ key: z.literal("inbox-notification-member-joined"), values: z.object({
     name: z.union([z.string(), z.number()]), app: z.union([z.string(), z.number()]), role: z.union([z.string(), z.number()]),
   }) }),
+  inboxMessageBase.extend({ key: z.literal("inbox-notification-app-added"), values: z.object({
+    name: z.union([z.string(), z.number()]), app: z.union([z.string(), z.number()]),
+  }) }),
   inboxMessageBase.pick({ key: true }).extend({
-    key: z.custom<Exclude<InboxMessage["key"], "inbox-summary-share" | "inbox-notification-chat-preview" | "policy-update-required-detail" | "inbox-notification-member-joined">>((value) =>
+    key: z.custom<Exclude<InboxMessage["key"], "inbox-summary-share" | "inbox-notification-chat-preview" | "policy-update-required-detail" | "inbox-notification-member-joined" | "inbox-notification-app-added">>((value) =>
       typeof value === "string" && value !== "inbox-summary-share" && value !== "inbox-notification-chat-preview" &&
-      value !== "inbox-notification-member-joined" && messageKeys.has(value) &&
+      value !== "inbox-notification-member-joined" && value !== "inbox-notification-app-added" && messageKeys.has(value) &&
       /^inbox-(summary|notification)-/.test(value)),
   }).transform(({ key }) => ({ key }) as InboxMessage),
 ]);
@@ -214,10 +217,12 @@ export const sendShareOutputSchema = z.object({
 // area: backup (backup-remote.ts)
 // imports for this area sit here so concurrent area edits do not touch the shared import block.
 import {
-  BackupDatasetUsageSchema, BackupEnabledSchema, BackupHubUsageSchema, BackupStatusSchema, BackupUsageSchema,
-  BridgeBackupFileSchema, BridgeBackupRestoredSchema,
+  BackupCopiesSchema, BackupCopyChangedSchema, BackupDatasetUsageSchema, BackupEnabledSchema, BackupHubUsageSchema,
+  BackupStatusSchema, BackupUsageSchema, BridgeBackupCopyFoundSchema, BridgeBackupFileSchema, BridgeBackupRestoredSchema,
+  BackupImportedSchema, RecoveryCodeStateSchema,
 } from "./codegen/schema.js";
 import { fromBase64url } from "../identity/foundation/base64url.js";
+import type { BackupCopies, BackupCopyChanged, BackupImported, RecoveryCodeState } from "./backup.js";
 
 const backupCount = z.number().int().nonnegative();
 // backup hub keys stay lenient, with their own error text.
@@ -259,7 +264,8 @@ export const backupUsageSchema = BackupUsageSchema.extend({ hubs: z.array(backup
 const backupFileCap = { small: 6 * 1_048_576, full: 44 * 1_048_576 } as const;
 export const backupFileSchema = BridgeBackupFileSchema.extend({
   file: z.string().max(Math.ceil(backupFileCap.full * 4 / 3)),
-  recoveryCode: z.string().min(1).max(128),
+  // only the export that made the code returns it; a recovery string is at most 1024 bytes.
+  recoveryCode: z.string().min(1).max(1024).nullable(),
   summary: BridgeBackupFileSchema.shape.summary.extend({
     deviceOps: backupCount, friends: backupCount, apps: backupCount,
     groups: backupCount, threads: backupCount, messages: backupCount,
@@ -271,6 +277,38 @@ export const backupFileSchema = BridgeBackupFileSchema.extend({
     return z.NEVER;
   }
   return { bytes, ...rest };
+});
+export const recoveryCodeStateSchema = RecoveryCodeStateSchema.extend({
+  key: peerKeyInput.nullable(),
+  addedAt: backupCount.nullable(),
+}) satisfies z.ZodType<RecoveryCodeState>;
+export const backupImportedSchema = BackupImportedSchema.extend({
+  createdAt: backupCount, threads: backupCount, messages: backupCount,
+}) satisfies z.ZodType<BackupImported>;
+// rust sends `savedAt` and `reason` as null rather than omitting them.
+const backupCopySchema = BackupCopiesSchema.shape.copies.element.extend({
+  hub: backupHubKey,
+  savedAt: backupCount.nullable(),
+  reason: BackupCopiesSchema.shape.copies.element.shape.reason.unwrap().unwrap().nullable(),
+});
+export const backupCopiesSchema = BackupCopiesSchema.extend({
+  copies: z.array(backupCopySchema),
+}) satisfies z.ZodType<BackupCopies>;
+export const backupCopyChangedSchema = BackupCopyChangedSchema.extend({
+  recoveryCode: z.string().min(1).max(1024).nullable(),
+  copies: backupCopiesSchema,
+}) satisfies z.ZodType<BackupCopyChanged>;
+// a copy is one small snapshot, so it is held to the small file cap.
+export const backupCopyFoundSchema = BridgeBackupCopyFoundSchema.extend({
+  file: z.string().max(Math.ceil(backupFileCap.small * 4 / 3)),
+  hub: backupHubKey,
+}).transform(({ file, hub }, ctx) => {
+  const bytes = fromBase64url(file);
+  if (bytes === undefined || bytes.length > backupFileCap.small) {
+    ctx.addIssue({ code: "custom", message: "invalid backup copy bytes" });
+    return z.NEVER;
+  }
+  return { bytes, hub };
 });
 
 // area: storage (storage-remote.ts)
@@ -343,6 +381,7 @@ export const chatMessageSchema = StoredChatMessageSchema.extend({
   edited: ChatEditedSchema.extend({ at: chatTimestampSchema, count: chatEditRevisionSchema }).strict().optional(),
   deleted: ChatDeletionSchema.extend({ at: chatTimestampSchema }).strict().optional(),
   status: chatMessageStatusSchema.optional(),
+  heldBy: z.array(z.string()).optional(),
 }).strict().refine(({ contentType, deleted, text, reply, ext, edited, status }) => contentType !== FRIENDSHIP_CONTENT_TYPE ||
   (deleted !== undefined || text === "ended" || text === "again") && !reply && !ext && !edited && !status);
 
@@ -511,6 +550,7 @@ export const eraseReportSchema = EraseReportSchema.extend({
 });
 
 const deviceEntry = DeviceSetSchema.shape.devices.element;
+const backupEntry = DeviceSetSchema.shape.backup.unwrap().element;
 export const deviceSetSchema = DeviceSetSchema.extend({
   identity: bridgeKey,
   devices: z.array(deviceEntry.extend({
@@ -523,6 +563,13 @@ export const deviceSetSchema = DeviceSetSchema.extend({
     conflict: deviceEntry.shape.conflict.optional(),
     reason: omitted(deviceEntry.shape.reason),
   })),
+  // a set without backup keys omits the field.
+  backup: z.array(backupEntry.extend({
+    key: bridgeKey,
+    addedBy: bridgeKey,
+    addedAt: UnixMillisSchema,
+    recovered: bridgeKey.optional(),
+  })).optional(),
 });
 const deviceHistorySchema = BridgeDeviceSnapshotSchema.shape.history.extend({
   set: deviceSetSchema.nullish(),
@@ -584,7 +631,7 @@ export const snapshotBaseSchema = BridgeSnapshotSchema.omit({
   deviceKey: true, connection: true, settings: true, access: true, limits: true, outbox: true, inbox: true,
   shares: true, groups: true, chat: true, sealStatus: true, sealed: true, groupAvatars: true,
   appVisibility: true, reactions: true, deviceOps: true, deviceLink: true, wipe: true,
-  devices: true, registeredApps: true,
+  devices: true, registeredApps: true, mutualFriends: true,
 });
 
 // the profile fields arrive together, or not at all from a bridge without profiles.

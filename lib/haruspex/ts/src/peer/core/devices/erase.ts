@@ -36,37 +36,47 @@ export async function eraseRecipients(ctx: CoreContext): Promise<[PeerKey, Erase
 }
 
 /** asks `relay` to forget this device; true once it answers removed. */
-async function forgetAt(
-  ctx: CoreContext, relay: PeerKey, watch: (close: () => void) => () => void, expired: () => boolean,
-): Promise<boolean> {
+async function forgetAt(ctx: CoreContext, relay: PeerKey): Promise<boolean> {
   const { signer } = ctx.options;
   const session = await openSession(ctx, relay).catch(() => "unreachable" as const);
   if (typeof session === "string") return false;
-  const done = watch(() => session.close());
   try {
-    if (expired() || session.version < 2) return false;
+    if (session.version < 2) return false;
     const sig = await signer.sign(forgetProofBytes({ relay, device: signer.key }));
-    if (expired()) return false;
     await session.send({ type: "haruspex:relay-forget", v: 2, device: signer.key, sig });
     return (await session.reply())?.type === "haruspex:relay-removed";
   } catch {
     return false;
   } finally {
-    done();
     session.close();
   }
 }
 
 /**
+ * asks every relay among `targets` to forget this device; the ones that answered. call before
+ * the removal: a relay hub that learns of it, from here or from a sibling, no longer serves
+ * this device.
+ */
+export async function forgetRelays(
+  ctx: CoreContext, targets: readonly [PeerKey, EraseRecipient][],
+): Promise<Set<PeerKey>> {
+  const forgot = new Set<PeerKey>();
+  for (const [peer, to] of targets) {
+    if (to === "relay" && await forgetAt(ctx, peer)) forgot.add(peer);
+  }
+  return forgot;
+}
+
+/**
  * sends the signed removal or retirement history to every recipient at once and stops
- * waiting when the window closes. call after the removal. a relay is first asked to forget this
- * device (before it may refuse it); `sent` means the frame left this device, and for a relay
- * that it answered the forget.
+ * waiting when the window closes. call after the removal. `sent` means the frame left this
+ * device, and for a relay also that it is in `forgotten`.
  */
 export async function announceErase(
   ctx: CoreContext,
   targets: readonly [PeerKey, EraseRecipient][],
   ops: readonly DeviceOp[],
+  forgotten: ReadonlySet<PeerKey>,
   progress?: (notice: EraseNotice) => void,
 ): Promise<EraseNotice[]> {
   let expired = false;
@@ -97,7 +107,7 @@ export async function announceErase(
   }
   const send = async (index: number) => {
     const [peer, to] = targets[index]!;
-    const forgot = to !== "relay" || await forgetAt(ctx, peer, watch, () => expired);
+    const forgot = to !== "relay" || forgotten.has(peer);
     if (expired) return;
     if (frame === undefined) return settle(index, "failed");
     let stream;

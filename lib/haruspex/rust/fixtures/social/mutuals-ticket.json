@@ -1,0 +1,30 @@
+{
+  "description": "a mutuals lookup ticket: the handle is blake3 keyed by the mutuals key over \"haruspex mutuals handle v1\" then the 16 nonce bytes; the sending device signs the rfc 8785 bytes of {domain, audience, requester, nonce, exp}. the device seed is rfc 8032 test 2, the requester is the rfc 8032 test 3 public key and the audience is the key of the seed 0x42 x 32.",
+  "deviceSeedHex": "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+  "device": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+  "requester": "ed25519-v1:fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+  "audience": "ed25519-v1:2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12",
+  "mutualsKey": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+  "nonce": "AAECAwQFBgcICQoLDA0ODw",
+  "now": 1767225600000,
+  "exp": 1767312000000,
+  "handleHex": "1ec3b147ec092dbe6ace87a133bf6c47bfad8abb4ff4cdf7f05a0210796bfa29",
+  "signingBytes": "{\"audience\":\"ed25519-v1:2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12\",\"domain\":\"haruspex mutuals ticket v1\",\"exp\":1767312000000,\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"requester\":\"ed25519-v1:fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025\"}",
+  "ticket": {
+    "v": 1,
+    "nonce": "AAECAwQFBgcICQoLDA0ODw",
+    "handle": "HsOxR-wJLb5qzoehM79sR7-tirtP9M338FoCEHlr-ik",
+    "exp": 1767312000000,
+    "sig": {
+      "suite": "ed25519-v1",
+      "value": "Zxv0WvLTDJA4km5XHZ-3NMYucq2l_Gi_jj8F3cCULIiD01xoaqkYI0VUuUpABlEIZ-3bvYolQXjyYDx4hxbWDA"
+    }
+  },
+  "answers": [
+    { "name": "the device's own signature for this asker", "asker": "ed25519-v1:2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12", "now": 1767225600000, "known": true },
+    { "name": "a ticket for another audience", "asker": "ed25519-v1:fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "now": 1767225600000, "known": false },
+    { "name": "at exp the ticket has expired", "asker": "ed25519-v1:2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12", "now": 1767312000000, "known": false },
+    { "name": "exp exactly seven days ahead", "asker": "ed25519-v1:2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12", "now": 1766707200000, "known": true },
+    { "name": "exp more than seven days ahead", "asker": "ed25519-v1:2152f8d19b791d24453242e15f2eab6cb7cffa7b6a5ed30097960e069881db12", "now": 1766707199999, "known": false }
+  ]
+}

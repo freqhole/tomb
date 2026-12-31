@@ -208,6 +208,7 @@ impl PeerCore {
             if let Err(error) = ctx.beat_to(&mut state, from).await {
                 ctx.finding("presence_send_failed", error);
             }
+            ctx.greet_friend(from, None);
         }
         ctx.reconcile(&mut state).await
     }
@@ -256,6 +257,7 @@ impl PeerCore {
             ctx.end_conversation(peer, false).await?;
             ctx.notify_removal(peer, at).await?;
         }
+        ctx.renew_mutuals_key().await;
         Ok(())
     }
 
@@ -305,6 +307,7 @@ impl PeerCore {
             ctx.end_conversation(peer, delete_chat).await?;
             ctx.notify_removal(peer, at).await?;
         }
+        ctx.renew_mutuals_key().await;
         Ok(())
     }
 
@@ -574,13 +577,17 @@ impl OutboxHandler for FriendOutbox {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
             );
-            let body = friend_request_body(
+            let mut body = friend_request_body(
                 ctx.key(),
                 &intro,
                 &item.payload_ref,
                 request.body.sent_at.get(),
                 item.expires_at.get(),
             )?;
+            let ticket = ctx
+                .mutuals_ticket(&item.target, u64::try_from(item.expires_at.get()).ok())
+                .await?;
+            body["ext"] = serde_json::json!({ crate::social::mutuals::MUTUALS_TICKET_KEY: ticket });
             Ok::<_, PeerError>(match ctx.send_delivery(&item.target, body).await {
                 Ok(SendDelivery::Relayed) => Accepted,
                 Ok(SendDelivery::Direct) => Retry("awaiting_outcome".into()),

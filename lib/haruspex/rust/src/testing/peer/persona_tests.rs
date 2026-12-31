@@ -10,6 +10,7 @@ use super::*;
 use crate::{
     friend::{FriendDirection, FriendEdge, FriendStatus},
     identity::Ed25519Signer,
+    knock::{KnockStatus, MemoryKnockStore},
     peer::{
         bootstrap::{Bootstrap, BootstrapOptions, BootstrapState},
         CarrierReceipt, ChatCarrierEnvelope, Ciphertext, OpenedChat, OpenedItem, PeerChatOptions,
@@ -20,7 +21,8 @@ use crate::{
         SocialStore,
     },
     testing::peer::{
-        cast_key, open_bootstrap_with_transport, CastName, LoopbackNetwork, ManualClock, SeqIds,
+        cast_key, open_bootstrap_with_transport, world::FixtureResourceHost, CastName,
+        LoopbackNetwork, ManualClock, SeqIds,
     },
     testing::world::cast_seed,
 };
@@ -309,6 +311,18 @@ async fn status_from(peer: &PeerCore, from: &PeerKey) -> FriendRequestStatus {
         .clone()
 }
 
+/// the live friend edge status `peer` holds for `key`, if any.
+async fn edge_status(peer: &PeerCore, key: &PeerKey) -> Option<&'static str> {
+    peer.snapshot()
+        .await
+        .unwrap()
+        .social
+        .edges
+        .into_iter()
+        .find(|edge| edge.deleted_at.is_none() && edge.peer_key.as_ref() == Some(key))
+        .map(|edge| edge.status.as_str())
+}
+
 #[tokio::test]
 async fn shared_commands_manage_requests_and_route_director_calls() {
     let clock = Arc::new(ManualClock::default());
@@ -412,7 +426,7 @@ async fn shared_commands_manage_requests_and_route_director_calls() {
     network.settle().await.unwrap();
     first.add_friend(fritzi_key.clone(), None).await.unwrap();
     second.add_friend(fritzi_key.clone(), None).await.unwrap();
-    nancy.add_friend(fritzi_key, None).await.unwrap();
+    nancy.add_friend(fritzi_key.clone(), None).await.unwrap();
     network.settle().await.unwrap();
     for requester in [&sluggo_key, &rollo_key, &nancy_key] {
         assert_eq!(
@@ -492,6 +506,21 @@ async fn shared_commands_manage_requests_and_route_director_calls() {
         .await
         .unwrap();
     assert!(not_enabled.contains("i don't understand that command"));
+    let unfriended = source_commands
+        .run_command(owner.clone(), "/cast fritzi unfriend sluggo keep")
+        .await
+        .unwrap();
+    assert!(unfriended.contains("fritzi says: "), "{unfriended}");
+    assert!(unfriended.contains("i unfriended sluggo."), "{unfriended}");
+    let blocked = source_commands
+        .run_command(owner.clone(), "/cast fritzi /block rollo")
+        .await
+        .unwrap();
+    assert!(blocked.contains("i blocked rollo."), "{blocked}");
+    network.settle().await.unwrap();
+    assert_eq!(edge_status(&fritzi, &sluggo_key).await, None);
+    assert_eq!(edge_status(&first, &fritzi_key).await, None);
+    assert_eq!(edge_status(&fritzi, &rollo_key).await, Some("blocked"));
 
     source.close().await.unwrap();
     target.close().await.unwrap();
@@ -499,6 +528,181 @@ async fn shared_commands_manage_requests_and_route_director_calls() {
     second_bootstrap.shutdown().await.unwrap();
     nancy_bootstrap.shutdown().await.unwrap();
     fritzi_bootstrap.shutdown().await.unwrap();
+}
+
+/// a peer with a knock store but no admin writer, already friends with `friends`; a `host`
+/// also hosts the fixture `wall` app.
+async fn knock_peer(
+    network: &LoopbackNetwork,
+    clock: &Arc<ManualClock>,
+    seed: u8,
+    name: &str,
+    friends: &[PeerKey],
+    host: bool,
+) -> Arc<PeerCore> {
+    let signer = Arc::new(Ed25519Signer::from_seed(&[seed; 32]));
+    let key = signer.key().clone();
+    let store = Arc::new(MemorySocialStore::new(key.clone()).unwrap());
+    let mut tx = store.begin().await.unwrap();
+    tx.apply(SocialDelta {
+        operations: friends
+            .iter()
+            .map(|friend| DeltaOperation::Upsert {
+                record: SocialRecord::FriendEdge(FriendEdge::new(
+                    friend.canonical_text().unwrap(),
+                    Some(friend.clone()),
+                    None,
+                    FriendStatus::Accepted,
+                    FriendDirection::Inbound,
+                    1,
+                )),
+            })
+            .collect(),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut options = PeerOptions::new(
+        SenderProfile {
+            name: name.into(),
+            bio: None,
+            avatar: None,
+            accent: None,
+        },
+        store,
+        Arc::new(network.transport_for(key)),
+        signer,
+        clock.clone(),
+        Arc::new(SeqIds::new(format!("{name}-asks"))),
+    );
+    options.reachability = Reachability::Open;
+    let knocks = Arc::new(MemoryKnockStore::default());
+    if host {
+        let policies = BTreeMap::from([("wall".to_owned(), Default::default())]);
+        let host = FixtureResourceHost::new(
+            &policies,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            knocks.clone(),
+        )
+        .unwrap();
+        options.resource_host = Some(Arc::new(host));
+    }
+    options.knock_store = Some(knocks);
+    Arc::new(PeerCore::open(options).unwrap())
+}
+
+#[tokio::test]
+async fn host_answers_app_asks_by_name_without_an_admin_writer() {
+    let clock = Arc::new(ManualClock::default());
+    let network = LoopbackNetwork::default();
+    let key = |seed: u8| Ed25519Signer::from_seed(&[seed; 32]).key().clone();
+    let (nancy_key, sluggo_key, rollo_key) = (key(31), key(32), key(33));
+    let friends = [sluggo_key.clone(), rollo_key.clone()];
+    let nancy = knock_peer(&network, &clock, 31, "nancy", &friends, true).await;
+    let sluggo = knock_peer(
+        &network,
+        &clock,
+        32,
+        "sluggo",
+        std::slice::from_ref(&nancy_key),
+        false,
+    )
+    .await;
+    let rollo = knock_peer(
+        &network,
+        &clock,
+        33,
+        "rollo",
+        std::slice::from_ref(&nancy_key),
+        false,
+    )
+    .await;
+    let owner = cast_key(CastName::Oona).clone();
+    let roster = [("sluggo", sluggo_key), ("rollo", rollo_key)]
+        .map(|(name, key)| {
+            (
+                name.to_owned(),
+                PersonaCastMember {
+                    name: name.into(),
+                    key,
+                    persona: load_persona(name).unwrap(),
+                },
+            )
+        })
+        .into();
+    let mut persona = load_persona("nancy").unwrap();
+    persona.friend_request = None;
+    let host = start_persona(
+        nancy.clone(),
+        persona,
+        clock.clone(),
+        Arc::new(SeqIds::new("app-host-nancy")),
+        PersonaOptions {
+            owners: [owner.clone()].into(),
+            cast: Arc::new(RwLock::new(roster)),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let commands = host.command_handle();
+    for asker in [&sluggo, &rollo] {
+        let scope = KnockScope::Resource {
+            resource_id: "wall".into(),
+            requested_role: None,
+        };
+        asker
+            .access()
+            .knock_for_app("wall", &nancy_key, scope, String::new())
+            .await
+            .unwrap();
+    }
+    network.settle().await.unwrap();
+    let run = |text: &'static str| {
+        let commands = commands.clone();
+        let owner = owner.clone();
+        async move { commands.run_command(owner, text).await.unwrap() }
+    };
+    for (text, expected) in [
+        ("/deny-access wall rollo", "i denied 1 access request."),
+        (
+            "/deny-access wall rollo",
+            "i don't have a matching access request.",
+        ),
+        (
+            "/approve-access wall nobody",
+            "i couldn't find that cast member or peer key.",
+        ),
+        ("/approve-access wall all", "i approved 1 access request."),
+        ("/invite-link wall", "i don't manage wall."),
+        ("/state", "asks out 0, joined apps none."),
+    ] {
+        let reply = run(text).await;
+        assert!(reply.ends_with(expected), "{text}: {reply}");
+    }
+    let outcome = |peer: Arc<PeerCore>| async move {
+        for _ in 0..200 {
+            let snapshot = peer.snapshot().await.unwrap();
+            let statuses = snapshot
+                .knocks_out
+                .iter()
+                .map(|row| row.status)
+                .collect::<Vec<_>>();
+            if statuses != [KnockStatus::Pending] {
+                return statuses;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        vec![KnockStatus::Pending]
+    };
+    assert_eq!(outcome(sluggo.clone()).await, [KnockStatus::Accepted]);
+    assert_eq!(outcome(rollo.clone()).await, [KnockStatus::Denied]);
+    host.close().await.unwrap();
+    for peer in [nancy, sluggo, rollo] {
+        peer.shutdown().await.unwrap();
+    }
 }
 
 #[tokio::test]

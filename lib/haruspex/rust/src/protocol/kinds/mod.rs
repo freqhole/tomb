@@ -8,6 +8,7 @@ pub(crate) mod friend;
 pub(crate) mod gossip;
 pub(crate) mod groups;
 pub(crate) mod knock;
+pub(crate) mod mutuals;
 pub(crate) mod profile;
 pub(crate) mod relay_items;
 pub(super) mod requester_knock;

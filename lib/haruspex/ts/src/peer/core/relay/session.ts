@@ -10,7 +10,7 @@ import {
 } from "../../../protocol/codec.js";
 import { negotiate, type FeatureMap } from "../../../protocol/features.js";
 import type { CoreMessage } from "../../../protocol/messages.js";
-import { RELAY_ITEM_KINDS, RELAY_ITEMS_FEATURE, type RelayMessage } from "../../../relay/messages.js";
+import { RELAY_ITEM_KINDS, RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION, type RelayMessage, type RelayPut } from "../../../relay/messages.js";
 import {
   SEAL_TICKETS_FEATURE, SEAL_TICKETS_KINDS, SEAL_TICKETS_VERSION, type SealTicketsMessage,
 } from "../../../seal/tickets.js";
@@ -26,6 +26,8 @@ type RegisteredMessage = RelayMessage | DeviceOpsMessage | AvatarMessage | Group
 export type WireMessage = CoreMessage | RegisteredMessage;
 export const RELAY_PULL_FEATURE = "relay-pull";
 export const RELAY_APP_INFO_FEATURE = "relay-app-info";
+/** with relay-pull: pull only the sealed admission copies held for the dialling key, silently. */
+export const RELAY_ADMISSION_FEATURE = "relay-admission";
 export const PULL_TIMEOUT_MS = 10_000;
 
 interface Session extends RelayExchange {
@@ -57,7 +59,7 @@ export function isRelayMessage(message: WireMessage): message is RelayMessage {
 }
 
 export async function hello(ctx: CoreContext, type: AvatarHello["type"], device: PeerKey,
-  { pull = false, profileOnly = false, relayAppInfo = false } = {}): Promise<AvatarHello> {
+  { pull = false, profileOnly = false, relayAppInfo = false, admission = false } = {}): Promise<AvatarHello> {
   const features = {
     ...ctx.relay.features,
     ...AVATAR_FEATURES,
@@ -66,6 +68,7 @@ export async function hello(ctx: CoreContext, type: AvatarHello["type"], device:
     ...(!profileOnly && ctx.options.chat && { [SEAL_TICKETS_FEATURE]: SEAL_TICKETS_VERSION }),
     ...(pull && { [RELAY_PULL_FEATURE]: 1 }),
     ...(relayAppInfo && { [RELAY_APP_INFO_FEATURE]: 1 }),
+    ...(admission && { [RELAY_ADMISSION_FEATURE]: 1, [RELAY_ITEMS_FEATURE]: RELAY_ITEMS_VERSION }),
   };
   const { agent } = ctx.versions;
   const [profile, avatar] = await Promise.all([advertiseProfileRevision(ctx, device), ctx.avatars.advertisement(device)]);
@@ -95,9 +98,11 @@ async function* messages(stream: Stream, allow?: () => Promise<boolean>): AsyncG
 export async function openSession(
   ctx: CoreContext,
   to: PeerKey,
-  options: { pulls?: Set<() => void>; device?: PeerKey; relayAppInfo?: boolean; refreshApps?: boolean } = {},
+  options: {
+    pulls?: Set<() => void>; device?: PeerKey; relayAppInfo?: boolean; refreshApps?: boolean; admission?: boolean;
+  } = {},
 ): Promise<Session | "unreachable" | "silent"> {
-  const { pulls, device: explicitDevice, relayAppInfo = false, refreshApps = true } = options;
+  const { pulls, device: explicitDevice, relayAppInfo = false, refreshApps = true, admission = false } = options;
   const dialed = explicitDevice === undefined ? await dialIdentity(ctx, to)
     : { device: explicitDevice, stream: await dialDevice(ctx, to, explicitDevice) };
   if (!dialed?.stream) return "unreachable";
@@ -121,14 +126,16 @@ export async function openSession(
   try {
     if (ctx.deviceExchange) await ctx.deviceExchange.announce(to, device, stream);
     await stream.send(encodeWire(await hello(ctx, "hello", device, {
-      pull: pulls !== undefined, relayAppInfo, profileOnly: true,
+      pull: pulls !== undefined, relayAppInfo, profileOnly: true, admission,
     })));
     const answer = await next();
     if (answer?.type === "hello-ok") {
       ctx.versions.observe(to, answer.capabilities);
       ctx.track(observeProfileRevision(ctx, device, answer.capabilities.profileRevision));
       ctx.track(ctx.avatars.observe(device, answer));
-      version = negotiate(ctx.relay.features, answer.capabilities.features).supports(RELAY_ITEMS_FEATURE);
+      // an applicant need not hold for anyone to hand its sealed request to a relay hub.
+      const local = admission ? { ...ctx.relay.features, [RELAY_ITEMS_FEATURE]: RELAY_ITEMS_VERSION } : ctx.relay.features;
+      version = negotiate(local, answer.capabilities.features).supports(RELAY_ITEMS_FEATURE);
     }
     if (answer?.type !== "hello-ok" || version === undefined) {
       close();
@@ -150,4 +157,22 @@ export async function openSession(
     },
     close,
   };
+}
+
+/**
+ * one sealed admission put to `relay` on the dedicated exchange, after a hello that agrees on
+ * relay items v2: its reply, or undefined when it is unreachable, does not agree or does not answer.
+ */
+export async function exchangeAdmission(ctx: CoreContext, relay: PeerKey, put: RelayPut): Promise<RelayMessage | undefined> {
+  const session = await openSession(ctx, relay, { admission: true, refreshApps: false }).catch(() => "unreachable" as const);
+  if (typeof session === "string") return undefined;
+  try {
+    if (session.version < 2) return undefined;
+    await session.send(put);
+    return await session.reply();
+  } catch {
+    return undefined;
+  } finally {
+    session.close();
+  }
 }

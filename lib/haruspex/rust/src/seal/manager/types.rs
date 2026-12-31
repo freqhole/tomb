@@ -69,9 +69,10 @@ impl Default for TicketPolicy {
     fn default() -> Self {
         Self {
             suites: vec!["mls-pq-1".into(), "mls-1".into()],
-            per_suite: 4,
+            // D50: one normal ticket per suite and friend device, refilled once it is used
+            per_suite: 1,
             last_resort: 1,
-            refill_below: 2,
+            refill_below: 1,
             lifetime_ms: 30 * DAY_MS,
             last_resort_lifetime_ms: 365 * DAY_MS,
         }

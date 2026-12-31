@@ -15,6 +15,31 @@ use super::{
 };
 
 impl PeerAccess<'_> {
+    /// whether `device` is one of the authority's own devices; only those see the full trust
+    /// of an app request (d45).
+    pub(crate) async fn own_admin_device(&self, device: &PeerKey) -> Result<bool, AdminError> {
+        let ctx = self.0;
+        if device == ctx.options.signer.key() || device == ctx.key() {
+            return Ok(true);
+        }
+        Ok(matches!(
+            ctx.app_device_identity(device, None)
+                .await
+                .map_err(|_| AdminError::Failed)?,
+            AppDeviceIdentity::Active(identity) if &identity == ctx.key()
+        ))
+    }
+
+    /// the friends who said they know the requester behind a pending app knock.
+    pub(crate) async fn knock_mutual_friends(
+        &self,
+        knock: &uuid::Uuid,
+    ) -> Result<Vec<String>, AdminError> {
+        self.0
+            .knock_mutual_names(knock)
+            .await
+            .map_err(|_| AdminError::Failed)
+    }
     pub(crate) async fn admin_binding(
         &self,
         device: &PeerKey,

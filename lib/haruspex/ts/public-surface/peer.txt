@@ -25,11 +25,15 @@ AppSubscription
 AvatarStore
 BackupDatasetUsage
 BackupEnabled
+BackupExportSummary
+BackupFile
 BackupHubUsage
+BackupImported
 BackupReason
 BackupReasonCode
 BackupRestored
 BackupResult
+BackupScope
 BackupState
 BackupStatus
 BackupUsage
@@ -125,6 +129,7 @@ ProfilePatch
 ProfileStatus
 ProfileUpdateError
 Reachability
+RecoveryCodeState
 RemoteBootstrap
 RemotePeer
 ScopedPeer

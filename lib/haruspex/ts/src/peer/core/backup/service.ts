@@ -10,6 +10,8 @@ import {
   type BackupTarget, type ControlRecord, type Datasets, type KeySlot, type Unlock,
 } from "../../../backup/index.js";
 import { uuidFrom } from "../../../backup/bundle.js";
+import { armBackupKey, parseRecoveryString, recoveryString, type BackupMaintenance } from "../../../backup/recovery.js";
+import { ed25519Signer } from "../../../identity/ed25519.js";
 import { base64url, fromBase64url } from "../../../identity/foundation/base64url.js";
 import { hexEncode } from "../../../identity/foundation/hex.js";
 import { parsePeerKey, type PeerKey } from "../../../identity/index.js";
@@ -21,12 +23,16 @@ import { RecordIdSchema, UnixMillisSchema } from "../../../social/core/primitive
 import type { JsonValue } from "../../../social/policy/types.js";
 import type { Cancel } from "../../ports.js";
 import {
-  backupFailure, type BackupEnabled, type BackupReason, type BackupResult, type BackupRestored, type BackupState,
-  type BackupStatus, type BackupUsage, type PeerBackup,
+  backupFailure, type BackupCopies, type BackupCopy, type BackupCopyChanged, type BackupCopyFound, type BackupCopyState,
+  type BackupEnabled, type BackupFile, type BackupImported, type BackupReason, type BackupResult,
+  type BackupRestored, type BackupState, type BackupStatus, type BackupUsage, type PeerBackup, type RecoveryCodeState,
 } from "../../backup.js";
 import type { CoreContext } from "../context.js";
+import { queueRecovery, queueRemoval } from "../devices/removal.js";
 import { readOwnProfile } from "../profile/index.js";
 import { openSession } from "../relay/session.js";
+import { exportBackupFile, Refused } from "./export.js";
+import { importChat, openBackup } from "./restore.js";
 
 const STATE_KIND = "backup_state";
 const STATE_ID = RecordIdSchema.parse("local");
@@ -49,14 +55,37 @@ interface Stored {
   digest?: string;
   armed_at?: number;
   reason?: BackupReason;
+  /** the current recovery code's maintenance material; `wrap_key` as base64url. never the code or the seed. */
+  maintenance?: StoredMaintenance;
+  /** the app copy switches (D32 to D37), each with the copies still held at its relay hub. */
+  copies?: StoredCopy[];
 }
 
-/** a reason carried out of a step as an exception, so the step stops where rust returns `Err`. */
-class Refused extends Error {
-  constructor(readonly reason: BackupReason) {
-    super(reason.code);
-  }
+/** `write_seed` signs the app copies at the code's locator; a code made before app copies gets one lazily. */
+type StoredMaintenance = Omit<BackupMaintenance, "wrap_key"> & { wrap_key: string; write_seed?: string };
+
+/** a copy at `locator`, signed by `write_seed`; `seq` is the last one used, so a retry or a retract never reuses it. */
+interface Placed {
+  locator: string;
+  write_seed: string;
+  seq: number;
+  bound: boolean;
+  saved_at?: number;
 }
+
+/** one app's switch as stored: `on` is the person's choice; `placed` are the copies still (or maybe) held, the current code's first. */
+interface StoredCopy {
+  app: string;
+  hub: PeerKey;
+  on: boolean;
+  placed: Placed[];
+  reason?: BackupReason;
+}
+
+const fromStored = ({ wrap_key, write_seed: _seed, ...rest }: StoredMaintenance): BackupMaintenance | undefined => {
+  const key = fromBase64url(wrap_key);
+  return key?.length === 32 ? { ...rest, wrap_key: Uint8Array.from(key) } : undefined;
+};
 
 const enabled = (stored: Stored) => stored.control?.enabled ? stored.control : undefined;
 
@@ -281,6 +310,200 @@ async function status(ctx: CoreContext, stored: Stored): Promise<BackupStatus> {
   };
 }
 
+const MAX_PRINTED_HUBS = 8;
+
+/** where the recovery code stands: this device's own code first, else any armed one, else the newest. */
+async function codeState(ctx: CoreContext): Promise<RecoveryCodeState> {
+  const set = (await ctx.devices?.readOwn())?.set;
+  const own = (await load(ctx)).stored.maintenance?.backup_key.key;
+  const entries = set?.backup ?? [];
+  const entry = entries.find(({ key }) => key === own) ?? entries.find(({ status }) => status === "armed") ??
+    entries.reduce<typeof entries[number] | undefined>((last, next) => !last || next.addedAt >= last.addedAt ? next : last, undefined);
+  if (entry === undefined) return { state: "none", key: null, addedAt: null, stale: false };
+  const stale = entry.status === "armed" &&
+    (set?.devices.some(({ removedAt }) => removedAt !== null && removedAt >= entry.addedAt) ?? false);
+  return { state: entry.status, key: entry.key, addedAt: entry.addedAt, stale };
+}
+
+/**
+ * arms a new backup key in device history, queues the arm to the same witnesses as a removal
+ * and keeps the maintenance material. the code and the seed are erased; the string is returned once.
+ */
+async function makeCode(ctx: CoreContext): Promise<{ text: string; maintenance: BackupMaintenance }> {
+  const devices = ctx.options.devices;
+  if (ctx.devices === undefined || devices === undefined) throw new Refused({ code: "device_not_active" });
+  const armed = await armBackupKey(devices.identity, (await hubs(ctx)).slice(0, MAX_PRINTED_HUBS), osBackupRng);
+  try {
+    const result = await ctx.devices.changeBackup(ctx.options.signer, { arm: ed25519Signer(armed.seed) });
+    if (!result.ok) throw new Refused({ code: result.reason === "not_active" ? "device_not_active" : "failed" }, result.detail);
+    const text = recoveryString(armed.code, armed.maintenance.hubs);
+    const { stored, revision } = await load(ctx);
+    stored.maintenance = {
+      ...armed.maintenance, wrap_key: base64url(armed.maintenance.wrap_key), write_seed: base64url(osBackupRng.draw(32)),
+    };
+    await save(ctx, stored, revision);
+    if (result.op) await queueRemoval(ctx, result.op);
+    ctx.options.onChange?.();
+    return { text, maintenance: armed.maintenance };
+  } finally {
+    armed.code.fill(0);
+    armed.seed.fill(0);
+  }
+}
+
+/** forgets the stored maintenance when it is still `key`'s. */
+async function forget(ctx: CoreContext, key: string): Promise<void> {
+  const { stored, revision } = await load(ctx);
+  if (stored.maintenance?.backup_key.key !== key) return;
+  delete stored.maintenance;
+  await save(ctx, stored, revision);
+}
+
+// app copies of the backup file (docs/haruspex-backup-file-spec.md, "saving copies and choosing
+// apps"; decisions D32 to D37): each app offering a relay hub gets its own off-by-default switch.
+// switching on puts exactly the sealed bytes of one small snapshot at the recovery code's locator
+// in that app's relay hub; switching off retracts that copy and shows "removing" until the hub
+// answers. a new code moves every copy to its new locator and write key, and the old copies are
+// retracted. the recovery string's printed hubs find a copy again. the twin of rust's
+// `peer/core/backup/copies.rs`.
+
+/** the apps whose relay hub this peer uses, by app name. */
+async function offered(ctx: CoreContext): Promise<(readonly [string, PeerKey])[]> {
+  if (!ctx.options.relay) return [];
+  const result = await ctx.inbox.listApps();
+  if (!result.ok) return [];
+  return result.value
+    .filter(app => app.relay?.provides === true && (ctx.relayUse[app.app] ?? "use") === "use")
+    .map(app => [app.app, app.relay!.key] as const);
+}
+
+/** the stored maintenance when its backup key is still armed. */
+async function armedMaintenance(ctx: CoreContext, stored: Stored): Promise<StoredMaintenance | undefined> {
+  const maintenance = stored.maintenance;
+  if (maintenance === undefined) return undefined;
+  const set = (await ctx.devices?.readOwn())?.set;
+  return set?.backup?.some(({ key, status }) => key === maintenance.backup_key.key && status === "armed") ? maintenance : undefined;
+}
+
+async function copiesView(ctx: CoreContext, stored: Stored): Promise<BackupCopies> {
+  const current = stored.maintenance?.locator;
+  const copies: BackupCopy[] = (stored.copies ?? []).map((copy) => {
+    const live = copy.placed.find(({ locator }) => locator === current);
+    const leftover = copy.placed.some(({ locator }) => !copy.on || locator !== current);
+    const state: BackupCopyState = copy.on ? (!leftover && live?.saved_at !== undefined ? "saved" : "saving")
+      : leftover ? "removing" : "off";
+    return { app: copy.app, hub: copy.hub, state, savedAt: live?.saved_at ?? null, reason: copy.reason ?? null };
+  });
+  for (const [app, hub] of await offered(ctx)) {
+    if (!copies.some((copy) => copy.app === app)) copies.push({ app, hub, state: "off", savedAt: null, reason: null });
+  }
+  copies.sort((left, right) => left.app < right.app ? -1 : left.app > right.app ? 1 : 0);
+  const selected = (stored.copies ?? []).filter(({ on }) => on).map(({ hub }) => hub);
+  const codeStale = stored.maintenance !== undefined && selected.length > 0 &&
+    !stored.maintenance.hubs.some((hub) => selected.includes(hub));
+  return { copies, codeStale };
+}
+
+/** the write key as a control record, which signs put and retract proofs. */
+const copySigner = (placed: Placed): ControlRecord => ({ ...newControlRecord(osBackupRng), write_seed: placed.write_seed });
+
+async function putCopy(
+  ctx: CoreContext, hub: PeerKey, app: string, placed: Placed, bytes: Uint8Array<ArrayBuffer>, now: number,
+): Promise<BackupReason | undefined> {
+  const seq = placed.seq + 1;
+  placed.seq = seq;
+  const header = relayHeaderAad({ suite: SUITE, kind: RELAY_LOCATOR_KIND, target: placed.locator, slot: SLOT });
+  const proof = await putProof(copySigner(placed), hub, header, bytes, seq, !placed.bound);
+  try {
+    const reply = await exchange(ctx, hub, {
+      type: "haruspex:relay-put", v: 2, kind: RELAY_LOCATOR_KIND, target: placed.locator, payload: base64url(bytes),
+      suite: SUITE, ttl_ms: TTL_MS, slot: SLOT, app, proof,
+    });
+    if (reply.type !== "haruspex:relay-ack") return { code: "hub_unreachable" };
+    if (reply.result === "stored" || reply.result === "duplicate") {
+      placed.bound = true;
+      placed.saved_at = now;
+      return undefined;
+    }
+    if (reply.reason === "too_large" || reply.reason === "quota_bytes") return { code: "bundle_too_large" };
+    ctx.emergent("backup_refused", `a hub refused the backup copy: ${reply.reason ?? "refused"}`, hub);
+    return { code: "hub_unreachable" };
+  } catch (error) {
+    return reasonOf(error);
+  }
+}
+
+async function retractCopy(ctx: CoreContext, hub: PeerKey, placed: Placed): Promise<BackupReason | undefined> {
+  const seq = placed.seq + 1;
+  placed.seq = seq;
+  const proof = await retractProof(copySigner(placed), hub, placed.locator, seq);
+  return exchange(ctx, hub, {
+    type: "haruspex:relay-retract", v: 2, kind: RELAY_LOCATOR_KIND, slot: SLOT, target: placed.locator, proof,
+  }).then(() => undefined, reasonOf);
+}
+
+/**
+ * puts the current snapshot at every selected app that needs it and retracts every copy no longer
+ * wanted. one snapshot is sealed per pass, so every app gets exactly the same bytes.
+ */
+async function reconcileCopies(ctx: CoreContext): Promise<void> {
+  const { stored, revision } = await load(ctx);
+  const copies = stored.copies ?? [];
+  const now = ctx.clock.now();
+  // a code made before app copies has no write key yet.
+  if (stored.maintenance !== undefined) stored.maintenance.write_seed ??= base64url(osBackupRng.draw(32));
+  const maintenance = await armedMaintenance(ctx, stored);
+  const current = maintenance?.write_seed === undefined ? undefined
+    : { locator: maintenance.locator, seed: maintenance.write_seed };
+  // retract first: an off switch or an old code's copy is never put again.
+  for (const copy of copies) {
+    const kept: Placed[] = [];
+    for (const placed of copy.placed) {
+      if (copy.on && placed.locator === current?.locator) {
+        kept.push(placed);
+        continue;
+      }
+      const reason = await retractCopy(ctx, copy.hub, placed);
+      copy.reason = reason;
+      if (reason !== undefined) kept.push(placed);
+    }
+    copy.placed = kept;
+  }
+  stored.copies = copies.filter((copy) => copy.on || copy.placed.length > 0);
+  const due = (copy: StoredCopy) => copy.on && current !== undefined && (() => {
+    const saved = copy.placed.find(({ locator }) => locator === current.locator)?.saved_at;
+    return saved === undefined || now - saved >= REFRESH_MS;
+  })();
+  const opened = maintenance && fromStored(maintenance);
+  if (opened !== undefined && current !== undefined && stored.copies.some(due)) {
+    const selected = [...new Set(stored.copies.filter(({ on }) => on).map(({ hub }) => hub))];
+    let sealed: Uint8Array<ArrayBuffer> | BackupReason;
+    try {
+      sealed = (await exportBackupFile(ctx, "small", opened, selected)).bytes;
+    } catch (error) {
+      sealed = reasonOf(error);
+    } finally {
+      opened.wrap_key.fill(0);
+    }
+    for (const copy of stored.copies) {
+      if (!due(copy)) continue;
+      if (!(sealed instanceof Uint8Array)) {
+        copy.reason = sealed;
+        continue;
+      }
+      let placed = copy.placed.find(({ locator }) => locator === current.locator);
+      if (placed === undefined) {
+        placed = { locator: current.locator, write_seed: current.seed, seq: 0, bound: false };
+        copy.placed.unshift(placed);
+      }
+      copy.reason = await putCopy(ctx, copy.hub, copy.app, placed, sealed, now);
+    }
+  }
+  if (stored.copies.length === 0) delete stored.copies;
+  await save(ctx, stored, revision);
+  ctx.options.onChange?.();
+}
+
 export function createBackup(ctx: () => Promise<CoreContext>) {
   let tail: Promise<unknown> = Promise.resolve();
   let cancel: Cancel = () => undefined;
@@ -331,7 +554,7 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
       try {
         return { ok: true as const, value: await work(await ctx()) };
       } catch (error) {
-        return backupFailure(reasonOf(error), error instanceof Refused || error instanceof BackupError ? undefined
+        return backupFailure(reasonOf(error), error instanceof Refused ? error.detail : error instanceof BackupError ? undefined
           : error instanceof Error ? error.message : String(error));
       }
     });
@@ -430,8 +653,112 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
       }
       throw new Refused(reached ? failure : { code: "hub_unreachable" });
     }),
-    // TODO: the TS core has no file export yet; it fails closed until it reaches parity.
-    exportFile: async () => backupFailure({ code: "failed" }, "backup file export is not available in this runtime"),
+    exportFile: (scope) => step(async (current): Promise<BackupFile> => {
+      if (scope !== "small" && scope !== "full") throw new Error("invalid backup scope");
+      const { stored } = await load(current);
+      let maintenance = stored.maintenance && fromStored(stored.maintenance);
+      const set = (await current.devices?.readOwn())?.set;
+      const armed = set?.backup?.some(({ key, status }) => key === maintenance?.backup_key.key && status === "armed");
+      let recoveryCode: string | null = null;
+      if (!armed || maintenance === undefined) {
+        const made = await makeCode(current);
+        recoveryCode = made.text;
+        maintenance = made.maintenance;
+      }
+      try {
+        const { bytes, summary } = await exportBackupFile(current, scope, maintenance, await hubs(current));
+        return { bytes, recoveryCode, scope, summary };
+      } catch (error) {
+        // a code nobody saw must not stay current, so the next export makes one it can show.
+        if (recoveryCode !== null) await forget(current, maintenance.backup_key.key);
+        throw error;
+      } finally {
+        maintenance.wrap_key.fill(0);
+      }
+    }),
+    recoveryCode: () => step(codeState),
+    newRecoveryCode: () => step(async (current) => {
+      const { text, maintenance } = await makeCode(current);
+      maintenance.wrap_key.fill(0);
+      return text;
+    }),
+    revokeRecoveryCode: () => step(async (current) => {
+      const state = await codeState(current);
+      if (state.state !== "armed" || state.key === null || current.devices === undefined) {
+        throw new Refused({ code: "failed" }, "there is no recovery code to remove");
+      }
+      const result = await current.devices.changeBackup(current.options.signer, { revoke: state.key });
+      if (!result.ok) throw new Refused({ code: result.reason === "not_active" ? "device_not_active" : "failed" }, result.detail);
+      await forget(current, state.key);
+      if (result.op) await queueRemoval(current, result.op);
+      current.options.onChange?.();
+      return codeState(current);
+    }),
+    importFile: (bytes, text) => step(async (current): Promise<BackupImported> => {
+      const opened = await openBackup(bytes, text);
+      opened.code.fill(0);
+      const { payload, scope } = opened;
+      if (payload.identity !== current.key) throw new Refused({ code: "wrong_account" }, "this backup belongs to another account");
+      await queueRecovery(current, payload.device_ops,
+        [...payload.friends.map(({ peer }) => peer), ...payload.apps.map(({ authority }) => authority)]);
+      const result = await importChat(current.store, current.key, "chat" in payload ? payload.chat : []);
+      if (result.threads > 0) current.options.onChange?.();
+      return { scope, createdAt: payload.created_at, ...result };
+    }),
+    copies: () => step(async (current) => copiesView(current, (await load(current)).stored)),
+    setCopy: (app, on) => step(async (current): Promise<BackupCopyChanged> => {
+      const choices = await offered(current);
+      const { stored, revision } = await load(current);
+      const copies = stored.copies ?? [];
+      const known = copies.find((copy) => copy.app === app);
+      const choice = choices.find(([name]) => name === app);
+      if (known !== undefined) known.on = on;
+      else if (choice === undefined) throw new Refused({ code: "no_hub" }, "this app does not offer to keep a backup");
+      else if (!on) return { recoveryCode: null, copies: await copiesView(current, stored) };
+      else copies.push({ app, hub: choice[1], on, placed: [] });
+      stored.copies = copies;
+      await save(current, stored, revision);
+      let recoveryCode: string | null = null;
+      if (on && await armedMaintenance(current, stored) === undefined) {
+        const made = await makeCode(current);
+        made.maintenance.wrap_key.fill(0);
+        recoveryCode = made.text;
+      }
+      await reconcileCopies(current);
+      return { recoveryCode, copies: await copiesView(current, (await load(current)).stored) };
+    }),
+    refreshCopies: () => step(async (current) => {
+      await reconcileCopies(current);
+      return copiesView(current, (await load(current)).stored);
+    }),
+    findCopy: (text) => step(async (current): Promise<BackupCopyFound> => {
+      const { code, hubs: printed } = parseRecoveryString(text);
+      const target = await locator({ kind: "recovery_code", code });
+      code.fill(0);
+      if (printed.length === 0) throw new Refused({ code: "no_hub" });
+      let reached = false;
+      let failure: BackupReason = { code: "backup_not_found" };
+      for (const hub of printed) {
+        const reply = await exchange(current, hub, { type: "haruspex:relay-get", v: 2, by: "locator", kind: RELAY_LOCATOR_KIND, target })
+          .catch(() => undefined);
+        if (reply?.type !== "haruspex:relay-items") continue;
+        reached = true;
+        for (const item of reply.items.filter(({ kind }) => kind === RELAY_LOCATOR_KIND)) {
+          const bytes = fromBase64url(item.payload);
+          if (bytes === undefined) {
+            failure = { code: "bundle_invalid" };
+            continue;
+          }
+          try {
+            (await openBackup(bytes, text)).code.fill(0);
+            return { bytes, hub };
+          } catch (error) {
+            failure = reasonOf(error);
+          }
+        }
+      }
+      throw new Refused(reached ? failure : { code: "hub_unreachable" });
+    }),
   };
 
   return {

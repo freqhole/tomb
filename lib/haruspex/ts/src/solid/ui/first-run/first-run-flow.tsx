@@ -1,6 +1,7 @@
 import { createEffect, createMemo, onCleanup, onMount, Show, createSignal, type JSX } from "solid-js";
 import type { Bootstrap, BootstrapError, BootstrapState } from "../../../peer/bootstrap/bootstrap.js";
 import type { RemoteBootstrap } from "../../../peer/bootstrap/remote.js";
+import type { BackupPreview, RestoreRefusal } from "../../../peer/core/backup/restore.js";
 import type { Peer, PresenceAudience, RequestsAnswer } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
 import { DEFAULT_PRESENCE_AUDIENCE } from "../../../social/profile/presence.js";
@@ -11,9 +12,12 @@ import { Screen } from "../patterns/index.js";
 import type { ProfileDraft } from "../profile/profile-editor.jsx";
 import { JoinInvite, type JoinInviteSource } from "../requests/join-invite.jsx";
 import { createJoinInviteSource, retryWaitingInvites, type JoinInviteSourceOptions } from "../requests/join-invite-source.js";
-import { FirstRun, type FirstRunAction, type FirstRunModel } from "./first-run.jsx";
+import { FirstRun, RestoreLanding, type FirstRunAction, type FirstRunModel, type RestoredHistory } from "./first-run.jsx";
 import { firstRunModelFromBootstrap } from "./bootstrap-model.js";
 import { clearPendingInvite, readPendingInvite } from "./pending-invite.js";
+
+type Kebab<Text extends string> = Text extends `${infer Start}_${infer End}` ? `${Start}-${Kebab<End>}` : Text;
+type RefusalKey = Kebab<RestoreRefusal>;
 
 export interface FirstRunFlowProps {
   bootstrap: Bootstrap | RemoteBootstrap;
@@ -29,7 +33,15 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
   const [pendingInvite, setPendingInvite] = createSignal(readPendingInvite());
   const [inviteCleanupError, setInviteCleanupError] = createSignal(false);
   const [state, setState] = createSignal<BootstrapState | { readonly phase: "ready"; readonly peer: RemotePeer }>(props.bootstrap.state());
-  const [step, setStep] = createSignal<"welcome" | "choice" | "presence" | "name">("choice");
+  const [step, setStep] = createSignal<"welcome" | "choice" | "presence" | "name" | "restore" | "review">("choice");
+  const [restoreStatus, setRestoreStatus] = createSignal<Extract<FirstRunModel, { step: "restore" }>>({ step: "restore", status: { status: "restore" } });
+  const [review, setReview] = createSignal<{ backup: BackupPreview; bytes: Uint8Array; code: string }>();
+  // "pending" while a restore runs; afterwards the panel lands on settings → devices with what came back.
+  const [restored, setRestored] = createSignal<RestoredHistory | "pending">();
+  const landing = () => {
+    const after = restored();
+    return after === undefined || after === "pending" ? undefined : { history: after };
+  };
   const [privacy, setPrivacy] = createSignal<{ audience: PresenceAudience; requests: RequestsAnswer }>({
     audience: DEFAULT_PRESENCE_AUDIENCE, requests: "allowed",
   });
@@ -41,6 +53,7 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
     if (error.reason === "invalid_profile") return t(`first-run-error-invalid-${error.field}`);
     if (error.reason === "identity_exists") return t("first-run-error-identity-exists");
     if (error.reason === "link_unavailable") return t("first-run-error-link-unavailable");
+    if (error.reason === "restore_refused") return t(`first-run-refused-${error.refusal.replaceAll("_", "-") as RefusalKey}`);
     return t(`first-run-error-${error.reason}`);
   };
   const unsubscribe = props.bootstrap.subscribe(next => setState(next));
@@ -62,12 +75,16 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
   const model = (): FirstRunModel | undefined => {
     const current = state();
     const error = localError();
+    if (restored() === "pending" && (current.phase === "ready" || current.phase === "creating")) return { step: "restoring" };
     if (current.phase === "empty" && error) {
       return { step: "error", message: errorMessage(error) };
     }
     if (current.phase === "empty") {
       if (step() === "presence") return { step: "presence", ...privacy() };
       if (step() === "name") return { step: "name", ...profile() };
+      if (step() === "restore") return restoreStatus();
+      const opened = review();
+      if (step() === "review" && opened) return { step: "review", backup: opened.backup };
       return { step: step() === "welcome" ? "welcome" : "choice" };
     }
     return firstRunModelFromBootstrap(current, errorMessage);
@@ -153,6 +170,38 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
     setStep("choice");
     void props.bootstrap.cancel();
   };
+  const restoreFailed = (error: BootstrapError) => {
+    const message = error.reason === "identity_exists" ? t("first-run-restore-exists") : errorMessage(error);
+    setStep("restore");
+    setRestoreStatus({
+      step: "restore", status: { status: "restore-failed", detail: message },
+      ...(error.reason === "restore_refused" && error.refusal === "already_used" && { link: true }),
+    });
+  };
+  const openBackup = async (bytes: Uint8Array, code: string) => {
+    setRestoreStatus({ step: "restore", status: { status: "restoring" } });
+    const result = await props.bootstrap.previewRestore(bytes, code);
+    if (!result.ok) return restoreFailed(result);
+    setReview({ backup: result.value, bytes, code });
+    setRestoreStatus({ step: "restore", status: { status: "restore" } });
+    setStep("review");
+  };
+  const restore = async () => {
+    const opened = review();
+    if (!opened) return;
+    setRestored("pending");
+    const result = await props.bootstrap.restoreFile(opened.bytes, opened.code);
+    setReview(undefined);
+    if (result.ok) {
+      const { messages, threads, skipped } = result.value;
+      setRestored({ messages, threads, skipped: skipped.length });
+    } else if (props.bootstrap.state().phase === "ready") {
+      setRestored(null);
+    } else {
+      setRestored(undefined);
+      restoreFailed(result);
+    }
+  };
   const action = (selected: FirstRunAction) => {
     setLocalError(undefined);
     switch (selected) {
@@ -160,8 +209,14 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
       case "create": setStep("name"); break;
       case "confirm-name": setStep("presence"); break;
       case "confirm-presence": void create(); break;
+      case "restore":
+        setRestoreStatus({ step: "restore", status: { status: "restore" } });
+        setStep("restore");
+        break;
+      case "confirm-restore": void restore(); break;
       case "back":
-        setStep(step() === "presence" ? "name" : step() === "choice" ? "welcome" : "choice");
+        setReview(undefined);
+        setStep(step() === "presence" ? "name" : step() === "choice" ? "welcome" : step() === "review" ? "restore" : "choice");
         if (state().phase === "failed") void openExisting();
         break;
       case "retry": void openExisting(); break;
@@ -170,7 +225,7 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
 
   return <>
     <Show when={inviteCleanupError()}><p role="alert">{t("invite-join-pending-clear-failed")}</p></Show>
-    <Show when={readyPeer()} fallback={
+    <Show when={restored() !== "pending" && readyPeer()} fallback={
       <div class="hx-first-run-frame" data-step={state().phase === "linking" ? "linking" : model()?.step ?? "checking"}>
         <Show when={state().phase === "linking"} fallback={
           <FirstRun
@@ -181,6 +236,7 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
             onRequestsChange={requests => setPrivacy(current => ({ ...current, requests }))}
             onAction={action}
             onLink={props.bootstrap.capabilities().connectExisting ? () => { void connect(); } : undefined}
+            onOpenBackup={props.bootstrap.capabilities().restore ? (bytes, code) => { void openBackup(bytes, code); } : undefined}
             onOpenExisting={currentError()?.reason === "identity_exists" ? () => { void openExisting(); } : undefined}
             invite={pendingInvite() && {
               from: pendingInvite()!.payload.inviter?.name ?? t("people-presence-unknown"),
@@ -206,7 +262,9 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
         </Show>
       </div>
     }>
-      {peer => <Show keyed when={pendingInvite()} fallback={props.children(peer())}>
+      {peer => <Show keyed when={pendingInvite()} fallback={
+        <RestoreLanding.Provider value={landing()}>{props.children(peer())}</RestoreLanding.Provider>
+      }>
         {invite => <JoinInvite text={invite.text} source={inviteSource()}
           onClose={(outcome, text) => {
             if (outcome && text === invite.text) setInviteCleanupError(!clearPendingInvite(invite.text) && outcome === "joined");

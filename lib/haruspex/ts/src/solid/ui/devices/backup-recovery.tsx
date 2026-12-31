@@ -1,66 +1,63 @@
-import { Match, Show, Switch } from "solid-js";
+import { createSignal, Match, onMount, Show, Switch } from "solid-js";
 import type { BackupRecoveryView } from "../../../panel/view-models/devices.js";
+import { PeerIdScanner } from "../friends/peer-id-scanner.jsx";
 import { useT } from "../i18n/context.jsx";
-import { Loading } from "../primitives/loading/index.js";
-import { CopyButton } from "../shared/copy-button.jsx";
+import { Button } from "../primitives/index.js";
+import { PeerKeyDisplay } from "../shared/peer-key-display.jsx";
 
+/** shows a new recovery code once, or asks for a backup file and its recovery code. */
 export function BackupRecovery(props: {
   model: BackupRecoveryView;
-  onAction: (action: "create" | "saved" | "open-restore" | "cancel-restore") => void;
-  /** called once the recovery code is on the clipboard. */
-  onCopy?: (code: string) => void;
-  onRestore: (code: string) => void;
-  /** open a backup for review without applying it. */
-  previewOnly?: boolean;
+  onAction: (action: "saved" | "cancel") => void;
+  onOpen: (file: Uint8Array, code: string) => void;
+  /** `import` brings history into this identity; otherwise the file sets up this device. */
+  purpose?: "restore" | "import";
 }) {
   const t = useT();
+  const [code, setCode] = createSignal("");
+  const [scanning, setScanning] = createSignal(false);
+  const [camera, setCamera] = createSignal(false);
+  onMount(() => setCamera(typeof navigator.mediaDevices?.getUserMedia === "function"));
+  const busy = () => props.model.status === "restoring";
   return (
     <section class="hx-flow" aria-label={t("devices-backup-region")}>
-      <Show when={!props.previewOnly}><h2>{t("devices-backup-title")}</h2></Show>
       <Switch>
-        <Match when={props.model.status === "missing" || props.model.status === "create-failed"}>
-          <p>{t("devices-backup-intro")}</p>
-          <p class="hx-flow-notice">{t("devices-backup-warning")}</p>
-          <Show when={props.model.status === "create-failed" && props.model}>{model => <p role="alert">{model().detail}</p>}</Show>
+        <Match when={props.model.status === "show-code" && props.model}>{model => <>
+          <p><strong>{t("devices-backup-save-code")}</strong></p>
+          <p>{t("devices-backup-same-thing")}</p>
+          <PeerKeyDisplay value={model().code} kind="recovery" inlineQr />
+          <p class="hx-flow-notice">{t("devices-backup-once")}</p>
           <div class="hx-actions">
-            <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onAction("open-restore")}>{t("devices-backup-open-restore")}</button>
-            <button type="button" class="hx-button hx-button--primary" onClick={() => props.onAction("create")}>{t("devices-backup-create")}</button>
+            <Button variant="primary" onClick={() => props.onAction("saved")}>{t("devices-backup-saved-it")}</Button>
           </div>
-        </Match>
-        <Match when={props.model.status === "creating"}><p role="status">{t("devices-backup-creating")}</p></Match>
-        <Match when={props.model.status === "show-code" && props.model}>{model => (
-          <>
-            <p>{t("devices-backup-save-code")}</p>
-            <code class="hx-device-code">{model().code}</code>
-            <div class="hx-actions">
-              <CopyButton value={model().code} label={t("devices-backup-copy")} failed={t("backup-code-copy-failed")} onCopied={code => props.onCopy?.(code)} />
-              <button type="button" class="hx-button hx-button--primary" onClick={() => props.onAction("saved")}>{t("devices-backup-saved-it")}</button>
-            </div>
-          </>
-        )}</Match>
-        <Match when={props.model.status === "saved"}><p role="status">{t("devices-backup-saved")}</p></Match>
-        <Match when={props.model.status === "restore" || props.model.status === "restore-failed"}>
-          <p>{t(props.previewOnly ? "backup-preview-intro" : "devices-backup-restore-intro")}</p>
-          <Show when={props.model.status === "restore-failed" && props.model}>{model => <p role="alert">{model().detail}</p>}</Show>
+        </>}</Match>
+        <Match when={true}>
           <form onSubmit={event => {
             event.preventDefault();
-            const code = new FormData(event.currentTarget).get("code");
-            if (typeof code === "string" && code.trim()) {
-              event.currentTarget.reset();
-              props.onRestore(code.trim());
-            }
+            const file = (event.currentTarget.elements.namedItem("file") as HTMLInputElement).files?.[0];
+            if (!file || !code().trim() || busy()) return;
+            void file.arrayBuffer().then(bytes => props.onOpen(new Uint8Array(bytes), code().trim()));
           }}>
-            <label>{t("devices-backup-code")}
-              <input type="password" name="code" autocomplete="off" spellcheck={false} required pattern={".*\\S.*"} />
+            <label>{t("devices-backup-file")}
+              <input type="file" name="file" required disabled={busy()} />
             </label>
+            <label>{t("devices-backup-code")}
+              <input type="password" name="code" autocomplete="off" spellcheck={false} required disabled={busy()}
+                value={code()} onInput={event => setCode(event.currentTarget.value)} />
+            </label>
+            <Show when={scanning()}>
+              <PeerIdScanner instructions={t("devices-backup-scan-instructions")} parse={value => value || null}
+                onClose={() => setScanning(false)} onScan={value => { setCode(value); setScanning(false); }} />
+            </Show>
+            <Show when={props.model.status === "restoring"}><p role="status">{t("devices-backup-opening")}</p></Show>
+            <Show when={props.model.status === "restore-failed" && props.model}>{model => <p role="alert">{model().detail}</p>}</Show>
             <div class="hx-actions">
-              <button type="button" class="hx-button hx-button--secondary" onClick={() => props.onAction("cancel-restore")}>{t("devices-backup-cancel")}</button>
-              <button type="submit" class="hx-button hx-button--primary">{t(props.previewOnly ? "backup-preview-open" : "devices-backup-restore")}</button>
+              <Button variant="secondary" onClick={() => props.onAction("cancel")}>{t("devices-backup-cancel")}</Button>
+              <Show when={camera() && !scanning()}><Button variant="secondary" disabled={busy()} onClick={() => setScanning(true)}>{t("friends-add-scan")}</Button></Show>
+              <Button variant="primary" type="submit" disabled={busy()}>{t(props.purpose === "import" ? "backup-import" : "devices-backup-open")}</Button>
             </div>
           </form>
         </Match>
-        <Match when={props.model.status === "restoring"}><Show when={props.previewOnly} fallback={<p role="status">{t("devices-backup-restoring")}</p>}><Loading /></Show></Match>
-        <Match when={props.model.status === "restored"}><p role="status">{t("devices-backup-restored")}</p></Match>
       </Switch>
     </section>
   );

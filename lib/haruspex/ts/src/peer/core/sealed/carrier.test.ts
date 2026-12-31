@@ -6,7 +6,7 @@ import type { WireMessage } from "../relay/session.js";
 import { cast } from "../../../testing/peer/cast.js";
 import { createWireCarrier, type Greeted } from "./carrier.js";
 
-function carrier(reply: (id: string) => WireMessage | undefined, relays: number) {
+function carrier(reply: (id: string) => WireMessage | undefined, relays: string[]) {
   const identity = cast.nancy.key;
   const device = cast.sluggo.key;
   const sealed = wireItem("haruspex:mls", "mls-1", device, null, new Uint8Array([1, 2, 3]));
@@ -33,21 +33,21 @@ function carrier(reply: (id: string) => WireMessage | undefined, relays: number)
 
 describe("sealed wire carrier receipts", () => {
   it("does not call a closed direct stream a delivery", async () => {
-    const test = carrier(() => undefined, 0);
+    const test = carrier(() => undefined, []);
 
     expect(await test.deliver()).toEqual({ ok: false, reason: "no device or relay took the item" });
     expect(test.handOffItem).toHaveBeenCalledWith(expect.objectContaining({ target: test.device }));
   });
 
   it("requires the direct receipt to name this ciphertext", async () => {
-    const test = carrier(() => ({ type: "haruspex:relay-taken", v: 1, ids: ["another-item"] }), 1);
+    const test = carrier(() => ({ type: "haruspex:relay-taken", v: 1, ids: ["another-item"] }), ["garden"]);
 
-    expect(await test.deliver()).toEqual({ ok: true, receipt: "held" });
+    expect(await test.deliver()).toEqual({ ok: true, receipt: "held", heldBy: ["garden"] });
     expect(test.handOffItem).toHaveBeenCalledWith(expect.objectContaining({ target: test.device }));
   });
 
   it("accepts a direct receipt naming this ciphertext", async () => {
-    const taken = carrier((id) => ({ type: "haruspex:relay-taken", v: 1, ids: [id] }), 0);
+    const taken = carrier((id) => ({ type: "haruspex:relay-taken", v: 1, ids: [id] }), []);
 
     expect(await taken.deliver()).toEqual({ ok: true, receipt: "delivered" });
     expect(taken.handOffItem).not.toHaveBeenCalled();

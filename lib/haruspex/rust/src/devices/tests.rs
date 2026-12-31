@@ -71,6 +71,7 @@ fn shared_replay_cases_match_full_derived_sets() {
                     .iter()
                     .map(|name| fixture.entry(name))
                     .collect(),
+                backup: Vec::new(),
                 heads: expected
                     .heads
                     .iter()

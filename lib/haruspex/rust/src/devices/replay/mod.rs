@@ -1,46 +1,98 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::ops::{
-    DeviceEntry, DeviceOp, DeviceOpError, DeviceOpKind, DeviceOpStatement, DeviceSet, DeviceStatus,
-    IdentityRef, OpRejection, RejectedDeviceOp,
+    BackupKeyStatus, DeviceEntry, DeviceOp, DeviceOpError, DeviceOpKind, DeviceOpStatement,
+    DeviceSet, DeviceStatus, IdentityRef, OpRejection, RejectedDeviceOp,
 };
 
+mod backup;
 mod proof;
 mod view;
 
-use view::{saw, understood, view, Event, Past, Preview, Statuses};
+use backup::{decide, steps, Decision, Steps};
+use view::{saw, understood, Event, Past, Preview};
 
 pub const DEVICE_RULES: u16 = 1;
 pub(super) const MAX_DEVICE_HISTORY: usize = 1024;
 pub(super) use proof::inspect;
 
-fn validate(statement: &DeviceOpStatement, statuses: &Statuses<'_>) -> Result<(), OpRejection> {
+/// checks one op against the decision over its past; `past` holds the events of that decision.
+fn validate(
+    statement: &DeviceOpStatement,
+    decision: &Decision<'_>,
+    past: &[&Event<'_>],
+) -> Result<(), OpRejection> {
     use DeviceOpKind::*;
     use DeviceStatus::*;
     use OpRejection::*;
 
+    let Decision {
+        steps,
+        statuses,
+        standing,
+    } = decision;
     let status = |key| statuses.get(key).map(|(status, _)| *status);
-    if statement.kind == Genesis {
+    let counted = || {
+        past.iter()
+            .copied()
+            .filter(|event| saw(&steps.counted, event.index))
+    };
+    let retired = || {
+        counted()
+            .any(|event| event.statement.kind == IdentityRetired && standing.contains(&event.index))
+    };
+    let known = |key| statuses.contains_key(key) || steps.entry(key).is_some();
+    let (kind, key, by) = (statement.kind, &statement.key, &statement.by);
+    if kind == Genesis {
         return Ok(());
     }
-    if status(&statement.by) != Some(Active) {
+    if kind == RecoverKey {
+        let arms: Vec<_> = counted()
+            .filter(|event| event.statement.kind == AddBackupKey && &event.statement.key == by)
+            .collect();
+        let ended = counted().any(|event| {
+            let target = &event.statement.key;
+            match event.statement.kind {
+                RemoveKey => target == by,
+                AddBackupKey => target != by && !arms.iter().any(|arm| saw(&arm.past, event.index)),
+                _ => false,
+            }
+        });
+        if steps.entry(by).map(|entry| entry.status) != Some(BackupKeyStatus::Armed)
+            || ended
+            || retired()
+        {
+            return Err(SignerNotActive);
+        }
+        return if known(key) {
+            Err(KeyAlreadyKnown)
+        } else {
+            Ok(())
+        };
+    }
+    if status(by) != Some(Active) {
         return Err(SignerNotActive);
     }
     if !statement.understood() {
         return Ok(());
     }
-    let target = status(&statement.key);
-    match statement.kind {
-        AddKey if target.is_some() => Err(KeyAlreadyKnown),
-        RestoreKey if target != Some(Suspended) => Err(Malformed),
-        RemoveKey if !matches!(target, Some(Active | Suspended)) => Err(Malformed),
-        RemoveKey
-            if !statuses
+    let target = status(key);
+    match kind {
+        AddBackupKey if retired() => Err(SignerNotActive),
+        AddKey | AddBackupKey if known(key) => Err(KeyAlreadyKnown),
+        RestoreKey if target != Some(Suspended) || steps.dead.contains(key) => Err(Malformed),
+        RemoveKey => match steps.entry(key) {
+            Some(entry) if entry.status == BackupKeyStatus::Armed => Ok(()),
+            Some(_) => Err(Malformed),
+            None if !matches!(target, Some(Active | Suspended)) => Err(Malformed),
+            None if !statuses
                 .iter()
-                .any(|(&key, (status, _))| key != &statement.key && *status == Active) =>
-        {
-            Err(WouldLeaveNoDevices)
-        }
+                .any(|(&other, (status, _))| other != key && *status == Active) =>
+            {
+                Err(WouldLeaveNoDevices)
+            }
+            None => Ok(()),
+        },
         _ => Ok(()),
     }
 }
@@ -132,6 +184,7 @@ fn replay(
         );
     }
     let mut pasts = HashMap::<&str, (usize, Past)>::new();
+    let mut closed = HashMap::<&str, Steps<'_>>::new();
     let mut valid = Vec::new();
     let mut heads = BTreeSet::new();
     while let Some(id) = ready.pop_first() {
@@ -151,27 +204,36 @@ fn replay(
         let index = pasts.len();
         pasts.insert(id, (index, past));
         if let Some(statement) = statement.filter(|_| !rejected.contains_key(id)) {
-            let ancestors = valid
+            let mut ancestors: Vec<_> = valid
                 .iter()
-                .filter(|event: &&Event<'_>| saw(&past, event.index));
-            let (statuses, _) = view(identity, ancestors.clone(), preview);
+                .filter(|event: &&Event<'_>| saw(&past, event.index))
+                .collect();
+            let prior = statement
+                .deps
+                .iter()
+                .find_map(|dep| closed.get(dep.as_str()));
+            let decision = decide(identity, &ancestors, preview, prior);
             let result = if preview.is_some()
                 && ancestors
-                    .clone()
+                    .iter()
                     .any(|event| matches!(event.statement.succession_anchor(), Some((_, Some(_)))))
             {
                 Err(OpRejection::Malformed)
             } else {
-                validate(statement, &statuses)
+                validate(statement, &decision, &ancestors)
             };
             match result {
                 Ok(()) => {
-                    valid.push(Event {
+                    let event = Event {
                         id,
                         index,
                         statement,
                         past,
-                    });
+                    };
+                    ancestors.push(&event);
+                    let next = steps(identity, &ancestors, preview, Some(&decision.steps));
+                    closed.insert(id, next);
+                    valid.push(event);
                     for dep in &statement.deps {
                         heads.remove(dep.as_str());
                     }
@@ -191,7 +253,15 @@ fn replay(
             }
         }
     }
-    let (statuses, standing) = view(identity, valid.iter(), preview);
+    let all: Vec<_> = valid.iter().collect();
+    let last = valid.last().and_then(|event| closed.get(event.id));
+    let Decision {
+        steps: decided,
+        statuses,
+        standing,
+    } = decide(identity, &all, preview, last);
+    let mut backup: Vec<_> = decided.entries().map(|entry| entry.to_wire()).collect();
+    backup.sort_by_cached_key(|entry| entry.key.canonical_text().unwrap_or_default());
     if let Some(rules) = newer
         .values()
         .filter(|op| {
@@ -232,13 +302,15 @@ fn replay(
         }
         match kind {
             DeviceOpKind::IdentityRetired if stands => retired = true,
-            DeviceOpKind::Genesis | DeviceOpKind::AddKey if !positions.contains_key(key) => {
+            DeviceOpKind::Genesis | DeviceOpKind::AddKey | DeviceOpKind::RecoverKey
+                if !positions.contains_key(key) =>
+            {
                 positions.insert(key, devices.len());
                 let (status, reason) = statuses[key];
                 devices.push(DeviceEntry {
                     key: key.clone(),
                     status,
-                    added_by: (*kind == DeviceOpKind::AddKey).then(|| by.clone()),
+                    added_by: (*kind != DeviceOpKind::Genesis).then(|| by.clone()),
                     added_at: *at,
                     removed_by: None,
                     removed_at: None,
@@ -262,6 +334,7 @@ fn replay(
         rules: DEVICE_RULES,
         retired,
         devices,
+        backup,
         heads: heads.into_iter().map(str::to_owned).collect(),
         rejected: rejected
             .into_iter()

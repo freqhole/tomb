@@ -21,9 +21,9 @@ use haruspex::{
     sqlite::{self, admin::SqliteAdminAuthority},
     testing::{
         peer::{
-            load_persona, parse_duration, start_persona, ActionFuture, AppAction, HostAction,
-            HostControls, PersonaCastMember, PersonaCommandHandle, PersonaDirector, PersonaEngine,
-            PersonaOptions, PersonaRoster,
+            host_access_command, load_persona, parse_duration, start_persona, ActionFuture,
+            AppAction, HostAction, HostControls, PersonaCastMember, PersonaCommandHandle,
+            PersonaDirector, PersonaEngine, PersonaOptions, PersonaRoster,
         },
         world::persona::{CastPersona, CastPersonaCommandScope},
     },
@@ -187,17 +187,22 @@ struct CastWallInvites {
     host: Arc<WallHost>,
     peer: Arc<PeerCore>,
     owners: Owners,
+    cast: PersonaRoster,
 }
 
 impl CastWallInvites {
     async fn run(&self, author: &PeerKey, command: &str) -> Result<String, String> {
         if !self.owners.keys.contains(author) {
-            return Ok("only a configured cast owner can share the wall.".into());
+            return Ok("only a configured cast owner can manage the wall.".into());
         }
         let mut parts = command.split_whitespace();
         let recipient = match (parts.next(), parts.next(), parts.next()) {
             (Some("/share-wall"), Some(key), None) => PeerKey::parse(key).ok(),
-            _ => None,
+            (Some("/share-wall"), _, _) => None,
+            _ => {
+                let reply = host_access_command(&self.peer, &self.cast, command).await?;
+                return Ok(reply.unwrap_or_else(|| "the wall doesn't manage that app.".into()));
+            }
         };
         let Some(recipient) = recipient else {
             return Ok("use /share-wall with the recipient's peer key.".into());
@@ -267,6 +272,7 @@ async fn run_at(
             host: apps.wall.clone(),
             peer: apps.wall_peer.clone(),
             owners: owners.clone(),
+            cast: cast.clone(),
         })),
         ..Default::default()
     };
@@ -306,8 +312,9 @@ async fn run_at(
             .await?;
             let member_peer = member.peer.as_ref().ok_or("cast member has no peer")?.clone();
             let member_key = member_peer.snapshot().await?.social.local_peer;
-            // fritzi starts as a friend without app access so she can ask for it.
-            if name != "fritzi" || owners.keys.contains(&member_key) {
+            // fritzi and the yard bots start as friends without app access so they can ask for it.
+            let asks = name == "fritzi" || name.starts_with("yard-");
+            if !asks || owners.keys.contains(&member_key) {
                 let role = if name == "sluggo" { Role::Viewer } else { Role::Member };
                 wall.seed_cast_member(&member_peer, &owners.keys, role).await?;
             }

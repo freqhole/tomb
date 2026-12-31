@@ -5,12 +5,16 @@ import { MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER, parseHlc } from "./hlc.js";
 
 export const SYNC_KINDS = [
   "friend_edge", "pending_request", "outbound_request", "own_profile", "peer_settings", "device_activity", "chat_read", "chat_mute", "chat_clear", "ignored_identity", "inbox_entry_state",
-  "device_appearance", JOINED_APP_KIND,
+  "device_appearance", JOINED_APP_KIND, "peer_group_membership", "peer_group",
 ] as const;
 export type SyncKind = typeof SYNC_KINDS[number];
+/** stored opaque rows that sync whole: the value travels as is and the latest HLC wins. */
+export const OPAQUE_SYNC_KINDS = [JOINED_APP_KIND, "peer_group_membership", "peer_group"] as const;
+export type OpaqueSyncKind = typeof OPAQUE_SYNC_KINDS[number];
+export const isOpaqueSyncKind = (kind: string): kind is OpaqueSyncKind => OPAQUE_SYNC_KINDS.some((known) => known === kind);
 
 const FIELDS: Partial<Record<SyncKind, readonly string[]>> = {
-  own_profile: ["name", "bio", "accent", "avatar", "status"],
+  own_profile: ["name", "bio", "accent", "avatar", "status", "mutuals_key"],
   peer_settings: ["audience", "relay_use", "requests", "notification_policy", "knocks"],
   chat_mute: ["muted"],
   chat_clear: ["at"],
@@ -60,7 +64,7 @@ export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, n
   if (ahead > MAX_CLOCK_SKEW_MS) return { action: "ignore", ahead };
   if (!local) return { action: "take", record: remote };
   const held = local.record;
-  if (remote.kind === JOINED_APP_KIND) {
+  if (isOpaqueSyncKind(remote.kind)) {
     // the opaque CAS revision is device-local, not part of the write's ordering.
     return incoming.hlc > held.hlc ? { action: "take", record: remote } : { action: "keep" };
   }

@@ -77,7 +77,7 @@ impl SignedOriginVerifier {
             crate::devices::device_op_id(&bytes) != op.id
                 || !verify_signature(&statement.by, &bytes, &op.signature)
                 || match statement.kind {
-                    DeviceOpKind::AddKey => !op
+                    kind if kind.accepts() => !op
                         .accepted
                         .as_ref()
                         .is_some_and(|proof| verify_signature(&statement.key, &bytes, proof)),

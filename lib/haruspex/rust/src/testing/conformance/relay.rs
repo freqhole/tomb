@@ -342,7 +342,12 @@ async fn admission_caps(store: &dyn RelayStore, names: &Names) {
         let item = item(payload, from, expires_at, now);
         let app = app.to_owned();
         let from = from.clone();
-        async move { store.put_admission(&item, policy, &app, &from).await.unwrap() }
+        async move {
+            store
+                .put_admission(&item, policy, &app, &from)
+                .await
+                .unwrap()
+        }
     };
     let refused = |reason| RelayPutResult::Refused { reason };
     assert_eq!(

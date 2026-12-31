@@ -3,12 +3,12 @@
 import type { JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
-import type { BackupStatus, PeerBackup } from "../../../../peer/backup.js";
+import type { BackupScope, PeerBackup } from "../../../../peer/backup.js";
 import { SettingsHub, type SettingsHubProps } from "./settings-hub.jsx";
 import { createNotificationControls } from "../../../../sounds/sounds.js";
-import { cast } from "../../../../testing/peer/cast.js";
 
 type SettingsModeProps = Extract<SettingsHubProps, { mode?: "settings" }>;
+const unavailable = async () => ({ ok: false, reason: "failed", detail: "offline" } as const);
 
 function mount(view: () => JSX.Element) {
   const host = document.createElement("div");
@@ -41,80 +41,55 @@ describe("settings hub", () => {
     } finally { dispose(); }
   });
 
-  it("uses the backup facade, dismisses the one-time code, and only previews a restored bundle", async () => {
-    const off: BackupStatus = { state: "off", hub: null, lastOkAt: null, seq: 0, generation: 0, pending: false, reason: null };
-    const on: BackupStatus = { ...off, state: "on", hub: cast.rollo.key, pending: true, generation: 1 };
+  it("downloads a file, shows a first recovery code once, and sends a file of another account to erase", async () => {
     const backup = {
-      status: async () => ({ ok: true, value: off } as const),
-      enable: vi.fn(async () => ({ ok: true, value: { recoveryCode: "sample-only", status: on } } as const)),
-      rotate: vi.fn(async () => ({ ok: true, value: { recoveryCode: "new-sample", status: on } } as const)),
-      disable: vi.fn(async () => ({ ok: true, value: { ...off, state: "opted_out" } } as const)),
-      restore: vi.fn(async () => ({ ok: true, value: { identityId: "nancy", generation: 1, friends: 2, createdAt: 0, datasets: {} } } as const)),
-      usage: vi.fn(async () => ({ ok: true, value: { hubs: [
-        { hub: cast.sluggo.key, used: 80, allowed: 200, datasets: [{ name: "devices", bytes: 80 }] },
-        { hub: cast.rollo.key, used: 400, allowed: 1000, datasets: [{ name: "friends", bytes: 400 }] },
-      ] } } as const)),
-      exportFile: vi.fn(async () => ({ ok: false, reason: "failed", detail: "unused" } as const)),
+      status: unavailable, enable: unavailable, rotate: unavailable, disable: unavailable, restore: unavailable, usage: unavailable,
+      exportFile: vi.fn(async (scope: BackupScope) => ({ ok: true, value: {
+        bytes: new Uint8Array([1]), recoveryCode: "sample-only", scope,
+        summary: { deviceOps: 1, friends: 0, apps: 0, groups: 0, threads: 0, messages: 0, avatar: "none" },
+      } } as const)),
+      recoveryCode: vi.fn(async () => ({ ok: true, value: { state: "none", key: null, addedAt: null, stale: false } } as const)),
+      newRecoveryCode: unavailable,
+      revokeRecoveryCode: unavailable,
+      importFile: vi.fn(async () => ({ ok: false, reason: "wrong_account", detail: "this backup belongs to another account" } as const)),
+      copies: unavailable, setCopy: unavailable, refreshCopies: unavailable, findCopy: unavailable,
     } satisfies PeerBackup;
-    const { host, dispose } = mount(() => <SettingsHub {...settingsProps({ screen: "backup", backup })} />);
+    const onScreenChange = vi.fn();
+    Object.assign(URL, { createObjectURL: vi.fn(() => "blob:backup"), revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const danger = { confirmOpen: false, typed: "", confirmationWord: "erase", consequences: [],
+      onRequestDestroy: vi.fn(), onTypedChange: vi.fn(), onConfirmDestroy: vi.fn(), onCancel: vi.fn() };
+    const { host, dispose } = mount(() => <SettingsHub {...settingsProps({ screen: "backup", backup, danger, onScreenChange })} />);
     const click = (label: string) => {
       const button = Array.from(host.querySelectorAll("button")).find(button => button.textContent?.trim() === label);
       expect(button).toBeDefined();
       button!.click();
     };
     try {
-      await vi.waitFor(() => expect(host.textContent).toContain("backup is not set up yet"));
-      expect(backup.usage).not.toHaveBeenCalled();
-      click("create encrypted backup");
+      await vi.waitFor(() => expect(backup.recoveryCode).toHaveBeenCalled());
+      expect(host.textContent).not.toMatch(/relay|passkey/u);
+      click("download a backup file");
       await vi.waitFor(() => expect(host.querySelector("code")?.textContent).toBe("sample-only"));
+      expect(backup.exportFile).toHaveBeenCalledExactlyOnceWith("full");
       click("i saved it");
       expect(host.querySelector("code")).toBeNull();
-      expect(host.textContent).toContain("changes since the last backup");
-      await vi.waitFor(() => expect(host.querySelector("progress")?.value).toBe(400));
-      expect(host.querySelector("progress")?.max).toBe(1000);
-      click("view dataset sizes");
-      expect(host.querySelector("li")?.textContent).toContain("friends");
-      click("back to backup");
-      click("replace recovery code");
-      await vi.waitFor(() => expect(host.querySelector("code")?.textContent).toBe("new-sample"));
-      click("i saved it");
-      click("restore with a code");
-      host.querySelector("input")!.value = "sample-only";
+      expect(host.textContent).toContain("your backup file is ready");
+      click("import history");
+      const file = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(file, "files", { value: [new File([new Uint8Array([1])], "x.haruspex-backup")] });
+      host.querySelector<HTMLInputElement>('input[type="password"]')!.value = "sample-only";
+      host.querySelector<HTMLInputElement>('input[type="password"]')!.dispatchEvent(new Event("input", { bubbles: true }));
       host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-      await vi.waitFor(() => expect(host.textContent).toContain("this backup has not been applied"));
-      expect(host.textContent).toMatch(/friends:\s*\u2068?2/);
-      expect(backup.restore).toHaveBeenCalledExactlyOnceWith("sample-only");
-      click("close preview");
-      click("turn off backup");
-      await vi.waitFor(() => expect(host.textContent).toContain("backup is off"));
+      await vi.waitFor(() => expect(backup.importFile).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull());
+      click("erase this device…");
+      expect(onScreenChange).toHaveBeenCalledWith("erase");
     } finally {
       dispose();
+      vi.restoreAllMocks();
     }
   });
 
-  it.each(["no allowance", "no matching hub", "failed"] as const)("does not invent a quota or usage with %s", async variant => {
-    const unavailable = async () => ({ ok: false, reason: "failed", detail: "offline" } as const);
-    const backup: PeerBackup = {
-      status: async () => ({ ok: true, value: { state: "on", hub: cast.rollo.key, lastOkAt: null,
-        seq: 1, generation: 1, pending: false, reason: null } }),
-      enable: unavailable, rotate: unavailable, disable: unavailable, restore: unavailable, exportFile: unavailable,
-      usage: vi.fn(async () => variant === "failed" ? unavailable() : { ok: true as const, value: { hubs: [
-        { hub: variant === "no matching hub" ? cast.sluggo.key : cast.rollo.key, used: 400, bundleCap: 1000, datasets: [] },
-      ] } }),
-    };
-    const { host, dispose } = mount(() => <SettingsHub {...settingsProps({ screen: "backup", backup })} />);
-    try {
-      await vi.waitFor(() => {
-        expect(backup.usage).toHaveBeenCalledOnce();
-        expect(host.textContent?.replace(/[\u2066-\u2069]/gu, "")).toContain(
-          variant === "no allowance" ? "400 B" : "does not report backup storage usage",
-        );
-      });
-      expect(host.querySelector("progress")).toBeNull();
-      expect(host.textContent).not.toContain("no class storage limit");
-      expect(host.textContent?.includes("view dataset sizes")).toBe(variant === "no allowance");
-    } finally { dispose(); }
-  });
   it("shows a grouped list with current values, scope tags and tour ids", () => {
     const { host, dispose } = mount(() => <SettingsHub {...settingsProps()} />);
     try {

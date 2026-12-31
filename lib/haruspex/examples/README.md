@@ -38,6 +38,8 @@ run `make smoke` to start the real PWA in two isolated headless Chromium context
 
 the headless PWA run does not exercise hello-tauri's Rust peer, Tauri bridge, desktop shell, or persisted desktop data; those still require a desktop run.
 
+`npm --prefix ../ts run test:desktop-ui` runs the desktop web uis headless in Chromium and WebKit (the engine of the macOS shell): for hello-tauri and necropolis it starts a fresh necropolis bridge peer (no cast name), goes through the first-run screens, and checks that the app's dialog shows its content. hello-tauri's `src/shell.ts` is swapped for the http bridge channel and Tauri's own ipc mocks, so no Tauri shell runs. it needs Playwright WebKit (`cd ../ts && npx playwright install webkit`).
+
 ## local data
 
 `make clean-data NAME=sluggo` removes only the `sluggo` instance directories under `hello-tauri/.data` and `hello-cli/.data`. `make clean-data` removes those two data directories in full. both forms are destructive. browser IndexedDB identities are not affected.

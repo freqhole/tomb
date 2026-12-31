@@ -257,7 +257,7 @@ async function desktopFlow(context: Parameters<NonNullable<Story["play"]>>[0], f
     await context.userEvent.click(canvas.getByRole("button", { name: new RegExp(`^${t("profile-status-edit")}: `) }));
     await expect(pane.findByRole("textbox", { name: t("profile-status-text") })).resolves.toHaveFocus();
     await context.userEvent.click(list.getByRole("button", { name: new RegExp(`^${t("settings-hub-backup")}`) }));
-    await expect(pane.findByText(t("backup-state-no-hub"))).resolves.toBeVisible();
+    await expect(pane.findByText(t("backup-size-both"))).resolves.toBeVisible();
     fits();
     // notifications take the pane without leaving the settings list.
     await context.userEvent.click(canvas.getByRole("button", { name: t("panel-inbox") }));
@@ -275,7 +275,7 @@ async function desktopFlow(context: Parameters<NonNullable<Story["play"]>>[0], f
     await expect(pane.queryByRole("button", { name: t("inbox-mark-all-read") })).not.toBeInTheDocument();
     await expect(pane.getByRole("button", { name: t("groups-invitation-accept") })).toBeVisible();
     await context.userEvent.keyboard("{Escape}");
-    await expect(pane.findByText(t("backup-state-no-hub"))).resolves.toBeVisible();
+    await expect(pane.findByText(t("backup-size-both"))).resolves.toBeVisible();
     await context.userEvent.click(settings);
     await expect(list.getByRole("searchbox", { name: t("directory-search") })).toBeVisible();
     await expect(settings).toHaveAttribute("aria-pressed", "false");

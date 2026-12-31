@@ -14,6 +14,8 @@ const destinations = {
   "chat-message": ["conversations", "conversation"],
   // an admin event is about one app (someone joined it), so it opens that app; the target id is the app.
   "admin-event": ["inbox", "app"],
+  // an app-added notice is informational; its target is the inbox row itself.
+  "app-added": ["inbox", "entry"],
   security: ["settings", "security"],
   "device-link": ["settings", "device-link"],
   "request-failed": ["inbox", "outgoing"],

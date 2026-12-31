@@ -49,18 +49,27 @@ async fn own_wall_bridge_attaches_after_bootstrap_and_dispatches_directly() -> R
     let snapshot = timeout(Duration::from_secs(10), async {
         loop {
             let snapshot = bridge.snapshot().await?;
-            if snapshot["localAppHosts"] == json!(["necropolis"]) {
+            // one snapshot reads the registry before the attached hosts, so a mount that lands
+            // between the two shows the host with no app yet: wait for the next one.
+            let registered = snapshot["registeredApps"]
+                .as_array()
+                .is_some_and(|apps| !apps.is_empty());
+            if snapshot["localAppHosts"] == json!(["necropolis"]) && registered {
                 break Ok::<_, Error>(snapshot);
             }
             sleep(Duration::from_millis(20)).await;
         }
     })
     .await??;
-    assert!(snapshot["registeredApps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|app| app["app"] == "necropolis" && app["name"] == "necropolis"));
+    assert!(
+        snapshot["registeredApps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|app| app["app"] == "necropolis" && app["name"] == "necropolis"),
+        "{}",
+        snapshot["registeredApps"]
+    );
     let own = &snapshot["key"];
     assert_eq!(
         bridge
@@ -201,6 +210,7 @@ async fn cast_wall_invite_from_owner_admits_a_non_owner_bridge_client() -> Resul
             host: apps.wall.clone(),
             peer: apps.wall_peer.clone(),
             owners: owner_keys.clone(),
+            cast: PersonaRoster::default(),
         })),
         ..Default::default()
     };
@@ -802,6 +812,143 @@ async fn real_iroh_owner_routes_approve_all_to_fritzi() -> Result<(), Error> {
     nancy_result?;
     fritzi_result?;
     Ok(())
+}
+
+#[tokio::test]
+async fn real_iroh_yard_bots_ask_and_the_owner_approves_all() -> Result<(), Error> {
+    let root = Scratch::new();
+    let apps = CastApps::open(&root.0).await?;
+    let wall_text = wait_online(&apps.wall_peer)
+        .await?
+        .social
+        .local_peer
+        .canonical_text()?;
+    let owner = cast_key(CastName::Oona).clone();
+    let owners = Owners::load(&root.0, Some(&owner.canonical_text()?))?;
+    let world: Value = serde_json::from_str(WORLD)?;
+    let cast = PersonaRoster::default();
+    let routes = CommandRoutes {
+        wall: Some(Arc::new(CastWallInvites {
+            host: apps.wall.clone(),
+            peer: apps.wall_peer.clone(),
+            owners: owners.clone(),
+            cast: cast.clone(),
+        })),
+        ..Default::default()
+    };
+    let (stop, _) = watch::channel(());
+    let mut hosts = JoinSet::new();
+    let mut bots = BTreeMap::new();
+    for name in ["nancy", "yard-01", "yard-02", "yard-03"] {
+        let (mut member, _) = Member::new(
+            name,
+            &world["people"][name],
+            &root.0,
+            owners.clone(),
+            &apps.app_actions,
+            cast.clone(),
+            routes.clone(),
+        )
+        .await?;
+        let peer = member
+            .peer
+            .as_ref()
+            .ok_or("cast member has no peer")?
+            .clone();
+        let command = member.engine.as_ref().unwrap().command_handle();
+        bots.insert(name, (peer, command));
+        let stopping = stop.subscribe();
+        hosts.spawn(async move { member.run(stopping).await });
+    }
+    let yard = ["yard-01", "yard-02", "yard-03"];
+    let result = async {
+        let mut keys = HashSet::new();
+        for name in yard {
+            keys.insert(bots[name].0.snapshot().await?.social.local_peer);
+        }
+        let authority = apps.wall_peer.clone();
+        let allowed = tokio::sync::Mutex::new(keys);
+        let accept =
+            tokio::spawn(
+                async move { crate::wall::accept_seeded_friends(&authority, &allowed).await },
+            );
+        for name in yard {
+            crate::wall::connect_cast_member(&bots[name].0, &apps.wall_peer).await?;
+        }
+        accept.abort();
+        let _ = accept.await;
+        let run = |name: &str, text: String| {
+            let command = bots[name].1.clone();
+            let owner = owner.clone();
+            async move { command.run_command(owner, text).await }
+        };
+        for name in yard {
+            let reply = run(name, format!("/ask-access {wall_text} {APP}")).await?;
+            assert!(
+                reply.ends_with("i asked for app access."),
+                "{name}: {reply}"
+            );
+        }
+        let admin = apps.wall_peer.admin(crate::wall::admin_resource()).await?;
+        assert_eq!(admin.list_requests(false).await?.len(), yard.len());
+        for (text, expected) in [
+            (
+                "/deny-access necropolis yard-03",
+                "i denied 1 access request.",
+            ),
+            (
+                "/approve-access necropolis all",
+                "i approved 2 access requests.",
+            ),
+            (
+                "/approve-access necropolis all",
+                "i don't have a matching access request.",
+            ),
+        ] {
+            let reply = run("nancy", text.into()).await?;
+            assert!(reply.ends_with(expected), "{text}: {reply}");
+        }
+        for name in ["yard-01", "yard-02"] {
+            timeout(Duration::from_secs(30), async {
+                while bots[name].0.joined_apps().await?.is_empty() {
+                    sleep(Duration::from_millis(100)).await;
+                }
+                Ok::<_, Error>(())
+            })
+            .await
+            .map_err(|_| format!("{name} did not join the wall"))??;
+            let state = run(name, "/state".into()).await?;
+            assert!(
+                state.ends_with("joined apps necropolis."),
+                "{name}: {state}"
+            );
+        }
+        assert!(bots["yard-03"].0.joined_apps().await?.is_empty());
+
+        let invite = run("nancy", format!("/invite-link {APP}")).await?;
+        let redeem = invite
+            .split_once("send this to a bot: ")
+            .ok_or_else(|| format!("no invite: {invite}"))?
+            .1;
+        let joined = run("yard-03", redeem.into()).await?;
+        assert!(joined.ends_with("i joined the app."), "{joined}");
+        let removed = run("nancy", format!("/remove-member {APP} yard-03")).await?;
+        assert!(
+            removed.ends_with("i removed yard-03 from necropolis."),
+            "{removed}"
+        );
+        let left = run("yard-01", format!("/leave-app {wall_text} {APP}")).await?;
+        assert!(left.ends_with("i left necropolis."), "{left}");
+        Ok::<_, Error>(())
+    }
+    .await;
+
+    stop.send_replace(());
+    while let Some(stopped) = hosts.join_next().await {
+        stopped??;
+    }
+    apps.wall_peer.shutdown().await?;
+    result
 }
 
 async fn steer_nancy_over_iroh(any: bool) -> Result<(), Error> {

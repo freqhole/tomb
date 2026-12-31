@@ -4,8 +4,10 @@ import { deviceAppearanceFields, DeviceOpWireSchema, peerKeyText } from "../devi
 import { peerKeyCanonical } from "../identity/foundation/schema.js";
 import { inboxEntryId, inboxEntryStatus, notificationPolicy } from "../inbox/read-model/schema.js";
 import { joinedAppName, joinedAppSchema, JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
+import { GROUP_KIND, groupKey, MEMBERSHIP_KIND, membershipBody, membershipKey, ownedBody } from "../social/group/records.js";
 import { DEFAULT_RECORD_LIMITS } from "../record/extra.js";
 import { isJsonValue } from "../social/policy/json.js";
+import { MutualsKeyTextSchema } from "../social/friend/schema.js";
 import { validateBio, validateDisplayName, validateStatus, type ProfileStatus } from "../social/profile/profile.js";
 import { isAgentName } from "../version/agent.js";
 import { parseSemver } from "../version/semver.js";
@@ -40,6 +42,8 @@ export const profileFields = z.strictObject({
     const valid = validateStatus(value);
     return valid.ok && valid.value.text === (value as ProfileStatus).text;
   }).nullable(),
+  // the own mutuals key (url-safe base64 of 32 bytes); synced to own devices only, never shown.
+  mutuals_key: MutualsKeyTextSchema,
 }).partial();
 // reachability is per device and no longer synced: a record from an older release that still carries
 // it keeps the field as sent, and it is never read.
@@ -92,7 +96,7 @@ export const chatClearBody = chatClearFields.extend({
   ...envelope, id: z.string().min(1).max(128), deleted_at: z.null(), field_hlc: fieldHlc,
 });
 export const rawRecord = z.strictObject({
-  kind: z.enum(SYNC_KINDS).exclude([JOINED_APP_KIND]), record: z.object(envelope).passthrough(),
+  kind: z.enum(SYNC_KINDS).exclude([JOINED_APP_KIND, GROUP_KIND, MEMBERSHIP_KIND]), record: z.object(envelope).passthrough(),
 });
 export const joinedAppRecord = z.strictObject({
   kind: z.literal(JOINED_APP_KIND),
@@ -102,6 +106,18 @@ export const joinedAppRecord = z.strictObject({
   }).refine(({ id, hlc, origin, deleted_at, value }) => parseHlc(hlc)?.[2] === origin &&
     (deleted_at !== null ? value === null : value !== null && `${value.authority}/${value.app}` === id)),
 });
+// a group row syncs whole; a decline, leave or deletion keeps its last value, as the stored row does.
+const groupSyncId = z.string().min(1).refine((id) => utf8.encode(id).length <= DEFAULT_RECORD_LIMITS.maxBytes);
+function groupSyncRecord<K extends string, T>(kind: K, body: z.ZodType<T>, key: (value: T) => string) {
+  return z.strictObject({
+    kind: z.literal(kind),
+    record: z.strictObject({
+      ...envelope, id: groupSyncId, origin: peerKeyText, field_hlc: z.strictObject({}).optional(), value: body,
+    }).refine(({ id, hlc, origin, value }) => parseHlc(hlc)?.[2] === origin && key(value) === id),
+  });
+}
+export const groupRecord = groupSyncRecord(GROUP_KIND, ownedBody, groupKey);
+export const membershipRecord = groupSyncRecord(MEMBERSHIP_KIND, membershipBody, membershipKey);
 
 export const noticeSchema = z.array(z.strictObject({
   id: z.string(), kind: z.enum(SYNC_KINDS), recordId: z.string(), field: z.string(),
@@ -116,7 +132,8 @@ export const MAX_SYNC_BYTES = 256 * 1024;
 
 export const itemOf = (kinds: readonly SyncKind[]) =>
   z.object({ kind: z.enum(SYNC_KINDS).refine((kind) => kinds.includes(kind)), id: z.string() })
-    .refine(({ kind, id }) => (kind === JOINED_APP_KIND ? joinedAppId : syncId).safeParse(id).success);
+    .refine(({ kind, id }) => (kind === JOINED_APP_KIND ? joinedAppId
+      : kind === GROUP_KIND || kind === MEMBERSHIP_KIND ? groupSyncId : syncId).safeParse(id).success);
 export const summaryItemOf = (kinds: readonly SyncKind[]) =>
   itemOf(kinds).extend({ hlc: z.string().refine((text) => text === "" || parseHlc(text) !== undefined) });
 

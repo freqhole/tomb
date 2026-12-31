@@ -12,7 +12,7 @@ import { createSocialInboxStore } from "../../inbox/social-store.js";
 import type { FeatureMap } from "../../protocol/features.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type { RelayHub } from "../../relay/hub.js";
-import type { RelayMessage, RelayPut } from "../../relay/messages.js";
+import type { RelayItems, RelayMessage, RelayPut } from "../../relay/messages.js";
 import { DEFAULT_RELAY_POLICY, type RelayPolicy, type RelayStore, type RelayTarget } from "../../relay/ports.js";
 import type { SealTicketsMessage } from "../../seal/tickets.js";
 import type {
@@ -144,7 +144,20 @@ export interface CoreContextOptions extends VersionOptions, ConsentOptions, Knoc
     readonly hostedApps?: readonly string[];
     /** friend relay or hub, the class table and the hook naming a storing identity's class (BACKUP-1a3). */
     readonly hub?: RelayHub;
+    /** the authority's side of sealed admission copies; without it this peer pulls none. */
+    readonly admission?: RelayAdmission;
   };
+}
+
+/**
+ * an authority's sealed admission copies, kept by the host that owns its resources: the sealing
+ * keys per hosted app, delegated to a relay hub, and the knock path a copy enters once opened.
+ */
+export interface RelayAdmission {
+  /** keeps the sealing keys live for the app relays in use; the relay hubs whose copies to pull. */
+  refresh(relays: readonly { readonly app: string; readonly key: PeerKey }[]): Promise<readonly PeerKey[]>;
+  /** one copy pulled from `hub`: true when done with it, false to leave it held for a later pull. */
+  receive(hub: PeerKey, item: RelayItems["items"][number]): Promise<boolean>;
 }
 
 /** how a send ended: on the target's stream, held by a relay, or neither. */
@@ -177,7 +190,8 @@ export interface Sealed {
   tick(): Promise<void>;
   receive(item: { readonly kind: string; readonly payload: string; readonly suite?: string; readonly slot?: string }): Promise<boolean>;
   send(to: PeerKey, contentType: string, body: Uint8Array): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: string }>;
-  answer(from: PeerKey, stream: Stream, message: SealTicketsMessage): Promise<void>;
+  /** answers one ticket frame from `device` of `from`. */
+  answer(from: PeerKey, device: PeerKey, stream: Stream, message: SealTicketsMessage): Promise<void>;
 }
 
 export interface Relay {
@@ -186,13 +200,15 @@ export interface Relay {
   /** a peer proved reachable: push our outbox to it, and what we hold for it when it is a friend or a relay. */
   arrived(peer: PeerKey, device: PeerKey): Promise<void>;
   servePull(peer: PeerKey, device: PeerKey, session: RelayExchange): Promise<void>;
+  /** serves the sealed admission copies held for the dialling `device`, and nothing else. */
+  serveAdmission(device: PeerKey, session: RelayExchange): Promise<void>;
   refresh(): Promise<void>;
   refreshAppsForRelay(relay: PeerKey): Promise<void>;
   refreshAppProvider(app: string, relay: PeerKey): Promise<void>;
   /** hands a signed statement its target did not take to up to three relays; true when one holds it. */
   handOff(binding: SocialOriginBinding, proof: FriendProof): Promise<boolean>;
-  /** hands a prepared item to up to three relays now; how many stored it. */
-  handOffItem(item: PreparedItem): Promise<number>;
+  /** hands a prepared item to up to three relays now; the apps whose relay stored it. */
+  handOffItem(item: PreparedItem): Promise<string[]>;
   /** keeps a prepared item in the outbox until one relay acks it or its ttl ends. */
   enqueue(item: PreparedItem): Promise<OutboxResult>;
   /** announces this peer and starts watching for long gaps. */
@@ -258,6 +274,8 @@ export class CoreContext {
   readonly profile: SenderProfile;
   /** the own status as synced; it never goes into the introduction a stranger sees. */
   status: ProfileStatus | null = null;
+  /** the own mutuals key as synced between own devices; only accepted friends get it. */
+  mutualsKey?: string;
   readonly syncStore: ReturnType<typeof createSyncStore>;
   readonly sync?: ReturnType<typeof createSyncHandler>;
   avatars!: AvatarExchange;
@@ -353,8 +371,8 @@ export class CoreContext {
     this.relayPolicy = options.relay?.policy ?? DEFAULT_RELAY_POLICY;
     this.limits = resolveLimits(options.limits);
     this.store = serializeStore(options.store, options.onChange, sync ? () => {
-      const { scope, prepare } = this.syncStore;
-      return { scope, prepare, pushed: (records) => { this.track(this.sync!.push(records)); } };
+      const { scope, prepare, stampWritten } = this.syncStore;
+      return { scope, prepare, stampWritten, pushed: (records) => { this.track(this.sync!.push(records)); } };
     } : undefined);
     this.inbox = createSocialInboxStore(this.store, { onAppChange: options.onChange, onItemChange: options.onChange });
     const { displayName, bio, avatar = null, accent = null, status = null } = options.identity.card;
@@ -476,12 +494,13 @@ export class CoreContext {
   async applySyncView(records: readonly SyncRecord[]): Promise<void> {
     for (const { kind, record } of records) {
       if (kind === "own_profile") {
-        const { status, ...profile } = profileFields.parse(Object.fromEntries(
+        const { status, mutuals_key, ...profile } = profileFields.parse(Object.fromEntries(
           Object.entries(record).filter(([key]) => Object.hasOwn(profileFields.shape, key)),
         ));
         Object.assign(this.profile, profile);
         Object.assign(this.intro, profile);
         if (status !== undefined) this.status = status;
+        if (mutuals_key) this.mutualsKey = mutuals_key;
         this.timers.status();
       } else if (kind === "peer_settings") {
         const { relay_use, audience, requests } = settingsFields.parse(Object.fromEntries(

@@ -13,7 +13,7 @@ import { createBackupScenario, isBackupCommand } from "./backup/adapter.js";
 import { createAppDataScenario, isAppDataCommand } from "./app-data.js";
 import type { ChatHistorySeed } from "../../peer/core/chat/records.js";
 import type { createProbe } from "./probe.js";
-import type { createFixtureResourceHost } from "./resource-host.js";
+import { sentBy, type createFixtureResourceHost } from "./resource-host.js";
 import { isRefusal, matchRefusal } from "./refusal.js";
 import type { CastAddress, ScenarioPeer, ScenarioView } from "./types.js";
 import type { AppConsent } from "../../peer/apps.js";
@@ -94,15 +94,65 @@ export function createScenarioPeer<Name extends CastAddress>(
           });
         }
         case "answerKnock": {
+          const from = args.from === undefined ? undefined : keyOf(args.from);
+          if (args.from !== undefined && !from) return { ok: false, error: "unknown knock sender" };
           if (typeof args.app === "string" && resourceHost) {
-            return commandResult(await resourceHost.answer(args.app, args), args.refused);
+            return commandResult(await resourceHost.answer(args.app, args, from), args.refused);
           }
-          const knock = (await peer.snapshot()).access.knocksIn.find(({ status }) => status === "pending");
+          const knock = (await peer.snapshot()).access.knocksIn.find((row) => row.status === "pending" && sentBy(row, from));
           if (!knock) return { ok: false, error: "no pending knock" };
           return commandResult(await peer.access.respondToKnock(knock.id, args.decision as "accept" | "deny" | "ignore", {
             role: typeof args.role === "string" ? args.role : undefined,
             expiresAt: typeof args.expiresAt === "number" ? args.expiresAt : undefined,
           }), args.refused);
+        }
+        case "addMember":
+        case "notifyAdded": {
+          if (!resourceHost) return { ok: false, error: "peer hosts no fixture resources" };
+          const app = String(args.app);
+          const member = keyOf(args.member);
+          if (!member) return { ok: false, error: "unknown member" };
+          if (command === "addMember") {
+            const added = resourceHost.addMember(app, member, args.role === "member" ? "member" : "viewer");
+            if (!added.ok) return added;
+          }
+          const queued = await resourceHost.notifyAdded(app, member);
+          return typeof args.queued === "boolean" && args.queued !== queued
+            ? { ok: false, error: `expected queued ${String(args.queued)}, got ${String(queued)}` } : { ok: true };
+        }
+        case "probeAdded": {
+          const to = keyOf(args.to);
+          const device = keyOf(args.to, true);
+          const claim = args.claim === undefined ? castAddressSigner(name).key : keyOf(args.claim);
+          if (!to || !device || !claim || !probe) return { ok: false, error: "expected probe recipient and claim" };
+          return probe.added(to, device, claim, String(args.app), outboxFixture?.now() ?? Date.now());
+        }
+        case "createInvite":
+        case "removeMember": {
+          if (!resourceHost) return { ok: false, error: "peer hosts no fixture resources" };
+          const app = String(args.app);
+          if (command === "removeMember") {
+            const member = keyOf(args.member);
+            return member ? resourceHost.removeMember(app, member) : { ok: false, error: "unknown member" };
+          }
+          return resourceHost.createInvite(app, String(args.code), args.role === "member" ? "member" : "viewer",
+            typeof args.uses === "number" ? args.uses : 0, typeof args.ttlMs === "number" ? args.ttlMs : undefined);
+        }
+        case "redeemInvite": {
+          const authority = keyOf(args.at);
+          if (!authority) return { ok: false, error: "unknown invite authority" };
+          const result = await peer.invites.redeem({ authority, resource: String(args.app), code: String(args.code) });
+          const role = "role" in result ? result.role : undefined;
+          return result.status === args.result && (args.role === undefined || role === args.role) ? { ok: true }
+            : { ok: false, error: `expected invite ${JSON.stringify({ status: args.result, role: args.role })}, got ${JSON.stringify(result)}` };
+        }
+        case "leaveApp":
+        case "checkAccess": {
+          const authority = keyOf(args.at);
+          if (!authority) return { ok: false, error: "unknown app authority" };
+          if (command === "leaveApp") return commandResult(await peer.access.leaveApp(authority, String(args.app)), args.refused);
+          const result = await peer.access.checkAppAccess(authority, String(args.app));
+          return result === args.result ? { ok: true } : { ok: false, error: `expected access ${String(args.result)}, got ${result}` };
         }
         case "requestConsent":
           return commandResult(await peer.apps.request(String(args.app), args.scopes as Parameters<AppConsent["request"]>[1],
@@ -251,6 +301,7 @@ export function createScenarioPeer<Name extends CastAddress>(
       const incoming = (model: typeof requests) => model.incoming.map((request) => ({
         from: nameOf(request.person.id), status: scenarioStatus(request.status), expiresAt: request.expiresAt ?? null,
         relayed: request.relayed === true, sharedApps: request.sharedApps ?? null,
+        mutualFriends: request.mutualFriends ?? null,
       })).sort((a, b) => a.from.localeCompare(b.from));
       const edges: ScenarioView["friends"][number][] = [
         ...friends.groups.flatMap((group) => group.friends.map(
@@ -275,6 +326,8 @@ export function createScenarioPeer<Name extends CastAddress>(
           grantedApps: access.appGrants.map(({ app }) => app),
           inboxKnocks: inbox.byKind.knock?.unread ?? 0,
           inboxOutcomes: inbox.byKind["knock-outcome"]?.unread ?? 0,
+          inboxAdded: inbox.byKind["app-added"]?.unread ?? 0,
+          joinedApps: (access.joinedApps ?? []).map(({ authority, app }) => ({ authority: nameOf(authority), app })),
           ...(resourceHost && { resourceRoles: resourceHost.roles(nameOf) }),
         },
         profile: { status } satisfies Pick<OwnProfile, "status">,

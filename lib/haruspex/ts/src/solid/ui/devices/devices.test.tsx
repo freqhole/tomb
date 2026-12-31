@@ -79,19 +79,16 @@ it("does not offer approval after expiry or a bypass during the security-key ste
   expect(button("deny link")).toBeUndefined();
 });
 
-it("only presents the recovery secret in the show-once state", async () => {
+it("only presents the recovery code in the show-once state", () => {
   const [saved, setSaved] = createSignal(false);
-  const onCopy = vi.fn();
-  vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn(async () => {}) } });
   dispose = render(() => <BackupRecovery
-    model={saved() ? { status: "saved" } : { status: "show-code", code: "demo-code" }}
+    model={saved() ? { status: "restore" } : { status: "show-code", code: "demo-code" }}
     onAction={action => { if (action === "saved") setSaved(true); }}
-    onCopy={onCopy} onRestore={vi.fn()}
+    onOpen={vi.fn()}
   />, host);
 
-  button("copy recovery code")!.click();
-  await vi.waitFor(() => expect(onCopy).toHaveBeenCalledExactlyOnceWith("demo-code"));
-  vi.unstubAllGlobals();
+  expect(host.textContent).toContain("demo-code");
+  expect(button("copy recovery code")).toBeDefined();
   button("i saved it")!.click();
   expect(host.textContent).not.toContain("demo-code");
   expect(button("copy recovery code")).toBeUndefined();

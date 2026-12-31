@@ -4,6 +4,7 @@ import { isAvatarData } from "../../../avatar/value.js";
 import { ProfileExtSchema } from "../../../protocol/schema.js";
 import { EXTRA_MAX_BYTES, EXTRA_MAX_DEPTH, measureJson } from "../../../record/extra.js";
 import type { SocialSnapshot } from "../../../social/core/contracts.js";
+import { MUTUALS_KEY_NAMESPACE } from "../../../social/friend/mutuals.js";
 import type { JsonValue } from "../../../social/policy/types.js";
 import type { ContactProfile } from "../../../social/profile/contact-profile.js";
 import {
@@ -20,6 +21,16 @@ import {
 import type { WireBody } from "../../../social/request/wire.js";
 
 export const HOSTED_APPS_NAMESPACE = "haruspex.hosted-apps";
+export const RELAY_HUBS_NAMESPACE = "haruspex.relay-hubs";
+/** the opaque record kind holding each friend's profile ext. */
+export const FRIEND_EXT_KIND = "peer_core_friend_ext";
+// namespaces the peer itself fills, never set by a patch nor shown as an app namespace.
+const peerOwnedSet = new Set([HOSTED_APPS_NAMESPACE, MUTUALS_KEY_NAMESPACE, RELAY_HUBS_NAMESPACE]);
+const reserved = new Set([PROFILE_PRESENTATION_NAMESPACE, ...peerOwnedSet]);
+const peerOwned = (namespace: string) => peerOwnedSet.has(namespace);
+
+/** one app with the relay hub this peer uses for it. */
+export type AppRelay = { readonly app: string; readonly key: string };
 
 /** one app namespace of the profile: its own version `v` and whatever the app keeps beside it. */
 export type ProfileExtValue = { readonly v: number; readonly [key: string]: JsonValue };
@@ -94,7 +105,7 @@ export function checkPatch(patch: ProfilePatch, ext: OwnProfile["ext"], rules: P
   if (patch.ext === undefined) return { ok: true, fields, picture };
   const next: Record<string, ProfileExtValue> = { ...ext };
   for (const [namespace, value] of Object.entries(patch.ext)) {
-    if (!namespace || namespace === PROFILE_PRESENTATION_NAMESPACE || namespace === HOSTED_APPS_NAMESPACE) {
+    if (!namespace || reserved.has(namespace)) {
       return { ok: false, error: "ext_invalid" };
     }
     if (value === null) delete next[namespace];
@@ -142,11 +153,19 @@ export function disclosedCard(profile: ContactProfile, fields: readonly ProfileF
   };
 }
 
-/** a profile-response carrying only the disclosed fields; the rest go out empty, as the wire requires. */
-export function profileResponse(profile: OwnProfile, fields: readonly ProfileField[]): WireBody {
+/**
+ * a profile-response carrying only the disclosed fields; the rest go out empty, as the wire requires.
+ * `friendOnly` ext (the mutuals key) is added as given, for an accepted friend only; `hubs`, for a
+ * friend, name the relay hub of each disclosed app.
+ */
+export function profileResponse(profile: OwnProfile, fields: readonly ProfileField[],
+  friendOnly: Readonly<Record<string, ProfileExtValue>> = {}, hubs: readonly AppRelay[] = []): WireBody {
   const { name, bio, avatar, accent } = disclosedCard(profile, fields);
-  const ext = Object.entries(profile.ext).filter(([namespace]) =>
-    namespace !== HOSTED_APPS_NAMESPACE && fields.includes(`ext:${namespace}`));
+  const ext = [...Object.entries(profile.ext).filter(([namespace]) =>
+    !peerOwned(namespace) && fields.includes(`ext:${namespace}`)), ...Object.entries(friendOnly)];
+  const apps = Object.fromEntries(hubs.filter(({ app }) => ext.some(([namespace]) => namespace === app))
+    .map(({ app, key }) => [app, key]));
+  if (Object.keys(apps).length) ext.push([RELAY_HUBS_NAMESPACE, { v: 1, apps }]);
   return {
     type: "profile-response",
     v: 1,
@@ -163,6 +182,6 @@ export function profileResponse(profile: OwnProfile, fields: readonly ProfileFie
 export function extVersions(ext: unknown): Readonly<Record<string, number>> {
   if (!isPlainObject(ext)) return {};
   return Object.fromEntries(Object.entries(ext).flatMap(([namespace, value]) =>
-    namespace !== HOSTED_APPS_NAMESPACE && isPlainObject(value) && Number.isSafeInteger(value.v) && (value.v as number) >= 1
+    !peerOwned(namespace) && isPlainObject(value) && Number.isSafeInteger(value.v) && (value.v as number) >= 1
       ? [[namespace, value.v as number]] : []));
 }

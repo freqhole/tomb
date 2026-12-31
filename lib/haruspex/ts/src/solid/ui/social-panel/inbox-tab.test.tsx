@@ -3,6 +3,7 @@
 import { render } from "solid-js/web";
 import { afterEach, expect, it } from "vitest";
 import type { AppDirectory } from "../apps/app-directory.js";
+import { makeAdminRequestTrust } from "../../../testing/fixtures/knock-fixtures.js";
 import { withAdminRequestTrust } from "../apps/app-knock-trust.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
 import { InboxTab } from "./inbox-tab.jsx";
@@ -29,7 +30,7 @@ it("shows the same authority trust signal for an app request in the inbox", () =
     message: "",
     status: "pending",
     createdAt: 1,
-    trust: { requesterIdentity: "verified-agnes", friend: false, otherApps: [{ app: "skein", role: "viewer" }], newIdentity: false },
+    trust: makeAdminRequestTrust({ requesterIdentity: "verified-agnes", otherApps: [{ app: "skein", role: "viewer" }] }),
   }]);
   const host = document.body.appendChild(document.createElement("div"));
   const dispose = render(() => (

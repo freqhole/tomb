@@ -5,7 +5,9 @@ use serde_json::Value;
 
 use super::hlc::{parse_hlc, MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER};
 use super::labels;
-use super::messages::{DEVICE_APPEARANCE, JOINED_APP_KIND};
+use super::messages::{
+    opaque_sync_kind, DEVICE_APPEARANCE, GROUP_KIND, JOINED_APP_KIND, MEMBERSHIP_KIND,
+};
 use crate::record::Envelope;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -46,13 +48,14 @@ pub enum MergeResult {
 pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -> MergeResult {
     let invalid = MergeResult::Ignore { ahead: None };
     let fields: &[&str] = match remote.kind.as_str() {
-        "own_profile" => &["name", "bio", "accent", "avatar", "status"],
+        "own_profile" => &["name", "bio", "accent", "avatar", "status", "mutuals_key"],
         "peer_settings" => &["audience", "relay_use", "requests", "notification_policy"],
         "chat_mute" => &["muted"],
         "chat_clear" => &["at"],
         DEVICE_APPEARANCE => &["label", "icon", "app"],
         "friend_edge" | "pending_request" | "outbound_request" | "device_activity"
-        | "chat_read" | "ignored_identity" | "inbox_entry_state" | JOINED_APP_KIND => &[],
+        | "chat_read" | "ignored_identity" | "inbox_entry_state" | JOINED_APP_KIND | GROUP_KIND
+        | MEMBERSHIP_KIND => &[],
         _ => return invalid,
     };
     let incoming = &remote.record;
@@ -91,7 +94,7 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
     };
     let held = &local.record;
     let newer = env.hlc > held.envelope.hlc;
-    if remote.kind == JOINED_APP_KIND {
+    if opaque_sync_kind(&remote.kind) {
         // the opaque store's CAS revision belongs to the device, not the shared write.
         return if newer {
             MergeResult::Take(remote.clone())

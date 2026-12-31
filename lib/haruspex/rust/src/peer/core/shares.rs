@@ -17,7 +17,10 @@ use crate::{
 
 use super::{groups, limits, Context, PeerCore, PeerError};
 
+mod added;
 mod direct;
+
+pub(super) use added::{AddedOutbox, APP_ADDED};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

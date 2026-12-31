@@ -7,6 +7,14 @@ import type {
   KnockRecord,
   KnockScope,
 } from "../../knock/types.js";
+import type { AdminRequestTrust } from "../../peer/codegen/schema.js";
+
+/** an authority's trust projection for a knock: a known stranger with no other apps, no mutual
+ *  friends and no limit, unless overridden. */
+export const makeAdminRequestTrust = (overrides: Partial<AdminRequestTrust> = {}): AdminRequestTrust => ({
+  requesterIdentity: "verified-identity", friend: false, otherApps: [], newIdentity: false,
+  mutualFriends: [], otherApp: false, limited: false, ...overrides,
+});
 
 /** creates a deterministic knock scope for the given kind. */
 export function makeKnockScope(kind: "account" | "browse" | "resource", resourceId?: string): KnockScope {

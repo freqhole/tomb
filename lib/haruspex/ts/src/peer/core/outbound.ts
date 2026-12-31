@@ -20,7 +20,8 @@ import { isFriend, type DeviceChangeResult } from "./devices/directory.js";
 import { decisionIds, scopeFor } from "./ids.js";
 import { countLimits } from "./limits/count.js";
 import { OUTBOX_UNREACHABLE } from "./outbox.js";
-import { updateProfile } from "./profile/index.js";
+import { greetFriend, updateProfile } from "./profile/index.js";
+import { mutualsTicketExt } from "./profile/mutuals.js";
 import type { ProfilePatch } from "./profile/rules.js";
 import { updateSettings, writeSettings, type SettingsResult } from "./settings/index.js";
 import type { SettingsPatch } from "./settings/rules.js";
@@ -114,11 +115,14 @@ export function registerFriendOutbox(ctx: CoreContext): void {
         return { status: "cancelled" };
       }
       if (request.status !== "pending") return { status: "accepted" };
-      const delivery = await ctx.send(item.target, friendRequestBody({
-        from: ctx.key,
-        introduction: { ...ctx.intro, message: outboundIntroduction(request) ?? null },
-        requestId: request.id, sentAt: request.sent_at, expiresAt: request.expires_at,
-      }), item.attempts === 1);
+      const delivery = await ctx.send(item.target, {
+        ...friendRequestBody({
+          from: ctx.key,
+          introduction: { ...ctx.intro, message: outboundIntroduction(request) ?? null },
+          requestId: request.id, sentAt: request.sent_at, expiresAt: request.expires_at,
+        }),
+        ext: await mutualsTicketExt(ctx, item.target, request.expires_at),
+      }, item.attempts === 1);
       // a direct v1 stream acknowledges bytes, not admission; the signed outcome ends retries.
       return delivery === "relayed" ? { status: "accepted" } : {
         status: "retry", reason: delivery === "direct" ? "awaiting_outcome" : OUTBOX_UNREACHABLE,
@@ -218,6 +222,7 @@ async function resolveRequest(
     ctx.sealed?.startSync(peer);
     await ctx.conversation.line(peer, "again");
     ctx.track(ctx.presence.beatTo(peer));
+    ctx.track(greetFriend(ctx, peer));
   }
   await ctx.timers.reconcile();
   return { ok: true };

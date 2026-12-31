@@ -1,0 +1,42 @@
+{
+  "name": "unfriend-reaches-linked-devices",
+  "use": ["nancy-has-a-phone", "nancy-and-sluggo-are-friends", "nancy-and-fritzi-are-friends"],
+  "steps": [
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }, { "peer": "fritzi", "status": "accepted" }] } },
+    { "peer": "nancy", "do": "seedChat", "args": { "thread": "s", "with": ["sluggo"], "messages": [
+      { "from": "sluggo", "text": "one", "at": 1000 }
+    ] } },
+    { "peer": "nancy.phone", "do": "seedChat", "args": { "thread": "s", "with": ["sluggo"], "messages": [
+      { "from": "sluggo", "text": "one", "at": 1000 }
+    ] } },
+    { "peer": "sluggo", "do": "seedChat", "args": { "thread": "s", "with": ["nancy"], "messages": [
+      { "from": "sluggo", "text": "one", "at": 1000 }
+    ] } },
+    { "peer": "nancy", "do": "seedChat", "args": { "thread": "f", "with": ["fritzi"], "messages": [
+      { "from": "fritzi", "text": "hi", "at": 1000 }
+    ] } },
+    { "peer": "nancy.phone", "do": "seedChat", "args": { "thread": "f", "with": ["fritzi"], "messages": [
+      { "from": "fritzi", "text": "hi", "at": 1000 }
+    ] } },
+    { "peer": "fritzi", "do": "seedChat", "args": { "thread": "f", "with": ["nancy"], "messages": [
+      { "from": "fritzi", "text": "hi", "at": 1000 }
+    ] } },
+    { "peer": "nancy.phone", "do": "removeFriend", "args": { "peer": "sluggo", "deleteConversation": false } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "fritzi", "status": "accepted" }] } },
+    { "peer": "nancy", "expect": { "friends": { "$length": 1 } } },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "chat": { "page": { "texts": "one" } } } },
+    { "peer": "nancy.phone", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy.phone", "expect": { "friends": [{ "peer": "fritzi", "status": "accepted" }], "chat": { "page": { "texts": "ended,one" } } } },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "sluggo", "expect": { "friends": { "$length": 0 }, "chat": { "page": { "texts": "ended,one" } } } },
+    { "peer": "nancy", "do": "removeFriend", "args": { "peer": "fritzi" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "do": "pageMessages", "args": { "with": "fritzi" } },
+    { "peer": "nancy.phone", "expect": { "friends": { "$length": 0 }, "chat": { "page": { "texts": "" } } } },
+    { "peer": "fritzi", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "fritzi", "expect": { "friends": { "$length": 0 }, "chat": { "page": { "texts": "ended,hi" } } } }
+  ]
+}

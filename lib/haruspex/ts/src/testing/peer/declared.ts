@@ -18,7 +18,7 @@ import { DEVICE_PLATFORMS, settingsFields } from "../../sync/records.js";
 import type { Stream, Transport } from "../../transport/ports.js";
 import { parseAgent } from "../../version/agent.js";
 import { evaluatePeer, parseVersionPolicy } from "../../version/policy.js";
-import { castSigner, addressIdentity } from "./cast.js";
+import { castAddressSigner, castKey, castSigner, addressIdentity } from "./cast.js";
 import type { CastAddress, CastName, Scenario } from "./types.js";
 
 const lock = <Value extends z.ZodType>(value: Value) => z.strictObject({ value, reason: z.string().min(1) });
@@ -33,6 +33,7 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
       v: z.literal(1),
       knock: z.enum(["friends", "anyone", "off"]),
       memberInvites: z.boolean(),
+      relay: z.strictObject({ holdFor: z.enum(["members", "nobody"]) }).optional(),
     })).optional(),
     blockedResources: z.record(z.string().min(1), z.array(names)).optional(),
     removedResources: z.record(z.string().min(1), z.array(names)).optional(),
@@ -42,9 +43,12 @@ function peerSetupSchema(names: z.ZodType<CastName>) {
       name: z.string().min(1),
       relay: names.optional(),
     })])).optional(),
+    /** app namespaces the peer shows friends in its profile; others learn them only as friends. */
     disclosedApps: z.array(z.string().min(1)).optional(),
     /** the peer's outgoing messages carry none of the optional fields added after its release. */
     previous: z.boolean().optional(),
+    /** the peer speaks a newer wire form: unknown fields, an unknown feature and an unknown message kind ahead of each friend message. */
+    newer: z.boolean().optional(),
     /**
      * the peer's friend messages go out without a signature, with the request deadline changed
      * after signing, (handed to a relay) with a vouched_by claim beside the signed statement, or
@@ -112,8 +116,11 @@ const DAY_MS = 86_400_000;
 
 type Rewrite = (message: WireMessage, to: PeerKey) => WireMessage | Promise<WireMessage>;
 
-/** what an older release would have sent: the same message without the fields added since, signed as sent. */
-function asPreviousRelease(name: CastName): Rewrite {
+/**
+ * what an older release would have sent: the same message without the fields added since, signed
+ * as sent: for the person it reaches (`person` maps a device key to its identity key).
+ */
+function asPreviousRelease(name: CastName, person: (to: PeerKey) => PeerKey): Rewrite {
   return (message, to) => {
     if (isGroupMessage(message)) {
       const { signature: _signature, ...body } = message;
@@ -127,7 +134,7 @@ function asPreviousRelease(name: CastName): Rewrite {
     // a receiver reads a missing resolvedAt as its own clock, which matches the sender's only
     // while the frame arrives in the tick it was sent; loopback scenarios deliver that way.
     const now = "resolvedAt" in message ? message.resolvedAt ?? 0 : 0;
-    return signed(castSigner(name), to, stripped as CoreMessage, now);
+    return signed(castSigner(name), person(to), stripped as CoreMessage, now);
   };
 }
 
@@ -174,8 +181,19 @@ const forgedPayload: Rewrite = (message) =>
       }
     : message;
 
+function wrapStreams(transport: Transport, wrap: (peer: PeerKey, stream: Stream) => Stream): Transport {
+  return {
+    ...transport,
+    onStream: (handler) => transport.onStream((from, stream) => handler(from, wrap(from, stream))),
+    dial: async (to) => {
+      const result = await transport.dial(to);
+      return result.ok ? { ok: true, stream: wrap(to, result.stream) } : result;
+    },
+  };
+}
+
 function rewriting(transport: Transport, rewrite: Rewrite, receive?: Rewrite): Transport {
-  const wrap = (peer: PeerKey, stream: Stream): Stream => ({
+  return wrapStreams(transport, (peer, stream) => ({
     send: async (frame) => {
       const message = decodeWire(frame);
       return stream.send(message === undefined ? frame : encodeWire(await rewrite(message, peer)));
@@ -187,21 +205,66 @@ function rewriting(transport: Transport, rewrite: Rewrite, receive?: Rewrite): T
       }
     },
     close: () => stream.close(),
-  });
-  return {
-    ...transport,
-    onStream: (handler) => transport.onStream((from, stream) => handler(from, wrap(from, stream))),
-    dial: async (to) => {
-      const result = await transport.dial(to);
-      return result.ok ? { ok: true, stream: wrap(to, result.stream) } : result;
-    },
-  };
+  }));
 }
+
+const FRIEND_KINDS = new Set(["friend-request", "friend-accept", "friend-reject", "friend-remove"]);
+
+/** an inbox item carried in a relay-items frame whose kind is `app-added`. */
+function carriesAppAdded(message: WireMessage): boolean {
+  if (message.type !== "haruspex:relay-items") return false;
+  return message.items.some(({ payload }) => {
+    try {
+      const bytes = fromBase64url(payload);
+      return bytes !== undefined && (JSON.parse(new TextDecoder().decode(bytes)) as { kind?: unknown }).kind === "app-added";
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** an older release takes only shares as direct inbox items, so it refuses an `app-added` notice. */
+const refusingAppAdded = (_peer: PeerKey, stream: Stream): Stream => ({
+  send: (frame) => stream.send(frame),
+  frames: async function* () {
+    for await (const frame of stream.frames()) {
+      const message = decodeWire(frame);
+      if (message !== undefined && carriesAppAdded(message)) {
+        await stream.send(encodeWire({ type: "error", v: 1, code: "invalid_share", message: "invalid share envelope" }));
+        continue;
+      }
+      yield frame;
+    }
+  },
+  close: () => stream.close(),
+});
+
+/**
+ * a newer release: every frame carries a field (and its hello a feature) this one does not know,
+ * and a message kind it does not know goes ahead of each friend message.
+ */
+const asNewerRelease = (_peer: PeerKey, stream: Stream): Stream => ({
+  send: async (frame) => {
+    const message = JSON.parse(new TextDecoder().decode(frame)) as Record<string, unknown>;
+    if (FRIEND_KINDS.has(message.type as string)) {
+      await stream.send(new TextEncoder().encode(JSON.stringify({ type: "teleport", v: 1 })));
+    }
+    const capabilities = message.capabilities as { features?: Record<string, number> } | undefined;
+    if (capabilities?.features) capabilities.features.teleport = 1;
+    return stream.send(new TextEncoder().encode(JSON.stringify({ ...message, future: 1 })));
+  },
+  frames: () => stream.frames(),
+  close: () => stream.close(),
+});
 
 /** the transport wrapper for `buildWorld`: peers marked `previous` speak the older wire form, and `sends` alters friend messages. */
 export function previousPeers<Name extends CastAddress>(scenario: DeclaredScenario<Name>): (transport: Transport, name: Name) => Transport {
+  const persons = new Map(scenario.cast.map((address) => [castAddressSigner(address).key, castKey(addressIdentity(address))]));
+  const person = (to: PeerKey) => persons.get(to) ?? to;
   return (transport, name) => {
     const setup = scenario.peers?.[name];
+    // the innermost wrapper runs last on send, so the newer fields go on after every other fault.
+    if (setup?.newer === true) transport = wrapStreams(transport, asNewerRelease);
     const groupVersion = setup?.features?.groups;
     if (groupVersion !== undefined) transport = rewriting(transport, (message) =>
       message.type === "hello" || message.type === "hello-ok"
@@ -211,7 +274,6 @@ export function previousPeers<Name extends CastAddress>(scenario: DeclaredScenar
       const { groups: _groups, ...features } = message.capabilities.features ?? {};
       return { ...message, capabilities: { ...message.capabilities, features } };
     } : undefined);
-    if (setup?.previous === true) transport = rewriting(transport, asPreviousRelease(addressIdentity(name)));
     if (setup?.sends === "unsigned") transport = rewriting(transport, unsigned);
     if (setup?.sends === "unsigned-first-retry") {
       const sent = new Map<string, boolean>();
@@ -228,6 +290,12 @@ export function previousPeers<Name extends CastAddress>(scenario: DeclaredScenar
     if (setup?.sends === "vouched-claim") transport = rewriting(transport, vouchedClaim);
     if (setup?.sends === "malformed-apps") transport = rewriting(transport, malformedApps);
     if (setup?.alters === "payload") transport = rewriting(transport, forgedPayload);
+    // the outermost rewrite runs first on send: an older release writes the message, then the
+    // `sends` fault alters what it wrote, as in the rust world.
+    if (setup?.previous === true) {
+      transport = wrapStreams(transport, refusingAppAdded);
+      transport = rewriting(transport, asPreviousRelease(addressIdentity(name), person));
+    }
     return transport;
   };
 }

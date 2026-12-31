@@ -1,6 +1,8 @@
 //! the shared `ticket-exchange-on-connect` scenario (plan 2.3): seal ticket bundles inlined in a
 //! friend request and sent by the `haruspex:seal-tickets` exchange, checked by the carrier check
-//! and the seal manager. ts runs the same json in `src/seal/tickets.test.ts`.
+//! and the seal manager. a device's tick publishes only its shared bundle (the last resort); the
+//! bundles a step carries are issued to the receiving device. ts runs the same json in
+//! `src/seal/tickets.test.ts`.
 #![cfg(feature = "seal")]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +21,6 @@ struct World {
     scenario: Value,
     now: u64,
     managers: BTreeMap<String, Seal>,
-    bundles: BTreeMap<String, Value>,
     keys: BTreeMap<String, String>,
 }
 
@@ -125,10 +126,13 @@ impl World {
         (refused, errors.into_iter().collect())
     }
 
-    fn outgoing(&self, step: &Value) -> Vec<Value> {
+    /// the bundles a step carries: each named device's tickets issued to the step's receiving
+    /// device (its own normal tickets plus the shared last resort).
+    fn outgoing(&mut self, step: &Value) -> Vec<Value> {
+        let to = self.keys[step["to"].as_str().unwrap()].clone();
         let mut bundles: Vec<Value> = strings(&step["bundles"])
             .iter()
-            .map(|name| self.bundles[name].clone())
+            .map(|name| self.issued(name, &to))
             .collect();
         if step["forge"] == json!(true) {
             let bytes = bundles[0]["tickets"][0]["bytes"]
@@ -148,12 +152,25 @@ impl World {
             ));
         }
         if let Some(other) = step["swap"].as_str() {
-            bundles[0]["tickets"] = self.bundles[other]["tickets"].clone();
+            bundles[0]["tickets"] = self.issued(other, &to)["tickets"].clone();
         }
         if let Some(identity) = step["identity"].as_str() {
             bundles[0]["identity"] = json!(identity);
         }
         bundles
+    }
+
+    /// `name`'s bundle for the device key `to`, from its `issue` call (the same unused tickets
+    /// each time).
+    fn issued(&mut self, name: &str, to: &str) -> Value {
+        let effects = self.call(name, "issue", json!({ "device": to, "now": self.now }));
+        effects["ask"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|ask| ask["type"] == "publish")
+            .unwrap_or_else(|| panic!("{name}: no bundle issued"))["bundle"]
+            .clone()
     }
 
     fn run(&mut self, step: &Value) {
@@ -194,8 +211,7 @@ impl World {
                 let counts = suites(std::slice::from_ref(&bundle));
                 assert_eq!(json!(counts), step["tickets"], "{at}");
                 self.keys
-                    .insert(name.clone(), bundle["device"].as_str().unwrap().to_owned());
-                self.bundles.insert(name, bundle);
+                    .insert(name, bundle["device"].as_str().unwrap().to_owned());
             }
             "devices" => {
                 let device = step["device"].as_str().unwrap();
@@ -273,7 +289,6 @@ fn ticket_exchange_on_connect() {
         now: scenario["now"].as_u64().unwrap(),
         scenario: scenario.clone(),
         managers: BTreeMap::new(),
-        bundles: BTreeMap::new(),
         keys: BTreeMap::new(),
     };
     for step in scenario["steps"].as_array().unwrap() {

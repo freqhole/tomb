@@ -14,6 +14,10 @@ import { createPeerFromLink, type PeerFromLinkOptions, type PeerOptions } from "
 import type { LocalPeer } from "../api.js";
 import type { Cancel, Clock, IdSource } from "../ports.js";
 import type { ProfilePatch } from "../core/profile/rules.js";
+import type { BackupImported } from "../backup.js";
+import {
+  openBackup, previewBackup, recoverFromBackup, restoreRefusal, type BackupPreview, type OpenedBackup, type RestoreRefusal,
+} from "../core/backup/restore.js";
 
 const log = logger("peer.bootstrap");
 
@@ -83,6 +87,8 @@ export type BootstrapMaterial<Key> = {
   readonly ops: readonly DeviceOp[];
 } & (
   | { readonly kind: "created"; readonly profile: CreateIdentityInput }
+  /** recovered from a backup file: the history holds the recovery that vouches for `key`. */
+  | { readonly kind: "recovered"; readonly profile: CreateIdentityInput }
   | { readonly kind: "linked"; readonly bundle: LinkBundle }
 );
 
@@ -91,6 +97,7 @@ export type BootstrapError =
   | IdentityExists
   | { readonly ok: false; readonly reason: "busy" | "link_unavailable" }
   | { readonly ok: false; readonly reason: "failed"; readonly detail: string }
+  | { readonly ok: false; readonly reason: "restore_refused"; readonly refusal: RestoreRefusal; readonly detail: string }
   | {
     readonly ok: false; readonly reason: "invalid_profile";
     readonly field: "name" | "bio" | "avatar" | "accent";
@@ -140,22 +147,38 @@ export type BootstrapState =
   | { readonly phase: "ready"; readonly peer: Peer }
   | { readonly phase: "failed"; readonly error: BootstrapError };
 
+export interface RestoreChoices {
+  /** fill the saved picture and accent; never on by default. */
+  readonly cosmetics?: boolean;
+}
+
 export interface Bootstrap {
   state(): BootstrapState;
   subscribe(listener: (state: BootstrapState) => void): Cancel;
-  capabilities(): { readonly connectExisting: boolean; readonly restore: false };
+  capabilities(): { readonly connectExisting: boolean; readonly restore: boolean };
   open(): Promise<BootstrapResult>;
   createIdentity(input: CreateIdentityInput): Promise<BootstrapResult>;
   connectExisting(draft?: Omit<ProfilePatch, "ext">): Promise<BootstrapResult<string>>;
   confirmLink(accepted: boolean): Promise<BootstrapResult>;
   cancel(): Promise<BootstrapResult>;
+  /** opens a backup file with its recovery code and says what it holds; signs and writes nothing. */
+  previewRestore(bytes: Uint8Array, recoveryCode: string): Promise<BootstrapResult<BackupPreview>>;
+  /**
+   * recovers the identity on this device from a backup file, then imports its chat history into
+   * empty conversations. the code should be used on one device only: if two devices use it, only
+   * one of them keeps working.
+   */
+  restoreFile(bytes: Uint8Array, recoveryCode: string, choices?: RestoreChoices): Promise<BootstrapResult<BackupImported>>;
 }
 
 const ok = { ok: true } as const;
 const busy = { ok: false, reason: "busy" } as const;
 const exists = { ok: false, reason: "identity_exists" } as const;
-const failed = (cause: unknown): BootstrapError =>
-  ({ ok: false, reason: "failed", detail: cause instanceof Error ? cause.message : String(cause) });
+const failed = (cause: unknown): BootstrapError => {
+  const refused = restoreRefusal(cause);
+  if (refused) return { ok: false, reason: "restore_refused", refusal: refused.refusal, detail: refused.message };
+  return { ok: false, reason: "failed", detail: cause instanceof Error ? cause.message : String(cause) };
+};
 
 const hasProfile = ({ name, bio, avatar, accent, status }: Omit<ProfilePatch, "ext">) =>
   !!(name?.trim() || bio?.trim() || avatar || accent != null || status);
@@ -190,7 +213,7 @@ export function createBootstrap<Key>(ports: BootstrapPorts<Key>): Bootstrap {
     return error;
   }
 
-  async function run(phase: "checking" | "creating", work: () => Promise<BootstrapResult>) {
+  async function run<T = void>(phase: "checking" | "creating", work: () => Promise<BootstrapResult<T>>): Promise<BootstrapResult<T>> {
     active = true;
     publish({ phase });
     try {
@@ -208,7 +231,7 @@ export function createBootstrap<Key>(ports: BootstrapPorts<Key>): Bootstrap {
         listeners.add(listener);
         return () => { listeners.delete(listener); };
     },
-    capabilities: () => ({ connectExisting: ports.link !== undefined, restore: false }),
+    capabilities: () => ({ connectExisting: ports.link !== undefined, restore: true }),
     async open() {
       if (active) return busy;
       if (state.phase === "ready") return ok;
@@ -366,6 +389,61 @@ export function createBootstrap<Key>(ports: BootstrapPorts<Key>): Bootstrap {
       pending.host?.stop();
       await pending.work;
       return pending.error ?? ok;
+    },
+    async previewRestore(bytes, recoveryCode) {
+      if (active || state.phase === "checking") return busy;
+      if (state.phase === "ready") return exists;
+      try {
+        const opened = await openBackup(bytes, recoveryCode);
+        try {
+          return { ok: true, value: await previewBackup(opened) };
+        } finally {
+          opened.code.fill(0);
+        }
+      } catch (cause) {
+        return failed(cause);
+      }
+    },
+    async restoreFile(bytes, recoveryCode, choices) {
+      if (active || state.phase === "checking") return busy;
+      if (state.phase === "ready") return exists;
+      return run<BackupImported>("creating", async () => {
+        let opened: OpenedBackup | undefined;
+        let saved;
+        try {
+          const file = opened = await openBackup(bytes, recoveryCode);
+          saved = await ports.exclusive(async () => {
+            if (await ports.store.find()) return exists;
+            const { key, signer } = await ports.generate();
+            const { identity, ops } = await recoverFromBackup(file, signer, ports.clock.now());
+            const { name, bio } = file.payload.profile;
+            const material: BootstrapMaterial<Key> = {
+              kind: "recovered", key, identity, ops, profile: { name, ...(bio !== null && { bio }) },
+            };
+            const result = await ports.store.createIfAbsent(material);
+            return result.ok ? { ok: true as const, material } : result;
+          });
+        } catch (cause) {
+          const error = failed(cause);
+          if (error.reason !== "restore_refused") throw cause;
+          // nothing was written, so the person can try another code or file.
+          publish({ phase: "empty" });
+          return error;
+        } finally {
+          opened?.code.fill(0);
+        }
+        if (!saved.ok) return refuse(saved);
+        const peer = await ports.start(saved.material);
+        const { name, avatar, accent } = opened.payload.profile;
+        if (choices?.cosmetics) await writeProfile(peer, { name, avatar: avatar?.data, accent: accent ?? undefined });
+        const backup = "backup" in peer ? (peer as LocalPeer).backup : undefined;
+        const history = backup ? await backup.importFile(bytes, recoveryCode)
+          : { ok: false as const, detail: "this peer cannot import history" };
+        publish({ phase: "ready", peer });
+        return history.ok ? history : {
+          ok: false, reason: "failed", detail: `the account was restored, but its history was not imported: ${history.detail}`,
+        };
+      });
     },
   };
 }

@@ -1,6 +1,6 @@
 import type { PeerKey } from "../../identity/index.js";
 import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
-import type { OpaqueSocialRecord, SocialStore } from "../../social/core/contracts.js";
+import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../../social/core/contracts.js";
 import { RecordIdSchema } from "../../social/core/primitives.js";
 import { joinedAppSchema, JOINED_APP_KIND as KIND } from "../joined-apps/schema.js";
 import { putRecord } from "./chat/records.js";
@@ -12,10 +12,14 @@ function readJoinedApp(row: OpaqueSocialRecord | null) {
   if (app.success && `${app.data.authority}/${app.data.app}` === row.id) return app.data;
 }
 
+export async function listJoinedApps(tx: SocialTransaction) {
+  return (await tx.listOpaque(KIND, DEFAULT_RECORD_LIMITS)).map(readJoinedApp).filter(app => app !== undefined);
+}
+
 export async function readJoinedApps(store: SocialStore) {
   const tx = await store.begin();
   try {
-    return (await tx.listOpaque(KIND, DEFAULT_RECORD_LIMITS)).map(readJoinedApp).filter(app => app !== undefined);
+    return await listJoinedApps(tx);
   } finally {
     await tx.rollback();
   }

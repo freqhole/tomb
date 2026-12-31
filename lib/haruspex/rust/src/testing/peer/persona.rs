@@ -37,6 +37,10 @@ use crate::{
 #[path = "persona_tests.rs"]
 mod tests;
 
+mod access;
+
+pub use access::host_access_command;
+
 pub type ActionFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
 pub type AppAction = Arc<dyn Fn(BTreeMap<String, String>) -> ActionFuture + Send + Sync>;
 pub type HostAction = Arc<dyn Fn() -> ActionFuture + Send + Sync>;
@@ -751,6 +755,46 @@ impl Runtime {
         }
     }
 
+    /// runs an app host command here, through the host director, or on plain app knocks.
+    async fn host_access(
+        &self,
+        author: &PeerKey,
+        name: &str,
+        args: &[&str],
+        text: &str,
+    ) -> Result<String, String> {
+        let app = args[0];
+        if let Some(reply) =
+            access::host_access_command(&self.peer, &self.options.cast, text).await?
+        {
+            return Ok(reply);
+        }
+        // a cast name would route the command back into a persona, not to an app host.
+        let cast_name = self
+            .options
+            .cast
+            .read()
+            .map_err(|error| error.to_string())?
+            .values()
+            .any(|member| member.name.eq_ignore_ascii_case(app));
+        if let Some(director) = self.options.director.as_ref().filter(|_| !cast_name) {
+            if let Some(reply) = director(author.clone(), app.into(), text.to_owned()).await? {
+                return Ok(reply);
+            }
+        }
+        let approve = name == "/approve-access";
+        let role = match (name, args) {
+            ("/approve-access", [_, _]) | ("/deny-access", [_, _]) => None,
+            ("/approve-access", [_, _, role]) => match role.parse() {
+                Ok(role) => Some(role),
+                Err(_) => return Ok("i couldn't use that role.".into()),
+            },
+            ("/invite-link" | "/remove-member", _) => return Ok(format!("i don't manage {app}.")),
+            _ => return Ok(format!("i couldn't use {name}.")),
+        };
+        access::answer_knocks(&self.peer, &self.options.cast, approve, app, args[1], role).await
+    }
+
     /// a cast member by name, or a peer key.
     fn find_peer(&self, text: &str) -> Result<Option<PeerKey>, String> {
         let roster = self
@@ -1172,6 +1216,20 @@ impl Runtime {
                     args[0]
                 )
             }
+            "/approve-access" | "/deny-access" | "/invite-link" | "/remove-member"
+                if !args.is_empty() =>
+            {
+                self.host_access(author, name, &args, text).await?
+            }
+            "/leave-app" if args.len() == 2 => {
+                let Ok(authority) = PeerKey::parse(args[0]) else {
+                    return Ok(self.reply("i couldn't find that app host."));
+                };
+                match self.peer.leave_app(&authority, args[1]).await {
+                    Ok(()) => format!("i left {}.", args[1]),
+                    Err(_) => format!("i couldn't leave {}.", args[1]),
+                }
+            }
             "/state" if args.is_empty() => {
                 let snapshot = self
                     .peer
@@ -1198,9 +1256,10 @@ impl Runtime {
                     .filter(|request| request.body.status == FriendRequestStatus::Pending)
                     .count();
                 format!(
-                    "state: mode {}, next answer {}, pending incoming {incoming}, outgoing {outgoing}.",
+                    "state: mode {}, next answer {}, pending incoming {incoming}, outgoing {outgoing}, {}.",
                     self.mode(),
-                    self.next_policy_name()
+                    self.next_policy_name(),
+                    access::access_state(&snapshot)
                 )
             }
             "/cast" if args.len() >= 2 => {
