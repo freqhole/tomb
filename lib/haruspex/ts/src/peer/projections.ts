@@ -44,7 +44,7 @@ export function projectDevices({ currentKey, history, now, activity, appearance 
     const look = currentActive ? appearance?.[entry.key] : undefined;
     return {
       ...entry, isCurrent: entry.key === currentKey,
-      label: look?.label ?? null, ...(look?.icon && { icon: look.icon }),
+      label: look?.label ?? null, ...(look?.icon && { icon: look.icon }), ...(look?.app && { appLabel: look.app }),
       lastActive: own?.lastActiveAt ?? null, app: own?.app ? { ...own.app } : null, platform: own?.platform ?? null,
     };
   }) ?? [];

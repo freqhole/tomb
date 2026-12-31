@@ -714,3 +714,34 @@ fn tolerates_bad_unsigned_app_hints_and_only_reads_eight_entries() {
     assert_eq!(request_apps(Some(&hint)), ["a", max.as_str(), "c", "d"]);
     assert!(request_apps(Some(&json!({"app":"a"}))).is_empty());
 }
+
+#[test]
+fn a_removal_statement_matches_the_shared_bytes_and_only_its_signing_device_counts() {
+    use crate::identity::Ed25519Signer;
+    use crate::protocol::codec::FriendSignature;
+    use crate::social::{removal_statement_bytes, verify_removal};
+
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/social/friend-remove-statement.json"
+    ))
+    .unwrap();
+    let key = |field: &str| PeerKey::parse(fixture[field].as_str().unwrap()).unwrap();
+    let at = fixture["removedAt"].as_i64().unwrap();
+    let bytes = removal_statement_bytes(&key("from"), &key("to"), at).unwrap();
+    assert_eq!(bytes, fixture["statement"].as_str().unwrap().as_bytes());
+
+    let nancy = Ed25519Signer::from_seed(&[41; 32]);
+    let phone = Ed25519Signer::from_seed(&[42; 32]);
+    let sluggo = key("to");
+    let signed = |signer: &Ed25519Signer, by: Option<PeerKey>| {
+        let bytes = removal_statement_bytes(nancy.key(), &sluggo, at).unwrap();
+        FriendSignature::new(signer.sign(&bytes), by)
+    };
+    let own = signed(&nancy, None);
+    assert!(verify_removal(&own, nancy.key(), &sluggo, at, nancy.key()));
+    assert!(!verify_removal(&own, nancy.key(), &sluggo, at + 1, nancy.key()));
+    assert!(!verify_removal(&own, nancy.key(), &sluggo, at, phone.key()));
+    let linked = signed(&phone, Some(phone.key().clone()));
+    assert!(verify_removal(&linked, nancy.key(), &sluggo, at, phone.key()));
+    assert!(!verify_removal(&linked, nancy.key(), &sluggo, at, nancy.key()));
+}

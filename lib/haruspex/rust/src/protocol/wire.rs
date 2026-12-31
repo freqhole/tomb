@@ -28,11 +28,11 @@ pub(super) const ZOD_OPTIONAL_AUTHORITY: &str =
 pub fn register_types(generator: &mut zod_gen::ZodGenerator) {
     use super::messages::{
         AclChangeWire, BlobOfferWire, BlobSeekWire, ErrorWire, FriendAcceptAckWire,
-        FriendAcceptWire, FriendRejectWire, FriendRemoveWire, FriendRequestWire, GossipDigestFriendRequestOutcome,
-        GossipDigestPendingFriendRequest, GossipDigestProfileEntry, GossipDigestWire,
-        HeartbeatWire, HelloOkWire, HelloWire, IdentityUpdateWire, InviteReplyWire,
-        InviteRequestWire, KnockAckWire, KnockOutcomeWire, KnockRequestWire,
-        OfflineAnnouncementWire, ProfileRequestWire, ProfileResponseWire,
+        FriendAcceptWire, FriendRejectWire, FriendRemoveWire, FriendRequestWire,
+        GossipDigestFriendRequestOutcome, GossipDigestPendingFriendRequest,
+        GossipDigestProfileEntry, GossipDigestWire, HeartbeatWire, HelloOkWire, HelloWire,
+        IdentityUpdateWire, InviteReplyWire, InviteRequestWire, KnockAckWire, KnockOutcomeWire,
+        KnockRequestWire, OfflineAnnouncementWire, ProfileRequestWire, ProfileResponseWire,
     };
     generator.add_schema::<AclChangeWire>("AclChange");
     super::kinds::admin::register_types(generator);

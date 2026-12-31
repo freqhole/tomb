@@ -70,6 +70,18 @@
         "maxItemsPerTarget": 1,
         "poolBytes": 268435456
       }
+    },
+    {
+      "kind": "haruspex:admission",
+      "suites": ["x25519-hkdf-sha256-aes128gcm"],
+      "delivery": "queue",
+      "target": "identity",
+      "handOver": "applicant",
+      "caps": {
+        "maxPayloadBytes": 16384,
+        "maxTtlMs": 2592000000,
+        "maxItemsPerTarget": 200
+      }
     }
   ]
 }

@@ -8,7 +8,7 @@ function ahead(local: readonly SummaryItem[], remote: readonly SummaryItem[]): S
     const other = held.get(itemKey({ kind, id }));
     // the envelope's max stamp alone cannot describe what the other replica knows per field.
     return other === undefined || hlc > other || kind === "own_profile" || kind === "peer_settings" ||
-      kind === "chat_mute" || kind === "device_appearance"
+      kind === "chat_mute" || kind === "chat_clear" || kind === "device_appearance"
       ? [{ kind, id }] : [];
   });
 }

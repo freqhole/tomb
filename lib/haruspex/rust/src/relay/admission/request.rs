@@ -14,7 +14,10 @@ use serde::{
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
-use super::{Refusal, Scope, CREATED_OFFSET, HEADER_BYTES, KEM_BYTES, MAX_SEALED_BYTES, TAG_BYTES};
+use super::{
+    Refusal, Scope, CREATED_OFFSET, HEADER_BYTES, KEM_BYTES, MAX_LIFETIME_MS, MAX_SEALED_BYTES,
+    TAG_BYTES,
+};
 use crate::{
     acl::Role,
     devices::{derive_device_set, DeviceOp, DeviceStatus},
@@ -24,11 +27,14 @@ use crate::{
 };
 
 pub(crate) const VERSION: u8 = 1;
+/// the ext key a direct invite or knock request carries its signed intent under.
+pub(crate) const EXT_KEY: &str = "haruspex.admission-intent";
 const INTENT_DOMAIN: &str = "haruspex/admission-intent/v1";
 const TEXT_DOMAIN: &str = "haruspex/admission-text/v1";
 const VIEW_DOMAIN: &str = "haruspex/admission-view/v1";
 /// the plaintext room inside one sealed copy.
-pub(crate) const MAX_PLAINTEXT_BYTES: usize = MAX_SEALED_BYTES - HEADER_BYTES - KEM_BYTES - TAG_BYTES;
+pub(crate) const MAX_PLAINTEXT_BYTES: usize =
+    MAX_SEALED_BYTES - HEADER_BYTES - KEM_BYTES - TAG_BYTES;
 /// the direct request introduction limit, in unicode scalars.
 pub(crate) const MAX_MESSAGE_CHARS: usize = 1_000;
 const MAX_ID_BYTES: usize = 64;
@@ -36,7 +42,7 @@ const MAX_APP_BYTES: usize = 128;
 const MAX_CODE_BYTES: usize = 256;
 const MAX_PROOF_OPS: usize = crate::protocol::codec::MAX_FRIEND_AUTHORITY;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Op {
     Knock,
@@ -131,7 +137,89 @@ pub(crate) enum Chosen {
     Wait,
 }
 
+/// the signed intent beside a direct request; the direct request itself carries the full text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct Carried {
+    pub(crate) intent: Intent,
+    pub(crate) intent_sig: Signature,
+}
+
+/// what the transport and the direct request already establish about a carried intent.
+pub(crate) struct Direct<'a> {
+    pub(crate) scope: &'a Scope,
+    pub(crate) op: Op,
+    pub(crate) role: Option<crate::acl::Role>,
+    pub(crate) code: Option<&'a str>,
+    pub(crate) applicant: &'a PeerKey,
+    pub(crate) device: &'a PeerKey,
+}
+
+impl Carried {
+    /// checks the intent against the authenticated direct request and the full text it carries:
+    /// the same app, operation, code or role, applicant and transport device, a live deadline
+    /// within the request lifetime, the device's signature and the text commitment.
+    pub(crate) fn verify(
+        &self,
+        direct: &Direct<'_>,
+        text: &Text,
+        now_ms: u64,
+    ) -> Result<&Intent, Refusal> {
+        let intent = &self.intent;
+        if !intent.valid(direct.scope)
+            || !text.valid()
+            || intent.op != direct.op
+            || intent.role != direct.role
+            || intent.code.as_deref() != direct.code
+            || &intent.applicant != direct.applicant
+            || &intent.device != direct.device
+        {
+            return Err(Refusal::Schema);
+        }
+        if now_ms >= intent.deadline_ms || intent.deadline_ms - now_ms > MAX_LIFETIME_MS {
+            return Err(Refusal::Time);
+        }
+        if !verify_signature(&intent.device, &intent.signing_bytes()?, &self.intent_sig) {
+            return Err(Refusal::Signature);
+        }
+        if text.commitment() != intent.commitment {
+            return Err(Refusal::Commitment);
+        }
+        Ok(intent)
+    }
+}
+
 impl Intent {
+    /// the dedupe ledger's view of this request; `full` says whether the copy carried the
+    /// full text (a direct request always does).
+    pub(crate) fn claim(&self, full: bool) -> crate::acl::AdmissionClaim {
+        crate::acl::AdmissionClaim {
+            app: self.app.clone(),
+            applicant: self.applicant.clone(),
+            op: match self.op {
+                Op::Knock => "knock",
+                Op::Redeem => "redeem",
+            },
+            request_id: self.id.clone(),
+            fingerprint: self.fingerprint(),
+            full,
+            deadline_ms: i64::try_from(self.deadline_ms).unwrap_or(i64::MAX),
+        }
+    }
+
+    /// the request without its signing device: two copies with the same fingerprint are the
+    /// same request, even when another linked device of the applicant signed one of them.
+    pub(crate) fn fingerprint(&self) -> String {
+        let mut intent = serde_json::to_value(self).expect("an intent always serializes");
+        intent
+            .as_object_mut()
+            .expect("an intent is an object")
+            .remove("device");
+        let text = canonical_json(&json!({ "domain": INTENT_DOMAIN, "intent": intent }))
+            .expect("an intent always serializes");
+        hex::encode(Sha256::digest(text.as_bytes()))
+    }
+
     pub(crate) fn signing_bytes(&self) -> Result<Vec<u8>, Refusal> {
         let intent = serde_json::to_value(self).map_err(|_| Refusal::Schema)?;
         canonical_json(&json!({ "domain": INTENT_DOMAIN, "intent": intent }))
@@ -139,10 +227,10 @@ impl Intent {
             .map_err(|_| Refusal::Schema)
     }
 
-    fn valid(&self, scope: &Scope) -> bool {
+    pub(crate) fn valid(&self, scope: &Scope) -> bool {
         let bounded = |text: &str, max| !text.is_empty() && text.len() <= max;
         let op = match self.op {
-            Op::Knock => self.role.is_some() && self.code.is_none(),
+            Op::Knock => self.code.is_none(),
             Op::Redeem => {
                 self.role.is_none()
                     && self
@@ -237,7 +325,10 @@ pub(crate) fn choose(
         });
         let text = Text {
             // a cut bio is renormalized the same way the authority will check it.
-            card: card.map(|card| card.for_request().unwrap_or(ContactProfile { bio: None, ..card })),
+            card: card.map(|card| {
+                card.for_request()
+                    .unwrap_or(ContactProfile { bio: None, ..card })
+            }),
             message: message.to_owned(),
         };
         encode(intent, &intent_sig, true, &text, proof, header, sign)
@@ -249,7 +340,10 @@ pub(crate) fn choose(
         return Ok(Chosen::Wait);
     }
     let (bio, message) = if fits("", &full.message) {
-        (prefix(&bio, |cut| fits(cut, &full.message)), full.message.as_str())
+        (
+            prefix(&bio, |cut| fits(cut, &full.message)),
+            full.message.as_str(),
+        )
     } else {
         ("", prefix(&full.message, |cut| fits("", cut)))
     };
@@ -301,13 +395,15 @@ pub(crate) fn decode(plaintext: &[u8], header: &[u8], scope: &Scope) -> Result<O
     if deadline != intent.deadline_ms {
         return Err(Refusal::Binding);
     }
-    if !verify_signature(&intent.device, &intent.signing_bytes()?, &delivery.intent_sig)
-        || !verify_signature(
-            &intent.device,
-            &view_bytes(header, &delivery.intent_sig, delivery.shortened, &text)?,
-            &delivery.view_sig,
-        )
-    {
+    if !verify_signature(
+        &intent.device,
+        &intent.signing_bytes()?,
+        &delivery.intent_sig,
+    ) || !verify_signature(
+        &intent.device,
+        &view_bytes(header, &delivery.intent_sig, delivery.shortened, &text)?,
+        &delivery.view_sig,
+    ) {
         return Err(Refusal::Signature);
     }
     if !delivery.shortened && text.commitment() != intent.commitment {

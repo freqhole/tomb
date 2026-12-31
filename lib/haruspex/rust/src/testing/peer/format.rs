@@ -257,6 +257,9 @@ pub struct PeerSetup {
     /// the app's limits (`PeerOptions::limits`), before they are clamped to the policy bounds.
     #[serde(default, deserialize_with = "limits")]
     pub limits: Option<SocialLimits>,
+    /// the app id a linked device states in its private appearance (`PeerSyncOptions::app`).
+    #[serde(default, deserialize_with = "present")]
+    pub app: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

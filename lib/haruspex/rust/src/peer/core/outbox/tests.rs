@@ -941,6 +941,115 @@ async fn chat_send_returns_before_the_delivery_attempt_finishes() {
     bridge.shutdown().await.unwrap();
 }
 
+/// seals a welcome then the message for each of two devices of the friend.
+struct TwoDeviceSeal;
+
+#[async_trait]
+impl super::super::chat::SealPort for TwoDeviceSeal {
+    async fn seal(
+        &self,
+        to: &PeerKey,
+        _: &str,
+        _: &[u8],
+        _: UnixMillis,
+    ) -> Result<Vec<super::super::chat::ChatCarrierEnvelope>, String> {
+        use super::super::chat::{ChatCarrierEnvelope, Ciphertext};
+        Ok(["a", "b"]
+            .into_iter()
+            .zip([0, 2])
+            .flat_map(|(device, at)| {
+                (0..2).map(move |step| {
+                    ChatCarrierEnvelope::new(
+                        to.clone(),
+                        device.into(),
+                        at + step,
+                        Ciphertext::from_sealed(vec![1]),
+                    )
+                })
+            })
+            .collect())
+    }
+
+    async fn acked(
+        &self,
+        _: u64,
+        _: Result<super::super::chat::CarrierReceipt, String>,
+        _: UnixMillis,
+    ) -> Vec<super::super::chat::ChatCarrierEnvelope> {
+        Vec::new()
+    }
+
+    async fn open(
+        &self,
+        _: &super::super::chat::Ciphertext,
+        _: UnixMillis,
+    ) -> super::super::chat::OpenedItem {
+        Default::default()
+    }
+}
+
+/// takes every item but the message to the device named in `refuse`.
+struct RefusingCarrier(std::sync::Mutex<&'static str>);
+
+#[async_trait]
+impl super::super::chat::CiphertextCarrier for RefusingCarrier {
+    async fn deliver(
+        &self,
+        envelope: &super::super::chat::ChatCarrierEnvelope,
+    ) -> Result<super::super::chat::CarrierReceipt, String> {
+        if envelope.device == *self.0.lock().unwrap() && envelope.out % 2 == 1 {
+            Err("no device or relay took the item".into())
+        } else {
+            Ok(super::super::chat::CarrierReceipt::Delivered)
+        }
+    }
+}
+
+#[tokio::test]
+async fn chat_counts_delivered_only_when_a_device_took_every_item_for_it() {
+    use super::super::chat::{ChatMessageStatus, PeerChatOptions};
+    use crate::social::{MemorySocialStore, OrderedPage};
+
+    let network = LoopbackNetwork::default();
+    let clock = ManualClock::default();
+    let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
+    let friend = Ed25519Signer::from_seed(&[2; 32]).key().clone();
+    let store = Arc::new(MemorySocialStore::new(signer.key().clone()).unwrap());
+    seed(store.as_ref(), Some((&friend, FriendDirection::Outbound))).await;
+    let carrier = Arc::new(RefusingCarrier(std::sync::Mutex::new("b")));
+    let chat = PeerChatOptions::new(Arc::new(TwoDeviceSeal), Some(carrier.clone()));
+    let core = open(store, &network, signer, &clock, Some(chat));
+    core.idle().await.unwrap();
+    let thread = core.chat().open(&friend).await.unwrap();
+    let page = OrderedPage::Before {
+        cursor: None,
+        limit: 1,
+    };
+
+    core.chat()
+        .send(&thread, "one device took it")
+        .await
+        .unwrap();
+    core.idle().await.unwrap();
+    let message = core.chat().messages(&thread, page.clone()).await.unwrap();
+    assert_eq!(message.items[0].status, Some(ChatMessageStatus::Delivered));
+
+    *carrier.0.lock().unwrap() = "a";
+    core.chat()
+        .send(&thread, "only the welcome went")
+        .await
+        .unwrap();
+    core.idle().await.unwrap();
+    let message = core.chat().messages(&thread, page).await.unwrap();
+    assert_eq!(message.items[0].status, Some(ChatMessageStatus::Pending));
+    let outbox = core.outbox().list(Default::default()).await.unwrap();
+    assert!(outbox
+        .items
+        .iter()
+        .any(|item| item.status == OutboxStatus::Waiting));
+    core.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn chat_viewing_and_mute_control_notifications() {
     use super::super::chat::{Ciphertext, PeerChatOptions};

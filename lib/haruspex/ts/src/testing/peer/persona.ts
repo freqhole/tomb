@@ -26,7 +26,7 @@ export interface PersonaStartOptions {
   // a pause on the persona's clock before each chat answer, like a person typing; scenarios answer at once.
   readonly replyAfterMs?: number;
 }
-type PersonaPeer = Pick<LocalPeer, "key" | "subscribe" | "respondToRequest" | "addFriend"> & {
+type PersonaPeer = Pick<LocalPeer, "key" | "subscribe" | "respondToRequest" | "addFriend" | "manageFriend"> & {
   readonly invites?: Pick<LocalPeer["invites"], "redeem">;
   readonly access?: Pick<LocalPeer["access"], "knockForApp">;
   snapshot(): Promise<{ readonly requests: {
@@ -410,6 +410,23 @@ export function start(
         const result = await peer.addFriend(target);
         if (!result.ok) return commandReply(`i couldn't send that friend request: ${"detail" in result ? result.detail : result.reason}.`);
         confirmation = `i sent a friend request to ${member?.name ?? target}.`;
+        break;
+      }
+      case "/unfriend":
+      case "/block": {
+        const keep = commandName === "/unfriend" && parts.length === 2 && parts[1] === "keep";
+        if (parts.length !== 1 && !keep) return commandReply(`i couldn't use ${name}.`);
+        const member = cast?.find(({ name: memberName }) =>
+          memberName.toLowerCase() === parts[0].toLowerCase(),
+        );
+        const parsed = member ? undefined : parsePeerKey(parts[0]);
+        const target = member?.key ?? (parsed?.ok ? parsed.peer_key : undefined);
+        if (!target) return commandReply("i couldn't find that cast member or peer key.");
+        const result = commandName === "/block"
+          ? await peer.manageFriend(target, "block")
+          : await peer.manageFriend(target, "remove", keep ? "keep-chat" : undefined);
+        if (!result.ok) return commandReply(`i couldn't use ${name}: ${"detail" in result ? result.detail : result.reason}.`);
+        confirmation = `i ${commandName === "/block" ? "blocked" : "unfriended"} ${parts[0]}.`;
         break;
       }
       case "/state": {

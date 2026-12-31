@@ -103,7 +103,7 @@ pub use chat::{
     CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatDeleteScope, ChatDeletion, ChatEdited,
     ChatError, ChatErrorCode, ChatEvent, ChatListener, ChatMessageStatus, ChatPage, ChatReaction,
     ChatReceiver, ChatReply, ChatReplyState, ChatSendInput, Ciphertext, CiphertextCarrier,
-    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealPort, SealStatus,
+    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealOutput, SealPort, SealStatus,
     SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
     CHAT_UNREAD_SCAN,
 };
@@ -117,7 +117,7 @@ pub use devices::link::host::{
 pub(super) use devices::link::words as link_words;
 pub use devices::link::{DeviceLinkApproval, DeviceLinkError, PeerDeviceLink};
 pub use devices::sync::{
-    DeviceAppearance, DeviceIcon, DevicePlatform, LinkedHostedApp, PeerSyncOptions,
+    DeviceApp, DeviceAppearance, DeviceIcon, DevicePlatform, LinkedHostedApp, PeerSyncOptions,
 };
 pub(super) use devices::BridgeDeviceSnapshot;
 pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};

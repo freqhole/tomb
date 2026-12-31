@@ -39,6 +39,9 @@ pub enum RelayHandOver {
     Friends,
     /// the authenticated app member must also prove control of the slot's write key.
     WriteKeyOnHub,
+    /// any authenticated applicant, with the target authority's signed delegation to this hub
+    /// for the named app; it needs no app role and gains none.
+    Applicant,
 }
 
 impl RelayHandOver {
@@ -150,6 +153,23 @@ pub static RELAY_KINDS: &[RelayKindRow] = &[
             max_bytes_per_target: None,
             max_items_per_peer: None,
             pool_bytes: Some(256 * MIB),
+        },
+    },
+    RelayKindRow {
+        kind: "haruspex:admission",
+        suites: &["x25519-hkdf-sha256-aes128gcm"],
+        delivery: RelayDelivery::Queue,
+        target: RelayTargetForm::Identity,
+        hand_over: RelayHandOver::Applicant,
+        caps: RelayKindCaps {
+            max_payload_bytes: 16 * KIB,
+            default_ttl_ms: None,
+            max_ttl_ms: 30 * DAY_MS,
+            max_items_per_target: 200,
+            max_bytes_per_target: None,
+            // the store counts 4 per applicant identity per app instead.
+            max_items_per_peer: None,
+            pool_bytes: None,
         },
     },
 ];

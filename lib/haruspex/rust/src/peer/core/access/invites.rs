@@ -15,6 +15,15 @@ use serde::{Deserialize, Serialize};
 use zod_gen_derive::ZodSchema;
 
 use super::super::{devices::AppDeviceIdentity, frame, Context, PeerError};
+use super::intent::{with_intent, Checked, Request};
+use crate::{
+    record::Ext,
+    relay::admission::{
+        offer::{Offer, MAX_OFFER_CHARS},
+        request::{Direct, Op, Text, EXT_KEY},
+        Refusal, Scope,
+    },
+};
 
 /// failed answers per caller identity, and across all callers, per clock minute.
 pub(in crate::peer::core) const INVITE_FAILURES_PER_CALLER: usize = 5;
@@ -33,7 +42,7 @@ fn app_device_active(set: &DeviceSet, device: &PeerKey) -> bool {
         })
 }
 
-/// decoded invite coordinates only. relay holding belongs to JOIN-OUTBOX.
+/// decoded invite coordinates, with the authority's sealing evidence when the invite carries it.
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 #[non_exhaustive]
@@ -41,6 +50,9 @@ pub struct InviteInput {
     pub authority: PeerKey,
     pub resource: String,
     pub code: String,
+    /// opaque, authority-signed; checked against the authority and app before any use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission: Option<String>,
 }
 
 impl zod_gen::ZodSchema for InviteInput {
@@ -55,6 +67,10 @@ impl zod_gen::ZodSchema for InviteInput {
                 "code",
                 "z.string().min(16).max(128).regex(/^[A-Za-z0-9_-]+$/)",
             ),
+            (
+                "admission",
+                "z.string().min(1).max(2048).regex(/^[A-Za-z0-9_-]+$/).optional()",
+            ),
         ]) + ".strict()"
     }
 }
@@ -65,7 +81,14 @@ impl InviteInput {
             authority,
             resource,
             code,
+            admission: None,
         }
+    }
+
+    /// the same coordinates with the authority's sealing evidence beside them.
+    pub fn with_admission(mut self, admission: Option<String>) -> Self {
+        self.admission = admission;
+        self
     }
 
     fn valid(&self) -> bool {
@@ -76,6 +99,13 @@ impl InviteInput {
                 .code
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            && self.admission.as_ref().is_none_or(|admission| {
+                !admission.is_empty()
+                    && admission.len() <= MAX_OFFER_CHARS
+                    && admission
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
     }
 }
 
@@ -85,6 +115,7 @@ impl std::fmt::Debug for InviteInput {
             .field("authority", &self.authority)
             .field("resource", &self.resource)
             .field("code", &"[redacted]")
+            .field("admission", &self.admission.is_some())
             .finish()
     }
 }
@@ -285,6 +316,18 @@ impl Context {
         if !input.valid() || &input.authority == self.key() {
             return Err(PeerError::Invalid("invalid invite request"));
         }
+        // expired evidence is a stale link, not a forged one; only the direct path is used here.
+        if let Some(admission) = &input.admission {
+            let scope = Scope {
+                endpoint: input.authority.clone(),
+                app: input.resource.clone(),
+            };
+            let now = u64::try_from(self.options.clock.now().get()).unwrap_or_default();
+            if matches!(Offer::decode(admission, &scope, now), Err(refusal) if refusal != Refusal::Time)
+            {
+                return Err(PeerError::Invalid("invalid invite request"));
+            }
+        }
         if matches!(self.state.lock().await.reachability, Reachability::Nobody)
             || !self
                 .active_devices(self.key())
@@ -321,6 +364,17 @@ impl Context {
                     }
                 };
                 let _close = super::CloseStream(stream.as_ref());
+                let ext = if op == InviteOp::Redeem {
+                    let profile = self.request_profile(&input.authority).await?;
+                    let card = profile.as_ref().and_then(|ext| ext.get::<ContactProfile>(REQUEST_PROFILE_KEY));
+                    let intent = self.sign_intent(Request {
+                        id: &request_id, authority: &input.authority, app: &input.resource,
+                        op: Op::Redeem, role: None, code: Some(&input.code), card, message: "",
+                    })?;
+                    with_intent(profile, intent)
+                } else {
+                    None
+                };
                 if op == InviteOp::Redeem {
                     let state = self.state.lock().await;
                     self.announce_devices(&state, &input.authority, stream.as_ref()).await?;
@@ -329,7 +383,7 @@ impl Context {
                     v: 1, request_id: request_id.clone(), op,
                     resource_id: input.resource.clone(), code: input.code.clone(),
                     authority: if op == InviteOp::Redeem { self.app_request_proof().await? } else { None },
-                    ext: if op == InviteOp::Redeem { self.request_profile(&input.authority).await? } else { None },
+                    ext,
                 }))?).await?;
                 while let Some(bytes) = stream.next_frame().await? {
                     if !self.budget_frame(&input.authority, &bytes).await {
@@ -403,8 +457,7 @@ impl Context {
                 &resource_id,
                 &code,
                 authority.as_deref(),
-                ext.as_ref()
-                    .and_then(|ext| ext.get_raw(REQUEST_PROFILE_KEY)),
+                ext.as_ref(),
             )
             .await?;
         let reply = CoreMessage::InviteReply {
@@ -432,12 +485,17 @@ impl Context {
         resource_id: &str,
         code: &str,
         proof: Option<&[DeviceOp]>,
-        profile: Option<&serde_json::Value>,
+        ext: Option<&Ext>,
     ) -> Result<AppInviteAnswer, PeerError> {
+        let profile = ext.and_then(|ext| ext.get_raw(REQUEST_PROFILE_KEY));
         let Some(host) = self.options.resource_host.as_deref() else {
             return Ok(AppInviteAnswer::unavailable());
         };
-        if op == InviteOp::Inspect && (proof.is_some() || profile.is_some()) {
+        if op == InviteOp::Inspect
+            && (proof.is_some()
+                || profile.is_some()
+                || ext.is_some_and(|ext| ext.get_raw(EXT_KEY).is_some()))
+        {
             return Ok(AppInviteAnswer::unavailable());
         }
         let _knocks = if op == InviteOp::Redeem {
@@ -473,16 +531,49 @@ impl Context {
                     return Ok(AppInviteAnswer::unavailable());
                 };
                 let profile = profile.and_then(ContactProfile::from_request);
-                let answer = host
-                    .redeem_invite_with_profile(
-                        &resource,
-                        code,
-                        &identity,
-                        (proof.is_some() || device != &identity).then_some(device),
-                        profile.as_ref(),
-                        now,
-                    )
-                    .await?;
+                let scope = self.addressed_scope(ext, resource_id);
+                let checked = self.check_intent(
+                    ext,
+                    Direct {
+                        scope: &scope,
+                        op: Op::Redeem,
+                        role: None,
+                        code: Some(code),
+                        applicant: &identity,
+                        device,
+                    },
+                    &Text {
+                        card: profile.clone(),
+                        message: String::new(),
+                    },
+                );
+                let device = (proof.is_some() || device != &identity).then_some(device);
+                let answer = match checked {
+                    Checked::Refused => AppInviteAnswer::unavailable(),
+                    Checked::Absent => {
+                        host.redeem_invite_with_profile(
+                            &resource,
+                            code,
+                            &identity,
+                            device,
+                            profile.as_ref(),
+                            now,
+                        )
+                        .await?
+                    }
+                    Checked::Verified(intent) => {
+                        host.redeem_invite_once(
+                            &resource,
+                            code,
+                            &identity,
+                            device,
+                            profile.as_ref(),
+                            &intent.claim(true),
+                            now,
+                        )
+                        .await?
+                    }
+                };
                 if answer.status == AppInviteStatus::Joined {
                     self.keep_app_request_proof(&identity, &verified).await?;
                     self.changed();

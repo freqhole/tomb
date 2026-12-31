@@ -13,7 +13,7 @@ import {
   createSealManager, type AllowedDevices, type Effects, type HeldItem, type OutItem, type SealInit, type SealManager,
   type TicketBundle,
 } from "../../../seal/wasm/index.js";
-import type { CarrierReceipt, ChatCarrierEnvelope, OpenedItem, SealedState, SealedThread, SealPort } from "../../chat.js";
+import type { CarrierReceipt, ChatCarrierEnvelope, OpenedChat, OpenedItem, SealedState, SealedThread, SealOutput, SealPort } from "../../chat.js";
 import { ciphertextFromSealed, type Ciphertext } from "../../chat.js";
 
 const FRAME_V1 = 1;
@@ -158,13 +158,26 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
     });
   }
 
-  /** runs one manager call, keeps its state, and answers its puts (none on a failed write). */
-  async function step(now: number, call: () => Effects): Promise<{ carry: ChatCarrierEnvelope[]; effects?: Effects }> {
+  /** the chats a call delivered, each in the pair its thread is with. */
+  function chatsOf(effects: Effects): OpenedChat[] {
+    const book = effects.deliver.length > 0 ? manager.call("snapshot", {}).threads : [];
+    return effects.deliver.flatMap((delivery) => {
+      const audience = book.find((each) => each.thread === delivery.thread)?.peer;
+      const sender = parsePeerKey(delivery.sender.identity);
+      const peer = parsePeerKey(audience ?? "");
+      const body = fromBase64url(delivery.body);
+      return sender.ok && peer.ok && body
+        ? [{ sender: sender.peer_key, peer: peer.peer_key, contentType: delivery.content_type, body }] : [];
+    });
+  }
+
+  /** runs one manager call, keeps its state, and answers its puts and chats (none on a failed write). */
+  async function step(now: number, call: () => Effects): Promise<SealOutput & { effects?: Effects }> {
     try {
       const effects = await persist(call(), now);
-      return { carry: envelopes(effects.put), effects };
+      return { carry: envelopes(effects.put), chats: chatsOf(effects), effects };
     } catch {
-      return { carry: [] };
+      return { carry: [], chats: [] };
     }
   }
 
@@ -207,17 +220,17 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
       const active = new Set<string>(devices);
       if (identity === me.identity) active.add(device);
       allowed[identity] = [...active];
-      const carry = (await step(now, () => manager.call("on_devices", { identity, active: [...active], now }))).carry;
+      const steps = [await step(now, () => manager.call("on_devices", { identity, active: [...active], now }))];
       for (const bundle of bundles) {
-        carry.push(...(await step(now, () => manager.call("on_tickets", { bundle: bundle as TicketBundle, allowed, now }))).carry);
+        steps.push(await step(now, () => manager.call("on_tickets", { bundle: bundle as TicketBundle, allowed, now })));
       }
-      return carry;
+      return { chats: steps.flatMap((each) => each.chats), carry: steps.flatMap((each) => each.carry) };
     }),
     lacking: (devices) => locked(async () => {
       const { tickets } = manager.call("snapshot", {});
       return devices.filter((each) => (tickets[each] ?? 0) === 0);
     }),
-    tick: (now) => locked(async () => (await step(now, () => manager.call("tick", { now }))).carry),
+    tick: (now) => locked(() => step(now, () => manager.call("tick", { now }))),
     threads: () => locked(async () => threads()),
     seal: (to, contentType, body, now) => locked(async () => {
       const effects = await persist(manager.call("send", {
@@ -242,18 +255,16 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
       // held for the settle window until the frame says how it came.
       const item = unframe(sealed, now);
       if (!item) return { chats: [], carry: [], taken: false };
-      const { carry, effects } = await step(now, () => manager.call("on_items", { items: [item], allowed, now }));
-      const deliveries = effects?.deliver ?? [];
-      const book = deliveries.length > 0 ? manager.call("snapshot", {}).threads : [];
-      const chats = deliveries.flatMap((delivery) => {
-        const audience = book.find((each) => each.thread === delivery.thread)?.peer;
-        const sender = parsePeerKey(delivery.sender.identity);
-        const peer = parsePeerKey(audience ?? "");
-        const body = fromBase64url(delivery.body);
-        return sender.ok && peer.ok && body
-          ? [{ sender: sender.peer_key, peer: peer.peer_key, contentType: delivery.content_type, body }] : [];
-      });
-      return { chats, carry, taken: effects?.taken.includes(item.id) ?? false };
+      const receive = () => step(now, () => manager.call("on_items", { items: [item], allowed, now }));
+      const { chats, carry, effects } = await receive();
+      if (!effects || effects.taken.includes(item.id)) return { chats, carry, taken: effects !== undefined };
+      // an item kept to open later is taken too, now that its keeping is stored. the manager answers
+      // an item it saw before as taken unless it still keeps it (one it refused stays the relay's).
+      const again = await receive();
+      return {
+        chats: [...chats, ...again.chats], carry: [...carry, ...again.carry],
+        taken: again.effects !== undefined && !again.effects.taken.includes(item.id),
+      };
     }),
     free: () => manager.free(),
   };

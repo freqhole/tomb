@@ -174,6 +174,8 @@ export interface KnockRequest {
   app?: string;
   message?: string;
   requesterName?: string;
+  /** extra requester-only row metadata, stored at creation and never sent by this module. */
+  metadata?: Record<string, unknown>;
 }
 
 /** acknowledgement that the request was delivered, not a decision. */

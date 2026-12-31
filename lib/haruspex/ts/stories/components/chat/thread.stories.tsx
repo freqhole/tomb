@@ -77,6 +77,28 @@ export const FullConversation: Story = {
   }),
 };
 
+const friendshipThread = byDay([
+  theirs("f1", people.sluggo, at(10, 18, 0), "see you at the swap?"),
+  own("f2", at(10, 18, 2), "yes, bringing the crate"),
+  { ...own("f3", at(11, 9, 0), ""), notice: "ended" },
+  { ...own("f4", at(14, 20, 15), ""), notice: "again" },
+  theirs("f5", people.sluggo, at(14, 20, 16), "good to have you back"),
+]);
+
+export const FriendshipLines: Story = {
+  name: "friendship lines",
+  args: { conversationId: "sluggo-friendship", groups: friendshipThread },
+  parameters: about("after an unfriend, the conversation shows a quiet \"you're no longer friends\" line instead of a pop-up; when you become friends again, the same conversation continues under a \"you're friends again\" line. both lines are local to each device and have no actions."),
+  play: autoplay(async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    const notes = await canvas.findAllByRole("note");
+    await expect(notes.map(note => note.textContent?.trim())).toEqual([t("chat-friendship-ended"), t("chat-friendship-again")]);
+    await expect(canvasElement.querySelector('[data-message-id="f3"]')).toBeNull();
+    await expect(await canvas.findByText("good to have you back")).toBeVisible();
+  }),
+};
+
 const LONG_PAGE = 50;
 const longHistory = longThread();
 

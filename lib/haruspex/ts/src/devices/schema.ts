@@ -26,11 +26,20 @@ export const FriendSignatureWireSchema = z.object({ ...SignatureWireSchema.shape
 export type FriendSignature = z.infer<typeof FriendSignatureWireSchema>;
 
 export const DeviceOpDepIds = z.array(z.string().min(1).max(128)).max(MAX_DEVICE_OP_DEPS);
+const boundedText = (max: number) => z.string().min(1).refine(text => [...text].length <= max);
+/**
+ * the app a device runs, as the device itself states it: a web peer gives its app name and page
+ * host (`{ name: "haruspex", host: "example.com:5173" }`), a rust or tauri app its app id
+ * (`{ name: "net.freqhole.necropolis" }`). same shape as rust's appearance `app`.
+ */
+export const deviceAppFields = z.strictObject({ name: boundedText(64), host: boundedText(256).optional() });
 export const deviceAppearanceFields = z.strictObject({
-  label: z.string().min(1).refine(text => [...text].length <= 64).optional(),
+  label: boundedText(64).optional(),
   icon: z.enum(DEVICE_ICONS).optional(),
+  app: deviceAppFields.optional(),
 });
 export type DeviceAppearance = z.infer<typeof deviceAppearanceFields>;
+export type DeviceApp = z.infer<typeof deviceAppFields>;
 // unknown kinds and fields decode and stay in the signed bytes; replay judges them.
 export const DeviceOpStatementWireSchema = z.looseObject({
   identity: peerKeyText,

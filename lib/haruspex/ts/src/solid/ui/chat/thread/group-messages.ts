@@ -24,7 +24,7 @@ export function groupMessages(messages: readonly ChatMessage[], windowMs = DEFAU
     const previous = index > 0 ? messages[index - 1] : undefined;
     const gap = previous?.sentAt !== undefined && message.sentAt !== undefined ? message.sentAt - previous.sentAt : undefined;
     const continued = windowMs > 0 && previous !== undefined && gap !== undefined && gap >= 0 && gap <= windowMs &&
-      authorKey(previous) === authorKey(message);
+      !previous.notice && !message.notice && authorKey(previous) === authorKey(message);
     // continued implies both times are known.
     const sameMinute = continued && minute(message) === minute(previous);
     return { message, continued, sameMinute };

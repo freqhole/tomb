@@ -3,6 +3,8 @@ import { logger } from "../../log.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import type { Stream } from "../../transport/ports.js";
 import { parseInviteInput, parseInviteResult, type InviteInput, type InviteResult } from "../invites.js";
+import { REQUEST_PROFILE_KEY, type ContactProfile } from "../../social/profile/contact-profile.js";
+import { admissionUsable, signIntent, withIntent } from "./admission.js";
 import { acceptAppAccess } from "./app-access.js";
 import type { CoreContext } from "./context.js";
 import { dialIdentity } from "./devices/dial.js";
@@ -17,9 +19,12 @@ export async function appRequestProof(ctx: CoreContext) {
 }
 
 export async function exchangeInvite(ctx: CoreContext, input: InviteInput, op: "inspect" | "redeem"): Promise<InviteResult> {
-  const { authority, resource, code } = parseInviteInput(input);
+  const { authority, resource, code, admission } = parseInviteInput(input);
   const reachable = () => ctx.reachability !== "nobody";
-  if (authority === ctx.key) throw new Error("invalid invite request");
+  if (authority === ctx.key ||
+      !await admissionUsable(admission, { endpoint: authority, app: resource }, ctx.clock.now())) {
+    throw new Error("invalid invite request");
+  }
   if (!reachable() ||
       (ctx.devices && !(await ctx.devices.active(ctx.key)).includes(ctx.options.transport.self))) {
     return { status: "unreachable" };
@@ -44,6 +49,13 @@ export async function exchangeInvite(ctx: CoreContext, input: InviteInput, op: "
     });
   });
   const requestId = ctx.ids.next("invite");
+  async function redeemExt() {
+    const profile = await requestProfile(ctx, authority);
+    const card = profile?.[REQUEST_PROFILE_KEY] as ContactProfile | undefined;
+    return withIntent(profile, await signIntent(ctx.key, ctx.options.signer, ctx.clock.now(), {
+      id: requestId, authority, app: resource, op: "redeem", code, card, message: "",
+    }));
+  }
   async function direct(): Promise<InviteResult> {
     await started;
     if (expired) return { status: "unreachable" };
@@ -54,12 +66,13 @@ export async function exchangeInvite(ctx: CoreContext, input: InviteInput, op: "
       stream.close();
       return { status: "unreachable" };
     }
+    const ext = op === "redeem" ? await redeemExt() : undefined;
     if (op === "redeem") await ctx.deviceExchange?.announce(authority, opened.device, stream);
     if (!reachable()) return { status: "unreachable" };
     await stream.send(encodeWire({
       type: "invite-request", v: 1, requestId, op, resourceId: resource, code,
       authority: op === "redeem" ? await appRequestProof(ctx) : undefined,
-      ext: op === "redeem" ? await requestProfile(ctx, authority) : undefined,
+      ext,
     }));
     for await (const frame of stream.frames()) {
       if (expired || !reachable() || !ctx.inboundBudget.allow(opened.device)) break;

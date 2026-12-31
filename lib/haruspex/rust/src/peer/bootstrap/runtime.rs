@@ -194,7 +194,10 @@ impl BootstrapRuntime for Runtime {
             authority.bind(&mut options);
         }
         let mut devices = PeerDeviceOptions::new(material.identity.clone(), stores.devices);
-        devices.sync = Some(PeerSyncOptions::default());
+        devices.sync = Some(PeerSyncOptions {
+            app: self.options.app.clone(),
+            ..Default::default()
+        });
         options.devices = Some(devices);
         options.avatar_store = stores.avatars.clone();
         #[cfg(feature = "seal")]

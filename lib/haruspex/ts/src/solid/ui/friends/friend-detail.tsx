@@ -72,7 +72,11 @@ export interface FriendDetailProps {
   onCreateTag: (tag: string) => void;
   onRemove: () => void;
   onBlock?: () => void;
-  onRemoveConfirm: () => void;
+  /**
+   * `deleteChat` is the "also delete our conversation" choice (checked by default) and `block` the
+   * "also block" one; a pending request has neither and always gets both false.
+   */
+  onRemoveConfirm: (choice: { deleteChat: boolean; block: boolean }) => void;
   onRemoveCancel: () => void;
   /** a sent request not answered yet: shows how far it got, and a resend button while it is queued, in place of the friend controls. */
   pending?: { delivery: RequestDelivery; onResend?: () => void; resending?: boolean };
@@ -84,7 +88,12 @@ export function FriendDetail(props: FriendDetailProps) {
   const id = createUniqueId();
   const [tagDraft, setTagDraft] = createSignal<string>();
   const [alsoBlock, setAlsoBlock] = createSignal(false);
-  createEffect(() => { if (props.removeStep === "idle") setAlsoBlock(false); });
+  const [deleteChat, setDeleteChat] = createSignal(true);
+  createEffect(() => {
+    if (props.removeStep !== "idle") return;
+    setAlsoBlock(false);
+    setDeleteChat(true);
+  });
   const tagLimitReached = (name: keyof NonNullable<FriendDetailProps["tagLimits"]>) => {
     const limit = props.tagLimits?.[name];
     return limit !== undefined && limit.current >= limit.max;
@@ -260,6 +269,10 @@ export function FriendDetail(props: FriendDetailProps) {
             <div role="group" aria-label={t(props.pending ? "friends-pending-remove-confirm-title" : "friends-detail-remove-confirm-title")}
               class={joinClasses("hx-friend-detail__confirm", props.classes?.confirm)}>
               <p>{t(props.pending ? "friends-pending-remove-confirm-detail" : "friends-detail-remove-confirm-detail")}</p>
+              <Show when={!props.pending}>
+                <Checkbox label={t("friends-detail-also-delete-chat")} checked={deleteChat()} onChange={setDeleteChat}
+                  disabled={props.removeStep === "removing"} />
+              </Show>
               <Show when={props.onBlock && !props.pending}>
                 <Checkbox label={t("friends-detail-also-block")} checked={alsoBlock()} onChange={setAlsoBlock}
                   disabled={props.removeStep === "removing"} />
@@ -267,8 +280,9 @@ export function FriendDetail(props: FriendDetailProps) {
               <div class="hx-actions">
                 <button type="button" class={buttonClass()} disabled={props.removeStep === "removing"} onClick={() => props.onRemoveCancel()}>{t("friends-detail-cancel")}</button>
                 <button type="button" class={buttonClass("hx-friend-detail__button--danger")} disabled={props.removeStep === "removing"}
-                  ref={button => focusEntry("remove", button)} onClick={() =>
-                    alsoBlock() && props.onBlock ? props.onBlock() : props.onRemoveConfirm()}>
+                  ref={button => focusEntry("remove", button)} onClick={() => props.onRemoveConfirm(props.pending
+                    ? { deleteChat: false, block: false }
+                    : { deleteChat: deleteChat(), block: alsoBlock() && props.onBlock !== undefined })}>
                   {t(props.removeStep === "removing"
                     ? props.pending ? "friends-pending-removing" : "friends-detail-removing"
                     : props.pending ? "friends-pending-remove-confirm" : "friends-detail-remove-confirm")}

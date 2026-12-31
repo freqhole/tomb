@@ -19,11 +19,14 @@ export interface DeviceNotice extends Pick<DeviceOpStatement, "key" | "at"> {
   readonly canUndo: boolean;
 }
 
+/** a device's private look beside its label; `appLabel` is the app it said it runs. */
+type DeviceLook = { readonly icon?: DeviceAppearance["icon"]; readonly appLabel?: DeviceAppearance["app"] };
+
 export interface DeviceSnapshot {
   readonly currentKey: PeerKey;
   /** empty when there is no device history, or when its rules cannot be read. */
-  readonly entries: readonly (DeviceEntry & DeviceActivityEntry & {
-    readonly isCurrent: boolean; readonly label: string | null; readonly icon?: DeviceAppearance["icon"];
+  readonly entries: readonly (DeviceEntry & DeviceActivityEntry & DeviceLook & {
+    readonly isCurrent: boolean; readonly label: string | null;
   })[];
   readonly frozen: boolean;
   readonly retired: boolean;
@@ -48,6 +51,7 @@ export interface DeviceListView {
     conflict?: boolean;
     platform?: DevicePlatform | null;
     icon?: DeviceAppearance["icon"];
+    appLabel?: DeviceAppearance["app"];
   }[];
   removingId?: string; // needs: peer.devices
   removedDevices?: DeviceListView["devices"]; // needs: peer.devices
@@ -58,7 +62,7 @@ export interface IdentityFrozenView {
 }
 
 /** the devices to list: removed keys are gone, suspended keys stay with the conflict flag. the data carries no words. */
-type DeviceListEntry = DeviceEntry & Partial<DeviceActivityEntry> & { label?: string | null; icon?: DeviceAppearance["icon"] };
+type DeviceListEntry = DeviceEntry & Partial<DeviceActivityEntry> & DeviceLook & { label?: string | null };
 
 export function deviceListEntries(
   set: { readonly devices: readonly DeviceListEntry[] },
@@ -67,7 +71,7 @@ export function deviceListEntries(
 }
 
 function deviceListEntry(
-  { key, label, icon, status, lastActive, app, platform }: DeviceListEntry,
+  { key, label, icon, appLabel, status, lastActive, app, platform }: DeviceListEntry,
 ): DeviceListView["devices"][number] {
   return {
     id: key, name: label ?? key, lastSeen: null,
@@ -75,6 +79,7 @@ function deviceListEntry(
     ...(app && { app: { ...app } }),
     ...(platform && { platform }),
     ...(icon && { icon }),
+    ...(appLabel && { appLabel: { ...appLabel } }),
     ...(status === "suspended" && { conflict: true }),
   };
 }

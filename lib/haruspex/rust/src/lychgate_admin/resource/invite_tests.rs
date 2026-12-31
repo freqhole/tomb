@@ -1470,6 +1470,13 @@ async fn signed_unknown_person_redeems_over_peer_admission() {
         client.invites().redeem(input()).await.unwrap(),
         InviteResult::Joined { role: Role::Member }
     );
+    // the redeem carried a signed intent the host verified and kept one outcome for.
+    let ledger: Vec<(String, String, i64)> =
+        sqlx::query_as("SELECT app, op, full_text FROM admission_ledger")
+            .fetch_all(&setup.pool)
+            .await
+            .unwrap();
+    assert_eq!(ledger, vec![("other".to_owned(), "redeem".to_owned(), 1)]);
     let member = identities.resolve_device(&key).await.unwrap().unwrap();
     assert!(admin
         .list_members(Default::default())
@@ -1622,6 +1629,16 @@ async fn signed_unknown_sibling_requests_access_and_stale_proof_is_refused() {
     let request = &pending[0];
     assert_eq!(request.name, "");
     assert_eq!(request.message, message);
+    // a linked device signed the request for its identity; the host verified it and kept it.
+    let ledger: Vec<(String, String, String)> =
+        sqlx::query_as("SELECT app, op, request_id FROM admission_ledger")
+            .fetch_all(&setup.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        ledger,
+        vec![(app.id.clone(), "knock".to_owned(), sent.to_string())]
+    );
     let expected = json!({"name": "", "bio": bio, "avatar": null, "accent": null});
     assert_eq!(serde_json::to_value(&request.profile).unwrap(), expected);
     let trust = request.trust.as_ref().unwrap();
@@ -2559,6 +2576,69 @@ async fn one_use_invite_admits_exactly_one_of_two_parallel_redeems() {
 }
 
 #[tokio::test]
+async fn a_signed_redeem_keeps_one_outcome_per_request() {
+    let setup = Setup::new().await;
+    let code = setup.generate(options(Role::Viewer)).await;
+    let host = setup.authority.admission();
+    let wall = Resource::app("wall");
+    let fritzi = setup.key("fritzi");
+    let now = setup.now();
+    let claim = |id: &str, fingerprint: &str, deadline_ms: i64| crate::acl::AdmissionClaim {
+        app: "wall".into(),
+        applicant: fritzi.clone(),
+        op: "redeem",
+        request_id: id.into(),
+        fingerprint: fingerprint.into(),
+        full: true,
+        deadline_ms,
+    };
+    let live = (now + 60) * 1000;
+    let redeem = |claim: crate::acl::AdmissionClaim, code: String| {
+        let (host, wall, fritzi) = (&host, &wall, &fritzi);
+        async move {
+            host.redeem_invite_once(wall, &code, fritzi, None, None, &claim, now)
+                .await
+                .unwrap()
+                .status
+        }
+    };
+    // a refusal is not kept: the same request is decided afresh once the code is right.
+    assert_eq!(
+        redeem(claim("r1", "a", live), "wrong".into()).await,
+        AppInviteStatus::Unavailable
+    );
+    assert_eq!(
+        redeem(claim("r1", "a", live), code.clone()).await,
+        AppInviteStatus::Joined
+    );
+    // a resend of the same request reuses the outcome, even after the deadline.
+    assert_eq!(
+        redeem(claim("r1", "a", now * 1000), code.clone()).await,
+        AppInviteStatus::Joined
+    );
+    // a changed request under a known id, or a new one past its deadline, is refused.
+    assert_eq!(
+        redeem(claim("r1", "b", live), code.clone()).await,
+        AppInviteStatus::Unavailable
+    );
+    assert_eq!(
+        redeem(claim("r2", "c", now * 1000), code.clone()).await,
+        AppInviteStatus::Unavailable
+    );
+    assert_eq!(setup.row(&code).await.use_count, 1);
+    // a saved join is handed back only while the applicant still holds it.
+    let subject = setup.standing("fritzi").await.unwrap().subject;
+    SqliteGrantStore::new(setup.pool.clone())
+        .revoke(subject, wall.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        redeem(claim("r1", "a", live), code.clone()).await,
+        AppInviteStatus::Unavailable
+    );
+}
+
+#[tokio::test]
 async fn a_failed_grant_write_consumes_nothing() {
     let setup = Setup::new().await;
     let code = setup.generate(options(Role::Viewer)).await;
@@ -2646,4 +2726,52 @@ async fn repeated_bad_codes_exhaust_the_callers_budget() {
         setup.ask("fritzi", InviteOp::Redeem, "wall", &code).await.0,
         AppInviteStatus::Joined
     );
+}
+
+#[cfg(feature = "seal")]
+#[tokio::test]
+async fn an_invite_carries_the_current_sealing_evidence() {
+    use crate::relay::admission::{offer::Offer, Relay, Scope};
+
+    let setup = Setup::new().await;
+    let code = setup.generate(options(Role::Viewer)).await;
+    let admin = setup.host().admin(wall()).await.unwrap();
+    let payload = || async {
+        let AdminInvitePayload::Invite {
+            admission, inviter, ..
+        } = admin.invite_payload(&code).await.unwrap();
+        (admission, inviter.key)
+    };
+    assert_eq!(payload().await.0, None);
+    let relay = Relay {
+        app: "nancy-relay".into(),
+        key: setup.key("nancy"),
+    };
+    let now = u64::try_from(setup.clock.now().get()).unwrap();
+    let access = setup.host().access();
+    for generation in [1, 2] {
+        access
+            .rotate_admission("wall", relay.clone(), now + 86_400_000)
+            .await
+            .unwrap();
+        let (admission, authority) = payload().await;
+        let scope = Scope {
+            endpoint: authority,
+            app: "wall".into(),
+        };
+        let offer = Offer::decode(&admission.unwrap(), &scope, now).unwrap();
+        assert_eq!(offer.recipient.generation, generation);
+        assert!(offer.delegation.relay == relay);
+    }
+    // only the current generation can still open anything.
+    let keys: Vec<(i64, i64, bool)> = sqlx::query_as(
+        "SELECT generation, length(private_key), retired_at_ms IS NULL
+         FROM admission_host_keys ORDER BY generation",
+    )
+    .fetch_all(&setup.pool)
+    .await
+    .unwrap();
+    assert_eq!(keys.len(), 2);
+    assert_eq!((keys[0].0, keys[0].1, keys[0].2), (1, 0, false));
+    assert!(keys[1].1 > 0 && keys[1].2);
 }

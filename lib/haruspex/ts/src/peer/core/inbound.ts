@@ -10,13 +10,14 @@ import { decodeFriendzMessage, encodeMessage, MAX_FRAME_BYTES } from "../../prot
 import type {
   FriendAcceptMessage,
   FriendRejectMessage,
+  FriendRemoveMessage,
   FriendRequestMessage,
 } from "../../protocol/messages.js";
 import { RELAY_ITEMS_FEATURE, type RelayItems } from "../../relay/messages.js";
 import { friendRequestOutcomeEventToWire, incomingFriendRequestToWire } from "../../social/core/decision.js";
 import type { UnixMillis } from "../../social/core/primitives.js";
 import { liveEdge } from "../../social/friend/edge.js";
-import type { SocialOriginBinding } from "../../social/request/origin.js";
+import { verifyRemoval, type SocialOriginBinding } from "../../social/request/origin.js";
 import type { SocialService } from "../../social/service/service.js";
 import type { Stream } from "../../transport/ports.js";
 import { MAX_SYNC_BYTES } from "../../sync/messages.js";
@@ -127,6 +128,7 @@ async function handleFriend(
     }
   } else if (event.event.outcome === "accepted") {
     ctx.sealed?.startSync(from);
+    await ctx.conversation.line(from, "again");
     // a new friend should see us online without waiting for the next heartbeat.
     if (!silent) ctx.track(ctx.presence.beatTo(from));
   }
@@ -205,12 +207,31 @@ export async function receiveRelayItems(
   return taken;
 }
 
+/** a friend that ended the friendship told this identity: end it here too, quietly. */
+async function receiveRemoval(ctx: CoreContext, from: PeerKey, device: PeerKey, message: FriendRemoveMessage): Promise<boolean> {
+  if (!message.signature || !await verifyRemoval(message.signature, from, ctx.key, message.removedAt, device)) {
+    ctx.emergent("friend_remove_invalid", "a friend removal without a valid signature was dropped", from);
+    return false;
+  }
+  if (!isFriend(liveEdge(await ctx.read([from]), from)?.status)) return false;
+  const removed = await ctx.service.removeFriend(from, scopeFor(ctx.key, [from]), ctx.clock.now());
+  if (!removed.ok) throw new Error(ctx.describe(removed.error));
+  await ctx.timers.reconcile();
+  await ctx.conversation.line(from, "ended");
+  ctx.options.onChange?.();
+  return true;
+}
+
 async function onCore(
   ctx: CoreContext, from: PeerKey, device: PeerKey, message: WireMessage,
   admission: { silent: boolean; quiet: boolean }, unresolved: boolean,
 ): Promise<boolean> {
   if (message.type === "friend-request" || message.type === "friend-accept" || message.type === "friend-reject") {
     return onStatement(ctx, from, device, message, admission, unresolved);
+  }
+  if (message.type === "friend-remove") {
+    if (admission.silent || !isFriend(liveEdge(await ctx.readSender(from), from)?.status)) return true;
+    return receiveRemoval(ctx, from, device, message);
   }
   // the sender is the transport's peer; the node id and name inside a heartbeat are not used.
   if (message.type === "heartbeat") await ctx.presence.received(from, device);

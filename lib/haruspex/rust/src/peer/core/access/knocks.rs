@@ -22,6 +22,8 @@ use super::super::{
     devices::{sync, AppDeviceIdentity},
     frame, Context, KnockAudience, PeerCore, PeerError, PeerFinding,
 };
+use super::intent::{Checked, Request as IntentRequest, STORED_CARD, STORED_INTENT};
+use crate::relay::admission::request::{Direct, Op, Text};
 
 const MAX_PENDING: usize = 256;
 const MAX_PER_FRIEND: usize = 8;
@@ -265,6 +267,7 @@ impl PeerAccess<'_> {
                 name: profile.card.name,
                 key: self.0.key().clone(),
             },
+            admission: self.0.admission_offer(id).await,
         })
     }
 }
@@ -345,6 +348,36 @@ impl PeerAccess<'_> {
                 &Uuid::NAMESPACE_OID,
                 ctx.options.ids.next("knock").as_bytes(),
             );
+            let metadata = match app {
+                Some(app) => {
+                    let card = ctx
+                        .request_profile(to)
+                        .await?
+                        .and_then(|ext| ext.get::<ContactProfile>(REQUEST_PROFILE_KEY));
+                    let role = match &scope {
+                        KnockScope::Resource { requested_role, .. } => *requested_role,
+                        _ => None,
+                    };
+                    let intent = ctx.sign_intent(IntentRequest {
+                        id: &id.to_string(),
+                        authority: to,
+                        app,
+                        op: Op::Knock,
+                        role,
+                        code: None,
+                        card: card.clone(),
+                        message: &message,
+                    })?;
+                    let mut metadata = json!({ "app": app });
+                    if let Some(intent) = intent {
+                        metadata[STORED_CARD] =
+                            serde_json::to_value(card).map_err(PeerError::from)?;
+                        metadata[STORED_INTENT] = intent;
+                    }
+                    Some(metadata)
+                }
+                None => None,
+            };
             store
                 .create_knock_with_id(
                     id,
@@ -354,7 +387,7 @@ impl PeerAccess<'_> {
                     message,
                     ctx.options.clock.now().get() / 1000,
                     0,
-                    app.map(|app| json!({"app": app})),
+                    metadata,
                 )
                 .await?
         };
@@ -904,6 +937,51 @@ impl Context {
                 {
                     return Ok(false);
                 }
+                let claim = match (app.as_deref(), app_identity.as_ref()) {
+                    (Some(app), Some(identity)) => {
+                        let role = match &scope {
+                            KnockScope::Resource { requested_role, .. } => *requested_role,
+                            _ => None,
+                        };
+                        let admission = self.addressed_scope(ext.as_ref(), app);
+                        let checked = self.check_intent(
+                            ext.as_ref(),
+                            Direct {
+                                scope: &admission,
+                                op: Op::Knock,
+                                role,
+                                code: None,
+                                applicant: identity,
+                                device,
+                            },
+                            &Text {
+                                card: ext
+                                    .as_ref()
+                                    .and_then(|ext| ext.get_raw(REQUEST_PROFILE_KEY))
+                                    .and_then(ContactProfile::from_request),
+                                message: message.clone(),
+                            },
+                        );
+                        match checked {
+                            Checked::Absent => None,
+                            Checked::Verified(intent) if intent.id == knock_id => {
+                                Some(intent.claim(true))
+                            }
+                            Checked::Verified(_) | Checked::Refused => return Ok(false),
+                        }
+                    }
+                    _ => None,
+                };
+                if let (Some(claim), Some(host)) = (&claim, self.options.resource_host.as_deref()) {
+                    // one request id, one request: a changed copy under a known id is refused.
+                    if host
+                        .admission_entry(claim)
+                        .await?
+                        .is_some_and(|entry| entry.fingerprint != claim.fingerprint)
+                    {
+                        return Ok(false);
+                    }
+                }
                 let id = inbound_id(&node_id, &knock_id);
                 let existing = store.get_knock(id).await?;
                 let app_identity_text = app_identity.as_ref().map(text).transpose()?;
@@ -1011,7 +1089,20 @@ impl Context {
                         })
                         .await;
                     match inserted {
-                        Ok(true) => {}
+                        Ok(true) => {
+                            // the knock row dedupes itself by its inbound id, so a crash between
+                            // the two writes only loses the conflict check for this request id.
+                            if let (Some(claim), Some(host)) =
+                                (&claim, self.options.resource_host.as_deref())
+                            {
+                                host.record_admission(
+                                    claim,
+                                    "\"pending\"",
+                                    self.options.clock.now().get(),
+                                )
+                                .await?;
+                            }
+                        }
                         Ok(false) | Err(StoreError::DeletedKnockId | StoreError::Conflict(_)) => {
                             return Ok(false)
                         }
@@ -1178,7 +1269,13 @@ impl Context {
                     v: 1, knock_id: request_id.clone(), node_id: text(self.key())?, username: None,
                     message: row.message.clone(), scope: WireKnockScope::from_store(row.scope.clone()),
                     app: app.map(str::to_owned),
-                    ext: if app.is_some() { self.request_profile(to).await? } else { None },
+                    ext: match app {
+                        Some(_) => match self.stored_request(row.metadata.as_ref()) {
+                            Some(ext) => Some(ext),
+                            None => self.request_profile(to).await?,
+                        },
+                        None => None,
+                    },
                     authority: if app.is_some() { self.app_request_proof().await? } else { None },
                 };
                 stream.send(frame::encode(&FriendzMessage::Core(request))?).await?;

@@ -2,7 +2,7 @@ import { MAX_FRIEND_AUTHORITY } from "../../devices/schema.js";
 import type { PeerKey } from "../../identity/index.js";
 import { isDiscoverableApp } from "../../inbox/app-display.js";
 import { decodeFriendzMessage, encodeMessage } from "../../protocol/codec.js";
-import { statementBytes } from "../../social/request/origin.js";
+import { removalStatementBytes, statementBytes } from "../../social/request/origin.js";
 import { claimedApps, type WireBody } from "../../social/request/wire.js";
 import type { Stream } from "../../transport/ports.js";
 import { APP_DATA_MAX_BYTES, type AppSend } from "../apps.js";
@@ -27,7 +27,10 @@ export async function send(ctx: CoreContext, to: PeerKey, body: WireBody, explic
     return "failed";
   }
   let proof: FriendProof | undefined;
-  if (binding !== undefined) {
+  if (decoded.kind === "core" && decoded.message.type === "friend-remove") {
+    const signature = await signer.sign(removalStatementBytes(ctx.key, to, decoded.message.removedAt));
+    proof = { signature: ctx.devices && signer.key !== ctx.key ? { ...signature, by: signer.key } : signature };
+  } else if (binding !== undefined) {
     const signature = await signer.sign(statementBytes(binding));
     const ops = history?.ops;
     if (ops && ops.length > MAX_FRIEND_AUTHORITY) {

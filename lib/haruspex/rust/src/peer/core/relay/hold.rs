@@ -1,6 +1,6 @@
 //! the relay's side: holding a put under its kind's registry row, and answering get, list,
 //! retract, purge, forget and info. a write-key kind (backup slots) is held under a signed proof
-//! and the storing identity's live role on the app.
+//! and the storing identity's live role on at least one hosted app.
 
 use crate::{
     acl::{store::ResourceRelayHoldFor, Resource, Role},
@@ -72,7 +72,8 @@ async fn app_role(
         .ok_or(RelayAckReason::NotAMember))
 }
 
-/// the asker's best live role over every hosted app that still holds; `None` when it has none.
+/// the highest live role the asker has across the hosted apps whose hold setting is not off,
+/// or `None`. used for puts that name no app (backups) and for the info reply.
 async fn best_role(
     ctx: &Context,
     options: &PeerRelayOptions,
@@ -193,6 +194,7 @@ pub(in crate::peer::core) async fn hold(
         slot,
         app,
         proof,
+        ..
     } = put
     else {
         return Ok(None);
@@ -690,6 +692,14 @@ mod tests {
         .await;
     }
 
+    #[tokio::test]
+    async fn backup_needs_a_role() {
+        scenario(include_str!(
+            "../../../../fixtures/scenarios/relay/backup-needs-a-role.json"
+        ))
+        .await;
+    }
+
     fn open_relay(relay: PeerRelayOptions, host: Arc<Host>) -> PeerCore {
         let network = LoopbackNetwork::default();
         let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
@@ -730,6 +740,7 @@ mod tests {
             slot: None,
             app: Some("garden".into()),
             proof: None,
+            admission: None,
         };
         let Some(RelayMessage::Ack {
             id,

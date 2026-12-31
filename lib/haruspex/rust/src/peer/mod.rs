@@ -42,7 +42,7 @@ pub use core::{
 };
 pub use core::{
     AppError, AppExtensions, AppRegistration, AvatarView, ChangeHook, ConsentAccess,
-    ConsentRequest, ConsentScopes, DeviceAppearance, DeviceChangeRefusal, DeviceIcon,
+    ConsentRequest, ConsentScopes, DeviceApp, DeviceAppearance, DeviceChangeRefusal, DeviceIcon,
     DeviceLinkApproval, DeviceLinkError, DevicePlatform, EraseNotice, EraseOutcome, EraseRecipient,
     EraseReport, EraseRetract, FriendHostedApp, GroupCreateOptions, GroupError, GroupErrorCode,
     InviteInput, InviteResult, KnockAnswer, KnockAnswerOptions, KnockAudience, KnockError,
@@ -64,7 +64,7 @@ pub use core::{
     CarrierReceipt, ChatCarrierEnvelope, ChatCursor, ChatDeleteScope, ChatDeletion, ChatEdited,
     ChatError, ChatErrorCode, ChatEvent, ChatListener, ChatMessageStatus, ChatPage, ChatReaction,
     ChatReceiver, ChatReply, ChatReplyState, ChatSendInput, Ciphertext, CiphertextCarrier,
-    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealPort, SealStatus,
+    OpenedChat, OpenedItem, PeerChat, PeerChatOptions, PeerChatSnapshot, SealOutput, SealPort, SealStatus,
     SealedState, SealedThread, StoredChatMessage, ThreadSummary, CHAT_CONTENT_TYPE,
     CHAT_UNREAD_SCAN,
 };

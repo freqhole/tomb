@@ -599,15 +599,17 @@ async fn carry(
         return Ok(OutboxDelivery::Retry("chat has no carrier".into()));
     };
     let mut queue = VecDeque::from(waiting);
-    let mut recipient_delivered = false;
+    // the recipient's devices that took an item; one counts once it took every item for it.
+    let mut reached = std::collections::BTreeSet::new();
     let mut refused = None;
     while let Some(envelope) = queue.pop_front() {
         let receipt = carrier.deliver(&envelope).await;
         let released = chat.seal.acked(envelope.out, receipt.clone(), now).await;
         match receipt {
             Ok(receipt) => {
-                recipient_delivered |=
-                    receipt == CarrierReceipt::Delivered && envelope.to == item.target;
+                if receipt == CarrierReceipt::Delivered && envelope.to == item.target {
+                    reached.insert(envelope.device.clone());
+                }
             }
             Err(reason) => {
                 queue.push_front(envelope);
@@ -619,6 +621,9 @@ async fn carry(
             break;
         }
     }
+    let recipient_delivered = reached
+        .iter()
+        .any(|device| queue.iter().all(|left| &left.device != device));
     if let Some(reason) = refused {
         let body = OutBody::sealed(queue.make_contiguous(), text);
         let changed = retry_write!(ctx, |tx| {

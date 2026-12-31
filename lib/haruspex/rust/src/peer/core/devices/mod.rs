@@ -209,7 +209,8 @@ impl PeerCore {
         {
             return Err(DeviceChangeRefusal::NotActive.into());
         }
-        if !edit.valid() {
+        // the app is stated only by the device itself, at its activity write.
+        if edit.app.is_some() || !edit.valid() {
             return Err(PeerError::Invalid("invalid device appearance"));
         }
         ctx.write_device_appearance(device, edit).await?;

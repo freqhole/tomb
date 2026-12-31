@@ -25,6 +25,7 @@ const VISIBLE: Record<SyncKind, readonly string[]> = {
   device_appearance: [],
   chat_read: [],
   chat_mute: [],
+  chat_clear: [],
   ignored_identity: [],
   inbox_entry_state: [],
   peer_joined_app: [],

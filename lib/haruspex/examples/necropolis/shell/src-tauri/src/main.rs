@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
-use haruspex::peer::{bootstrap::BootstrapOptions, changed_event, ChangeHook, PeerBridge};
+use haruspex::peer::{
+    bootstrap::BootstrapOptions, changed_event, ChangeHook, DeviceApp, PeerBridge,
+};
 use haruspex::testing::world::cast_seed;
 use serde_json::{json, Value};
 use tauri::{Emitter, Manager, RunEvent, State};
@@ -80,6 +82,7 @@ fn main() {
                 None
             };
             let mut options = BootstrapOptions::new(&dir);
+            options.app = Some(DeviceApp::new("net.freqhole.necropolis", None));
             options.memory = seed.is_some();
             options.seed = seed;
             options.on_change = Some(on_change);

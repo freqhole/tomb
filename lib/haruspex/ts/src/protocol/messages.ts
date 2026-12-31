@@ -23,6 +23,7 @@ import {
   FriendAcceptSchema,
   FriendAcceptAckSchema,
   FriendRejectSchema,
+  FriendRemoveSchema,
   FriendRequestSchema,
   GossipDigestSchema,
   GossipDigestFriendRequestOutcomeSchema,
@@ -90,6 +91,7 @@ export const CoreMessageSchema = z.discriminatedUnion("type", [
   FriendAcceptSchema,
   FriendAcceptAckSchema,
   FriendRejectSchema,
+  FriendRemoveSchema,
   HeartbeatSchema,
   OfflineAnnouncementSchema,
   HelloSchema,
@@ -115,6 +117,7 @@ export type FriendRequestMessage = z.infer<typeof FriendRequestSchema>;
 export type FriendAcceptMessage = z.infer<typeof FriendAcceptSchema>;
 export type FriendAcceptAckMessage = z.infer<typeof FriendAcceptAckSchema>;
 export type FriendRejectMessage = z.infer<typeof FriendRejectSchema>;
+export type FriendRemoveMessage = z.infer<typeof FriendRemoveSchema>;
 export type HeartbeatMessage = z.infer<typeof HeartbeatSchema>;
 export type OfflineAnnouncementMessage = z.infer<typeof OfflineAnnouncementSchema>;
 export type HelloMessage = z.infer<typeof HelloSchema>;

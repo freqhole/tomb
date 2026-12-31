@@ -77,6 +77,8 @@ pub(crate) use content::id as chat_id;
 pub(crate) use content::pair_thread;
 pub use history::{ChatReaction, ChatReply, ChatReplyState, ChatSendInput};
 pub(super) use receive::receive;
+#[cfg(feature = "seal")]
+pub(super) use receive::settle;
 #[cfg(feature = "backup")]
 pub(super) use records::{export_messages, list_threads};
 #[cfg(any(test, feature = "world"))]
@@ -413,8 +415,24 @@ impl OpenedChat {
     }
 }
 
-/// what opening one item gave: the chat messages in it, the items the seal answers with, and
-/// whether the item is done with (processed or refused for good) so a relay may let it go.
+/// what a seal call gave: the chat messages it opened (an item kept earlier may become readable
+/// with a later item or a device change) and the items the seal answers with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SealOutput {
+    pub chats: Vec<OpenedChat>,
+    pub carry: Vec<ChatCarrierEnvelope>,
+}
+
+impl SealOutput {
+    pub fn new(chats: Vec<OpenedChat>, carry: Vec<ChatCarrierEnvelope>) -> Self {
+        Self { chats, carry }
+    }
+}
+
+/// what opening one item gave (as a `SealOutput`), and whether the device has it for good:
+/// processed, refused for good, or durably kept to open later. a taken item is acknowledged, so
+/// a relay or sender lets it go.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct OpenedItem {
@@ -459,9 +477,10 @@ pub struct SealedThread {
 }
 
 /// the seam between the chat facade and the sealed-thread manager: plaintext goes only into
-/// `seal` and comes only out of `open`. there is no plaintext implementation of any kind; without
-/// a seal, `open` and `send` answer `unavailable`. the defaulted methods are the ticket exchange
-/// and the manager's clock, which a seal without tickets does not have.
+/// `seal` and comes only out of a `SealOutput` (`open`, `learn`, `tick`). there is no plaintext
+/// implementation of any kind; without a seal, `open` and `send` answer `unavailable`. the
+/// defaulted methods are the ticket exchange and the manager's clock, which a seal without
+/// tickets does not have.
 #[async_trait]
 pub trait SealPort: Send + Sync {
     /// seals `body` for every device of `to`. `Err` when it cannot yet (no tickets); retried.
@@ -480,29 +499,31 @@ pub trait SealPort: Send + Sync {
         now: UnixMillis,
     ) -> Vec<ChatCarrierEnvelope>;
     /// opens one item; no chats when it is not (yet) readable, a duplicate, or not for this device.
+    /// an item kept to open later is taken once its keeping is stored, and its chats come out of
+    /// a later call, once.
     async fn open(&self, sealed: &Ciphertext, now: UnixMillis) -> OpenedItem;
     /// this device's ticket bundles to offer a peer, as json.
     async fn offer(&self, _now: UnixMillis) -> Vec<serde_json::Value> {
         Vec::new()
     }
     /// `identity`'s active devices and the bundles that passed the carrier check; answers the
-    /// items the change makes (a device added or removed).
+    /// items the change makes (a device added or removed) and the kept items it made readable.
     async fn learn(
         &self,
         _identity: &PeerKey,
         _devices: &[PeerKey],
         _bundles: Vec<serde_json::Value>,
         _now: UnixMillis,
-    ) -> Vec<ChatCarrierEnvelope> {
-        Vec::new()
+    ) -> SealOutput {
+        SealOutput::default()
     }
     /// the devices among `devices` this seal holds no tickets of.
     async fn lacking(&self, _devices: &[PeerKey]) -> Vec<PeerKey> {
         Vec::new()
     }
     /// the manager's clock work (rotation, refill, expiry, retries); answers items to carry.
-    async fn tick(&self, _now: UnixMillis) -> Vec<ChatCarrierEnvelope> {
-        Vec::new()
+    async fn tick(&self, _now: UnixMillis) -> SealOutput {
+        SealOutput::default()
     }
     /// the sealed threads, one per friend.
     async fn threads(&self) -> Vec<SealedThread> {

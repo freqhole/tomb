@@ -42,6 +42,7 @@ use EffectReport
 use EffectStatus
 use EffectiveSocialPolicy
 use FRIEND_OUTCOME_DOMAIN
+use FRIEND_REMOVE_DOMAIN
 use FRIEND_REQUEST_DOMAIN
 use FRIEND_TICKETS_MAX_BYTES
 use FriendOutcome
@@ -188,6 +189,7 @@ use may_receive_presence
 use parse_presence_audience
 use record_friend_request_attempt
 use record_id_lookup_key
+use removal_statement_bytes
 use request_id_lookup_key
 use select_ordered_page
 use statement_bytes
@@ -197,3 +199,4 @@ use validate_bio
 use validate_display_name
 use validate_handle
 use validate_status
+use verify_removal

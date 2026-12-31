@@ -76,7 +76,9 @@ it("materializes the named welcome seed without changing the default world", asy
   const butch = await open("butch", undefined, "welcome");
   const view = await nancy.snapshot();
   expect(view.friends.groups.flatMap(group => group.friends).map(friend => friend.person.name))
-    .toEqual(expect.arrayContaining(["sluggo", "fritzi", "rollo", "butch", "irma", "oona goosepimple", "phil fumble", "agnes"]));
+    .toEqual(expect.arrayContaining(["sluggo", "fritzi", "rollo", "irma", "oona goosepimple", "phil fumble", "agnes"]));
+  // butch's block reaches nancy the same way a removal does: she quietly no longer has him as a friend.
+  expect(view.friends.groups.flatMap(group => group.friends).map(friend => friend.person.name)).not.toContain("butch");
   expect(view.groups.owned.map(group => group.name)).toEqual(expect.arrayContaining(["record club", "neighbors"]));
   expect(view.groups.invites.map(invite => invite.group.name)).toContain("friends of rollo");
   expect((await butch.snapshot()).blocked.some(person => person.id === nancy.key)).toBe(true);

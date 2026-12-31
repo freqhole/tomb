@@ -146,7 +146,7 @@ export async function sendMutation(current: CoreContext, emit: Emit, thread: str
     const active = await pendingTo(current, friend);
     return writing(current.store, async (tx) => {
       const record = await findRecord(tx, thread, message);
-      if (record?.message.author !== current.key || record.message.deleted?.scope === "me" ||
+      if (record?.message.author !== current.key || record.message.contentType !== CHAT_CONTENT_TYPE || record.message.deleted?.scope === "me" ||
           (text !== undefined && record.message.deleted)) {
         return chatFailure("not_found", "no such chat message");
       }
@@ -330,19 +330,22 @@ export async function carry(current: CoreContext, emit: Emit, chat: PeerChatOpti
     return { status: "retry", reason: "chat has no carrier" };
   }
   const queue: ChatCarrierEnvelope[] = [...waiting];
-  let delivered = false;
+  // a friend's device counts once it took every item for it here: a welcome alone is not the message.
+  const reached = new Set<string>();
   let refused: string | undefined;
   while (queue.length > 0 && refused === undefined) {
     const envelope = queue.shift()!;
     const receipt = await carrier.deliver(envelope);
     const released = await chat.seal.acked(envelope.out, receipt.ok ? receipt.receipt : { reason: receipt.reason }, now);
-    if (receipt.ok) delivered ||= receipt.receipt === "delivered" && envelope.to === item.target;
-    else {
+    if (receipt.ok) {
+      if (receipt.receipt === "delivered" && envelope.to === item.target) reached.add(envelope.device);
+    } else {
       queue.unshift(envelope);
       refused = receipt.reason;
     }
     queue.push(...released);
   }
+  const delivered = [...reached].some((device) => !queue.some((left) => left.device === device));
   const status = delivered ? "delivered" : "sent";
   const changed = await chatMutation(current, () => writing(current.store, async (tx) => {
     await putOut(tx, item.id, refused === undefined ? undefined : { items: queue, text }, row, now);

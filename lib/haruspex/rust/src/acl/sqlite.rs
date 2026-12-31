@@ -11,7 +11,8 @@ use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
 use super::{
-    AdmissionReceipt, GrantStore, Resource, ResourceHost, ResourcePolicy, Role, RoleGrant, Subject,
+    AdmissionClaim, AdmissionEntry, AdmissionHostKey, AdmissionReceipt, GrantStore, Resource,
+    ResourceHost, ResourcePolicy, Role, RoleGrant, Subject,
 };
 use crate::error::StoreError;
 use crate::identity::{
@@ -430,6 +431,74 @@ impl ResourceHost for SqliteResourceHost {
             &self.pool, resource, code, caller, device, profile, now,
         )
         .await
+    }
+
+    async fn redeem_invite_once(
+        &self,
+        resource: &Resource,
+        code: &str,
+        caller: &PeerKey,
+        device: Option<&PeerKey>,
+        profile: Option<&crate::social::ContactProfile>,
+        claim: &AdmissionClaim,
+        now: i64,
+    ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
+        crate::invite::sqlite::resource::redeem_once(
+            &self.pool, resource, code, caller, device, profile, claim, now,
+        )
+        .await
+    }
+
+    async fn admission_entry(
+        &self,
+        claim: &AdmissionClaim,
+    ) -> Result<Option<AdmissionEntry>, StoreError> {
+        let mut connection = self.pool.acquire().await?;
+        crate::invite::sqlite::admission::entry_on(&mut connection, claim).await
+    }
+
+    async fn record_admission(
+        &self,
+        claim: &AdmissionClaim,
+        outcome: &str,
+        now_ms: i64,
+    ) -> Result<(), StoreError> {
+        let mut connection = self.pool.acquire().await?;
+        crate::invite::sqlite::admission::record_on(&mut connection, claim, outcome, now_ms).await
+    }
+
+    async fn admission_key(&self, app: &str) -> Result<Option<AdmissionHostKey>, StoreError> {
+        let mut connection = self.pool.acquire().await?;
+        crate::invite::sqlite::admission::current_key_on(&mut connection, app).await
+    }
+
+    async fn rotate_admission_key(
+        &self,
+        key: &AdmissionHostKey,
+        now_ms: i64,
+    ) -> Result<(), StoreError> {
+        // the retired private key is overwritten on disk, not just unlinked.
+        let mut connection = self.pool.acquire().await?;
+        let previous: i64 = sqlx::query_scalar("PRAGMA secure_delete")
+            .fetch_one(&mut *connection)
+            .await?;
+        sqlx::query("PRAGMA secure_delete = ON")
+            .execute(&mut *connection)
+            .await?;
+        let rotated = async {
+            let mut tx = sqlx::Connection::begin_with(&mut *connection, "BEGIN IMMEDIATE").await?;
+            crate::invite::sqlite::admission::rotate_on(&mut tx, key, now_ms).await?;
+            tx.commit().await?;
+            Ok::<_, StoreError>(())
+        }
+        .await;
+        let restore = match previous {
+            1 => "PRAGMA secure_delete = ON",
+            2 => "PRAGMA secure_delete = FAST",
+            _ => "PRAGMA secure_delete = OFF",
+        };
+        sqlx::query(restore).execute(&mut *connection).await?;
+        rotated
     }
 }
 

@@ -83,6 +83,9 @@ pub enum AdminInvitePayload {
         #[serde(rename = "relayHints")]
         relay_hints: Vec<PeerKey>,
         inviter: AdminInviterCard,
+        /// the authority's sealing evidence for this app, when it has a live key.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        admission: Option<String>,
     },
 }
 

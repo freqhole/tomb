@@ -109,6 +109,15 @@ export const FriendRejectSchema = z.object({
 });
 export type FriendReject = z.infer<typeof FriendRejectSchema>;
 
+export const FriendRemoveSchema = z.object({
+  type: z.literal('friend-remove'),
+  v: z.number().int().nonnegative().max(1).default(1),
+  fromNodeId: z.string(),
+  removedAt: z.number().int(),
+  signature: z.preprocess((value) => value === null ? undefined : value, FriendSignatureWireSchema.optional())
+});
+export type FriendRemove = z.infer<typeof FriendRemoveSchema>;
+
 export const FriendRequestSchema = z.object({
   type: z.literal('friend-request'),
   v: z.number().int().nonnegative().max(1).default(1),

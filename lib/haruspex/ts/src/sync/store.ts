@@ -12,7 +12,7 @@ import { encodeHlc, parseHlc, receive, tick, type Hlc } from "./hlc.js";
 import { mergeRecord, stampLabels, type SyncKind, type SyncRecord } from "./merge.js";
 import { decideNotices, retainNotices, type SyncNotice } from "./notices.js";
 import { equalValue, isSocialSyncRecord, parseSyncRecord, projectSocialRecord, toSocialSyncRecord, type DeviceActivity } from "./records.js";
-import { activityEntry, activityFields, chatMuteFields, chatReadFields, noticeSchema, profileFields, settingsFields } from "./schema.js";
+import { activityEntry, activityFields, chatClearFields, chatMuteFields, chatReadFields, noticeSchema, profileFields, settingsFields } from "./schema.js";
 import { itemKey } from "./summary.js";
 import type { SyncItem } from "./messages.js";
 import type { InboxEntryStatus } from "../inbox/read-model/contracts.js";
@@ -22,13 +22,13 @@ type ChatReadMarker = z.output<typeof chatReadFields>["upTo"];
 
 type SocialSyncRecord = Parameters<typeof projectSocialRecord>[0];
 type FieldsKind = "own_profile" | "peer_settings";
-type MergedKind = FieldsKind | "chat_mute" | "device_appearance";
+type MergedKind = FieldsKind | "chat_mute" | "chat_clear" | "device_appearance";
 const MERGED_FIELDS = {
-  own_profile: profileFields, peer_settings: settingsFields, chat_mute: chatMuteFields, device_appearance: deviceAppearanceFields,
+  own_profile: profileFields, peer_settings: settingsFields, chat_mute: chatMuteFields, chat_clear: chatClearFields, device_appearance: deviceAppearanceFields,
 } as const;
 const FIELDS_KINDS = ["own_profile", "peer_settings"] as const;
 const SOCIAL_KINDS = ["friend_edge", "pending_request", "outbound_request"] as const;
-const OPAQUE_KINDS = ["device_activity", "device_appearance", "chat_read", "chat_mute", "ignored_identity", "inbox_entry_state"] as const;
+const OPAQUE_KINDS = ["device_activity", "device_appearance", "chat_read", "chat_mute", "chat_clear", "ignored_identity", "inbox_entry_state"] as const;
 const JOINED_CLOCK = "sync_joined_app_clock";
 const noticeLimits = { ...DEFAULT_RECORD_LIMITS, maxBytes: 512 * 1024 };
 
@@ -384,6 +384,9 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
       [record.id, chatMuteFields.parse({ muted: record.muted }).muted]))),
     writeChatMute: (thread: string, muted: boolean) =>
       transact((tx) => updateFields(tx, "chat_mute", { muted }, false, thread), Boolean),
+    /** tells this identity's other devices to clear `thread` up to `at`. */
+    writeChatClear: (thread: string, at: number) =>
+      transact((tx) => updateFields(tx, "chat_clear", { at }, true, thread), Boolean),
     apply: (batch: readonly unknown[], sender: PeerKey, kinds: readonly SyncKind[], appearanceTargets?: ReadonlySet<string>) => transact(async (tx): Promise<SyncApplyResult> => {
       const { records, social } = await all(tx);
       const result: SyncApplyResult = { ignored: 0, accepted: [], skew: [], notOwn: [], truncated: 0 };

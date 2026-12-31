@@ -2,7 +2,7 @@
   "setup": {
     "name": "device-bridge",
     "cast": ["nancy", "nancy.phone"],
-    "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" } },
+    "peers": { "nancy": { "app": "net.freqhole.haruspex" }, "nancy.phone": { "identity": "nancy", "device": "phone" } },
     "steps": []
   },
   "unconfiguredCalls": [
@@ -47,6 +47,10 @@
     {
       "request": { "method": "editDeviceAppearance", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "appearance": { "icon": "tablet" } } },
       "reply": { "ok": true, "value": null }
+    },
+    {
+      "request": { "method": "editDeviceAppearance", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "appearance": { "icon": "phone", "app": { "name": "net.freqhole.necropolis" } } } },
+      "reply": { "ok": false, "error": { "code": "refused", "message": "invalid device appearance" } }
     },
     {
       "request": { "method": "removeDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d" } },

@@ -60,6 +60,8 @@ export type WebBootstrapPorts = Partial<BootstrapPorts<P2PIdentity>>;
 /** browser defaults for an app's database prefix, stores, policy and midden transport. */
 export interface WebBootstrapOptions {
   readonly appName?: string;
+  /** the app name this device shows its siblings, beside the page host; defaults to `appName`. */
+  readonly appDisplayName?: string;
   readonly stores?: WebBootstrapStores;
   /** "indexeddb" is the default; "memory" uses isolated in-memory stores and ignores stores overrides. */
   readonly storage?: "indexeddb" | "memory";
@@ -236,6 +238,8 @@ function createWebStore(databaseName: string): BootstrapStore<P2PIdentity> {
 
 export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
   const appName = appPrefix(options.appName ?? "haruspex");
+  const host = typeof location === "undefined" ? undefined : location.host || undefined;
+  const sync = { app: { name: options.appDisplayName ?? appName, ...(host && { host }) } };
   const factory = options.middenFactory ?? options.midden;
   const clock = options.clock ?? systemClock;
   const ids = options.ids ?? randomIds;
@@ -491,7 +495,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
       knockStore: knocks(material.identity),
       devices: { identity: material.identity, ops },
       ...(options.seed ? {} : {
-        sync: {},
+        sync,
         avatarStore: avatars(material.identity),
         reachability: answers?.reachability ?? reachability,
         presence: audience ? { audience } : undefined,
@@ -549,7 +553,7 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
         return {
           store: social,
           card: linkedProfile(profile, material.bundle.profileStatus),
-          sync: {},
+          sync,
           avatarStore: avatars(material.identity),
           limits: options.limits,
           relay: options.relay,

@@ -6,7 +6,7 @@ import { base64url, fromBase64url } from "../../../identity/foundation/base64url
 import { logger } from "../../../log.js";
 import type { OpaqueSocialRecord } from "../../../social/core/contracts.js";
 import { HARUSPEX_VERSION } from "../../../index.js";
-import { CHAT_CONTENT_TYPE, CHAT_UNAVAILABLE, type ChatCarrierEnvelope, type ChatResult, type Ciphertext, type OpenedChat } from "../../chat.js";
+import { CHAT_CONTENT_TYPE, CHAT_UNAVAILABLE, type ChatCarrierEnvelope, type ChatResult, type Ciphertext, type OpenedChat, type SealOutput } from "../../chat.js";
 import { personView } from "../../projections.js";
 import type { CoreContext } from "../context.js";
 import { entry } from "../notifications/entry.js";
@@ -119,13 +119,9 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
     if (stored.mutationChanged && !message.deleted) emit(current, { type: "chat.changed", thread, message: id });
   }
 
-  async function receive(current: CoreContext, sealed: Ciphertext): Promise<ChatResult<boolean>> {
-    log.debug("start", "receiving chat");
-    const chat = current.options.chat;
-    if (!chat) return CHAT_UNAVAILABLE;
-    const now = current.clock.now();
-    const opened = await chat.seal.open(sealed, now);
-    for (const item of opened.chats) {
+  /** keeps the chats a seal call opened, then carries what it answered with. */
+  async function settle(current: CoreContext, { chats, carry }: SealOutput, now: number): Promise<void> {
+    for (const item of chats) {
       // assumption (CHAT): other content types wait for the app registry (SEAL-ONE).
       if (item.contentType !== CHAT_CONTENT_TYPE) continue;
       const scope = await authorize(current, item);
@@ -147,7 +143,16 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
       await writing(current.store, (tx) => keepUnknown(tx, kept, now));
       expiry(current).arm(now + CHAT_UNKNOWN_MS);
     }
-    await carryAll(current, opened.carry);
+    await carryAll(current, carry);
+  }
+
+  async function receive(current: CoreContext, sealed: Ciphertext): Promise<ChatResult<boolean>> {
+    log.debug("start", "receiving chat");
+    const chat = current.options.chat;
+    if (!chat) return CHAT_UNAVAILABLE;
+    const now = current.clock.now();
+    const opened = await chat.seal.open(sealed, now);
+    await settle(current, opened, now);
     return { ok: true, value: opened.taken };
   }
 
@@ -173,6 +178,7 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
 
   return {
     receive,
+    settle,
     /** replays kept content a previous reader did not know. */
     start: (current: CoreContext) => replayUnknown(current, readerVersion(current), current.options.chatReader?.parse ?? parse),
     close(current: CoreContext): void {

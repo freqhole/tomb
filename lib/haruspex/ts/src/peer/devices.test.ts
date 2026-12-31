@@ -206,6 +206,32 @@ it("syncs private appearance without signing it and refuses removed devices", as
   }
 });
 
+it("each device states its own app privately to its siblings", async () => {
+  const genesis = await createGenesis(castSigner("nancy"));
+  const history = [genesis, await createAddKey(nancy, castSigner("nancy"), castAddressSigner("nancy.phone"), [genesis.id], genesis.statement.at)];
+  const apps = { nancy: { name: "haruspex", host: "example.com:5173" }, "nancy.phone": { name: "net.freqhole.necropolis" } } as const;
+  const stores = { nancy: createMemoryDeviceOpStore(), "nancy.phone": createMemoryDeviceOpStore() };
+  await Promise.all(Object.values(stores).map(ops => ops.put(nancy, history)));
+  const world = buildAddressWorld(["nancy", "nancy.phone"], undefined, { "nancy.phone": phoneSetup }, (name) => ({
+    devices: { identity: nancy, ops: stores[name] }, sync: { siblings: [name === "nancy" ? phone : nancy], app: apps[name] },
+  }));
+  const { nancy: owner, "nancy.phone": sibling } = world.peers;
+  const entries = async (peer: typeof owner) => (await peer.snapshot()).devices.entries;
+  try {
+    await settleScenario(world.env);
+    await vi.waitFor(async () => expect(await entries(sibling)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: nancy, appLabel: apps.nancy }),
+      expect.objectContaining({ key: phone, appLabel: apps["nancy.phone"] }),
+    ])));
+    await expect(owner.devices.editDeviceAppearance(phone, { app: { name: "spoofed" } } as never))
+      .resolves.toMatchObject({ ok: false, reason: "refused" });
+    expect(await owner.devices.editDeviceAppearance(phone, { label: "studio" })).toEqual({ ok: true });
+    expect((await entries(owner)).find(({ key }) => key === phone)).toMatchObject({ label: "studio", appLabel: apps["nancy.phone"] });
+  } finally {
+    await Promise.all(Object.values(world.peers).map((peer) => peer.close()));
+  }
+});
+
 it("reopens private appearance from IndexedDB without device sync", async () => {
   const ops = createMemoryDeviceOpStore();
   await ops.put(nancy, [await createGenesis(castSigner("nancy"))]);

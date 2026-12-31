@@ -8,7 +8,10 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
-    acl::{AdmissionReceipt, Resource, ResourceHost, ResourcePolicy, Role, RoleGrant, Subject},
+    acl::{
+        AdmissionClaim, AdmissionEntry, AdmissionReceipt, Resource, ResourceHost, ResourcePolicy,
+        Role, RoleGrant, Subject,
+    },
     error::StoreError,
     identity::PeerKey,
     inbox::read_model::InboxCounts,
@@ -24,6 +27,7 @@ use super::{cast_key, display, match_refusal, CastName, CoreScenarioPeer, Fields
 struct ResourceState {
     policies: HashMap<Resource, ResourcePolicy>,
     grants: HashMap<(Resource, String), RoleGrant>,
+    ledger: HashMap<(String, String, &'static str, String), AdmissionEntry>,
 }
 
 pub(super) struct FixtureResourceHost {
@@ -72,6 +76,7 @@ impl FixtureResourceHost {
                     .map(|(app, policy)| (Resource::app(app.clone()), policy.clone()))
                     .collect(),
                 grants,
+                ledger: HashMap::new(),
             }),
             knocks,
         })
@@ -88,8 +93,51 @@ impl FixtureResourceHost {
     }
 }
 
+fn ledger_key(claim: &AdmissionClaim) -> (String, String, &'static str, String) {
+    (
+        claim.app.clone(),
+        claim.applicant.canonical_text().unwrap_or_default(),
+        claim.op,
+        claim.request_id.clone(),
+    )
+}
+
 #[async_trait]
 impl ResourceHost for FixtureResourceHost {
+    async fn admission_entry(
+        &self,
+        claim: &AdmissionClaim,
+    ) -> Result<Option<AdmissionEntry>, StoreError> {
+        Ok(self
+            .state
+            .lock()
+            .await
+            .ledger
+            .get(&ledger_key(claim))
+            .cloned())
+    }
+
+    async fn record_admission(
+        &self,
+        claim: &AdmissionClaim,
+        outcome: &str,
+        _now_ms: i64,
+    ) -> Result<(), StoreError> {
+        let mut state = self.state.lock().await;
+        let entry = state
+            .ledger
+            .entry(ledger_key(claim))
+            .or_insert_with(|| AdmissionEntry {
+                fingerprint: claim.fingerprint.clone(),
+                full: claim.full,
+                outcome: outcome.to_owned(),
+            });
+        if entry.fingerprint == claim.fingerprint {
+            entry.full |= claim.full;
+        }
+        Ok(())
+    }
+
     async fn policy(&self, resource: &Resource) -> Result<ResourcePolicy, StoreError> {
         self.state
             .lock()

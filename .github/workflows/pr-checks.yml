@@ -343,7 +343,9 @@ jobs:
     name: haruspex example (iroh smoke)
     if: github.head_ref != 'changeset-release/main'
     runs-on: ${{ vars.LINUX_X86_64_RUNNER || 'ubuntu-24.04' }}
-    # a flaky public relay must not fail a PR.
+    # advisory until it has a green run here. the red runs so far were harness and timing faults (a spawned
+    # vite that never reported ready, a chat edit inside the inbound budget window, screen steps), not the
+    # public n0 iroh relay; if n0 starts rate limiting, set SMOKE_IROH_RELAY to a local iroh relay.
     continue-on-error: true
     timeout-minutes: 30
     steps:
@@ -359,10 +361,13 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
 
+      # the root target holds the remote-invite-bridge example the smokes build with cargo run.
       - name: cache cargo + target
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: lib/haruspex/seal-wasm
+          workspaces: |
+            . -> target
+            lib/haruspex/seal-wasm -> target
 
       - name: install wasm-pack
         run: cargo install wasm-pack --locked

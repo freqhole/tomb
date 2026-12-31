@@ -127,6 +127,27 @@ describe("chat thread", () => {
     expect(host.querySelector(".hx-chat-messages__unread")?.getAttribute("data-dismissed")).toBe("true");
   });
 
+  it("shows friendship lines as quiet notes that are never reported read or given actions", async () => {
+    const onReadUpTo = vi.fn();
+    const notice = (id: string, minutes: number, kind: "ended" | "again"): ChatMessage => ({ ...mine(id, minutes), notice: kind });
+    const { host } = mount(() => (
+      <ChatThread
+        conversationId="sluggo"
+        groups={day([from("a", 0), notice("n1", 1, "ended"), notice("n2", 2, "again"), from("c", 3), notice("n3", 4, "ended")])}
+        hasOlder={false}
+        loadingOlder={false}
+        onLoadOlder={vi.fn()}
+        onReadUpTo={onReadUpTo}
+      />
+    ));
+    expect(Array.from(host.querySelectorAll('[role="note"]')).map(note => note.textContent?.trim()))
+      .toEqual(["you're no longer friends", "you're friends again", "you're no longer friends"]);
+    expect(host.querySelector('[data-message-id="n1"]')).toBeNull();
+    expect(host.querySelector<HTMLElement>('[data-message-id="c"]')?.dataset.continued).toBeUndefined();
+    await settle();
+    expect(onReadUpTo).toHaveBeenCalledExactlyOnceWith("c");
+  });
+
   it("keeps the new line for catching up: none for a single unread message or for live arrivals", async () => {
     const [groups, setGroups] = createSignal(day([...many(30), from("x", 1)]));
     const thread = mount(() => (

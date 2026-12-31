@@ -7,6 +7,7 @@ import { openWebBootstrap } from "@freqhole/haruspex/peer";
 // 4. exclusive uses navigator.locks to serialize identity creation across tabs.
 export const bootstrap = openWebBootstrap({
   appName: "hello-pwa",
+  appDisplayName: "haruspex",
   policy: { reachability: "friends", presence: "friends" },
   async middenFactory(secretKey) {
     const options = new MiddenNodeOptions();

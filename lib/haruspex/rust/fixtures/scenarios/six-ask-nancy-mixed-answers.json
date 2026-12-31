@@ -1,0 +1,51 @@
+{
+  "name": "six-ask-nancy-mixed-answers",
+  "cast": ["nancy", "sluggo", "fritzi", "butch", "irma", "rollo", "oona"],
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "butch", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "irma", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "oona", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "open": { "$length": 6 } } } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "peer": "nancy", "do": "declineRequest", "args": { "from": "butch" } },
+    { "peer": "nancy", "do": "ignoreRequest", "args": { "from": "irma" } },
+    { "peer": "nancy", "do": "block", "args": { "peer": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": {
+      "friends": [
+        { "peer": "sluggo", "status": "accepted" }, { "peer": "fritzi", "status": "accepted" },
+        { "peer": "rollo", "status": "blocked" }
+      ],
+      "requests": {
+        "open": [{ "from": "oona", "status": "pending" }],
+        "handled": [{ "from": "butch", "status": "rejected" }, { "from": "irma", "status": "ignored" }]
+      }
+    } },
+    { "peer": "nancy", "expect": { "friends": { "$length": 3 }, "requests": { "open": { "$length": 1 } } } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }] } },
+    { "peer": "fritzi", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }] } },
+    { "peer": "butch", "expect": { "friends": { "$length": 0 }, "requests": { "outgoing": [{ "to": "nancy", "status": "pending", "delivery": "waiting" }] } } },
+    { "peer": "irma", "expect": { "friends": { "$length": 0 }, "requests": { "outgoing": [{ "to": "nancy", "status": "pending", "delivery": "waiting" }] } } },
+    { "peer": "rollo", "expect": { "friends": { "$length": 0 }, "requests": { "outgoing": [{ "to": "nancy", "status": "pending" }] } } },
+    { "peer": "oona", "expect": { "friends": { "$length": 0 }, "requests": { "outgoing": [{ "to": "nancy", "status": "pending" }] } } },
+    { "peer": "oona", "expect": { "requests": { "outgoing": { "$length": 1 } } } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "oona" } },
+    { "settle": true },
+    { "peer": "oona", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }] } },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "oona", "status": "accepted" }], "requests": { "open": { "$length": 0 } } } },
+    { "advance": "61d" },
+    { "peer": "irma", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "open": { "$length": 0 } }, "findings": ["requests_suppressed"] } },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "rollo", "status": "blocked" }] } },
+    { "peer": "nancy", "expect": { "friends": { "$length": 4 } } },
+    { "peer": "irma", "expect": { "friends": { "$length": 0 } } },
+    { "peer": "rollo", "expect": { "friends": { "$length": 0 } } }
+  ]
+}

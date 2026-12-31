@@ -293,6 +293,8 @@ pub(crate) static SYNC_MESSAGE_KINDS_V6: &[KindEntry<SyncMessage>] = &registry::
 pub(crate) static SYNC_MESSAGE_KINDS_V7: &[KindEntry<SyncMessage>] = &registry::<7>();
 pub(crate) static SYNC_MESSAGE_KINDS_V8: &[KindEntry<SyncMessage>] =
     &registry::<JOINED_APP_VERSION>();
+pub(crate) static SYNC_MESSAGE_KINDS_V9: &[KindEntry<SyncMessage>] =
+    &registry::<CHAT_CLEAR_VERSION>();
 
 #[cfg(test)]
 #[test]

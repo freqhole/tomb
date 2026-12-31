@@ -75,6 +75,13 @@ fn put() -> String {
                 ("slot", &opt(&text(MAX_SLOT))),
                 ("app", &opt(&text(MAX_APP))),
                 ("proof", &opt(&proof())),
+                (
+                    "admission",
+                    &opt(&format!(
+                        "{}.regex(/^[A-Za-z0-9_-]+$/)",
+                        text(super::MAX_ADMISSION)
+                    )),
+                ),
             ],
         ),
         v1_payloads(&format!("frame.payload.length <= {limit}"))

@@ -24,7 +24,7 @@ import { expectScenarioPasses, parseScenario, runScenario } from "../testing/pee
 import type { CastName, ScenarioEnv, ScenarioPeer, ScenarioView } from "../testing/peer/types.js";
 import type { Stream, Transport } from "../transport/ports.js";
 import { MAX_CLOCK_SKEW_MS } from "./hlc.js";
-import { DEVICE_SYNC_FEATURE, SYNC_MESSAGE_KINDS, syncMessageKinds } from "./messages.js";
+import { DEVICE_SYNC_FEATURE, DEVICE_SYNC_VERSION, SYNC_MESSAGE_KINDS, syncMessageKinds } from "./messages.js";
 import { profileFields } from "./records.js";
 import { createSyncStore } from "./store.js";
 
@@ -294,7 +294,7 @@ it("syncs both maximal joined routes to an active sibling and keeps the tombston
   }
   const push = (from: typeof identity, to: typeof identity, version: number, record: unknown) =>
     probe(from, to, version, async (send, frames) => {
-      expect(await read(frames, version)).toMatchObject({ type: "hello-ok", capabilities: { features: { [DEVICE_SYNC_FEATURE]: 8 } } });
+      expect(await read(frames, version)).toMatchObject({ type: "hello-ok", capabilities: { features: { [DEVICE_SYNC_FEATURE]: DEVICE_SYNC_VERSION } } });
       await send({ type: "haruspex:sync-records", v: 1, records: [record], more: false });
       expect(await read(frames, version)).toMatchObject({ type: "haruspex:sync-skew", items: [] });
     });

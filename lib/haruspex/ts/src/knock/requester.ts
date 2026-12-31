@@ -68,7 +68,9 @@ export async function sendKnock(
     scope: request.scope,
     message: request.message,
     ...(createdAt === undefined ? {} : { createdAt }),
-    metadata: request.app === undefined && request.requesterName === undefined ? undefined : {
+    metadata: request.app === undefined && request.requesterName === undefined && request.metadata === undefined
+      ? undefined : {
+      ...request.metadata,
       ...(request.app === undefined ? {} : { app: request.app }),
       ...(request.requesterName === undefined ? {} : { requesterName: request.requesterName }),
     },

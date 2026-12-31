@@ -174,6 +174,16 @@ impl RelayStore for ExtendingExpiry {
     ) -> Result<Option<SlotBinding>, crate::error::StoreError> {
         self.0.slot(kind, locator).await
     }
+
+    async fn put_admission(
+        &self,
+        item: &RelayItem,
+        policy: &RelayPolicy,
+        app: &str,
+        applicant: &PeerKey,
+    ) -> Result<RelayPutResult, crate::error::StoreError> {
+        self.0.put_admission(item, policy, app, applicant).await
+    }
 }
 
 #[async_trait]

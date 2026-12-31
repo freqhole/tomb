@@ -14,7 +14,7 @@ import type { TraceFeed } from "../trace.js";
 import type { Stream, TransportStatus } from "../../transport/ports.js";
 import { CoreContext, type CoreContextOptions, type EmergentItem } from "./context.js";
 import { handleStream } from "./inbound.js";
-import { registerFriendOutbox, runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
+import { registerFriendOutbox, registerFriendRemoveOutbox, runCommand, type CoreCommand, type CommandResult } from "./outbound.js";
 import { createOutbox } from "./outbox.js";
 import { createPresence } from "./presence/presence.js";
 import { loadSettings, storedRequests } from "./presence/settings.js";
@@ -222,7 +222,13 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     });
     registerFriendOutbox(current);
     registerRemovalOutbox(current);
+    registerFriendRemoveOutbox(current);
     chat.register(current);
+    current.conversation = {
+      end: (peer, remove) => chat.endConversation(current, peer, remove),
+      line: (peer, text) => chat.friendshipLine(current, peer, text),
+      clearUntil: (thread, until) => chat.clearUntil(current, thread, until),
+    };
     current.groups = createGroups(current);
     current.knocksAccess = createKnocks(current);
     current.groups.registerOutbox();
@@ -231,7 +237,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     current.timers = createTimers(current);
     current.presence = createPresence(current, options.presence);
     current.relay = createRelay(current);
-    current.sealed = createSealed(current, (sealed) => chat.take(current, sealed));
+    current.sealed = createSealed(current, (sealed) => chat.take(current, sealed), (output) => chat.settle(current, output));
     links = current.links = createLinks(current);
     const peersLoaded = current.loadPeers();
     const loaded = loadSettings(current).then(async (saved) => {

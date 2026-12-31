@@ -221,9 +221,11 @@ impl Context {
         let id = friendship_id(&thread, text, now);
         let mutation = self.chat.mutation.lock().await;
         let written = in_tx!(self, |tx| {
-            let last = latest_record(tx, &thread, |record| record.message.deleted.is_none()).await?;
+            let last =
+                latest_record(tx, &thread, |record| record.message.deleted.is_none()).await?;
             if last.as_ref().is_none_or(|record| {
-                record.message.content_type == FRIENDSHIP_CONTENT_TYPE && record.message.text == text
+                record.message.content_type == FRIENDSHIP_CONTENT_TYPE
+                    && record.message.text == text
             }) {
                 return Ok(false);
             }

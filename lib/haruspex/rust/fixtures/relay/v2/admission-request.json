@@ -1,1 +1,152 @@
-{}
+{
+  "about": "admission request plaintexts; seeds: authority [1;32], hpke [2;32], relay hub [3;32], applicant [41;32], phone [60;32], outsider [43;32]. choices use fixtures/profile/text-limits.json.",
+  "choices": [
+    {
+      "bioChars": 2000,
+      "messageChars": 0,
+      "name": "redeem with maximal card",
+      "op": "redeem",
+      "outcome": "full",
+      "plaintextBytes": 9785,
+      "proofOps": 1
+    },
+    {
+      "bioChars": 2000,
+      "messageChars": 0,
+      "name": "phone signs a redeem",
+      "op": "redeem",
+      "outcome": "full",
+      "plaintextBytes": 10492,
+      "proofOps": 2
+    },
+    {
+      "bioChars": 2000,
+      "messageChars": 1000,
+      "name": "escaped multiline knock",
+      "op": "knock",
+      "outcome": "full",
+      "plaintextBytes": 10452,
+      "proofOps": 3
+    },
+    {
+      "bioChars": 1826,
+      "messageChars": 1000,
+      "name": "max-escaped knock",
+      "op": "knock",
+      "outcome": "bio",
+      "plaintextBytes": 16251,
+      "proofOps": 3
+    },
+    {
+      "bioChars": 0,
+      "messageChars": 286,
+      "name": "knock with longer history",
+      "op": "knock",
+      "outcome": "message",
+      "plaintextBytes": 16250,
+      "proofOps": 21
+    },
+    {
+      "bioChars": 0,
+      "messageChars": 0,
+      "name": "knock with oversized mandatory history",
+      "op": "knock",
+      "outcome": "wait",
+      "plaintextBytes": 0,
+      "proofOps": 31
+    }
+  ],
+  "headerHex": "01013bea61148f41dbe78026e701e5be11539d5b15b6efbbf39155e561ac9e6aa516479be4f4b477405db29634099683a58de5484d68b636ed484d8e72723d85f24a000000000000006400000000000000c8",
+  "maxPlaintextBytes": 16254,
+  "maxSealedBytes": 16384,
+  "offer": {
+    "nowMs": 100,
+    "token": "eyJkZWxlZ2F0aW9uU2lnIjp7InN1aXRlIjoiZWQyNTUxOS12MSIsInZhbHVlIjoiR2R6dTF3MmRBa3R5UWZRQk1GVmFibWhYUkJnTnJOQWxKdVZTdW82UjRBLS1JcnFmeDNoWnFYYkkwVmdDVHctTm9oVGYzZTdIT1NiQ1FCUlI4RG1lQVEifSwiZGVsZWdhdGlvblZhbGlkVW50aWxNcyI6MjUwLCJnZW5lcmF0aW9uIjo3LCJwdWJsaWNLZXkiOiJZSUM3NVJBRjZwck1oaldBemxjeGZVYS05ak0xV05XX3FYNUdFMEtZVUFVIiwicmVjaXBpZW50U2lnIjp7InN1aXRlIjoiZWQyNTUxOS12MSIsInZhbHVlIjoiWmpZVGRLTGV3azBfb3dqM1lPS0NWR3JaRG94THhyZWFPQXVkTWtJN1plYU5SY2FmNkVSOHNtcTRLOF9lVy1wUWhVOWluM1FfYzRIWDk5UDFjNl9XQkEifSwicmVsYXlBcHAiOiJuYW5jeS1yZWxheSIsInJlbGF5S2V5IjoiZWQyNTUxOS12MTplZDQ5MjhjNjI4ZDFjMmM2ZWFlOTAzMzg5MDU5OTU2MTI5NTkyNzNhNWM2M2Y5MzYzNmMxNDYxNGFjODczN2QxIiwic3VpdGUiOiJ4MjU1MTktaGtkZi1zaGEyNTYtYWVzMTI4Z2NtIiwidiI6MSwidmFsaWRVbnRpbE1zIjozMDB9"
+  },
+  "scope": {
+    "app": "necropolis",
+    "endpoint": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c"
+  },
+  "vectors": [
+    {
+      "name": "another app",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"elsewhere\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"Irdqp5OrPQEckaiwsfb1hjii4xADgkfTuinwiTShMUdGIR2nDUylJiszDZjISj8k4nor9xORv3lVMwRSjll1CA\"},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":false,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"RwK9OUBbI8E305QKShjfXNcBs6Me6Uk2clq6E_1M4pbJ83g01wj-NILlSEv9xN44dWmamnVvtbS5jlPtJYUtDQ\"}}",
+      "refusal": "Schema"
+    },
+    {
+      "name": "another deadline",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":201,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"HjlhejibNiNwxQj7YZemglEVEJeAe_KuXQHx6BBULUuRNVnVBim8v0yrNYv4BY0Qfp0ur_DNrSxQtIPW5zgmBA\"},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":false,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"nQ6eppAujvJJKCf_s0YsxRRIX9k7GZjuCmryRNlUzr0ZInBYqySIvg6gMmRCr6ZBXRJ0Ng5rlsKtAaJiwQLADQ\"}}",
+      "refusal": "Binding"
+    },
+    {
+      "name": "duplicate key",
+      "plaintext": "{\"v\":1,\"v\":1,\"intent\":{\"v\":1,\"id\":\"outbox-7f3a\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"app\":\"necropolis\",\"op\":\"knock\",\"role\":\"member\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deadlineMs\":200,\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\"},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"7crO02oDq1Yp38zlwywFmJuq3uYm0vWU3QgpM322qPoBVNThhM6bpxsxUbEEbdaTRDf0GTV7moEUNr2GDpysBQ\"},\"shortened\":false,\"card\":{\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\",\"bio\":\"plays the bassoon.\",\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"accent\":-9007199254740991},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"statement\":{\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"at\":0},\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"}}],\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"kd87d7Xr_n6V5lBerGeZjtegQOyKGnYgSMIigAFyt9V2gIBZMUBHm5wTQK_MX_TkKI0Gvl-QPv0x-0tHBxyXCA\"}}",
+      "refusal": "Schema"
+    },
+    {
+      "name": "duplicate nested key",
+      "plaintext": "{\"v\":1,\"intent\":{\"app\":\"x\",\"v\":1,\"id\":\"outbox-7f3a\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"app\":\"necropolis\",\"op\":\"knock\",\"role\":\"member\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deadlineMs\":200,\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\"},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"7crO02oDq1Yp38zlwywFmJuq3uYm0vWU3QgpM322qPoBVNThhM6bpxsxUbEEbdaTRDf0GTV7moEUNr2GDpysBQ\"},\"shortened\":false,\"card\":{\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\",\"bio\":\"plays the bassoon.\",\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"accent\":-9007199254740991},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"statement\":{\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"at\":0},\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"}}],\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"kd87d7Xr_n6V5lBerGeZjtegQOyKGnYgSMIigAFyt9V2gIBZMUBHm5wTQK_MX_TkKI0Gvl-QPv0x-0tHBxyXCA\"}}",
+      "refusal": "Schema"
+    },
+    {
+      "name": "empty proof",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"7crO02oDq1Yp38zlwywFmJuq3uYm0vWU3QgpM322qPoBVNThhM6bpxsxUbEEbdaTRDf0GTV7moEUNr2GDpysBQ\"},\"message\":\"hi, it is nancy.\",\"proof\":[],\"shortened\":false,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"kd87d7Xr_n6V5lBerGeZjtegQOyKGnYgSMIigAFyt9V2gIBZMUBHm5wTQK_MX_TkKI0Gvl-QPv0x-0tHBxyXCA\"}}",
+      "refusal": "Proof"
+    },
+    {
+      "name": "knock with a code",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"code\":\"c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"oqJorO0t68mwAFf5ACGWYMUMUiJ1SQW3U3yUdGZjP2_rmoq118am60PHE9CQk7Mbgsl8mfFh6vvfE2J_-jQ1Dg\"},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":false,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"PKi9HUhlOZvCW6bGRZR1AF_c-11gfkhxVjlE3r7yz_Ob7A2e0VtuTviPTMGsD6uBIuZNYwyfc18F5_MK_kRYCg\"}}",
+      "refusal": "Schema"
+    },
+    {
+      "name": "message replaced",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"7crO02oDq1Yp38zlwywFmJuq3uYm0vWU3QgpM322qPoBVNThhM6bpxsxUbEEbdaTRDf0GTV7moEUNr2GDpysBQ\"},\"message\":\"give me admin\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":false,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"kd87d7Xr_n6V5lBerGeZjtegQOyKGnYgSMIigAFyt9V2gIBZMUBHm5wTQK_MX_TkKI0Gvl-QPv0x-0tHBxyXCA\"}}",
+      "refusal": "Signature"
+    },
+    {
+      "name": "shortened flag flipped",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"7crO02oDq1Yp38zlwywFmJuq3uYm0vWU3QgpM322qPoBVNThhM6bpxsxUbEEbdaTRDf0GTV7moEUNr2GDpysBQ\"},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":true,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"kd87d7Xr_n6V5lBerGeZjtegQOyKGnYgSMIigAFyt9V2gIBZMUBHm5wTQK_MX_TkKI0Gvl-QPv0x-0tHBxyXCA\"}}",
+      "refusal": "Signature"
+    },
+    {
+      "name": "shortened text is accepted and marked",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"7crO02oDq1Yp38zlwywFmJuq3uYm0vWU3QgpM322qPoBVNThhM6bpxsxUbEEbdaTRDf0GTV7moEUNr2GDpysBQ\"},\"message\":\"hi, it is someone else.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":true,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"ulknA1-uAk200LGhYE1DsLNlWU6lQY7o42mbpn2-e4BEn0bPR_rny5XFtA9VsSKWcji7DazfKWbVlUJPcnijCg\"}}",
+      "refusal": null
+    },
+    {
+      "name": "signed by a device outside the proof",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:4508a07aa941707f3eb2db94c8897a80b2c1197476b6de213ac273df7d86c4ff\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"sEHqs5_3KsnhMiWhnWsrk53XMMCSdDOniyLFHIU9D99yA3dMkR1YkR6G1u5dQLZFInqrPngiak6HZTfm9_GSBg\"},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":false,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"15K7WUHGo_Rery3g9rwyzU0CAliQcvKGntAhUW0S4Arbxal_Omu0adZ2YyhDPv2CZB30rMpM4IhkCANr5i5BBQ\"}}",
+      "refusal": "Proof"
+    },
+    {
+      "name": "unknown field",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"extra\":1,\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"7crO02oDq1Yp38zlwywFmJuq3uYm0vWU3QgpM322qPoBVNThhM6bpxsxUbEEbdaTRDf0GTV7moEUNr2GDpysBQ\"},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":false,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"kd87d7Xr_n6V5lBerGeZjtegQOyKGnYgSMIigAFyt9V2gIBZMUBHm5wTQK_MX_TkKI0Gvl-QPv0x-0tHBxyXCA\"}}",
+      "refusal": "Schema"
+    },
+    {
+      "name": "unknown intent field",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"extra\":1,\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"7crO02oDq1Yp38zlwywFmJuq3uYm0vWU3QgpM322qPoBVNThhM6bpxsxUbEEbdaTRDf0GTV7moEUNr2GDpysBQ\"},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":false,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"kd87d7Xr_n6V5lBerGeZjtegQOyKGnYgSMIigAFyt9V2gIBZMUBHm5wTQK_MX_TkKI0Gvl-QPv0x-0tHBxyXCA\"}}",
+      "refusal": "Schema"
+    },
+    {
+      "name": "unshortened text off the commitment",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"7crO02oDq1Yp38zlwywFmJuq3uYm0vWU3QgpM322qPoBVNThhM6bpxsxUbEEbdaTRDf0GTV7moEUNr2GDpysBQ\"},\"message\":\"hi, it is someone else.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":false,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"8DgOY-u0yHiI5m-zy8VyzPNpqECujJ-CzDhmxmoAKfGpFt-S9u52Y0QUtUUQdlYKHTpNXxD8AMLQBZN3GyCOCQ\"}}",
+      "refusal": "Commitment"
+    },
+    {
+      "name": "unsupported intent version",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":2},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"2fwJ96lsagTn29mFUar8Khpx3VcclRvr1-XiMJmqZKYuy5Bkf6OZEaLzbmvdpNtunRnJN__K2NshdP6yrDTJCg\"},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":false,\"v\":1,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"BEnMj35p9Gva9nLPhJ-Wb8ZKCQ5r-VvOxd21HU3HD6bVIqbsWx0SbUkRYPF_sLNbnitEcVXP6e4Vfd7-m08QCw\"}}",
+      "refusal": "Schema"
+    },
+    {
+      "name": "unsupported version",
+      "plaintext": "{\"card\":{\"accent\":-9007199254740991,\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"bio\":\"plays the bassoon.\",\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\"},\"intent\":{\"app\":\"necropolis\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\",\"deadlineMs\":200,\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"id\":\"outbox-7f3a\",\"op\":\"knock\",\"role\":\"member\",\"v\":1},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"7crO02oDq1Yp38zlwywFmJuq3uYm0vWU3QgpM322qPoBVNThhM6bpxsxUbEEbdaTRDf0GTV7moEUNr2GDpysBQ\"},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"},\"statement\":{\"at\":0,\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\"}}],\"shortened\":false,\"v\":2,\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"kd87d7Xr_n6V5lBerGeZjtegQOyKGnYgSMIigAFyt9V2gIBZMUBHm5wTQK_MX_TkKI0Gvl-QPv0x-0tHBxyXCA\"}}",
+      "refusal": "Schema"
+    },
+    {
+      "name": "valid",
+      "plaintext": "{\"v\":1,\"intent\":{\"v\":1,\"id\":\"outbox-7f3a\",\"authority\":\"ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c\",\"app\":\"necropolis\",\"op\":\"knock\",\"role\":\"member\",\"applicant\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"device\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deadlineMs\":200,\"commitment\":\"89c81da6d9b0254567a74e2b38f41413b4362c4e51e3ed23b1b238773a0ae813\"},\"intentSig\":{\"suite\":\"ed25519-v1\",\"value\":\"7crO02oDq1Yp38zlwywFmJuq3uYm0vWU3QgpM322qPoBVNThhM6bpxsxUbEEbdaTRDf0GTV7moEUNr2GDpysBQ\"},\"shortened\":false,\"card\":{\"name\":\"𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞\",\"bio\":\"plays the bassoon.\",\"avatar\":\"blake3:abababababababababababababababababababababababababababababababab\",\"accent\":-9007199254740991},\"message\":\"hi, it is nancy.\",\"proof\":[{\"id\":\"74fbc0b3258e55639d251a75420fcf889edb355bed3c738fb4cb6c8c19c944ef\",\"statement\":{\"identity\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"kind\":\"genesis\",\"key\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"by\":\"ed25519-v1:fa4834147f6e690c3693eff61336046403cd8ae2a14f31b3c407358569239565\",\"deps\":[],\"at\":0},\"signature\":{\"suite\":\"ed25519-v1\",\"value\":\"6tbJ1rFtFyniR82mXIi3Mz4XlxlrnTghNwaZ1UutRSBRXi6cuFaYobY7fAFjoHmlYyCUduGVE-IUAKOON-HWBg\"}}],\"viewSig\":{\"suite\":\"ed25519-v1\",\"value\":\"kd87d7Xr_n6V5lBerGeZjtegQOyKGnYgSMIigAFyt9V2gIBZMUBHm5wTQK_MX_TkKI0Gvl-QPv0x-0tHBxyXCA\"}}",
+      "refusal": null
+    }
+  ]
+}

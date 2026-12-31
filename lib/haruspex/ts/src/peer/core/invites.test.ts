@@ -6,12 +6,14 @@ import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import { createGenesis } from "../../devices/statement.js";
 import { setLogSink } from "../../log.js";
 import { claimlessDecision } from "../../social/core/decide-shared.js";
+import { ScopeSchema } from "../../relay/admission/schema.js";
 import { REQUEST_PROFILE_KEY } from "../../social/profile/contact-profile.js";
 import { cast, castSigner } from "../../testing/peer/cast.js";
 import { buildAddressWorld, buildWorld } from "../../testing/peer/world.js";
 import { createLoopbackChannel } from "../../testing/peer/bridge-channel.js";
 import { createRemotePeer } from "../remote.js";
 import type { BridgeRequest } from "../ports.js";
+import { checkIntent, directText } from "./admission.js";
 import { scopeFor } from "./ids.js";
 import { decodeWire, encodeWire } from "./relay/session.js";
 
@@ -119,14 +121,43 @@ it("carries signed device history and the disclosed card only on redeem", async 
       [nancy.key, "inspect", undefined, undefined],
       [nancy.key, "redeem", [genesis], {
         [REQUEST_PROFILE_KEY]: { name: "", bio, avatar: avatarHash(picture), accent: null },
+        "haruspex.admission-intent": expect.anything(),
       }],
     ]);
+    // the redeem's signed intent is the request it rides with: this app, code, applicant and device.
+    const ext = (observed[1] as unknown[])[3] as Record<string, unknown>;
+    const direct = { scope: { endpoint: cast.sluggo.key, app: "wall" }, op: "redeem" as const, code: input.code,
+      applicant: nancy.key, device: nancy.key };
+    expect(await checkIntent(ext, direct, directText(ext, ""), world.clock.now())).toMatchObject({
+      kind: "verified", intent: { op: "redeem", app: "wall", code: input.code, applicant: nancy.key },
+    });
+    expect(await checkIntent(ext, { ...direct, code: "other_invite_0123456789" }, directText(ext, ""),
+      world.clock.now())).toEqual({ kind: "refused" });
     expect((await peer.snapshot()).friends.groups.flatMap(({ friends }) => friends)).toEqual([]);
     expect(await peer.apps.list()).toMatchObject({
       ok: true, value: [{ id: "wall", name: "our wall", description: "kept" }],
     });
   } finally {
     stop();
+    await world.peers.nancy.close();
+  }
+});
+
+it("refuses invite evidence that is not the authority's, and keeps an expired offer direct", async () => {
+  const fixture = JSON.parse(readFileSync(new URL("../../../../rust/fixtures/relay/v2/admission-request.json",
+    import.meta.url), "utf8")) as { scope: unknown; offer: { token: string } };
+  const { endpoint, app } = ScopeSchema.parse(fixture.scope);
+  const world = buildWorld(["nancy"]);
+  const offered = { authority: endpoint, resource: app, code: input.code, admission: fixture.offer.token };
+  try {
+    world.network.setOnline(endpoint, false);
+    // the shared offer expired long before the fixture clock, so the request stays direct.
+    expect(await world.peers.nancy.invites.inspect(offered)).toEqual({ status: "unreachable" });
+    await expect(world.peers.nancy.invites.inspect({ ...offered, resource: "other" }))
+      .rejects.toThrow("invalid invite request");
+    await expect(world.peers.nancy.invites.redeem({ ...offered, admission: "AAAA" }))
+      .rejects.toThrow("invalid invite request");
+  } finally {
     await world.peers.nancy.close();
   }
 });

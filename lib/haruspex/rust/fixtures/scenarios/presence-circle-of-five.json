@@ -1,0 +1,37 @@
+{
+  "name": "presence-circle-of-five",
+  "cast": ["nancy", "sluggo", "fritzi", "butch", "irma", "rollo"],
+  "steps": [
+    { "peer": "irma", "do": "setPresenceAudience", "args": { "audience": "nobody" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "butch" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "irma" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "fritzi", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "butch", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "irma", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "butch", "presence": "online" }] } },
+    { "offline": "butch" },
+    { "advance": "2m" },
+    { "peer": "nancy", "expect": { "friends": [
+      { "peer": "sluggo", "status": "accepted", "presence": "online" },
+      { "peer": "fritzi", "status": "accepted", "presence": "online" },
+      { "peer": "butch", "status": "accepted", "presence": "offline" },
+      { "peer": "irma", "status": "accepted", "presence": "unknown" }
+    ], "requests": { "incoming": [{ "from": "rollo", "status": "pending" }] } } },
+    { "peer": "nancy", "expect": { "friends": { "$length": 4 } } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "presence": "online" }] } },
+    { "peer": "fritzi", "expect": { "friends": [{ "peer": "nancy", "presence": "online" }] } },
+    { "peer": "irma", "expect": { "audience": "nobody", "friends": [{ "peer": "nancy", "presence": "online" }] } },
+    { "peer": "rollo", "expect": { "friends": { "$length": 0 }, "requests": { "outgoing": [{ "to": "nancy", "status": "pending" }] } } },
+    { "online": "butch" },
+    { "advance": "30s" },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "butch", "presence": "online" }, { "peer": "irma", "presence": "unknown" }] } },
+    { "peer": "butch", "expect": { "friends": [{ "peer": "nancy", "presence": "online" }] } }
+  ]
+}

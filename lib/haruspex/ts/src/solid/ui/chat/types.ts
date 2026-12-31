@@ -79,6 +79,8 @@ interface ChatMessageContent {
   edited?: { count: number };
   // deleted for everyone: shown as a tombstone without text, reactions or actions.
   deleted?: boolean;
+  // a quiet local line about the friendship in place of a message: it ended, or it started again.
+  notice?: "ended" | "again";
   // group threads: who it reached; one row under the newest own message carrying it.
   deliveredTo?: readonly ChatReader[];
   timeLabel: string;

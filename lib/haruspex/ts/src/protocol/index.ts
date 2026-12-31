@@ -26,6 +26,7 @@ export type {
   FriendAcceptAckMessage,
   FriendAcceptMessage,
   FriendRejectMessage,
+  FriendRemoveMessage,
   FriendRequestMessage,
   GossipDigestMessage,
   GossipDigestFriendRequestOutcome,

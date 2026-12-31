@@ -3,6 +3,12 @@ name = "hello-tauri"
 version.workspace = true
 edition.workspace = true
 
+# the macos menu bar shows the executable's name, and `cargo tauri dev` runs it unrenamed.
+[[bin]]
+name = "haruspex"
+path = "src/main.rs"
+doc = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

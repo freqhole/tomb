@@ -178,8 +178,8 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
           case "alias": return { kind: "setAlias", peer: peer.peer_key, alias: value ?? null };
           case "tag": return { kind: "addTag", peer: peer.peer_key, tag: value ?? "" };
           case "untag": return { kind: "removeTag", peer: peer.peer_key, tag: value ?? "" };
-          case "block":
-          case "remove": return { kind: action, peer: peer.peer_key };
+          case "block": return { kind: action, peer: peer.peer_key };
+          case "remove": return { kind: action, peer: peer.peer_key, keepChat: value === "keep-chat" };
         }
       });
     },

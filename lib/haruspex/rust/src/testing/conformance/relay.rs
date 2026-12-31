@@ -310,6 +310,87 @@ where
     let names = Names::new(&fixture[2].peers);
     let store = fresh().await;
     atomic_slot_operations(store.as_ref(), &names).await;
+    admission_caps(fresh().await.as_ref(), &names).await;
+}
+
+/// held request copies: 4 live per applicant and app, 200 per target and app, a duplicate
+/// acknowledged for its owner and refused for anyone else, and expired copies not counted.
+async fn admission_caps(store: &dyn RelayStore, names: &Names) {
+    use crate::relay::RelayRefusal;
+    let authority = names.peer("carol");
+    let (alice, bob) = (names.peer("p1"), names.peer("p2"));
+    let policy = RelayPolicy {
+        max_items: 1000,
+        max_per_peer: 1000,
+        max_per_target: 1000,
+        max_ttl_ms: 1_000_000,
+        ..RelayPolicy::default()
+    };
+    let item = |payload: String, from: &PeerKey, expires_at: i64, received_at: i64| {
+        RelayItem::new(
+            "haruspex:admission",
+            RelayTarget::Peer(authority.clone()),
+            from.clone(),
+            payload.into_bytes(),
+            millis(expires_at),
+            from.clone(),
+            millis(received_at),
+        )
+    };
+    let policy = &policy;
+    let put = |payload: String, from: &PeerKey, app: &str, expires_at: i64, now: i64| {
+        let item = item(payload, from, expires_at, now);
+        let app = app.to_owned();
+        let from = from.clone();
+        async move { store.put_admission(&item, policy, &app, &from).await.unwrap() }
+    };
+    let refused = |reason| RelayPutResult::Refused { reason };
+    assert_eq!(
+        put("short".into(), &alice, "wall", 2000, 1000).await,
+        RelayPutResult::Stored
+    );
+    for at in 1..4 {
+        let result = put(format!("a{at}"), &alice, "wall", 900_000, 1000).await;
+        assert_eq!(result, RelayPutResult::Stored);
+    }
+    assert_eq!(
+        put("a1".into(), &alice, "wall", 900_000, 1000).await,
+        RelayPutResult::Duplicate
+    );
+    assert_eq!(
+        put("a1".into(), &bob, "wall", 900_000, 1000).await,
+        refused(RelayRefusal::BadProof)
+    );
+    assert_eq!(
+        put("a4".into(), &alice, "wall", 900_000, 1000).await,
+        refused(RelayRefusal::TooManyFromPeer)
+    );
+    assert_eq!(
+        put("a4".into(), &alice, "door", 900_000, 1000).await,
+        RelayPutResult::Stored
+    );
+    // the short-lived copy has expired: it no longer counts.
+    assert_eq!(
+        put("a5".into(), &alice, "wall", 900_000, 3000).await,
+        RelayPutResult::Stored
+    );
+    for at in 0..196 {
+        let other = PeerKey {
+            scheme: crate::identity::foundation::KeyScheme::Ed25519V1,
+            public_key: [vec![0xee, at as u8], vec![0; 30]].concat(),
+        };
+        let result = put(format!("b{at}"), &other, "wall", 900_000, 3000).await;
+        assert_eq!(result, RelayPutResult::Stored, "copy {at}");
+    }
+    assert_eq!(
+        put("full".into(), &bob, "wall", 900_000, 3000).await,
+        refused(RelayRefusal::TooManyForTarget)
+    );
+    let held = store
+        .for_target(&RelayTarget::Peer(authority.clone()), usize::MAX)
+        .await
+        .unwrap();
+    assert!(held.iter().all(|item| item.kind == "haruspex:admission"));
 }
 
 async fn atomic_slot_operations(store: &dyn RelayStore, names: &Names) {

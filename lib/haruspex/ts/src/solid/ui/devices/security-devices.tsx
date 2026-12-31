@@ -122,6 +122,7 @@ export function SecurityDevicesSection(props: SecurityDevicesSectionProps) {
         : device.lastSeen ? t("devices-last-seen", { when: when(device.lastSeen) }) : t("devices-not-seen");
   const tile = (device: SecurityDeviceItem) => <span class="hx-security-device__icon"><Icon name={iconOf(device)} /></span>;
   const sightings = (device: SecurityDeviceItem) => device.seenBy ?? [];
+  const appText = ({ appLabel }: SecurityDeviceItem) => appLabel && (appLabel.host ? t("devices-app-on-host", { name: appLabel.name, host: appLabel.host }) : appLabel.name);
   return (
     <section ref={el => { root = el; }} class="hx-flow hx-security-devices" data-section="security" data-back-layout aria-label={t("settings-section-security")}>
       <Show when={opened()} fallback={
@@ -133,7 +134,7 @@ export function SecurityDevicesSection(props: SecurityDevicesSectionProps) {
             <For each={props.devices}>{device => (
               <li>
                 <Row title={device.name} label={t("devices-open-device", { name: device.name })} leading={tile(device)}
-                  subtitle={status(device)} meta={device.current && device.lastActive ? t("devices-this-device") : undefined}
+                  subtitle={status(device)} detail={appText(device)} meta={device.current && device.lastActive ? t("devices-this-device") : undefined}
                   trailing={<Inline><Show when={device.conflict}><Badge tone="warning">{t("devices-conflict-badge")}</Badge></Show><Icon name="chevron-right" /></Inline>}
                   selected={lastOpened() === device.id} actions={{ primary: () => open(device) }} />
               </li>
@@ -147,6 +148,7 @@ export function SecurityDevicesSection(props: SecurityDevicesSectionProps) {
                   <li class="hx-flow__row">
                     <strong>{device.name}</strong>
                     <p class="hx-flow__detail">{status(device)}</p>
+                    <Show when={appText(device)}>{text => <p class="hx-flow__detail">{text()}</p>}</Show>
                     <Show when={device.afterRemoval && sightings(device)[0]}>{sighting => (
                       <p class="hx-flow-notice hx-device-alert" role="alert">{t("devices-sightings-after-removal", { who: sighting().label, when: when(sighting()) })}</p>
                     )}</Show>
@@ -174,6 +176,7 @@ export function SecurityDevicesSection(props: SecurityDevicesSectionProps) {
               <h3>{device().name}</h3>
               <p class="hx-flow__detail"><time dateTime={(device().lastActive ?? device().lastSeen)?.dateTime}>{status(device())}</time></p>
               <Show when={device().current && device().lastActive}><p class="hx-flow__detail">{t("devices-this-device")}</p></Show>
+              <Show when={appText(device())}>{text => <p class="hx-flow__detail">{text()}</p>}</Show>
               <Show when={device().app}>{app => <p class="hx-flow__detail">{t("devices-activity-app", app())}</p>}</Show>
               <Show when={device().kind === "security-key"}><p class="hx-flow__detail">{t("devices-security-key-capability")}</p></Show>
             </div>

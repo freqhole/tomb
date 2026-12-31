@@ -599,6 +599,8 @@ export const world = {
             "/approve",
             "/decline",
             "/send-request",
+            "/unfriend",
+            "/block",
             "/state",
             "/cast"
           ]
@@ -933,6 +935,8 @@ export const personaCommandNames = [
   "/approve",
   "/decline",
   "/send-request",
+  "/unfriend",
+  "/block",
   "/state",
   "/cast"
 ] as const;

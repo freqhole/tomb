@@ -318,6 +318,24 @@ it("uses memory stores without touching IndexedDB", async () => {
   await state.peer.close();
 });
 
+it("states the app display name and page host in this device's private appearance", async () => {
+  vi.stubGlobal("location", { host: "example.com:5173" });
+  const bootstrap = openWebBootstrap({
+    appName: "hello-web", appDisplayName: "haruspex", storage: "memory", chat: false,
+    middenFactory: async (secret) => fakeNode(secret ?? new Uint8Array(32).fill(6)),
+  });
+  expect(await bootstrap.open()).toEqual({ ok: true });
+  expect(await bootstrap.createIdentity({ name: "app-user" })).toEqual({ ok: true });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("not ready");
+  try {
+    await vi.waitFor(async () => expect((await state.peer.snapshot()).devices.entries)
+      .toMatchObject([{ isCurrent: true, appLabel: { name: "haruspex", host: "example.com:5173" } }]));
+  } finally {
+    await state.peer.close();
+  }
+});
+
 it("keeps memory identity for reopen within one bootstrap", async () => {
   const bootstrap = openWebBootstrap({
     appName: "golf-memory-reopen",

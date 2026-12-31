@@ -4,7 +4,7 @@ import { parsePeerKey } from "../../../identity/foundation/index.js";
 import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import { chatMessage } from "../../../panel/view-models/chat.js";
 import type { Peer, PeerSnapshot } from "../../../peer/api.js";
-import type { ChatCursor, ChatFailureReason, ChatThreadView, StoredChatMessage } from "../../../peer/chat.js";
+import { FRIENDSHIP_CONTENT_TYPE, type ChatCursor, type ChatFailureReason, type ChatThreadView, type StoredChatMessage } from "../../../peer/chat.js";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { Button } from "../primitives/index.js";
 import { Loading } from "../primitives/loading/index.js";
@@ -166,6 +166,10 @@ export function PeerChatThread(props: PeerChatBinding & {
       const day = new Date(item.sentAt).toISOString().slice(0, 10);
       if (groups.at(-1)?.date !== day) groups.push({ date: day, label: date(day, "day"), messages: [] });
       const message = chatMessage(item, context);
+      if (item.contentType === FRIENDSHIP_CONTENT_TYPE) {
+        if (!item.deleted && (item.text === "ended" || item.text === "again")) groups.at(-1)!.messages.push({ ...message, notice: item.text });
+        continue;
+      }
       if (item.deleted) {
         message.deleted = true;
         delete message.readers;

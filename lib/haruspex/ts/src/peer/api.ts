@@ -165,8 +165,8 @@ export interface PeerDevices {
    * the label is 1 to 64 characters and is not trimmed; renaming to the current label is a no-op.
    */
   renameDevice(key: string, label: string): Promise<PeerResult>;
-  /** saves a private label or icon, without changing signed device history. */
-  editDeviceAppearance(key: string, appearance: DeviceAppearance): Promise<PeerResult>;
+  /** saves a private label or icon, without changing signed device history. the app is stated by each device itself. */
+  editDeviceAppearance(key: string, appearance: Omit<DeviceAppearance, "app">): Promise<PeerResult>;
   /**
    * removes this device, retracts its backup slot, tells its siblings, relays and friends within
    * `ERASE_WINDOW_MS`, closes the peer and calls the host's `wipe` once. refuses with no side
@@ -295,8 +295,10 @@ export interface Peer {
   respondToRequest(requestId: string, action: FriendRequestAction): Promise<PeerResult>;
   /**
    * "alias" sets the alias (`value` blank or absent clears it), "tag" and "untag" add and remove
-   * the tag in `value`; "block" and "remove" take no value. alias and tags are local and never
-   * sent, and only a person that is already a friend (or blocked) can be edited.
+   * the tag in `value`; "block" takes no value. "remove" deletes the conversation on every device
+   * of this identity unless `value` is "keep-chat", which keeps it with a line saying where the
+   * friendship ended. alias and tags are local and never sent, and only a person that is already a
+   * friend (or blocked) can be edited.
    */
   manageFriend(personId: string, action: FriendAction, value?: string): Promise<PeerResult>;
   unblock(personId: string): Promise<PeerResult>;

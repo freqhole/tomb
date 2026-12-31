@@ -849,8 +849,10 @@ impl ScenarioPeer for CoreScenarioPeer {
             "block" => core.block(&key("peer")?).await.map_err(display),
             "unblock" => core.unblock(&key("peer")?).await.map_err(display),
             "remove" | "removeFriend" => {
-                let keep = args.get("keepChat").and_then(Value::as_bool).unwrap_or(false);
-                core.remove_friend(&key("peer")?, !keep).await.map_err(display)
+                let delete = args.get("deleteConversation").and_then(Value::as_bool);
+                core.remove_friend(&key("peer")?, delete.unwrap_or(true))
+                    .await
+                    .map_err(display)
             }
             "setAlias" => {
                 let peer = key("peer")?;

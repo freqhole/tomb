@@ -5,7 +5,9 @@ use std::sync::{Mutex, MutexGuard};
 
 use async_trait::async_trait;
 
-use super::policy::{bound_locator, check_binding, check_put, held_expiry, replaces, RelayHeld};
+use super::policy::{
+    admission_refusal, bound_locator, check_binding, check_put, held_expiry, replaces, RelayHeld,
+};
 use super::store::{
     PurgeScope, RelayItem, RelayPolicy, RelayPutResult, RelayRefusal, RelayStore, SlotBinding,
     VerifiedProof,
@@ -26,6 +28,8 @@ struct Held {
     slots: HashMap<(String, [u8; 32]), SlotBinding>,
     slot_expiries: HashMap<(String, [u8; 32]), UnixMillis>,
     forgotten: HashSet<PeerKey>,
+    /// the app and applicant identity of each held request copy.
+    admission: HashMap<(RelayTarget, String), (String, PeerKey)>,
 }
 
 impl Held {
@@ -47,6 +51,51 @@ impl Held {
             };
             self.items
                 .insert((item.target.clone(), item.id.clone()), stored);
+        }
+        result
+    }
+
+    fn put_admission(
+        &mut self,
+        item: &RelayItem,
+        policy: &RelayPolicy,
+        app: &str,
+        applicant: &PeerKey,
+    ) -> RelayPutResult {
+        let now = item.received_at;
+        let items = &self.items;
+        self.admission.retain(|key, _| items.contains_key(key));
+        let live = |key: &(RelayTarget, String)| {
+            self.items
+                .get(key)
+                .is_some_and(|held| held.expires_at > now)
+        };
+        let key = (item.target.clone(), item.id.clone());
+        if let Some((held_app, held_applicant)) = self.admission.get(&key).filter(|_| live(&key)) {
+            return if held_app == app && held_applicant == applicant {
+                RelayPutResult::Duplicate
+            } else {
+                RelayPutResult::Refused {
+                    reason: RelayRefusal::BadProof,
+                }
+            };
+        }
+        let same_app: Vec<&PeerKey> = self
+            .admission
+            .iter()
+            .filter(|(key, (held_app, _))| key.0 == item.target && held_app == app && live(key))
+            .map(|(_, (_, held_applicant))| held_applicant)
+            .collect();
+        if let Some(reason) = admission_refusal(
+            same_app.len(),
+            same_app.iter().filter(|held| **held == applicant).count(),
+        ) {
+            return RelayPutResult::Refused { reason };
+        }
+        let result = self.put(item, policy, None, false);
+        if result == RelayPutResult::Stored {
+            self.admission
+                .insert(key, (app.to_owned(), applicant.clone()));
         }
         result
     }
@@ -84,6 +133,16 @@ impl RelayStore for MemoryRelayStore {
         policy: &RelayPolicy,
     ) -> Result<RelayPutResult, StoreError> {
         Ok(self.held().put(item, policy, None, false))
+    }
+
+    async fn put_admission(
+        &self,
+        item: &RelayItem,
+        policy: &RelayPolicy,
+        app: &str,
+        applicant: &PeerKey,
+    ) -> Result<RelayPutResult, StoreError> {
+        Ok(self.held().put_admission(item, policy, app, applicant))
     }
 
     async fn for_target(

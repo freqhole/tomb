@@ -4,7 +4,7 @@ import { MAX_TAG_CLOCKS } from "../social/friend/labels.js";
 import { MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER, parseHlc } from "./hlc.js";
 
 export const SYNC_KINDS = [
-  "friend_edge", "pending_request", "outbound_request", "own_profile", "peer_settings", "device_activity", "chat_read", "chat_mute", "ignored_identity", "inbox_entry_state",
+  "friend_edge", "pending_request", "outbound_request", "own_profile", "peer_settings", "device_activity", "chat_read", "chat_mute", "chat_clear", "ignored_identity", "inbox_entry_state",
   "device_appearance", JOINED_APP_KIND,
 ] as const;
 export type SyncKind = typeof SYNC_KINDS[number];
@@ -13,7 +13,8 @@ const FIELDS: Partial<Record<SyncKind, readonly string[]>> = {
   own_profile: ["name", "bio", "accent", "avatar", "status"],
   peer_settings: ["audience", "relay_use", "requests", "notification_policy", "knocks"],
   chat_mute: ["muted"],
-  device_appearance: ["label", "icon"],
+  chat_clear: ["at"],
+  device_appearance: ["label", "icon", "app"],
 };
 
 export interface SyncRecord {

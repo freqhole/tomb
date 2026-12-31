@@ -5,6 +5,7 @@
   "friend-accept": 1,
   "friend-accept-ack": 1,
   "friend-reject": 1,
+  "friend-remove": 1,
   "heartbeat": 1,
   "offline-announcement": 1,
   "hello": 1,

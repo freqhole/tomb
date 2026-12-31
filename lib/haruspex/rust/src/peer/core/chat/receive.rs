@@ -21,7 +21,7 @@ use super::{
     },
     send::{carry_all, ensure_pair, queue_local_read},
     ChatDeleteScope, ChatError, ChatErrorCode, ChatEvent, ChatMessageStatus, Ciphertext,
-    OpenedChat, CHAT_CONTENT_TYPE,
+    OpenedChat, PeerChatOptions, SealOutput, CHAT_CONTENT_TYPE,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -54,7 +54,18 @@ pub(in crate::peer::core) async fn receive(
         .ok_or_else(ChatError::unavailable)?;
     let now = ctx.options.clock.now();
     let opened = chat.seal.open(sealed, now).await;
-    for item in opened.chats {
+    settle(ctx, chat, SealOutput::new(opened.chats, opened.carry), now).await?;
+    Ok(opened.taken)
+}
+
+/// applies the chats a seal call opened and carries what it puts.
+pub(in crate::peer::core) async fn settle(
+    ctx: &Context,
+    chat: &PeerChatOptions,
+    output: SealOutput,
+    now: UnixMillis,
+) -> Result<(), ChatError> {
+    for item in output.chats {
         if item.content_type != CHAT_CONTENT_TYPE {
             continue;
         }
@@ -81,8 +92,8 @@ pub(in crate::peer::core) async fn receive(
             }
         }
     }
-    carry_all(ctx, chat, opened.carry).await;
-    Ok(opened.taken)
+    carry_all(ctx, chat, output.carry).await;
+    Ok(())
 }
 
 fn text_max(ctx: &Context) -> usize {

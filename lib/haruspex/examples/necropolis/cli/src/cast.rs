@@ -14,7 +14,8 @@ use haruspex::{
             open_bootstrap, BootstrapOptions, BootstrapSettings, BootstrapState,
             CreateIdentityInput,
         },
-        AppData, AppSend, Clock, PeerCore, PeerSnapshot, RandomIds, SystemClock, TransportStatus,
+        AppData, AppSend, Clock, DeviceApp, PeerCore, PeerSnapshot, RandomIds, SystemClock,
+        TransportStatus,
     },
     social::{Reachability, UnixMillis},
     sqlite::{self, admin::SqliteAdminAuthority},
@@ -155,6 +156,7 @@ impl CastApps {
     async fn open(root: &Path) -> Result<Self, Error> {
         let dir = root.join("apps/wall");
         let mut options = BootstrapOptions::new(&dir);
+        options.app = Some(DeviceApp::new(crate::APP_ID, None));
         let wall = Arc::new(WallHost::prepare(&mut options, &dir.join("authority")).await?);
         let wall_peer = open_peer(options, CreateIdentityInput::new(APP)).await?;
         let snapshot = wall_peer.snapshot().await?;
@@ -491,6 +493,7 @@ impl Member {
         self.owners.prepare_commands(&mut persona);
 
         let mut options = BootstrapOptions::new(&self.data_dir);
+        options.app = Some(DeviceApp::new(crate::APP_ID, None));
         options.clock = Some(self.clock.clone());
         options.ids = Some(self.ids.clone());
         // use the bootstrap request store without hosting any app on a cast member.

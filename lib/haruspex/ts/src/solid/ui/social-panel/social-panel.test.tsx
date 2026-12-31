@@ -144,7 +144,10 @@ it.each([false, true])("removes a friend with also block %s and lets settings un
     });
     row.click();
     button("remove friend").click();
-    const checkbox = host.querySelector<HTMLInputElement>(".hx-friend-detail input[type=checkbox]")!;
+    const choice = (text: string) => Array.from(host.querySelectorAll<HTMLLabelElement>(".hx-friend-detail label"))
+      .find(label => label.textContent?.includes(text))!.querySelector("input")!;
+    expect(choice("also delete our conversation").checked).toBe(true);
+    const checkbox = choice("also block");
     expect(checkbox.checked).toBe(false);
     if (block) checkbox.click();
     button("yes, remove").click();

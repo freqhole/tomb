@@ -140,7 +140,7 @@ fn max_v_fixture_covers_every_core_kind() {
     let max_v = load("max-v.json");
     let values: std::collections::BTreeMap<String, u8> = serde_json::from_value(max_v).unwrap();
     assert_eq!(MAX_V, 1);
-    assert_eq!(values.len(), 21);
+    assert_eq!(values.len(), 22);
     assert_eq!(values.keys().map(String::as_str).collect::<Vec<_>>(), {
         let mut names = CORE_MESSAGE_TYPES.to_vec();
         names.sort_unstable();

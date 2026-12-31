@@ -166,7 +166,7 @@
         "replies": ["hey! let's make a plan."],
         "commands": {
           "scope": "owner",
-          "enabled": ["/accept-next", "/decline-next", "/ignore-next", "/delay", "/status", "/offline", "/online", "/paint", "/share-wall", "/redeem-invite", "/ask-access", "/mode", "/help", "/reset", "/who", "/requests", "/approve", "/decline", "/send-request", "/state", "/cast"]
+          "enabled": ["/accept-next", "/decline-next", "/ignore-next", "/delay", "/status", "/offline", "/online", "/paint", "/share-wall", "/redeem-invite", "/ask-access", "/mode", "/help", "/reset", "/who", "/requests", "/approve", "/decline", "/send-request", "/unfriend", "/block", "/state", "/cast"]
         },
         "triggers": [
           { "phrase": "got a minute?", "match": "exact", "reply": "always, what's up?" }

@@ -131,7 +131,13 @@ impl DeviceWorld {
                 .iter()
                 .any(|other| *other != name && other.identity() == name.identity())
             {
-                options.sync = Some(PeerSyncOptions::default());
+                options.sync = Some(PeerSyncOptions {
+                    app: setup
+                        .get(&name)
+                        .and_then(|peer| peer.app.clone())
+                        .map(|app| crate::peer::DeviceApp::new(app, None)),
+                    ..Default::default()
+                });
             }
             world.options.insert(name, options);
             world.stores.insert(name, store);

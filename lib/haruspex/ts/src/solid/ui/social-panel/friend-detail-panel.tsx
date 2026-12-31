@@ -64,12 +64,15 @@ export function FriendDetailPanel(props: {
       onRemove={() => setRemoveStep("confirming")}
       onBlock={props.detail?.actions.includes("block") ? () => { void props.manage("block").then(ok => { if (ok) props.onBack(); }); } : undefined}
       onRemoveCancel={() => setRemoveStep("idle")}
-      onRemoveConfirm={() => {
+      onRemoveConfirm={({ deleteChat, block }) => {
         setRemoveStep("removing");
-        void props.manage("remove").then(ok => {
-          if (ok) props.onBack();
-          else setRemoveStep("idle");
-        });
+        // removing first lets the conversation choice apply; a block after it only keeps them out.
+        void props.manage("remove", deleteChat ? undefined : "keep-chat")
+          .then(ok => ok && block ? props.manage("block") : ok)
+          .then(ok => {
+            if (ok) props.onBack();
+            else setRemoveStep("idle");
+          });
       }}
     />
   );

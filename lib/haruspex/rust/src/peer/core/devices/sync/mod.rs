@@ -71,19 +71,52 @@ pub struct DeviceAppearance {
     pub label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<DeviceIcon>,
+    /// stated only by the device itself, at its activity write; an edit carrying it is refused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub app: Option<DeviceApp>,
+}
+
+/// the app a device runs, as the device itself states it: a rust or tauri app gives its app id
+/// (`net.freqhole.necropolis`), a web peer its app name and page host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DeviceApp {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+}
+
+fn bounded(text: &str, max: usize) -> bool {
+    (1..=max).contains(&text.chars().count())
+}
+
+impl DeviceApp {
+    pub fn new(name: impl Into<String>, host: Option<String>) -> Self {
+        Self {
+            name: name.into(),
+            host,
+        }
+    }
+
+    fn valid(&self) -> bool {
+        bounded(&self.name, 64) && self.host.as_deref().is_none_or(|host| bounded(host, 256))
+    }
 }
 
 impl DeviceAppearance {
     pub fn new(label: Option<String>, icon: Option<DeviceIcon>) -> Self {
-        Self { label, icon }
+        Self {
+            label,
+            icon,
+            app: None,
+        }
     }
 
     pub(super) fn valid(&self) -> bool {
-        (self.label.is_some() || self.icon.is_some())
-            && self
-                .label
-                .as_ref()
-                .is_none_or(|label| (1..=64).contains(&label.chars().count()))
+        (self.label.is_some() || self.icon.is_some() || self.app.is_some())
+            && self.label.as_deref().is_none_or(|label| bounded(label, 64))
+            && self.app.as_ref().is_none_or(DeviceApp::valid)
     }
 }
 
@@ -92,6 +125,8 @@ impl DeviceAppearance {
 pub struct PeerSyncOptions {
     pub siblings: Vec<PeerKey>,
     pub platform: DevicePlatform,
+    /// the app this device runs, kept in its own private appearance for its siblings.
+    pub app: Option<DeviceApp>,
 }
 
 /// a route advertised by the exact linked device that hosts the app, not an admin grant.
@@ -104,7 +139,11 @@ pub struct LinkedHostedApp {
 
 impl PeerSyncOptions {
     pub fn new(siblings: Vec<PeerKey>, platform: DevicePlatform) -> Self {
-        Self { siblings, platform }
+        Self {
+            siblings,
+            platform,
+            app: None,
+        }
     }
 }
 

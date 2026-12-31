@@ -265,6 +265,58 @@ pub struct AdmissionReceipt {
     pub at: i64,
 }
 
+/// one signed join or access request at this authority, as the dedupe ledger sees it. the
+/// signing device is not part of the key; `fingerprint` is the signed request without it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmissionClaim {
+    pub app: String,
+    pub applicant: crate::identity::PeerKey,
+    /// `knock` or `redeem`.
+    pub op: &'static str,
+    pub request_id: String,
+    pub fingerprint: String,
+    /// whether this copy carried the full text (a direct request always does).
+    pub full: bool,
+    pub deadline_ms: i64,
+}
+
+/// the saved disposition of one request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmissionEntry {
+    pub fingerprint: String,
+    pub full: bool,
+    /// the saved answer, as JSON.
+    pub outcome: String,
+}
+
+/// one generation of this authority's sealing key for a hosted app, with the one relay hub
+/// it delegates holding to. the private key never leaves this store and the sealing path.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AdmissionHostKey {
+    pub app: String,
+    pub generation: i64,
+    pub suite: String,
+    pub public_key: Vec<u8>,
+    pub private_key: Vec<u8>,
+    pub relay_app: Option<String>,
+    pub relay_key: Option<crate::identity::PeerKey>,
+    pub created_at_ms: i64,
+    pub valid_until_ms: i64,
+}
+
+impl std::fmt::Debug for AdmissionHostKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AdmissionHostKey")
+            .field("app", &self.app)
+            .field("generation", &self.generation)
+            .field("suite", &self.suite)
+            .field("relay_app", &self.relay_app)
+            .field("relay_key", &self.relay_key)
+            .field("valid_until_ms", &self.valid_until_ms)
+            .finish_non_exhaustive()
+    }
+}
+
 #[async_trait]
 pub trait ResourceHost: Send + Sync {
     /// authority-local notifications, only while the reader remains an admin.
@@ -377,6 +429,58 @@ pub trait ResourceHost: Send + Sync {
         _now: i64,
     ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
         Ok(crate::invite::AppInviteAnswer::unavailable())
+    }
+
+    /// the saved disposition of a signed request, if this authority decided it before.
+    async fn admission_entry(
+        &self,
+        _claim: &AdmissionClaim,
+    ) -> Result<Option<AdmissionEntry>, StoreError> {
+        Ok(None)
+    }
+
+    /// saves the disposition of a newly decided request, or marks a saved one full. never
+    /// replaces a saved outcome or a different request under the same key.
+    async fn record_admission(
+        &self,
+        _claim: &AdmissionClaim,
+        _outcome: &str,
+        _now_ms: i64,
+    ) -> Result<(), StoreError> {
+        Ok(())
+    }
+
+    /// redeem under a signed request: the ledger row and the redemption commit together, a
+    /// copy of a decided request gets its saved answer after a current-access recheck, and a
+    /// different request under the same key or a request past its deadline is unavailable.
+    #[allow(clippy::too_many_arguments)]
+    async fn redeem_invite_once(
+        &self,
+        resource: &Resource,
+        code: &str,
+        caller: &crate::identity::PeerKey,
+        device: Option<&crate::identity::PeerKey>,
+        profile: Option<&crate::social::ContactProfile>,
+        _claim: &AdmissionClaim,
+        now: i64,
+    ) -> Result<crate::invite::AppInviteAnswer, StoreError> {
+        self.redeem_invite_with_profile(resource, code, caller, device, profile, now)
+            .await
+    }
+
+    /// the current sealing key for a hosted app, if this authority has one.
+    async fn admission_key(&self, _app: &str) -> Result<Option<AdmissionHostKey>, StoreError> {
+        Ok(None)
+    }
+
+    /// makes `key` the current generation for its app and retires the previous one. refused
+    /// as a conflict unless `key.generation` is above every earlier generation for the app.
+    async fn rotate_admission_key(
+        &self,
+        _key: &AdmissionHostKey,
+        _now_ms: i64,
+    ) -> Result<(), StoreError> {
+        Err(StoreError::NotFound)
     }
 
     /// redeem as an authenticated caller; the optional card is receipt data only.

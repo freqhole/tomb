@@ -121,8 +121,14 @@ describe("friend detail", () => {
       button(a.host, "remove friend")?.click();
       expect(idle.onRemove).toHaveBeenCalledOnce();
       expect(b.host.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe("remove this friend?");
+      const deleteChat = Array.from(b.host.querySelectorAll("label")).find(label => label.textContent?.includes("also delete our conversation"))
+        ?.querySelector("input");
+      expect(deleteChat?.checked).toBe(true);
       button(b.host, "yes, remove")?.click();
-      expect(confirming.onRemoveConfirm).toHaveBeenCalledOnce();
+      expect(confirming.onRemoveConfirm).toHaveBeenLastCalledWith({ deleteChat: true, block: false });
+      deleteChat?.click();
+      button(b.host, "yes, remove")?.click();
+      expect(confirming.onRemoveConfirm).toHaveBeenLastCalledWith({ deleteChat: false, block: false });
       expect(button(c.host, "removing")?.disabled).toBe(true);
     } finally {
       a.dispose();

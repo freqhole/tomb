@@ -107,9 +107,22 @@ async fn learn_devices(ctx: &Context, identity: &PeerKey) -> Option<Vec<PeerKey>
         }
     };
     let now = ctx.options.clock.now();
-    let carry = chat.seal.learn(identity, &devices, Vec::new(), now).await;
-    carry_all(ctx, chat, carry).await;
+    let output = chat.seal.learn(identity, &devices, Vec::new(), now).await;
+    settle_output(ctx, chat, output, now).await;
     Some(devices)
+}
+
+/// applies what a seal call opened and carries what it puts; a chat that fails to apply is a
+/// finding, the rest still go.
+async fn settle_output(
+    ctx: &Context,
+    chat: &super::chat::PeerChatOptions,
+    output: super::chat::SealOutput,
+    now: crate::social::UnixMillis,
+) {
+    if let Err(error) = super::chat::settle(ctx, chat, output, now).await {
+        ctx.finding("sealed_chat_apply_failed", error);
+    }
 }
 
 /// syncs `identity` in the background (its device set changed, or one of its devices said hello).
@@ -145,8 +158,9 @@ pub(super) async fn tick(ctx: &Context) -> Result<(), PeerError> {
     for identity in std::iter::once(ctx.key()).chain(&friends) {
         sync(ctx, identity).await;
     }
-    let carry = chat.seal.tick(ctx.options.clock.now()).await;
-    carry_all(ctx, chat, carry).await;
+    let now = ctx.options.clock.now();
+    let output = chat.seal.tick(now).await;
+    settle_output(ctx, chat, output, now).await;
     Ok(())
 }
 
@@ -256,11 +270,11 @@ async fn learn(ctx: &Context, identity: &PeerKey, bundles: Vec<Value>) -> Result
         );
     }
     let now = ctx.options.clock.now();
-    let carry = chat
+    let output = chat
         .seal
         .learn(identity, &devices, checked.accepted, now)
         .await;
-    carry_all(ctx, chat, carry).await;
+    settle_output(ctx, chat, output, now).await;
     Ok(())
 }
 

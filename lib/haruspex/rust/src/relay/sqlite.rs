@@ -1,12 +1,14 @@
 //! the relay store over sqlite (`relay_items`, `relay_slots` and `relay_forgotten`, migrations
-//! 0017, 0023, 0024 and 0025).
+//! 0017, 0023, 0024, 0025 and 0031).
 
 use async_trait::async_trait;
 use sqlx::query::Query;
 use sqlx::sqlite::SqliteArguments;
 use sqlx::{AssertSqlSafe, QueryBuilder, Row, Sqlite, SqliteConnection, SqlitePool};
 
-use super::policy::{bound_locator, check_binding, check_put, held_expiry, RelayHeld};
+use super::policy::{
+    admission_refusal, bound_locator, check_binding, check_put, held_expiry, RelayHeld,
+};
 use super::store::{
     PurgeScope, RelayItem, RelayPolicy, RelayPutResult, RelayRefusal, RelayStore, SlotBinding,
     VerifiedProof,
@@ -232,6 +234,69 @@ impl RelayStore for SqliteRelayStore {
     ) -> Result<RelayPutResult, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let result = put_in(&mut tx, item, policy, None, false).await?;
+        tx.commit().await?;
+        Ok(result)
+    }
+
+    async fn put_admission(
+        &self,
+        item: &RelayItem,
+        policy: &RelayPolicy,
+        app: &str,
+        applicant: &PeerKey,
+    ) -> Result<RelayPutResult, StoreError> {
+        let target = item.target.to_string();
+        let applicant = peer_text(applicant)?;
+        let now = item.received_at.get();
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let held = sqlx::query(
+            "SELECT admission_app, admission_applicant FROM relay_items
+             WHERE target = ? AND id = ? AND expires_at > ? AND admission_app IS NOT NULL",
+        )
+        .bind(&target)
+        .bind(&item.id)
+        .bind(now)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if let Some(row) = held {
+            let same = row.get::<String, _>("admission_app") == app
+                && row.get::<String, _>("admission_applicant") == applicant;
+            return Ok(if same {
+                RelayPutResult::Duplicate
+            } else {
+                RelayPutResult::Refused {
+                    reason: RelayRefusal::BadProof,
+                }
+            });
+        }
+        let counted = sqlx::query(
+            "SELECT COUNT(*) AS for_app,
+                    COALESCE(SUM(admission_applicant = ?), 0) AS from_applicant
+             FROM relay_items WHERE target = ? AND admission_app = ? AND expires_at > ?",
+        )
+        .bind(&applicant)
+        .bind(&target)
+        .bind(app)
+        .bind(now)
+        .fetch_one(&mut *tx)
+        .await?;
+        let count = |column: &str| usize::try_from(counted.get::<i64, _>(column)).unwrap_or(0);
+        if let Some(reason) = admission_refusal(count("for_app"), count("from_applicant")) {
+            return Ok(RelayPutResult::Refused { reason });
+        }
+        let result = put_in(&mut tx, item, policy, None, false).await?;
+        if result == RelayPutResult::Stored {
+            sqlx::query(
+                "UPDATE relay_items SET admission_app = ?, admission_applicant = ?
+                 WHERE target = ? AND id = ?",
+            )
+            .bind(app)
+            .bind(&applicant)
+            .bind(&target)
+            .bind(&item.id)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         Ok(result)
     }

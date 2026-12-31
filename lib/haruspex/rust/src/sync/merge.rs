@@ -50,7 +50,7 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
         "peer_settings" => &["audience", "relay_use", "requests", "notification_policy"],
         "chat_mute" => &["muted"],
         "chat_clear" => &["at"],
-        DEVICE_APPEARANCE => &["label", "icon"],
+        DEVICE_APPEARANCE => &["label", "icon", "app"],
         "friend_edge" | "pending_request" | "outbound_request" | "device_activity"
         | "chat_read" | "ignored_identity" | "inbox_entry_state" | JOINED_APP_KIND => &[],
         _ => return invalid,

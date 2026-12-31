@@ -71,11 +71,12 @@ export const activityBody = activityFields.extend({ ...envelope, id: peerKeyText
 export const activityEntry = z.object(activityFields.shape);
 export const appearanceBody = deviceAppearanceFields.extend({
   ...envelope, id: peerKeyText, deleted_at: z.null(), origin: peerKeyText, field_hlc: fieldHlc,
-}).refine(({ label, icon, field_hlc }) =>
-  (label !== undefined || icon !== undefined) &&
-  (label === undefined ? !("label" in field_hlc) : "label" in field_hlc) &&
-  (icon === undefined ? !("icon" in field_hlc) : "icon" in field_hlc) &&
-  Object.keys(field_hlc).every(key => key === "label" || key === "icon"));
+}).refine((record) => {
+  const fields = deviceAppearanceFields.keyof().options;
+  const clocks = Object.keys(record.field_hlc);
+  return clocks.length > 0 && clocks.every(key => fields.includes(key as never)) &&
+    fields.every(key => (record[key] === undefined) === !(key in record.field_hlc));
+});
 /** how far this identity has read one chat thread; the record id is the thread id. */
 export const chatReadFields = z.strictObject({
   upTo: z.strictObject({ at: z.int().nonnegative(), id: z.string().min(1).max(128) }),
@@ -83,6 +84,11 @@ export const chatReadFields = z.strictObject({
 export const chatReadBody = chatReadFields.extend(envelope);
 export const chatMuteFields = z.strictObject({ muted: z.boolean() });
 export const chatMuteBody = chatMuteFields.extend({
+  ...envelope, id: z.string().min(1).max(128), deleted_at: z.null(), field_hlc: fieldHlc,
+});
+/** clears one chat thread on every device up to `at`, after a removal that deleted the conversation. */
+export const chatClearFields = z.strictObject({ at: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER) });
+export const chatClearBody = chatClearFields.extend({
   ...envelope, id: z.string().min(1).max(128), deleted_at: z.null(), field_hlc: fieldHlc,
 });
 export const rawRecord = z.strictObject({

@@ -82,6 +82,11 @@ fn friend_reject_fixture_round_trips() {
 }
 
 #[test]
+fn friend_remove_fixture_round_trips() {
+    assert_round_trips("friend-remove.json");
+}
+
+#[test]
 fn heartbeat_fixture_round_trips() {
     assert_round_trips("heartbeat.json");
 }
@@ -191,6 +196,7 @@ fn every_fixture_file_is_covered_by_a_named_test() {
         "friend-accept.json",
         "friend-accept-ack.json",
         "friend-reject.json",
+        "friend-remove.json",
         "friend-request-routed.json",
         "friend-accept-routed.json",
         "friend-reject-routed.json",

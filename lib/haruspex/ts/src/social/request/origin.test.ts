@@ -12,7 +12,9 @@ import {
   friendRequestOutcomeEventToWire,
   incomingFriendRequestToWire,
 } from "../core/decision.js";
-import { evidenceId, signedOriginVerifier, statementBytes, type SocialOriginBinding } from "./origin.js";
+import {
+  evidenceId, removalStatementBytes, signedOriginVerifier, statementBytes, verifyRemoval, type SocialOriginBinding,
+} from "./origin.js";
 
 interface Subject {
   readonly kind: string;
@@ -95,4 +97,24 @@ it("never throws on proofs that are not signatures", async () => {
   for (const proof of [null, "text", 7, [], { suite: 1, value: "x" }, { suite: "", value: "x" }]) {
     expect(await signedOriginVerifier.verify(proof, subject)).toBeNull();
   }
+});
+
+it("builds the shared removal statement and takes it only from its signing device", async () => {
+  const shared = JSON.parse(readFileSync(
+    new URL("../../../../rust/fixtures/social/friend-remove-statement.json", import.meta.url), "utf8",
+  )) as { from: string; to: string; removedAt: number; statement: string };
+  const at = shared.removedAt;
+  expect(new TextDecoder().decode(removalStatementBytes(peer(shared.from), peer(shared.to), at))).toBe(shared.statement);
+  const nancy = ed25519Signer(new Uint8Array(32).fill(41));
+  const phone = ed25519Signer(new Uint8Array(32).fill(42));
+  const sluggo = peer(shared.to);
+  const sign = async (signer: typeof nancy) => signer.sign(removalStatementBytes(nancy.key, sluggo, at));
+  const own = await sign(nancy);
+  expect(await verifyRemoval(own, nancy.key, sluggo, at, nancy.key)).toBe(true);
+  expect(await verifyRemoval(own, nancy.key, sluggo, at + 1, nancy.key)).toBe(false);
+  expect(await verifyRemoval(own, nancy.key, sluggo, at, phone.key)).toBe(false);
+  const linked = { ...await sign(phone), by: phone.key };
+  expect(await verifyRemoval(linked, nancy.key, sluggo, at, phone.key)).toBe(true);
+  expect(await verifyRemoval(linked, nancy.key, sluggo, at, nancy.key)).toBe(false);
+  expect(await verifyRemoval(undefined, nancy.key, sluggo, at, nancy.key)).toBe(false);
 });

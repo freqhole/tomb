@@ -8,6 +8,7 @@ import { scopeEqual } from "../../knock/rows.js";
 import type { KnockStore } from "../../knock/types.js";
 import { encodeRequesterKnockOutcomeV1 } from "../../protocol/client/requester-knock.js";
 import type { KnockResult } from "../../peer/access.js";
+import { addressedScope, checkIntent, directText } from "../../peer/core/admission.js";
 import { replyAppAccess } from "../../peer/core/app-access.js";
 import { addressedApp, createAppData, decodeAppData } from "../../peer/core/app-data.js";
 import { createDeviceDirectory, isFriend } from "../../peer/core/devices/directory.js";
@@ -20,6 +21,7 @@ import type { Clock } from "../../peer/ports.js";
 import type { SocialStore } from "../../social/core/contracts.js";
 import { liveEdge } from "../../social/friend/edge.js";
 import { readRequestProfile, REQUEST_PROFILE_KEY } from "../../social/profile/contact-profile.js";
+import { claimOf, createAdmissionLedger, type AdmissionClaim } from "../../relay/admission/ledger.js";
 import type { Transport } from "../../transport/ports.js";
 import { castKey } from "./cast.js";
 import type { PeerSetup } from "./declared.js";
@@ -38,6 +40,8 @@ export function createFixtureResourceHost(
     excluded: new Set([...(setup.blockedResources?.[app] ?? []), ...(setup.removedResources?.[app] ?? [])].map(castKey)),
   }]));
   const appData = createAppData(clock);
+  // the host's one outcome per signed request id; a knock only ever records pending here.
+  const ledger = createAdmissionLedger<"pending">();
   async function read(peers: readonly PeerKey[]) {
     const tx = await store.begin();
     try {
@@ -64,6 +68,7 @@ export function createFixtureResourceHost(
 
   return {
     appData,
+    ledger,
     transport: {
       ...transport,
       onStream: (handler) => transport.onStream((device, stream) => handler(device, {
@@ -122,6 +127,16 @@ export function createFixtureResourceHost(
             if (!hosted || hosted.excluded.has(from) || hosted.policy.knock === "off" ||
                 (hosted.policy.knock === "friends" && !isFriend(status))) return;
             const id = request.knockId;
+            let claim: AdmissionClaim | undefined;
+            const checked = await checkIntent(request.ext, {
+              scope: addressedScope(identity, transport.self, request.ext, request.app), op: "knock",
+              role: request.scope.requestedRole, applicant: from, device,
+            }, directText(request.ext, request.message), clock.now());
+            if (checked.kind === "verified" && checked.intent.id === id) claim = claimOf(checked.intent, true);
+            else if (checked.kind !== "absent") return;
+            // one request id, one request: a changed copy under a known id is refused.
+            const held = claim && ledger.entry(claim);
+            if (claim && held && held.fingerprint !== claim.fingerprint) return;
             const existing = await knocks.getKnock(id);
             if (existing && (existing.direction !== "inbound" || existing.nodeId !== from ||
                 existing.metadata?.app !== request.app || !scopeEqual(existing.scope, request.scope) ||
@@ -133,6 +148,7 @@ export function createFixtureResourceHost(
                 createdAt: clock.now(), status: "pending", decisions: [],
                 metadata: { app: request.app, ...(profile && { [REQUEST_PROFILE_KEY]: profile }) },
               })) return;
+              if (claim) ledger.record(claim, "pending");
             }
             await stream.send(encodeWire(existing && existing.status !== "pending"
               ? encodeRequesterKnockOutcomeV1(requesterStatusReply(existing))

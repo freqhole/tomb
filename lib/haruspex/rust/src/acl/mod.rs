@@ -53,6 +53,6 @@ pub use evaluator::AclEvaluator;
 pub use resolver::RoleResolver;
 pub use scopes::{effective_scopes, ActionScope, ActionScopes, EffectiveAccess, MAX_ACTION_SCOPES};
 pub use store::{
-    AdmissionReceipt, GrantStore, Resource, ResourceHost, ResourceKnockPolicy, ResourcePolicy,
-    Role, RoleGrant, Subject,
+    AdmissionClaim, AdmissionEntry, AdmissionHostKey, AdmissionReceipt, GrantStore, Resource,
+    ResourceHost, ResourceKnockPolicy, ResourcePolicy, Role, RoleGrant, Subject,
 };

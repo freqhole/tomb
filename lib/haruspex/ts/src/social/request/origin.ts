@@ -18,6 +18,7 @@ import type { friendRequestOutcomeEventToWire, incomingFriendRequestToWire } fro
 
 export const FRIEND_REQUEST_DOMAIN = "haruspex/friend-request/v1";
 export const FRIEND_OUTCOME_DOMAIN = "haruspex/friend-outcome/v1";
+export const FRIEND_REMOVE_DOMAIN = "haruspex/friend-remove/v1";
 
 export type SocialOriginBinding =
   | {
@@ -76,6 +77,25 @@ export function statement({ kind, target, event }: SocialOriginBinding): Readonl
     request_deadline: event.request_deadline,
     profile: profile === null ? null : { name: profile.name, bio: profile.bio, accent: profile.accent },
   };
+}
+
+/** RFC 8785 bytes of the statement `from` signs when it ends the friendship with `to`. */
+export function removalStatementBytes(from: PeerKey, to: PeerKey, removedAt: number): Uint8Array {
+  return canonicalJson({ domain: FRIEND_REMOVE_DOMAIN, from, to, removed_at: removedAt });
+}
+
+/** a removal is taken only from the device that signed it, on its own stream. */
+export async function verifyRemoval(
+  proof: unknown, from: PeerKey, to: PeerKey, removedAt: number, device: PeerKey,
+  verify = verifySignature,
+): Promise<boolean> {
+  const parsed = FriendSignatureWireSchema.safeParse(proof);
+  if (!parsed.success || (parsed.data.by ?? from) !== device) return false;
+  try {
+    return await verify(device, removalStatementBytes(from, to, removedAt), parsed.data);
+  } catch {
+    return false;
+  }
 }
 
 /** an opaque id for the evidence: sha256 over the canonical json of the signature. */

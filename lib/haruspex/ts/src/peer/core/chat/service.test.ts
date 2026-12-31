@@ -370,6 +370,37 @@ it("counts direct recipient delivery and does not downgrade a read on a later ac
   }
 });
 
+it("counts delivered only when a device of the friend took every item meant for it", async () => {
+  const friend = cast.sluggo.key;
+  let refuse = "b";
+  const { world, nancy, thread } = await pairedChat({
+    seal: {
+      // a welcome then the message, per device of the friend.
+      async seal(to) {
+        return ["a", "b"].flatMap((device, at) => [0, 1].map((step) =>
+          ({ to, device, out: at * 2 + step, sealed: ciphertextFromSealed(Uint8Array.of(1)) })));
+      },
+      async acked() { return []; },
+      async open() { return { chats: [], carry: [], taken: false }; },
+    },
+    carrier: {
+      async deliver({ device, out }) {
+        return device === refuse && out % 2 === 1 ? { ok: false, reason: "no device or relay took the item" } : { ok: true, receipt: "delivered" };
+      },
+    },
+  });
+  await nancy.chat.open(friend);
+  const status = async () => (await nancy.chat.messages(thread).before(undefined, 1)).items[0].status;
+  expect(await nancy.chat.send(thread, { text: "one device took it" })).toMatchObject({ ok: true });
+  await settleScenario(world.env);
+  expect(await status()).toBe("delivered");
+  refuse = "a";
+  expect(await nancy.chat.send(thread, { text: "only the welcome went" })).toMatchObject({ ok: true });
+  await settleScenario(world.env);
+  expect(await status()).toBe("pending");
+  expect((await nancy.outbox.list({ kind: "chat-message" })).items.map(({ status }) => status)).toContain("waiting");
+});
+
 it.each(stores)("clears multiple history pages atomically and preserves local fences, sync and queued sends (%s)", async (_, createStore) => {
   let sender = cast.sluggo.key;
   let online = false;

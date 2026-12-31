@@ -173,6 +173,7 @@ describe("unsupported replies and descriptions", () => {
       "friend-accept",
       "friend-accept-ack",
       "friend-reject",
+      "friend-remove",
       "heartbeat",
       "offline-announcement",
       "hello",

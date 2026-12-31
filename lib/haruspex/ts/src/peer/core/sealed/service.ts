@@ -12,7 +12,7 @@ import { SEAL_TICKETS_FEATURE, SEAL_TICKETS_VERSION, type SealTicketsMessage } f
 import type { UnixMillis } from "../../../social/core/primitives.js";
 import { liveEdge } from "../../../social/friend/edge.js";
 import { checkTicketBundles } from "../../../social/request/tickets.js";
-import type { Ciphertext } from "../../chat.js";
+import type { Ciphertext, SealOutput } from "../../chat.js";
 import { wireItem } from "../chat/seal.js";
 import { carryAll } from "../chat/service.js";
 import type { CoreContext, Sealed } from "../context.js";
@@ -27,13 +27,16 @@ export function agreesSealed(features: FeatureMap | undefined): boolean {
 }
 
 export const MLS_KIND = "haruspex:mls";
+const NOTHING: SealOutput = { chats: [], carry: [] };
 
 export function isSealTickets(message: WireMessage | undefined): message is SealTicketsMessage {
   return message?.type === "haruspex:seal-tickets" || message?.type === "haruspex:seal-tickets-request";
 }
 
-/** the sealed service of a peer with chat; undefined without one. */
-export function createSealed(ctx: CoreContext, take: (sealed: Ciphertext) => Promise<boolean>): Sealed | undefined {
+/** the sealed service of a peer with chat; undefined without one. `settle` keeps what a seal call opened and carries its answers. */
+export function createSealed(
+  ctx: CoreContext, take: (sealed: Ciphertext) => Promise<boolean>, settle: (output: SealOutput) => Promise<void>,
+): Sealed | undefined {
   const chat = ctx.options.chat;
   if (!chat) return undefined;
   const { seal } = chat;
@@ -63,7 +66,7 @@ export function createSealed(ctx: CoreContext, take: (sealed: Ciphertext) => Pro
     if (checked.refused.length > 0) {
       ctx.emergent("seal_tickets_refused", `${checked.refused.length} ticket bundles were refused`, identity);
     }
-    await carryAll(ctx, await seal.learn?.(identity, devices, checked.accepted, now()) ?? []);
+    await settle(await seal.learn?.(identity, devices, checked.accepted, now()) ?? NOTHING);
   }
 
   /** dials `device` and says hello; closes itself after the pull timeout. */
@@ -132,7 +135,7 @@ export function createSealed(ctx: CoreContext, take: (sealed: Ciphertext) => Pro
         continue;
       }
       const work = (async () => {
-        await carryAll(ctx, await seal.learn?.(owner, devices, [], now()) ?? []);
+        await settle(await seal.learn?.(owner, devices, [], now()) ?? NOTHING);
         for (const device of await seal.lacking?.(devices) ?? []) {
           if (device === ctx.options.signer.key || device === ctx.options.transport.self) continue;
           // a device that does not answer is traded with on its next hello or the next tick.
@@ -167,7 +170,7 @@ export function createSealed(ctx: CoreContext, take: (sealed: Ciphertext) => Pro
         .filter((edge) => edge.deleted_at == null && isFriend(edge.status))
         .map((edge) => edge.peer_key as PeerKey);
       for (const identity of [ctx.key, ...friends]) await sync(identity);
-      await carryAll(ctx, await seal.tick?.(now()) ?? []);
+      await settle(await seal.tick?.(now()) ?? NOTHING);
     },
     async receive({ kind, payload, suite, slot }) {
       const bytes = fromBase64url(payload);

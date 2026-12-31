@@ -8,7 +8,7 @@ import { JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
 import { parseHlc } from "./hlc.js";
 import type { SyncRecord } from "./merge.js";
 import {
-  activityBody, appearanceBody, chatMuteBody, chatReadBody, inboxEntryBody, joinedAppRecord, MAX_SYNC_BYTES, profileBody, rawRecord, settingsBody,
+  activityBody, appearanceBody, chatClearBody, chatMuteBody, chatReadBody, inboxEntryBody, joinedAppRecord, MAX_SYNC_BYTES, profileBody, rawRecord, settingsBody,
   type activityFields, type DEVICE_PLATFORMS,
 } from "./schema.js";
 
@@ -57,6 +57,7 @@ export function toSocialSyncRecord(row: SyncRecord, local?: SocialSyncRecord): S
     case JOINED_APP_KIND:
     case "chat_read": return;
     case "chat_mute": return;
+    case "chat_clear": return;
     case "friend_edge": {
       const edge = local?.kind === "friend_edge" ? local.record : undefined;
       // the label clocks come from the synced record alone: an older record without them states its whole list.
@@ -131,6 +132,12 @@ export function parseSyncRecord(raw: unknown): SyncRecord | undefined {
     return mute.success && Object.values(mute.data.field_hlc).every((stamp) =>
       peerKeyText.safeParse(parseHlc(stamp)?.[2]).success) && Boolean(mute.data.field_hlc.muted)
       ? { kind: data.kind, record: mute.data } : undefined;
+  }
+  if (data.kind === "chat_clear") {
+    const clear = chatClearBody.safeParse(data.record);
+    return clear.success && Object.values(clear.data.field_hlc).every((stamp) =>
+      peerKeyText.safeParse(parseHlc(stamp)?.[2]).success) && Boolean(clear.data.field_hlc.at)
+      ? { kind: data.kind, record: clear.data } : undefined;
   }
   if (data.kind === "inbox_entry_state") {
     const state = inboxEntryBody.safeParse(data.record);

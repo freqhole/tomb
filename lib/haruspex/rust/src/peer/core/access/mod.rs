@@ -4,6 +4,7 @@
 mod admin;
 mod app_data;
 mod consent;
+mod intent;
 mod invites;
 pub(super) mod joined_apps;
 mod knocks;

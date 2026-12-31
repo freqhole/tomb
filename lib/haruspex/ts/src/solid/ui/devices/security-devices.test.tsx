@@ -55,11 +55,14 @@ it("summarizes activity, apps and sightings, and keeps the link action", () => {
       id: "laptop", name: "laptop", current: true,
       lastActive: { label: "just now", dateTime: "2026-12-22T11:59:00Z" },
       app: { name: "freqhole", version: "0.3.32" },
+      appLabel: { name: "haruspex", host: "example.com:5173" },
       seenBy: ["home", "studio", "club", "garden", "shed"].map((label, index) => ({ label, dateTime: index === 4 ? "2026-12-22T11:59:00Z" : "2026-12-22T11:58:00Z" })),
     },
-    { id: "phone", name: "phone", lastSeen: { label: "yesterday", dateTime: "2026-12-21" } },
+    { id: "phone", name: "phone", lastSeen: { label: "yesterday", dateTime: "2026-12-21" }, appLabel: { name: "net.freqhole.necropolis" } },
     { id: "tablet", name: "tablet" },
   ]} />);
+  expect(text()).toContain("haruspex on example.com:5173");
+  expect(text()).toContain("net.freqhole.necropolis");
   expect(text()).toContain("last seen yesterday");
   expect(text()).toContain("not seen yet");
   expect(text()).toContain("last active 1 minute ago");
@@ -69,6 +72,7 @@ it("summarizes activity, apps and sightings, and keeps the link action", () => {
   expect(text()).toContain("this device");
   expect(host.querySelector("time")?.dateTime).toBe("2026-12-22T11:59:00Z");
   expect(text()).toContain("app freqhole 0.3.32");
+  expect(text()).toContain("haruspex on example.com:5173");
   const details = host.querySelector("details")!;
   expect(details.open).toBe(false);
   expect(details.querySelector("summary")?.textContent?.replace(/[\u2068\u2069]/g, "")).toBe("seen by 5 relays, most recently 1 minute ago");

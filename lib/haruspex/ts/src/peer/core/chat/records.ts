@@ -16,7 +16,7 @@ import { RecordIdSchema } from "../../../social/core/primitives.js";
 import { SocialStoreError } from "../../../social/core/store-error.js";
 import type { PeerKey } from "../../../identity/index.js";
 import {
-  CHAT_CONTENT_TYPE, ciphertextFromSealed, type ChatCarrierEnvelope, type ChatCursor, type ChatMessageStatus,
+  CHAT_CONTENT_TYPE, FRIENDSHIP_CONTENT_TYPE, ciphertextFromSealed, type ChatCarrierEnvelope, type ChatCursor, type ChatMessageStatus,
   type StoredChatMessage,
 } from "../../chat.js";
 import { ChatMessageStatusSchema } from "../../codegen/schema.js";
@@ -237,18 +237,20 @@ export function findRecord(tx: SocialTransaction, thread: string, id: string) {
 }
 
 export async function findMessage(tx: SocialTransaction, thread: string, id: string): Promise<StoredChatMessage | undefined> {
-  return (await findRecord(tx, thread, id))?.message;
+  const message = (await findRecord(tx, thread, id))?.message;
+  return message?.contentType === CHAT_CONTENT_TYPE ? message : undefined;
 }
 
 export async function latestVisible(tx: SocialTransaction, thread: string) {
-  const record = await latestRecord(tx, thread, ({ message }) => !message.deleted);
+  const record = await latestRecord(tx, thread, ({ message }) => !message.deleted && message.contentType === CHAT_CONTENT_TYPE);
   if (record) return projectMessage(tx, record.message, await recipientRead(tx, thread));
 }
 
-export async function clearHistory(tx: SocialTransaction, thread: string, now: number): Promise<string[]> {
+/** hides every message, or only those sent at or before `until`. */
+export async function clearHistory(tx: SocialTransaction, thread: string, now: number, until?: number): Promise<string[]> {
   const changed: string[] = [];
   for await (const record of historyRecords(tx, thread)) {
-    if (!hide(record, now)) continue;
+    if ((until !== undefined && record.message.sentAt > until) || !hide(record, now)) continue;
     if (!await replaceMessage(tx, record)) throw new Error("chat message disappeared during clear");
     changed.push(record.message.id);
   }
@@ -260,6 +262,17 @@ export async function clearHistory(tx: SocialTransaction, thread: string, now: n
     if (removeReplies(marks, thread) || reactions) await putMarks(tx, row.id, marks, row, now);
   }
   return changed;
+}
+
+/**
+ * a quiet local line (`ended` or `again`) in `thread`, only when the conversation still shows
+ * something and its last line is not already this one. false when nothing was written.
+ */
+export async function putFriendshipLine(tx: SocialTransaction, thread: string, author: PeerKey, id: string,
+  text: "ended" | "again", at: number): Promise<boolean> {
+  const last = await latestRecord(tx, thread, ({ message }) => !message.deleted);
+  if (!last || (last.message.contentType === FRIENDSHIP_CONTENT_TYPE && last.message.text === text)) return false;
+  return putMessage(tx, { nonce: id, message: { id, threadId: thread, author, sentAt: at, text, contentType: FRIENDSHIP_CONTENT_TYPE } });
 }
 
 export async function rememberQuote(tx: SocialTransaction, thread: string, message: string,

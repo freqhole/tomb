@@ -21,8 +21,7 @@
 //! remove consumers first, then `pub mod relay;`, this folder, the surface list and the tables
 //! of migrations 0017 and 0023 (by a new migration that drops them).
 
-#[cfg(feature = "seal")]
-#[allow(dead_code)] // headless only until the admission review gate clears
+#[allow(dead_code)] // the sealed relay leg stays off until the admission review gate clears
 pub(crate) mod admission;
 mod header;
 mod hub;

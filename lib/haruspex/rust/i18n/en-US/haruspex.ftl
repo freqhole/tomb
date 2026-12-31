@@ -382,6 +382,7 @@ friends-detail-remove-confirm-title = remove this friend?
 friends-detail-remove-confirm-detail = they will no longer see your presence or reach you directly. you can add them again later.
 friends-detail-also-block = also block
 friends-detail-remove-confirm = yes, remove
+friends-detail-also-delete-chat = also delete our conversation
 friends-detail-removing = removing
 friends-menu-profile = view profile
 friends-menu-start-conversation = start conversation
@@ -707,6 +708,8 @@ chat-edited-count =
        *[other] edited { $count } times
     }
 chat-deleted = message deleted
+chat-friendship-ended = you're no longer friends
+chat-friendship-again = you're friends again
 chat-quote-missing = original message not here yet
 chat-quote-deleted = original message deleted
 chat-jump-to-quote = go to the message from { $name }
@@ -1275,6 +1278,7 @@ devices-conflict-badge = device conflict
 devices-conflict-detail = this device and another disagree about who may remove whom. it shares nothing until a device you trust resolves it.
 devices-activity-last-active = last active { $when }
 devices-activity-app = app { $name } { $version }
+devices-app-on-host = { $name } on { $host }
 devices-activity-removed = removed devices
 date-just-now = just now
 date-today-at = today at { $time }

@@ -71,6 +71,9 @@ function makePeer() {
       addFriendCalls.push(key);
       return { ok: true };
     },
+    async manageFriend() {
+      return { ok: true };
+    },
     profile: {
       async update(patch) {
         profileUpdates.push(patch);

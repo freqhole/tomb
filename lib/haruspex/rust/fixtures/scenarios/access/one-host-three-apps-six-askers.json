@@ -1,0 +1,54 @@
+{
+  "name": "one-host-three-apps-six-askers",
+  "cast": ["nancy", "sluggo", "fritzi", "butch", "irma", "rollo"],
+  "peers": {
+    "nancy": {
+      "knows": ["sluggo", "fritzi", "butch", "irma"],
+      "resourcePolicies": {
+        "wall": {"v": 1, "knock": "anyone", "memberInvites": false},
+        "garden": {"v": 1, "knock": "friends", "memberInvites": false},
+        "jukebox": {"v": 1, "knock": "off", "memberInvites": false}
+      },
+      "blockedResources": {"wall": ["butch"]},
+      "removedResources": {"garden": ["irma"]}
+    }
+  },
+  "steps": [
+    {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+    {"peer":"nancy","do":"addFriend","args":{"to":"fritzi"}},
+    {"settle":true},
+    {"peer":"sluggo","do":"acceptRequest","args":{"from":"nancy"}},
+    {"peer":"fritzi","do":"acceptRequest","args":{"from":"nancy"}},
+    {"settle":true},
+    {"peer":"sluggo","do":"knock","args":{"to":"nancy","app":"wall","scope":{"kind":"resource","resourceId":"wall","requestedRole":"member"}}},
+    {"peer":"fritzi","do":"knock","args":{"to":"nancy","app":"garden","scope":{"kind":"resource","resourceId":"garden","requestedRole":"viewer"}}},
+    {"settle":true},
+    {"peer":"nancy","expect":{"access":{"knocksIn":["pending","pending"]}}},
+    {"peer":"nancy","do":"answerKnock","args":{"app":"garden","decision":"deny"}},
+    {"settle":true},
+    {"peer":"nancy","do":"answerKnock","args":{"app":"wall","decision":"accept","role":"member"}},
+    {"settle":true},
+    {"peer":"butch","do":"probeKnock","args":{"to":"nancy","app":"wall","wireId":"blocked-wall","scope":{"kind":"resource","resourceId":"wall","requestedRole":"viewer"}}},
+    {"peer":"butch","expect":{"probe":{"replies":0},"access":{"knocksOut":{"$length":0}}}},
+    {"peer":"irma","do":"probeKnock","args":{"to":"nancy","app":"garden","wireId":"removed-garden","scope":{"kind":"resource","resourceId":"garden","requestedRole":"viewer"}}},
+    {"peer":"irma","expect":{"probe":{"replies":0}}},
+    {"peer":"rollo","do":"probeKnock","args":{"to":"nancy","app":"wall","wireId":"unknown-wall","scope":{"kind":"resource","resourceId":"wall","requestedRole":"viewer"}}},
+    {"peer":"rollo","expect":{"probe":{"replies":0},"access":{"knocksOut":{"$length":0}}}},
+    {"peer":"sluggo","do":"probeKnock","args":{"to":"nancy","app":"jukebox","wireId":"closed-jukebox","scope":{"kind":"resource","resourceId":"jukebox","requestedRole":"viewer"}}},
+    {"peer":"sluggo","expect":{"probe":{"replies":0}}},
+    {"peer":"butch","do":"probeKnock","args":{"to":"nancy","app":"garden","wireId":"not-friend-garden","scope":{"kind":"resource","resourceId":"garden","requestedRole":"viewer"}}},
+    {"peer":"butch","expect":{"probe":{"replies":0}}},
+    {"peer":"irma","do":"knock","args":{"to":"nancy","app":"wall","scope":{"kind":"resource","resourceId":"wall","requestedRole":"viewer"}}},
+    {"settle":true},
+    {"peer":"irma","expect":{"access":{"knocksOut":["pending"],"inboxOutcomes":0}}},
+    {"peer":"nancy","do":"answerKnock","args":{"app":"wall","decision":"accept"}},
+    {"settle":true},
+    {"peer":"sluggo","expect":{"access":{"knocksOut":["accepted"],"inboxOutcomes":1}}},
+    {"peer":"fritzi","expect":{"access":{"knocksOut":["denied"],"inboxOutcomes":1}}},
+    {"peer":"irma","expect":{"access":{"knocksOut":["accepted"],"inboxOutcomes":1},"friends":{"$length":0}}},
+    {"peer":"butch","expect":{"access":{"inboxOutcomes":0},"friends":{"$length":0}}},
+    {"peer":"rollo","expect":{"access":{"inboxOutcomes":0},"friends":{"$length":0}}},
+    {"peer":"nancy","expect":{"access":{"resourceRoles":{"wall":{"sluggo":"member","irma":"viewer"}},"knocksIn":["accepted","denied","accepted"],"inboxKnocks":0}}},
+    {"peer":"nancy","expect":{"access":{"knocksIn":{"$length":3}}}}
+  ]
+}

@@ -707,9 +707,25 @@ impl Context {
         Ok(list)
     }
 
+    /// records that this device is in use now and which app it runs.
     pub(super) async fn write_activity(&self) -> Result<SyncRecord, PeerError> {
         let _state = self.state.lock().await;
         let now = self.options.clock.now();
+        if let Some(app) = self.sync_options().and_then(|options| options.app.clone()) {
+            let look = DeviceAppearance {
+                app: Some(app),
+                ..Default::default()
+            };
+            // a malformed app from the host must not stop the activity entry.
+            if !look.valid() {
+                self.finding("device_app_invalid", "the app this device runs is invalid");
+            } else if let Err(error) = self
+                .write_device_appearance(self.options.signer.key(), look)
+                .await
+            {
+                self.finding("device_app_invalid", error);
+            }
+        }
         let device = self
             .options
             .signer

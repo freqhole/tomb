@@ -15,7 +15,7 @@ import {
   type FriendRequestOutcomeEvent,
   type IncomingFriendRequest,
 } from "../../social/core/decision.js";
-import { statementBytes, type SocialOriginBinding } from "../../social/request/origin.js";
+import { removalStatementBytes, statementBytes, type SocialOriginBinding } from "../../social/request/origin.js";
 
 export interface FriendProof {
   readonly signature: FriendSignature;
@@ -99,13 +99,16 @@ export function bindingFor(
       };
 }
 
-/** signs a friend request or outcome for `to` as `signer`; any other message passes unchanged. */
+/** signs a friend request, outcome or removal for `to` as `signer`; any other message passes unchanged. */
 export async function signed(
   signer: Signer,
   to: PeerKey,
   message: CoreMessage,
   now: number,
 ): Promise<CoreMessage> {
+  if (message.type === "friend-remove") {
+    return { ...message, signature: await signer.sign(removalStatementBytes(signer.key, to, message.removedAt)) };
+  }
   if (!isFriendMessage(message)) return message;
   const binding = bindingFor(signer.key, to, message, now);
   return binding === undefined ? message : { ...message, signature: await signer.sign(statementBytes(binding)) };

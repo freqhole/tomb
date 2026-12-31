@@ -10,6 +10,8 @@ import type { ChatDeletion, ChatEdited, ChatMessageStatus } from "./codegen/sche
 export type { ChatMessageStatus } from "./codegen/schema.js";
 
 export const CHAT_CONTENT_TYPE = "haruspex:chat";
+/** a quiet local line about the friendship (`ended` or `again`); never sent, edited or exported. */
+export const FRIENDSHIP_CONTENT_TYPE = "haruspex:friendship";
 export const CHAT_EDIT_MAX = 10;
 export const CHAT_EXT_MAX = 2 * 1024;
 
@@ -28,7 +30,7 @@ export interface StoredChatMessage {
   readonly author: PeerKey;
   readonly sentAt: number;
   readonly text: string;
-  readonly contentType: typeof CHAT_CONTENT_TYPE;
+  readonly contentType: typeof CHAT_CONTENT_TYPE | typeof FRIENDSHIP_CONTENT_TYPE;
   /** app data the sender attached, bounded to `CHAT_EXT_MAX` bytes. */
   readonly ext?: Readonly<Record<string, unknown>>;
   readonly reply?: { readonly to: string; readonly state?: "held" | "missing" | "deleted"; readonly quote?: string };
@@ -183,12 +185,19 @@ export interface OpenedChat {
 }
 
 /**
- * what opening one item gave: the chat messages in it, the items the seal answers with, and
- * whether the item is done with (processed or refused for good) so a relay may let it go.
+ * what a seal call gave: the chat messages it opened (an item kept earlier may become readable
+ * with a later item or a device change) and the items the seal answers with.
  */
-export interface OpenedItem {
+export interface SealOutput {
   readonly chats: readonly OpenedChat[];
   readonly carry: readonly ChatCarrierEnvelope[];
+}
+
+/**
+ * what opening one item gave, and whether the device has it for good: processed, refused for
+ * good, or durably kept to open later. a taken item is acknowledged, so a relay or sender lets it go.
+ */
+export interface OpenedItem extends SealOutput {
   readonly taken: boolean;
 }
 
@@ -211,7 +220,8 @@ export interface SealedThread {
 }
 
 /**
- * the seam between chat and a seal: plaintext goes only into `seal` and comes only out of `open`.
+ * the seam between chat and a seal: plaintext goes only into `seal` and comes only out of a
+ * `SealOutput` (`open`, `learn`, `tick`).
  * without one configured, `open` and `send` answer `unavailable` and chat never falls back. the
  * optional methods are the ticket exchange and the manager's clock, which a seal without tickets
  * does not have.
@@ -225,19 +235,23 @@ export interface SealPort {
   seal(to: PeerKey, contentType: string, body: Uint8Array, now: number): Promise<readonly ChatCarrierEnvelope[]>;
   /** how the carrier took item `out` (a reason when it could not); answers items released by it. */
   acked(out: number, receipt: CarrierReceipt | { readonly reason: string }, now: number): Promise<readonly ChatCarrierEnvelope[]>;
-  /** opens one item; no chats when it is not (yet) readable, a duplicate, or not for this device. */
+  /**
+   * opens one item; no chats when it is not (yet) readable, a duplicate, or not for this device.
+   * an item kept to open later is taken once its keeping is stored, and its chats come out of a
+   * later call, once.
+   */
   open(sealed: Ciphertext, now: number): Promise<OpenedItem>;
   /** this device's ticket bundles to offer a peer, as json. */
   offer?(now: number): Promise<readonly unknown[]>;
   /**
    * `identity`'s active devices and the bundles that passed the carrier check; answers the items
-   * the change makes (a device added or removed).
+   * the change makes (a device added or removed) and the kept items it made readable.
    */
-  learn?(identity: PeerKey, devices: readonly PeerKey[], bundles: readonly unknown[], now: number): Promise<readonly ChatCarrierEnvelope[]>;
+  learn?(identity: PeerKey, devices: readonly PeerKey[], bundles: readonly unknown[], now: number): Promise<SealOutput>;
   /** the devices among `devices` this seal holds no tickets of. */
   lacking?(devices: readonly PeerKey[]): Promise<readonly PeerKey[]>;
   /** the manager's clock work (rotation, refill, expiry, retries); answers items to carry. */
-  tick?(now: number): Promise<readonly ChatCarrierEnvelope[]>;
+  tick?(now: number): Promise<SealOutput>;
   /** the sealed threads, one per friend. */
   threads?(): Promise<readonly SealedThread[]>;
 }

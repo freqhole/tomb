@@ -73,6 +73,7 @@ impl PreparedItem {
             slot: self.slot.clone(),
             app: self.app.clone(),
             proof: self.proof.clone(),
+            admission: None,
         })
     }
 }

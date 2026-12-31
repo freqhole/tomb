@@ -37,6 +37,10 @@ function derived(domain: string, left: string, right: string): string {
 
 export const id = (sender: PeerKey, nonce: string): string => derived("haruspex/chat-id/v1", sender, nonce);
 
+/** the id of a local friendship line: one per thread, line and moment. */
+export const friendshipId = (thread: string, text: string, at: number): string =>
+  derived("haruspex/chat-friendship/v1", thread, `${text}:${at}`);
+
 export function pairThread(a: PeerKey, b: PeerKey): string {
   const [first, second] = a <= b ? [a, b] : [b, a];
   return derived("haruspex/chat-thread/v1", first, second);

@@ -751,6 +751,20 @@ impl Runtime {
         }
     }
 
+    /// a cast member by name, or a peer key.
+    fn find_peer(&self, text: &str) -> Result<Option<PeerKey>, String> {
+        let roster = self
+            .options
+            .cast
+            .read()
+            .map_err(|error| error.to_string())?;
+        Ok(roster
+            .values()
+            .find(|member| member.name.eq_ignore_ascii_case(text))
+            .map(|member| member.key.clone())
+            .or_else(|| PeerKey::parse(text).ok()))
+    }
+
     async fn command(&mut self, thread: &str, author: &PeerKey, text: &str) -> Result<(), String> {
         if self.closed.load(Ordering::SeqCst) {
             return Ok(());
@@ -1124,25 +1138,8 @@ impl Runtime {
                 )
             }
             "/send-request" if args.len() == 1 => {
-                let target = {
-                    let roster = self
-                        .options
-                        .cast
-                        .read()
-                        .map_err(|error| error.to_string())?;
-                    roster
-                        .values()
-                        .find(|member| member.name.eq_ignore_ascii_case(args[0]))
-                        .map(|member| member.key.clone())
-                };
-                let target = match target {
-                    Some(target) => target,
-                    None => match PeerKey::parse(args[0]) {
-                        Ok(target) => target,
-                        Err(_) => {
-                            return Ok(self.reply("i couldn't find that cast member or peer key."))
-                        }
-                    },
+                let Some(target) = self.find_peer(args[0])? else {
+                    return Ok(self.reply("i couldn't find that cast member or peer key."));
                 };
                 self.peer
                     .add_friend(target.clone(), None)
@@ -1151,6 +1148,28 @@ impl Runtime {
                 format!(
                     "i sent a friend request to {}.",
                     target.canonical_text().map_err(|error| error.to_string())?
+                )
+            }
+            "/unfriend" | "/block"
+                if args.len() == 1 || (name == "/unfriend" && args.get(1) == Some(&"keep")) =>
+            {
+                let Some(target) = self.find_peer(args[0])? else {
+                    return Ok(self.reply("i couldn't find that cast member or peer key."));
+                };
+                let done = if name == "/block" {
+                    self.peer.block(&target).await
+                } else {
+                    self.peer.remove_friend(&target, args.len() == 1).await
+                };
+                done.map_err(|error| error.to_string())?;
+                format!(
+                    "i {} {}.",
+                    if name == "/block" {
+                        "blocked"
+                    } else {
+                        "unfriended"
+                    },
+                    args[0]
                 )
             }
             "/state" if args.is_empty() => {

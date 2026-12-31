@@ -48,11 +48,24 @@ type ExtVersions = BTreeMap<String, u64>;
 pub struct FriendHostedApp {
     pub id: String,
     pub name: String,
+    /// the authority's sealing evidence for this app, opaque; checked against the friend and app
+    /// before any use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admission: Option<String>,
 }
 
 impl FriendHostedApp {
     fn valid(&self) -> bool {
-        !self.id.is_empty() && self.id.len() <= 256 && !self.name.is_empty()
+        !self.id.is_empty()
+            && self.id.len() <= 256
+            && !self.name.is_empty()
+            && self.admission.as_ref().is_none_or(|admission| {
+                !admission.is_empty()
+                    && admission.len() <= crate::relay::admission::offer::MAX_OFFER_CHARS
+                    && admission
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+            })
     }
 }
 
@@ -555,9 +568,11 @@ impl Context {
             {
                 continue;
             }
+            let admission = self.admission_offer(&entry.app).await;
             let app = FriendHostedApp {
                 id: entry.app,
                 name: entry.name,
+                admission,
             };
             if app.valid()
                 && host

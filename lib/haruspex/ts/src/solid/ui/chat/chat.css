@@ -33,6 +33,13 @@
   text-transform: lowercase;
 }
 .hx-chat-messages__unread::before, .hx-chat-messages__unread::after { background: var(--hx-accent); }
+/* a quiet local line about the friendship: centered, muted, never a bubble. */
+.hx-chat-messages__notice {
+  margin-block: var(--hx-space-2);
+  color: var(--hx-text-muted);
+  font-size: var(--hx-type-small);
+  text-align: center;
+}
 .hx-chat-messages ol { display: grid; margin: 0; padding: 0; list-style: none; }
 .hx-chat-messages__message {
   --hx-chat-avatar: 2rem;

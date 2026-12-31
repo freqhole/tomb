@@ -27,7 +27,7 @@
     { "peer": "nancy", "do": "sendSealed", "args": { "to": "sluggo", "nonce": "00000000000000000000000000000004", "text": "blocked" } },
     { "peer": "sluggo", "expect": { "chat": {
       "threads": [{ "id": "f329d1fc20ad25a4c352ada30c1ad751", "unread": 3 }],
-      "events": { "$length": 3 },
+      "events": { "$length": 4 },
       "wire": { "plaintext": false }
     } } }
   ]

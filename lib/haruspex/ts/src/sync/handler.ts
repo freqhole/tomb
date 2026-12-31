@@ -1,4 +1,5 @@
 import type { DeviceOp, DeviceOptions } from "../devices/ops.js";
+import type { DeviceApp } from "../devices/schema.js";
 import { deriveDeviceSet, hasDeviceOpProof, MAX_DEVICE_HISTORY } from "../devices/replay/index.js";
 import { admitDeviceOps } from "../devices/store.js";
 import type { PeerKey } from "../identity/index.js";
@@ -17,6 +18,8 @@ export interface DeviceSyncOptions {
   readonly siblings?: readonly PeerKey[];
   /** the coarse platform kept in this device's activity entry; "other" when absent. */
   readonly platform?: DevicePlatform;
+  /** the app this device runs, kept in its own private appearance for its siblings; see `deviceAppFields`. */
+  readonly app?: DeviceApp;
 }
 
 export type SyncFinding = { peer: PeerKey } & SyncItem & (

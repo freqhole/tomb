@@ -7,7 +7,7 @@ import { decodeRequesterKnockOutcomeV1, encodeRequesterKnockOutcomeV1 } from "..
 import { WireKnockScopeSchema } from "../../protocol/schema.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import { liveEdge } from "../../social/friend/edge.js";
-import { readRequestProfile, REQUEST_PROFILE_KEY } from "../../social/profile/contact-profile.js";
+import { readRequestProfile, REQUEST_PROFILE_KEY, type ContactProfile } from "../../social/profile/contact-profile.js";
 import { validRequestIntro } from "../../social/request/wire.js";
 import type { KnockFailure, KnockService, PeerAccess } from "../access.js";
 import type { CoreContext } from "./context.js";
@@ -16,6 +16,7 @@ import { isFriend } from "./devices/directory.js";
 import { appRequestProof } from "./invites.js";
 import { requestProfile } from "./profile/index.js";
 import { decodeWire, encodeWire } from "./relay/session.js";
+import { signIntent, STORED_CARD, STORED_INTENT, storedRequest } from "./admission.js";
 import { acceptAppAccess } from "./app-access.js";
 import { appPeerAllowed } from "./reachability/inbound.js";
 
@@ -76,7 +77,7 @@ export function createKnocks(ctx: CoreContext): KnockService {
       await stream.send(encodeWire({
         type: "knock-request", v: 1, nodeId: ctx.key, knockId: request.knockId,
         message: request.message ?? "", scope, app: request.app,
-        ext: request.app === undefined ? undefined : await requestProfile(ctx, authority),
+        ext: request.app === undefined ? undefined : await appRequestExt(authority, request.knockId),
         authority: request.app === undefined ? undefined : await appRequestProof(ctx),
       }));
       for await (const frame of stream.frames()) {
@@ -96,6 +97,26 @@ export function createKnocks(ctx: CoreContext): KnockService {
       cancel();
       stream.close();
     }
+  }
+
+  // an app knock resends the card and signed intent fixed when it was created, so every retry is
+  // the same signed request; an older row or one this device cannot resend keeps the plain card.
+  async function appRequestExt(authority: PeerKey, knockId: string) {
+    const held = await store?.getKnock(knockId);
+    const stored = held?.direction === "outbound" && held.nodeId === authority
+      ? storedRequest(ctx.options.signer.key, ctx.clock.now(), held.metadata) : undefined;
+    return stored ?? await requestProfile(ctx, authority);
+  }
+
+  async function signedKnock(to: PeerKey, knockId: string, scope: KnockScope, message: string, app: string) {
+    const card = (await requestProfile(ctx, to))?.[REQUEST_PROFILE_KEY] as ContactProfile | undefined;
+    const wire = WireKnockScopeSchema.parse(scope);
+    const intent = await signIntent(ctx.key, ctx.options.signer, ctx.clock.now(), {
+      id: knockId, authority: to, app, op: "knock",
+      ...(wire.kind === "resource" && wire.requestedRole !== undefined && { role: wire.requestedRole }),
+      card, message,
+    });
+    return intent === undefined ? undefined : { [STORED_CARD]: card ?? null, [STORED_INTENT]: intent };
   }
 
   const transport: KnockTransport = {
@@ -126,8 +147,11 @@ export function createKnocks(ctx: CoreContext): KnockService {
       if (pending.length >= PENDING_LIMIT || pending.filter(({ nodeId }) => nodeId === to).length >= PER_PEER_LIMIT) {
         return failure("refused", "outbound knock limit reached");
       }
-      const { record, deliveryAck } = await sendKnock(store, transport, to,
-        { knockId: ctx.ids.next("knock"), scope, message, ...(app === undefined ? {} : { app }) }, ctx.clock.now());
+      const knockId = ctx.ids.next("knock");
+      const metadata = app === undefined ? undefined : await signedKnock(to, knockId, scope, message, app);
+      const { record, deliveryAck } = await sendKnock(store, transport, to, {
+        knockId, scope, message, ...(app === undefined ? {} : { app }), ...(metadata && { metadata }),
+      }, ctx.clock.now());
       changed();
       return deliveryAck ? { ok: true as const, value: record.id } : failure("unreachable", "knock pending without acknowledgement");
     } catch (error) {

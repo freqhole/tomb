@@ -23,7 +23,7 @@ export interface ChatMessageListProps extends ChatMessageRowOptions, ChatReactio
 
 export function ChatMessageList(props: ChatMessageListProps) {
   const t = useT();
-  const messages = createMemo(() => flattenMessageDays(props.groups));
+  const messages = createMemo(() => flattenMessageDays(props.groups).filter(message => !message.notice));
   const receipts = createMemo(() => placeReadReceipts(messages()));
   const delivery = createMemo(() => placeDelivery(messages()));
   const newestOwn = createMemo(() => newestOwnId(messages()));
@@ -45,7 +45,7 @@ export function ChatMessageList(props: ChatMessageListProps) {
                       <Show when={props.unreadBeforeId === message.id}>
                         <li class="hx-chat-messages__unread">{props.unreadLabel}</li>
                       </Show>
-                      <ChatMessageRow
+                      <Show when={message.notice} fallback={<ChatMessageRow
                         {...props}
                         element="li"
                         message={message}
@@ -57,7 +57,11 @@ export function ChatMessageList(props: ChatMessageListProps) {
                         onOpenReactions={reactions.open()}
                         onJumpTo={message.reply && loaded().has(message.reply.id) ? jump.flash : undefined}
                         flash={jump.id() === message.id}
-                      />
+                      />}>
+                        {notice => <li class="hx-chat-messages__notice" role="note">
+                          {t(notice() === "ended" ? "chat-friendship-ended" : "chat-friendship-again")}
+                        </li>}
+                      </Show>
                     </>
                   )}
                 </For>

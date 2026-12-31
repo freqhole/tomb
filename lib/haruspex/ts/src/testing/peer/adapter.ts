@@ -190,7 +190,8 @@ export function createScenarioPeer<Name extends CastAddress>(
           const target = keyOf(args.peer);
           if (target === undefined) return { ok: false, error: "unknown peer for peer" };
           if (command === "unblock") return commandResult(await peer.unblock(target));
-          return commandResult(await peer.manageFriend(target, command === "block" ? "block" : "remove"));
+          if (command === "block") return commandResult(await peer.manageFriend(target, "block"));
+          return commandResult(await peer.manageFriend(target, "remove", args.deleteConversation === false ? "keep-chat" : undefined));
         }
         case "setAlias":
         case "addTag":

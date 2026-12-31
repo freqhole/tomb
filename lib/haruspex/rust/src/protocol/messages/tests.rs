@@ -395,7 +395,7 @@ fn core_types_have_one_maximum_version() {
     assert_eq!(CORE_MESSAGE_TYPES.len(), 22);
     assert_eq!(MAX_V, 1);
     let unique: std::collections::HashSet<_> = CORE_MESSAGE_TYPES.iter().collect();
-    assert_eq!(unique.len(), 21);
+    assert_eq!(unique.len(), 22);
 }
 
 #[test]

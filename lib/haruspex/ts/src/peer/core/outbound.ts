@@ -34,7 +34,9 @@ export type CommandResult = DeviceChangeResult | {
 export type CoreCommand =
   | { kind: "addFriend"; peer: PeerKey; introduction?: string }
   | { kind: "respondToRequest"; requestId: string; action: FriendRequestAction }
-  | { kind: "block" | "remove" | "unblock"; peer: PeerKey }
+  | { kind: "block" | "unblock"; peer: PeerKey }
+  /** `keepChat` keeps the conversation with a line saying where the friendship ended; otherwise it is deleted on every device. */
+  | { kind: "remove"; peer: PeerKey; keepChat?: boolean }
   | { kind: "setAlias"; peer: PeerKey; alias: string | null }
   | { kind: "addTag" | "removeTag"; peer: PeerKey; tag: string }
   | { kind: "setPresenceAudience"; audience: PresenceAudience }
@@ -133,6 +135,35 @@ export function registerFriendOutbox(ctx: CoreContext): void {
   });
 }
 
+const REMOVE_OUTBOX = "friend-remove";
+
+/** now, when `peer` is still a friend that a removal or block should tell. */
+async function removalTime(ctx: CoreContext, peer: PeerKey): Promise<number | undefined> {
+  return isFriend(liveEdge(await ctx.read([peer]), peer)?.status) ? ctx.clock.now() : undefined;
+}
+
+/** a friend should only ever hear of a removal it can still act on. */
+export function registerFriendRemoveOutbox(ctx: CoreContext): void {
+  ctx.outbox.register(REMOVE_OUTBOX, {
+    async send(item) {
+      const removedAt = /^\d+$/.test(item.payloadRef) ? Number(item.payloadRef) : NaN;
+      if (!Number.isSafeInteger(removedAt) || await removalTime(ctx, item.target) !== undefined) return { status: "cancelled" };
+      const delivery = await ctx.send(item.target, { type: REMOVE_OUTBOX, v: 1, fromNodeId: ctx.key, removedAt });
+      return delivery === "direct" ? { status: "accepted" } : { status: "retry", reason: OUTBOX_UNREACHABLE };
+    },
+  });
+}
+
+/** ends the conversation with a friend that was just removed or blocked, and queues the signed notice telling them. */
+async function endFriendship(ctx: CoreContext, peer: PeerKey, removedAt: number | undefined, keepChat: boolean): Promise<void> {
+  if (removedAt === undefined) return;
+  await ctx.conversation.end(peer, !keepChat);
+  const queued = await ctx.outbox.enqueue({
+    id: ctx.ids.next(REMOVE_OUTBOX), kind: REMOVE_OUTBOX, target: peer, payloadRef: String(removedAt),
+  });
+  if (!queued.ok) ctx.emergent("friend_remove_queue_failed", queued.detail, peer);
+}
+
 async function resolveRequest(
   ctx: CoreContext,
   requestId: string,
@@ -185,6 +216,7 @@ async function resolveRequest(
   }
   if (outcome === "accepted") {
     ctx.sealed?.startSync(peer);
+    await ctx.conversation.line(peer, "again");
     ctx.track(ctx.presence.beatTo(peer));
   }
   await ctx.timers.reconcile();
@@ -214,6 +246,7 @@ async function editFriend(
 }
 
 async function blockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult> {
+  const removedAt = await removalTime(ctx, peer);
   const eventKey = ctx.ids.next("event");
   const blocked = await ctx.service.blockPeer(
     peer,
@@ -227,15 +260,18 @@ async function blockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult
   }
   await ctx.remember(peer);
   await ctx.timers.reconcile();
+  await endFriendship(ctx, peer, removedAt, true);
   return { ok: true };
 }
 
-async function removeFriend(ctx: CoreContext, peer: PeerKey): Promise<CommandResult> {
+async function removeFriend(ctx: CoreContext, peer: PeerKey, keepChat = false): Promise<CommandResult> {
+  const removedAt = await removalTime(ctx, peer);
   const removed = await ctx.service.removeFriend(peer, scopeFor(ctx.key, [peer]), ctx.clock.now());
   if (!removed.ok) return commandError(ctx, removed.error);
   for (const op of removed.value.delta.operations) {
     if (op.op === "tombstone" && op.record_kind === "outbound_request") await ctx.outbox.api.cancel(op.id);
   }
+  await endFriendship(ctx, peer, removedAt, keepChat);
   return { ok: true };
 }
 
@@ -279,7 +315,8 @@ export async function runCommand(
           set?.devices.some(entry => entry.key === key && entry.status === "active"))) {
           return { ok: false, reason: "not_active", detail: "this device or the target is not active" };
         }
-        const edit = deviceAppearanceFields.safeParse(command.appearance);
+        // the app is stated only by the device itself, at its activity write.
+        const edit = deviceAppearanceFields.omit({ app: true }).safeParse(command.appearance);
         if (!edit.success || (edit.data.label === undefined && edit.data.icon === undefined)) return refused("invalid device appearance");
         const row = await ctx.syncStore.writeAppearance(command.key, edit.data);
         if (row && ctx.sync) ctx.track(ctx.sync.push([row]));
@@ -287,7 +324,7 @@ export async function runCommand(
         return { ok: true };
       });
     }
-    case "remove": return removeFriend(ctx, command.peer);
+    case "remove": return removeFriend(ctx, command.peer, command.keepChat);
     case "updateProfile": return updateProfile(ctx, command.patch);
     case "setAlias":
       return editFriend(ctx, command.peer, (scope, now) => ctx.friends.setAlias(command.peer, command.alias, scope, now));

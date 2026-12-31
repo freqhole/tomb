@@ -25,3 +25,19 @@ it("merges the known settings and leaves reachability unread", () => {
   expect(result).toMatchObject({ action: "merge", record: { record: { audience: "everyone", requests: "not_allowed" } } });
   expect("record" in result && result.record.record.reachability).toBeUndefined();
 });
+
+const appearance = (wall: number, fields: Record<string, unknown>, clocks = Object.keys(fields)) => {
+  const { record } = settings(wall, fields);
+  return { kind: "device_appearance", record: { ...record, id: origin, field_hlc: Object.fromEntries(clocks.map(key => [key, at(wall)])) } };
+};
+
+it("reads device appearance without an app and merges a later app beside its label", () => {
+  const app = { name: "haruspex", host: "example.com:5173" };
+  const local = parseSyncRecord(appearance(1700000000000, { label: "studio" })) as SyncRecord;
+  expect(local).toBeDefined();
+  const remote = parseSyncRecord(appearance(1700000001000, { app })) as SyncRecord;
+  expect(mergeRecord(local, remote, 1700000002000))
+    .toMatchObject({ action: "merge", record: { record: { label: "studio", app } } });
+  expect(parseSyncRecord(appearance(1700000000000, { app }, []))).toBeUndefined();
+  expect(parseSyncRecord(appearance(1700000000000, { app: { name: "haruspex", port: 1 } }))).toBeUndefined();
+});

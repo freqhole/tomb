@@ -44,6 +44,7 @@ const MAX_SUITE: usize = 32;
 const MAX_SLOT: usize = 128;
 const MAX_APP: usize = 64;
 const MAX_LIMITS_ENTRIES: usize = 64;
+const MAX_ADMISSION: usize = crate::relay::admission::offer::MAX_OFFER_CHARS;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -69,6 +70,10 @@ pub enum RelayMessage {
         app: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         proof: Option<RelayProof>,
+        /// an admission copy's sealing evidence: the target authority's signed delegation of
+        /// this app's admission holding to this hub. opaque to every other kind.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        admission: Option<String>,
     },
     #[serde(rename = "haruspex:relay-ack")]
     Ack {
@@ -409,6 +414,7 @@ impl RelayMessage {
                 slot,
                 app,
                 proof,
+                admission,
             } => {
                 text(kind, MAX_KIND)
                     && text(target, MAX_TARGET)
@@ -418,6 +424,12 @@ impl RelayMessage {
                     && opt_text(slot, MAX_SLOT)
                     && opt_text(app, MAX_APP)
                     && proof.as_ref().is_none_or(RelayProof::within_bounds)
+                    && admission.as_deref().is_none_or(|admission| {
+                        text(admission, MAX_ADMISSION)
+                            && admission
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                    })
             }
             Self::Ack {
                 id,

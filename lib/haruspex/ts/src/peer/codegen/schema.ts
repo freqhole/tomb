@@ -34,7 +34,8 @@ export const AdminInvitePayloadSchema = z.discriminatedUnion('kind', [z.object({
   inviter: z.object({
   name: z.string(),
   key: z.string().min(1)
-})
+}),
+  admission: z.string().nullish()
 })]);
 export type AdminInvitePayload = z.infer<typeof AdminInvitePayloadSchema>;
 
@@ -1125,7 +1126,8 @@ export const BridgeSnapshotSchema = z.object({
   friendProfileExt: z.record(z.string().min(1), z.record(z.string(), z.number())),
   friendHostedApps: z.record(z.string().min(1), z.array(z.object({
   id: z.string(),
-  name: z.string()
+  name: z.string(),
+  admission: z.string().nullish()
 }))).nullish(),
   friendStatus: z.record(z.string().min(1), z.object({
   text: z.string(),
@@ -1427,7 +1429,8 @@ export type InboxPage = z.infer<typeof InboxPageSchema>;
 export const InviteInputSchema = z.object({
   authority: z.string().min(1),
   resource: z.string().min(1).max(256),
-  code: z.string().min(16).max(128).regex(/^[A-Za-z0-9_-]+$/)
+  code: z.string().min(16).max(128).regex(/^[A-Za-z0-9_-]+$/),
+  admission: z.string().min(1).max(2048).regex(/^[A-Za-z0-9_-]+$/).optional()
 }).strict();
 export type InviteInput = z.infer<typeof InviteInputSchema>;
 

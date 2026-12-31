@@ -77,8 +77,9 @@ function commonRequestStatus(status: string): "pending" | "accepted" | "declined
 function validHostedApps(apps: NonNullable<PeerSnapshot["friendHostedApps"]>[PeerKey]) {
   const seen = new Set<string>();
   const utf8 = new TextEncoder();
-  return apps.filter(({ id, name }) => {
-    if (!id.trim() || utf8.encode(id).length > 256 || !name.trim() || seen.has(id)) return false;
+  return apps.filter(({ id, name, admission }) => {
+    if (!id.trim() || utf8.encode(id).length > 256 || !name.trim() || seen.has(id) ||
+        (admission != null && !/^[A-Za-z0-9_-]{1,2048}$/.test(admission))) return false;
     seen.add(id);
     return true;
   });

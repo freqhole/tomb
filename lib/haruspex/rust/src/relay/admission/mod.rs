@@ -1,23 +1,30 @@
-//! headless admission seal, with no registry, wire, store or transport dependency.
+//! headless admission: the seal, the signed request inside it, the hub's holding count and the
+//! authority's one-outcome rule, with no registry, wire, store or transport dependency.
 //! the port verifies authority-signed evidence against a trusted current selection, then
-//! checks, seals or opens opaque bytes. opening does not authenticate the applicant.
+//! checks, seals or opens opaque bytes. opening does not authenticate the applicant;
+//! [`request::decode`] does, from the signed intent and carried device proof.
 //! remove this module and its relay declaration together.
 
+#[cfg(feature = "seal")]
 use openmls_rust_crypto::RustCrypto;
+#[cfg(feature = "seal")]
 use openmls_traits::{
     crypto::OpenMlsCrypto,
     types::{HpkeAeadType, HpkeCiphertext, HpkeConfig, HpkeKdfType, HpkeKemType, HpkeKeyPair},
 };
 use serde::Serialize;
 use serde_json::json;
+#[cfg(feature = "seal")]
 use sha2::{Digest, Sha256};
 
-use crate::{
-    identity::{verify_signature, PeerKey, Signature},
-    record::canonical_json,
-};
+#[cfg(feature = "seal")]
+use crate::identity::{verify_signature, Signature};
+use crate::{identity::PeerKey, record::canonical_json};
 
-const SUITE: &str = "x25519-hkdf-sha256-aes128gcm";
+pub(crate) const SUITE: &str = "x25519-hkdf-sha256-aes128gcm";
+/// the relay queue kind that carries sealed admission copies to the authority's relay hub.
+pub(crate) const KIND: &str = "haruspex:admission";
+#[cfg(feature = "seal")]
 const HPKE: HpkeConfig = HpkeConfig(
     HpkeKemType::DhKem25519,
     HpkeKdfType::HkdfSha256,
@@ -25,17 +32,18 @@ const HPKE: HpkeConfig = HpkeConfig(
 );
 const RECIPIENT_DOMAIN: &str = "haruspex/admission-recipient/v1";
 const DELEGATION_DOMAIN: &str = "haruspex/admission-delegation/v1";
+#[cfg(feature = "seal")]
 const SEAL_INFO: &[u8] = b"haruspex/admission-seal/v1";
 const FRAME_TAG: [u8; 2] = [1, 1]; // headless framing only: version, suite
 const CREATED_OFFSET: usize = FRAME_TAG.len() + 2 * 32;
 const HEADER_BYTES: usize = CREATED_OFFSET + 2 * 8;
 const KEM_BYTES: usize = 32;
 const TAG_BYTES: usize = 16;
-const MAX_SEALED_BYTES: usize = 16_384;
-const MAX_LIFETIME_MS: u64 = 2_592_000_000;
+pub(crate) const MAX_SEALED_BYTES: usize = 16_384;
+pub(crate) const MAX_LIFETIME_MS: u64 = 2_592_000_000;
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
-#[derive(Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Scope {
     /// the same exact key names the authority, host, signer, sealing endpoint and pull target.
     pub(crate) endpoint: PeerKey,
@@ -86,6 +94,8 @@ pub(crate) enum Refusal {
     Commitment,
     /// the carried device proof does not show the signing device active for the applicant.
     Proof,
+    /// the hub already holds as many copies as the app or the applicant may have.
+    Quota,
 }
 
 impl Recipient {
@@ -109,6 +119,29 @@ impl Delegation {
     }
 }
 
+/// the recipient and delegation selectors a held copy's header names, or `None` for a frame too
+/// short to carry them.
+pub(crate) fn selectors(sealed: &[u8]) -> Option<([u8; 32], [u8; 32])> {
+    if sealed.len() < HEADER_BYTES || sealed[..2] != FRAME_TAG {
+        return None;
+    }
+    Some((
+        sealed[2..34].try_into().ok()?,
+        sealed[34..CREATED_OFFSET].try_into().ok()?,
+    ))
+}
+
+/// a held copy's header deadline, or `None` for a frame too short to carry it.
+pub(crate) fn deadline(sealed: &[u8]) -> Option<u64> {
+    let bytes = sealed.get(CREATED_OFFSET + 8..HEADER_BYTES)?;
+    Some(u64::from_be_bytes(bytes.try_into().ok()?))
+}
+
+/// the header of a held copy.
+pub(crate) fn header(sealed: &[u8]) -> Option<&[u8]> {
+    sealed.get(..HEADER_BYTES)
+}
+
 fn signing_bytes(domain: &str, statement: &impl Serialize) -> Result<Vec<u8>, Refusal> {
     let statement = serde_json::to_value(statement).map_err(|_| Refusal::Binding)?;
     canonical_json(&json!({ "domain": domain, "statement": statement }))
@@ -118,12 +151,14 @@ fn signing_bytes(domain: &str, statement: &impl Serialize) -> Result<Vec<u8>, Re
 
 /// an operation-scoped view of verified evidence; verify anew against current state after
 /// rotation, withdrawal or an async boundary. no previous selection is consulted.
+#[cfg(feature = "seal")]
 pub(crate) struct VerifiedBinding<'a> {
     selection: &'a Selection<'a>,
     recipient: &'a Recipient,
     valid_until_ms: u64,
 }
 
+#[cfg(feature = "seal")]
 impl<'a> VerifiedBinding<'a> {
     pub(crate) fn verify(
         selection: &'a Selection<'a>,
@@ -178,6 +213,28 @@ impl<'a> VerifiedBinding<'a> {
         let sealed = self.encode(crypto, plaintext, &header)?;
         self.check_held(&sealed, now_ms)?;
         Ok(sealed)
+    }
+
+    /// the applicant's sealed copy of one request: the full text when it fits, else the bio and
+    /// then the message cut and the copy marked shortened; `None` when even the device proof and
+    /// signed evidence alone do not fit. the header deadline is the intent's own.
+    pub(crate) fn seal_request(
+        &self,
+        crypto: &RustCrypto,
+        request: (&request::Intent, &request::Text, &[crate::devices::DeviceOp]),
+        sign: &dyn Fn(&[u8]) -> Signature,
+        now_ms: u64,
+    ) -> Result<Option<(Vec<u8>, bool)>, Refusal> {
+        let (intent, text, proof) = request;
+        let header = self.header(now_ms, intent.deadline_ms, now_ms)?;
+        let (plaintext, shortened) = match request::choose(intent, text, proof, &header, sign)? {
+            request::Chosen::Full(plaintext) => (plaintext, false),
+            request::Chosen::Shortened { plaintext, .. } => (plaintext, true),
+            request::Chosen::Wait => return Ok(None),
+        };
+        let sealed = self.encode(crypto, &plaintext, &header)?;
+        self.check_held(&sealed, now_ms)?;
+        Ok(Some((sealed, shortened)))
     }
 
     /// structural holding check only; HPKE integrity is checked by the authority at open.
@@ -278,7 +335,29 @@ impl<'a> VerifiedBinding<'a> {
     }
 }
 
+/// a stored sealing keypair, as the authority's key store keeps it.
+#[cfg(feature = "seal")]
+pub(crate) fn keypair(public: Vec<u8>, private: Vec<u8>) -> HpkeKeyPair {
+    HpkeKeyPair {
+        private: private.into(),
+        public,
+    }
+}
+
+/// a fresh sealing keypair for the first suite: (public, private).
+#[cfg(feature = "seal")]
+pub(crate) fn generate_keypair() -> Result<(Vec<u8>, Vec<u8>), Refusal> {
+    let ikm: [u8; 32] = rand::random();
+    let keypair = RustCrypto::default()
+        .derive_hpke_keypair(HPKE, &ikm)
+        .map_err(|_| Refusal::Crypto)?;
+    Ok((keypair.public, keypair.private.to_vec()))
+}
+
+pub(crate) mod holding;
+pub(crate) mod ledger;
+pub(crate) mod offer;
 pub(crate) mod request;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "seal"))]
 mod tests;

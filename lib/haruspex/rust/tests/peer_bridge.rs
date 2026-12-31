@@ -1195,7 +1195,7 @@ async fn configured_device_calls_use_the_device_directory() {
             let devices = &after["value"]["devices"];
             assert_eq!(
                 devices["appearance"][device],
-                json!({ "label": "studio", "icon": "tablet" })
+                json!({ "label": "studio", "icon": "tablet", "app": { "name": "net.freqhole.haruspex" } })
             );
             assert_eq!(devices["history"], value["devices"]["history"]);
             world.settle().await.unwrap();

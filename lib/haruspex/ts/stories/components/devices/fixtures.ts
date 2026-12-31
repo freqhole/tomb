@@ -15,10 +15,12 @@ export const securityDevices: SecurityDeviceItem[] = [
   {
     id: "laptop", name: "nancy laptop", kind: "this-device", current: true,
     lastActive: { label: "just now", dateTime: "2026-12-22T11:59:00-05:00" }, app: { name: "freqhole", version: "0.3.32" },
+    appLabel: { name: "haruspex", host: "example.com:5173" },
   },
   {
     id: "phone", name: "nancy phone", kind: "phone",
     lastActive: { label: "today at 11:50 am", dateTime: "2026-12-22T11:50:00-05:00" }, app: { name: "skein", version: "0.2.0" },
+    appLabel: { name: "net.freqhole.necropolis" },
     seenBy: [
       { label: "record club relay", dateTime: "2026-12-22T11:51:00-05:00" },
       { label: "home relay", dateTime: "2026-12-22T11:50:00-05:00" },

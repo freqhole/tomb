@@ -103,6 +103,22 @@
         "additionalProperties": false
       }
     },
+    "/unfriend": {
+      "args": {
+        "type": "object",
+        "properties": { "target": { "type": "string" }, "keep": { "const": "keep" } },
+        "required": ["target"],
+        "additionalProperties": false
+      }
+    },
+    "/block": {
+      "args": {
+        "type": "object",
+        "properties": { "target": { "type": "string" } },
+        "required": ["target"],
+        "additionalProperties": false
+      }
+    },
     "/state": { "args": {} },
     "/cast": {
       "args": {

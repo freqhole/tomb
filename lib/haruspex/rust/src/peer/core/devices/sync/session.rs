@@ -18,7 +18,7 @@ use crate::{
             MAX_BYTES, MAX_HOSTED_APPS, MAX_HOSTED_APPS_BYTES, MAX_ITEMS, MAX_RECORDS,
             SYNC_MESSAGE_KINDS, SYNC_MESSAGE_KINDS_V2, SYNC_MESSAGE_KINDS_V4,
             SYNC_MESSAGE_KINDS_V5, SYNC_MESSAGE_KINDS_V6, SYNC_MESSAGE_KINDS_V7,
-            SYNC_MESSAGE_KINDS_V8,
+            SYNC_MESSAGE_KINDS_V8, SYNC_MESSAGE_KINDS_V9,
         },
         summary::diff_summary,
     },
@@ -94,7 +94,8 @@ impl<'a> Session<'a> {
 
     fn registry(&self) -> &'static [crate::protocol::KindEntry<SyncMessage>] {
         match self.version {
-            8.. => SYNC_MESSAGE_KINDS_V8,
+            9.. => SYNC_MESSAGE_KINDS_V9,
+            8 => SYNC_MESSAGE_KINDS_V8,
             7 => SYNC_MESSAGE_KINDS_V7,
             6 => SYNC_MESSAGE_KINDS_V6,
             5 => SYNC_MESSAGE_KINDS_V5,

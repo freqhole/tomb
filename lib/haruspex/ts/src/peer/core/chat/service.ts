@@ -10,18 +10,18 @@ import { SocialStoreError } from "../../../social/core/store-error.js";
 import { compareOrdered, ORDERED_PAGE_MAX, OrderedCursorSchema } from "../../../social/core/ordered.js";
 import {
   CHAT_UNAVAILABLE, CHAT_UNREAD_SCAN, chatFailure, type ChatCursor, type ChatEvent, type ChatHistory,
-  type ChatCarrierEnvelope, type ChatPage, type ChatResult, type Ciphertext, type PeerChat, type ThreadSummary,
+  type ChatCarrierEnvelope, type ChatPage, type ChatResult, type Ciphertext, type PeerChat, type SealOutput, type ThreadSummary,
 } from "../../chat.js";
 import type { OutboxItem } from "../../outbox.js";
 import type { CoreContext } from "../context.js";
 import { hide } from "./apply.js";
 import { discardTarget } from "./backlog.js";
-import { hexId } from "./content.js";
+import { friendshipId, hexId, pairThread } from "./content.js";
 import { chatMutation } from "./mutation.js";
 import { createReceive } from "./receive.js";
 import {
   CHAT_OUTBOX, clearHistory, clearMarks, cursorOf, findRecord, latestVisible, listThreads, loadThread, pageMessages,
-  replaceMessage,
+  putFriendshipLine, replaceMessage,
 } from "./records.js";
 import { carrierOf, carry, detail, failed, friendCheck, invalidText, queueLocalRead, reading, sendMutation, sendText, threadWith, writing } from "./send.js";
 import { sendReaction } from "./reaction.js";
@@ -119,6 +119,30 @@ export function createChat(ctx: () => Promise<CoreContext>, clearNotices?: (thre
 
   const receiver = createReceive(emit, carryAll);
 
+  /** clears `thread` up to `until` (all of it when absent); a thread this identity does not hold is left alone. */
+  async function clearUntil(current: CoreContext, thread: string, until?: number): Promise<ChatResult<void>> {
+    const result = await current.withNotificationContext(() => chatMutation(current, async () => {
+      const messages = await writing(current.store, async (tx) => {
+        const row = await loadThread(tx, thread);
+        return row?.members.includes(current.key) ? clearHistory(tx, thread, current.clock.now(), until) : noThread;
+      });
+      return Array.isArray(messages) ? { messages, notices: clearNotices?.(thread) } : messages;
+    }));
+    if ("ok" in result) return result;
+    for (const message of result.messages) broadcast({ type: "chat.changed", thread, message });
+    if (result.notices || result.messages.length > 0) current.options.onChange?.();
+    return { ok: true };
+  }
+
+  async function friendshipLine(current: CoreContext, peer: PeerKey, text: "ended" | "again"): Promise<void> {
+    const thread = pairThread(current.key, peer);
+    const now = current.clock.now();
+    const id = friendshipId(thread, text, now);
+    const written = await chatMutation(current, () =>
+      writing(current.store, (tx) => putFriendshipLine(tx, thread, current.key, id, text, now)));
+    if (written) emit(current, { type: "chat.message", thread, message: id });
+  }
+
   const api: PeerChat = {
     threads: async () => readThreads(await ctx()),
     messages: (thread): ChatHistory => ({
@@ -190,19 +214,7 @@ export function createChat(ctx: () => Promise<CoreContext>, clearNotices?: (thre
       if (result) emit(current, { type: "chat.changed", thread, message });
       return { ok: true };
     }),
-    clear: (thread) => withThread(thread, async (current) => {
-      const result = await current.withNotificationContext(() => chatMutation(current, async () => {
-        const messages = await writing(current.store, async (tx) => {
-          const row = await loadThread(tx, thread);
-          return row?.members.includes(current.key) ? clearHistory(tx, thread, current.clock.now()) : noThread;
-        });
-        return Array.isArray(messages) ? { messages, notices: clearNotices?.(thread) } : messages;
-      }));
-      if ("ok" in result) return result;
-      for (const message of result.messages) broadcast({ type: "chat.changed", thread, message });
-      if (result.notices || result.messages.length > 0) current.options.onChange?.();
-      return { ok: true };
-    }),
+    clear: (thread) => withThread(thread, (current) => clearUntil(current, thread)),
     async receive(sealed) {
       try {
         const received = await receiver.receive(await ctx(), sealed);
@@ -247,6 +259,26 @@ export function createChat(ctx: () => Promise<CoreContext>, clearNotices?: (thre
       const received = await receiver.receive(current, sealed);
       return received.ok && received.value;
     },
+    /** keeps what a seal call beside `take` opened (a device change), then carries its answers. */
+    settle: (current: CoreContext, output: SealOutput) => receiver.settle(current, output, current.clock.now()),
+    /** a sibling's removal asked to clear `thread` up to `until`. */
+    clearUntil: async (current: CoreContext, thread: string, until: number): Promise<void> => {
+      await clearUntil(current, thread, until);
+    },
+    /**
+     * on removal: clears the conversation (and tells this identity's other devices) when
+     * `remove`, otherwise marks where the friendship ended.
+     */
+    async endConversation(current: CoreContext, peer: PeerKey, remove: boolean): Promise<void> {
+      if (!remove) return friendshipLine(current, peer, "ended");
+      const thread = pairThread(current.key, peer);
+      const now = current.clock.now();
+      await clearUntil(current, thread, now);
+      if (!current.devices) return;
+      const next = await current.syncStore.writeChatClear(thread, now);
+      if (next && current.sync) current.track(current.sync.push([next]));
+    },
+    friendshipLine,
     /** marks an own message failed when its outbox item gives up (or expires). */
     outboxChanged(current: CoreContext, item: OutboxItem): void {
       if (item.kind === CHAT_OUTBOX && item.status === "failed") current.track(failed(current, emit, item));

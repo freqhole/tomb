@@ -272,4 +272,15 @@ pub trait RelayStore: Send + Sync {
     ) -> Result<u64, StoreError>;
     async fn slot(&self, kind: &str, locator: &[u8; 32])
         -> Result<Option<SlotBinding>, StoreError>;
+    /// a held request copy for `app` from the `applicant` identity: refuses past 200 live copies
+    /// for the target and app (`too_many_for_target`) or 4 from the applicant
+    /// (`too_many_from_peer`), and a held id for another applicant or app (`bad_proof`), then
+    /// applies `policy` like `put`, all in one transaction. a duplicate keeps its expiry.
+    async fn put_admission(
+        &self,
+        item: &RelayItem,
+        policy: &RelayPolicy,
+        app: &str,
+        applicant: &PeerKey,
+    ) -> Result<RelayPutResult, StoreError>;
 }

@@ -52,7 +52,7 @@ fn fields(kind: &str) -> &'static [&'static str] {
             "knocks",
         ],
         "device_activity" => &["lastActiveAt", "app", "platform"],
-        DEVICE_APPEARANCE => &["label", "icon"],
+        DEVICE_APPEARANCE => &["label", "icon", "app"],
         "chat_read" => &["upTo"],
         "chat_mute" => &["muted"],
         "chat_clear" => &["at"],

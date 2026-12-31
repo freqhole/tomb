@@ -52,6 +52,8 @@ pub struct BootstrapOptions {
     pub wipe: Option<Arc<dyn crate::peer::WipePort>>,
     /// trusted host composition of administration and resource admission.
     pub admin_authority: Option<Arc<crate::sqlite::admin::SqliteAdminAuthority>>,
+    /// the app this device runs (its app id), stated in the device's private appearance.
+    pub app: Option<crate::peer::DeviceApp>,
 }
 
 impl BootstrapOptions {
@@ -73,6 +75,7 @@ impl BootstrapOptions {
             chat: true,
             wipe: None,
             admin_authority: None,
+            app: None,
         }
     }
 }

@@ -27,7 +27,7 @@ const hello = (version: number): Hello => ({
 });
 
 it.each([["inbox_entry_state", 6, "entry"], ["chat_mute", 7, "thread"],
-  [JOINED_APP_KIND, 8, `future-v1:${"ab".repeat((65_536 - 12) / 2)}/a`]] as const)(
+  [JOINED_APP_KIND, 8, `future-v1:${"ab".repeat((65_536 - 12) / 2)}/a`], ["chat_clear", 9, "thread"]] as const)(
   "only negotiates %s items starting at version %i", (kind, version, id) => {
     const types = [
       { type: "haruspex:sync-summary", identity: nancy, page: 0, items: [{ kind, id, hlc: at(0) }] },
@@ -38,7 +38,7 @@ it.each([["inbox_entry_state", 6, "entry"], ["chat_mute", 7, "thread"],
       const decode = (version: number, value: unknown) => syncMessageKinds(version).find(({ ty }) => ty === type)!.decode(value);
       expect(decode(version, { type, ...body })).toMatchObject({ type, ...body });
       expect(() => decode(version - 1, { type, ...body })).toThrow();
-      expect(() => decode(8, { type, ...body, items: [{ ...body.items[0], id: id.length > 256 ? `${id}é` : "x".repeat(257) }] })).toThrow();
+      expect(() => decode(9, { type, ...body, items: [{ ...body.items[0], id: id.length > 256 ? `${id}é` : "x".repeat(257) }] })).toThrow();
     }
   },
 );

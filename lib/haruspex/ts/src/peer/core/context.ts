@@ -277,6 +277,12 @@ export class CoreContext {
   presence!: Presence;
   relay!: Relay;
   sealed?: Sealed;
+  /** the chat side of a friendship ending or starting again. */
+  conversation!: {
+    end(peer: PeerKey, remove: boolean): Promise<void>;
+    line(peer: PeerKey, text: "ended" | "again"): Promise<void>;
+    clearUntil(thread: string, until: number): Promise<void>;
+  };
   links?: LinkIntake;
   /** the settings as the person chose them; `audience`, `reachability` and `requests` are them with the app's locks. */
   readonly chosen: Partial<SettingValues>;
@@ -375,6 +381,11 @@ export class CoreContext {
           this.emergent("tags_merge_truncated", `${count} friend tags were dropped past the per-friend limit`, peer),
         applied: async (records) => {
           await this.applySyncView(records);
+          for (const { kind, record } of records) {
+            if (kind === "chat_clear" && typeof record.id === "string" && typeof record.at === "number") {
+              await this.conversation.clearUntil(record.id, record.at);
+            }
+          }
           if (records.some(({ kind }) => kind === "own_profile" || kind === "friend_edge")) {
             this.track(this.avatars.cleanup());
           }
@@ -544,14 +555,19 @@ export class CoreContext {
     return { ok: true };
   }
 
-  /** records that this device is in use now, and tells the siblings it has synced with. */
+  /** records that this device is in use now and which app it runs, and tells the siblings it has synced with. */
   async writeActivity(): Promise<void> {
     if (!this.sync) return;
+    const app = this.options.sync?.app;
+    // a malformed app from the host must not stop the activity entry.
+    const look = app && await this.syncStore.writeAppearance(this.options.transport.self, { app }).catch((error: unknown) => {
+      this.emergent("device_app_invalid", error instanceof Error ? error.message : String(error));
+    });
     const next = await this.syncStore.writeActivity({
       lastActiveAt: this.clock.now(), app: this.versions.agent ?? null, platform: this.options.sync?.platform ?? "other",
     });
     this.options.onChange?.();
-    await this.sync.push([next]);
+    await this.sync.push(look ? [look, next] : [next]);
   }
 
   emergent(code: string, detail: string, peer?: PeerKey, item: string | null = null): void {

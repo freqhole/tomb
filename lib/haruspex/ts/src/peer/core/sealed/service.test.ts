@@ -13,7 +13,7 @@ describe("sealed ticket sync", () => {
     const active = vi.fn(async () => [...devices]);
     const learn = vi.fn(async () => {
       if (learn.mock.calls.length === 1) await waiting;
-      return [];
+      return { chats: [], carry: [] };
     });
     const ctx = {
       key: cast.nancy.key,
@@ -25,7 +25,7 @@ describe("sealed ticket sync", () => {
         chat: { seal: { learn, lacking: async () => [] } },
       },
     } as unknown as CoreContext;
-    const sealed = createSealed(ctx, async () => true);
+    const sealed = createSealed(ctx, async () => true, async () => undefined);
     if (!sealed) throw new Error("expected sealed service");
 
     const first = sealed.sync(cast.nancy.key);

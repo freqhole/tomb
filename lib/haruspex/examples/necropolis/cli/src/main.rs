@@ -3,7 +3,7 @@ use std::{collections::HashSet, io, sync::Arc, time::Duration};
 use haruspex::{
     peer::{
         bootstrap::{open_bootstrap, BootstrapOptions, BootstrapState},
-        changed_event, PeerCore,
+        changed_event, DeviceApp, PeerCore,
     },
     social::OrderedPage,
     testing::{
@@ -29,6 +29,9 @@ mod wall_tests;
 mod cast;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// the app id every peer this cli opens states in its private device appearance.
+const APP_ID: &str = "net.freqhole.necropolis-cli";
 
 #[tokio::main]
 async fn main() {
@@ -78,6 +81,7 @@ async fn serve_seeded(name: &str, flags: &[String]) -> Result<(), Error> {
         .join("../.data/dev-bridge")
         .join(name);
     let mut options = BootstrapOptions::new(&root);
+    options.app = Some(DeviceApp::new(APP_ID, None));
     options.memory = true;
     options.seed = Some(cast_seed(name)?);
     let sender = events.clone();
@@ -105,9 +109,11 @@ async fn serve_seeded(name: &str, flags: &[String]) -> Result<(), Error> {
 
 async fn chat_scenario() -> Result<(), Error> {
     let mut nancy_options = BootstrapOptions::new(".");
+    nancy_options.app = Some(DeviceApp::new(APP_ID, None));
     nancy_options.memory = true;
     nancy_options.seed = Some(cast_seed("nancy")?);
     let mut sluggo_options = BootstrapOptions::new(".");
+    sluggo_options.app = Some(DeviceApp::new(APP_ID, None));
     sluggo_options.memory = true;
     sluggo_options.seed = Some(cast_seed("sluggo")?);
     let nancy = open_bootstrap(nancy_options).await?;

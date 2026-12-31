@@ -65,7 +65,7 @@ const states = {
     },
   },
   "confirming remove": {
-    caption: "the first remove press asks for confirmation inline.",
+    caption: "the first remove press asks for confirmation inline, with \"also delete our conversation\" checked by default.",
     args: { removeStep: "confirming" },
   },
   removing: {
@@ -173,8 +173,8 @@ const meta = {
             args.onRemove();
             updateArgs({ removeStep: "confirming" });
           }}
-          onRemoveConfirm={() => {
-            args.onRemoveConfirm();
+          onRemoveConfirm={(choice) => {
+            args.onRemoveConfirm(choice);
             updateArgs({ removeStep: "removing" });
           }}
           onRemoveCancel={() => {
@@ -269,8 +269,16 @@ export const States: Story = {
     );
     await expect(args.onRemoveTag).toHaveBeenCalledWith("neighbors");
 
+    // removing a friend offers to delete the conversation too, checked by default.
+    const confirming = state("confirming remove");
+    const deleteChat = confirming.getByRole("checkbox", { name: t("friends-detail-also-delete-chat") });
+    await expect(deleteChat).toBeChecked();
+    await userEvent.click(deleteChat);
+    await userEvent.click(confirming.getByRole("button", { name: t("friends-detail-remove-confirm") }));
+    await expect(args.onRemoveConfirm).toHaveBeenLastCalledWith({ deleteChat: false, block: false });
+    await userEvent.click(deleteChat);
     await userEvent.click(
-      state("confirming remove").getByRole("button", { name: t("friends-detail-cancel") }),
+      confirming.getByRole("button", { name: t("friends-detail-cancel") }),
     );
     await expect(args.onRemoveCancel).toHaveBeenCalled();
     await expect(

@@ -79,7 +79,8 @@ export function ChatThread(props: ChatThreadProps) {
 
 function Conversation(props: ChatThreadProps) {
   const t = useT();
-  const messages = createMemo(() => flattenMessageDays(props.groups));
+  // friendship lines are shown but never read, replied to or reacted to.
+  const messages = createMemo(() => flattenMessageDays(props.groups).filter(message => !message.notice));
   const lastId = () => messages().at(-1)?.id;
   const [dividerId, setDividerId] = createSignal(untrack(() => findUnreadDividerId(messages(), props.lastReadId)));
   const [dismissed, setDismissed] = createSignal(false);
@@ -192,7 +193,7 @@ function Conversation(props: ChatThreadProps) {
             <div class="hx-chat-messages__unread" data-dismissed={dismissed() ? "true" : undefined}
               aria-hidden={dismissed() ? "true" : undefined}>{t("chat-unread")}</div>
           </Show>
-          <ChatMessageRow
+          <Show when={entry().message.notice} fallback={<ChatMessageRow
             {...props}
             element="div"
             message={entry().message}
@@ -204,7 +205,11 @@ function Conversation(props: ChatThreadProps) {
             onOpenReactions={reactions.open()}
             onJumpTo={entry().message.reply && loaded().has(entry().message.reply!.id) ? jumpTo : undefined}
             flash={jump.id() === entry().message.id}
-          />
+          />}>
+            {notice => <p class="hx-chat-messages__notice" role="note">
+              {t(notice() === "ended" ? "chat-friendship-ended" : "chat-friendship-again")}
+            </p>}
+          </Show>
         </div>
       )}
     </ThreadList>

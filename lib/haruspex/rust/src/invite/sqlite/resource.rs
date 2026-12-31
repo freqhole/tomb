@@ -11,16 +11,18 @@ use super::super::store::{
     AppInviteAnswer, AppInviteStatus, InviteCode, InviteCodeType, InviteManagementError,
     NewResourceInvite,
 };
-use super::{create_on, InviteRow};
+use super::{admission, create_on, InviteRow};
 use crate::acl::sqlite::{
     admit_on, app_identity_on, direct_standing_on, identity_id_on, policy_on,
     register_app_identity_on, remember_admitted_name_on,
 };
+use crate::acl::AdmissionClaim;
 use crate::acl::{Resource, Role};
 use crate::error::StoreError;
 use crate::identity::PeerKey;
 use crate::invite::policy::InviteAvailability;
 use crate::knock::{KnockDecision, KnockStatus};
+use crate::relay::admission::ledger::{decide, Entry, Step};
 use crate::social::ContactProfile;
 
 const APP: &str = "app-membership";
@@ -313,6 +315,70 @@ pub(crate) async fn redeem(
     tx.commit().await?;
     Ok(answer)
 }
+
+/// redeem under a signed request: see `ResourceHost::redeem_invite_once`. only a `joined`
+/// answer is saved; a refusal creates no admission state and a retry is decided afresh.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn redeem_once(
+    pool: &SqlitePool,
+    resource: &Resource,
+    code: &str,
+    caller: &PeerKey,
+    device: Option<&PeerKey>,
+    profile: Option<&ContactProfile>,
+    claim: &AdmissionClaim,
+    now: i64,
+) -> Result<AppInviteAnswer, StoreError> {
+    let now_ms = now.saturating_mul(1000);
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let saved = admission::entry_on(&mut tx, claim)
+        .await?
+        .map(|entry| Entry {
+            fingerprint: entry.fingerprint,
+            full: entry.full,
+            outcome: entry.outcome,
+        });
+    let step = decide(
+        saved.as_ref(),
+        &claim.fingerprint,
+        u64::try_from(claim.deadline_ms).unwrap_or_default(),
+        claim.full,
+        u64::try_from(now_ms).unwrap_or_default(),
+    );
+    let answer = match step {
+        Step::Conflict | Step::Expired => return Ok(AppInviteAnswer::unavailable()),
+        Step::Reuse(_) | Step::Enrich(_) => {
+            // the saved outcome is `joined`; hand it back only while the caller still has it.
+            let answer = answer_on(&mut tx, resource, code, caller, None, now).await?;
+            if answer.status != AppInviteStatus::Joined {
+                return Ok(AppInviteAnswer::unavailable());
+            }
+            if matches!(step, Step::Enrich(_)) {
+                admission::record_on(&mut tx, claim, JOINED, now_ms).await?;
+            }
+            answer
+        }
+        Step::Apply { .. } => {
+            let answer = answer_on(
+                &mut tx,
+                resource,
+                code,
+                caller,
+                Some(Redemption { device, profile }),
+                now,
+            )
+            .await?;
+            if answer.status == AppInviteStatus::Joined {
+                admission::record_on(&mut tx, claim, JOINED, now_ms).await?;
+            }
+            answer
+        }
+    };
+    tx.commit().await?;
+    Ok(answer)
+}
+
+const JOINED: &str = "\"joined\"";
 
 struct Redemption<'a> {
     device: Option<&'a PeerKey>,

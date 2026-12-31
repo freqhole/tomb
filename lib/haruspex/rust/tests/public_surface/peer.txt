@@ -50,6 +50,7 @@ use Clock
 use ConsentAccess
 use ConsentRequest
 use ConsentScopes
+use DeviceApp
 use DeviceAppearance
 use DeviceChangeRefusal
 use DeviceIcon
@@ -177,6 +178,7 @@ use RelayUse
 use RequestsAnswer
 use ScopedError
 use ScopedPeer
+use SealOutput
 use SealPort
 use SealStatus
 use SealedState

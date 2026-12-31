@@ -608,7 +608,11 @@ impl Context {
     }
 
     /// queues the signed notice that tells `peer` the friendship ended at `at`.
-    async fn notify_removal(self: &Arc<Self>, peer: &PeerKey, at: UnixMillis) -> Result<(), PeerError> {
+    async fn notify_removal(
+        self: &Arc<Self>,
+        peer: &PeerKey,
+        at: UnixMillis,
+    ) -> Result<(), PeerError> {
         let mut tx = self.options.store.begin().await?;
         let draft = OutboxDraft {
             id: self.options.ids.next(REMOVE_OUTBOX),

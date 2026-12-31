@@ -475,6 +475,7 @@ async fn put(ctx: &Context, stored: &mut Stored) -> Result<(), PeerError> {
                 slot: Some(SLOT.to_owned()),
                 app: None,
                 proof: Some(proof),
+                admission: None,
             };
             match exchange(ctx, &hub, &message).await {
                 Ok(RelayMessage::Ack {

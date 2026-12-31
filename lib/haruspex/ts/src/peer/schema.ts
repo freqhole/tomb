@@ -290,7 +290,7 @@ import { peerKeyText } from "../devices/schema.js";
 import { DEFAULT_RECORD_LIMITS, measureJson } from "../record/extra.js";
 import { SOCIAL_LIMIT_BOUNDS } from "../social/core/limits.js";
 import { OrderedCursorSchema } from "../social/core/ordered.js";
-import { CHAT_CONTENT_TYPE, CHAT_EDIT_MAX, CHAT_EXT_MAX, type ChatPage, type StoredChatMessage, type ThreadSummary } from "./chat.js";
+import { CHAT_CONTENT_TYPE, CHAT_EDIT_MAX, FRIENDSHIP_CONTENT_TYPE, CHAT_EXT_MAX, type ChatPage, type StoredChatMessage, type ThreadSummary } from "./chat.js";
 import {
   AppDataSchema, AppSendSchema, BridgeChatThreadSchema, ChatMessageStatusSchema, ChatPageSchema,
   ChatDeletionSchema, ChatEditedSchema, ChatReactionSchema, ChatReplySchema, ChatReplyStateSchema, StoredChatMessageSchema,
@@ -336,14 +336,15 @@ export const chatMessageSchema = StoredChatMessageSchema.extend({
   author: peerKeyText,
   sentAt: chatTimestampSchema,
   text: z.string().refine((text) => textLength(text) <= SOCIAL_LIMIT_BOUNDS.chatText.max),
-  contentType: z.literal(CHAT_CONTENT_TYPE),
+  contentType: z.enum([CHAT_CONTENT_TYPE, FRIENDSHIP_CONTENT_TYPE]),
   reply: ChatReplySchema.extend({ to: chatIdSchema, quote: z.string().optional(), state: ChatReplyStateSchema.optional() }).strict().optional(),
   reactions: z.array(ChatReactionSchema.extend({ by: z.array(peerKeyText) }).strict()).optional(),
   ext: chatExt.optional(),
   edited: ChatEditedSchema.extend({ at: chatTimestampSchema, count: chatEditRevisionSchema }).strict().optional(),
   deleted: ChatDeletionSchema.extend({ at: chatTimestampSchema }).strict().optional(),
   status: chatMessageStatusSchema.optional(),
-}).strict();
+}).strict().refine(({ contentType, deleted, text, reply, ext, edited, status }) => contentType !== FRIENDSHIP_CONTENT_TYPE ||
+  (deleted !== undefined || text === "ended" || text === "again") && !reply && !ext && !edited && !status);
 
 const chatMessage = chatMessageSchema.transform((value) => value as StoredChatMessage);
 

@@ -148,3 +148,16 @@ pub(crate) fn check_put(
         RelayPutResult::Stored
     }
 }
+
+/// the hub's caps on held request copies, given how many live copies the target holds for the
+/// app and how many of those came from the applicant.
+pub(crate) fn admission_refusal(for_app: usize, from_applicant: usize) -> Option<RelayRefusal> {
+    use super::admission::holding::{MAX_PER_APP, MAX_PER_APPLICANT};
+    if for_app >= MAX_PER_APP {
+        Some(RelayRefusal::TooManyForTarget)
+    } else if from_applicant >= MAX_PER_APPLICANT {
+        Some(RelayRefusal::TooManyFromPeer)
+    } else {
+        None
+    }
+}
