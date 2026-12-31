@@ -1,4 +1,5 @@
-import type { DeviceEntry, DeviceOpStatement, DeviceSet } from "../../devices/ops.js";
+import type { DeviceEntry, DeviceOpStatement } from "../../devices/ops.js";
+import type { DeviceAppearance } from "../../devices/schema.js";
 import type { PeerKey } from "../../identity/index.js";
 import type { DevicePlatform } from "../../sync/records.js";
 
@@ -21,7 +22,9 @@ export interface DeviceNotice extends Pick<DeviceOpStatement, "key" | "at"> {
 export interface DeviceSnapshot {
   readonly currentKey: PeerKey;
   /** empty when there is no device history, or when its rules cannot be read. */
-  readonly entries: readonly (DeviceEntry & DeviceActivityEntry & { readonly isCurrent: boolean })[];
+  readonly entries: readonly (DeviceEntry & DeviceActivityEntry & {
+    readonly isCurrent: boolean; readonly label: string | null; readonly icon?: DeviceAppearance["icon"];
+  })[];
   readonly frozen: boolean;
   readonly retired: boolean;
   readonly rulesTooNew: boolean;
@@ -44,6 +47,7 @@ export interface DeviceListView {
     /** the key is suspended by a dispute over removals: it shares nothing until another device resolves it. */
     conflict?: boolean;
     platform?: DevicePlatform | null;
+    icon?: DeviceAppearance["icon"];
   }[];
   removingId?: string; // needs: peer.devices
   removedDevices?: DeviceListView["devices"]; // needs: peer.devices
@@ -54,20 +58,23 @@ export interface IdentityFrozenView {
 }
 
 /** the devices to list: removed keys are gone, suspended keys stay with the conflict flag. the data carries no words. */
+type DeviceListEntry = DeviceEntry & Partial<DeviceActivityEntry> & { label?: string | null; icon?: DeviceAppearance["icon"] };
+
 export function deviceListEntries(
-  set: { readonly devices: readonly (DeviceSet["devices"][number] & Partial<DeviceActivityEntry>)[] },
+  set: { readonly devices: readonly DeviceListEntry[] },
 ): DeviceListView["devices"] {
   return set.devices.filter(({ status }) => status !== "removed").map(deviceListEntry);
 }
 
 function deviceListEntry(
-  { key, label, status, lastActive, app, platform }: DeviceEntry & Partial<DeviceActivityEntry>,
+  { key, label, icon, status, lastActive, app, platform }: DeviceListEntry,
 ): DeviceListView["devices"][number] {
   return {
     id: key, name: label ?? key, lastSeen: null,
     ...(typeof lastActive === "number" && { lastActive: { label: new Date(lastActive).toJSON(), dateTime: new Date(lastActive).toJSON() } }),
     ...(app && { app: { ...app } }),
     ...(platform && { platform }),
+    ...(icon && { icon }),
     ...(status === "suspended" && { conflict: true }),
   };
 }

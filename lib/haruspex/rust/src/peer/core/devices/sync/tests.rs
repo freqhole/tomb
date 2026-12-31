@@ -39,9 +39,8 @@ async fn joined_apps_sync_exact_rows_and_keep_tombstones_across_restart() {
     let identity = source.key();
     let now = UnixMillis::new(NOW as i64).unwrap();
     let genesis = create_genesis(&source).unwrap();
-    let add = |key, deps| {
-        create_add_key(identity, &source, NewDevice::Signer(key), deps, now, None).unwrap()
-    };
+    let add =
+        |key, deps| create_add_key(identity, &source, NewDevice::Signer(key), deps, now).unwrap();
     let active_op = add(&sibling, vec![genesis.id.clone()]);
     let inactive_op = add(&inactive, vec![active_op.id.clone()]);
     let removed = create_remove_key(
@@ -76,7 +75,7 @@ async fn joined_apps_sync_exact_rows_and_keep_tombstones_across_restart() {
         PeerCore::open(options).unwrap()
     };
     let source_store = Arc::new(MemorySocialStore::new(identity.clone()).unwrap());
-    let app = "\u{1f3b5}".repeat(crate::protocol::kinds::app_leave::MAX_APP_ID_CHARS);
+    let app = "\u{1f3b5}".repeat(crate::protocol::kinds::app_membership::MAX_APP_ID_CHARS);
     let hosts = [
         stranger.key().clone(),
         PeerKey::parse(&format!("future-v1:{}", "ab".repeat(20_000))).unwrap(),
@@ -335,7 +334,6 @@ async fn a_version_2_sibling_gets_edges_without_label_clocks_and_its_edits_merge
         NewDevice::Signer(&sibling),
         vec![genesis.id.clone()],
         UnixMillis::new(0).unwrap(),
-        None,
     )
     .unwrap();
     let ops = Arc::new(MemoryDeviceOpStore::default());

@@ -7,7 +7,7 @@ mod consent;
 mod invites;
 pub(super) mod joined_apps;
 mod knocks;
-mod leave;
+mod membership;
 
 pub use consent::{
     AppExtensions, ConsentAccess, ConsentRequest, ConsentScopes, PeerConsent, ScopedError,
@@ -24,6 +24,7 @@ pub use app_data::{
     APP_DATA_SUBSCRIBERS_PER_APP,
 };
 pub(super) use consent::ConsentState;
+pub(super) use membership::AppAccessStatus;
 
 struct CloseStream<'a>(&'a dyn crate::peer::Stream);
 

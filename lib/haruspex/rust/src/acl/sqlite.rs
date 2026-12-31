@@ -175,6 +175,43 @@ pub(crate) async fn register_app_identity_on(
     Ok(id)
 }
 
+pub(crate) async fn admin_identity_on(
+    connection: &mut SqliteConnection,
+    identity: &PeerKey,
+    device: &PeerKey,
+) -> Result<Uuid, StoreError> {
+    let id = identity_id_on(connection, identity).await?;
+    // a proved sibling needs no SQL row. an existing tombstone or conflicting row still vetoes it.
+    if device != identity
+        && app_identity_on(connection, device)
+            .await?
+            .is_some_and(|row| row != id)
+    {
+        return Err(StoreError::NotFound);
+    }
+    Ok(id)
+}
+
+pub(crate) async fn require_app_admin_on(
+    connection: &mut SqliteConnection,
+    resource: &Resource,
+    (identity, device, actor): (&PeerKey, &PeerKey, Uuid),
+    now: i64,
+) -> Result<(), StoreError> {
+    if admin_identity_on(connection, identity, device).await? != actor
+        || !direct_standing_on(connection, actor, resource)
+            .await?
+            .is_some_and(|row| {
+                row.role.is_admin()
+                    && row.removed_at.is_none()
+                    && row.expires_at.is_none_or(|at| at > now)
+            })
+    {
+        return Err(StoreError::NotFound);
+    }
+    Ok(())
+}
+
 pub(crate) async fn direct_standing_on(
     connection: &mut SqliteConnection,
     identity_id: Uuid,
@@ -335,8 +372,16 @@ impl ResourceHost for SqliteResourceHost {
         receipt: AdmissionReceipt,
         actor: Uuid,
     ) -> Result<RoleGrant, StoreError> {
-        self.admit_checked(resource, identity, role, expires_at, receipt, Some(actor))
-            .await
+        let device = PeerKey::parse(&receipt.by_node_id).map_err(|_| StoreError::NotFound)?;
+        self.admit_checked(
+            resource,
+            identity,
+            role,
+            expires_at,
+            receipt,
+            Some((&device, &device, actor)),
+        )
+        .await
     }
 
     async fn inspect_invite(
@@ -389,14 +434,14 @@ impl ResourceHost for SqliteResourceHost {
 }
 
 impl SqliteResourceHost {
-    async fn admit_checked(
+    pub(crate) async fn admit_checked(
         &self,
         resource: &Resource,
         identity: &PeerKey,
         role: Role,
         expires_at: Option<i64>,
         receipt: AdmissionReceipt,
-        actor: Option<Uuid>,
+        actor: Option<(&PeerKey, &PeerKey, Uuid)>,
     ) -> Result<RoleGrant, StoreError> {
         if !role.is_assignable()
             || (role.is_admin() && (actor.is_none() || expires_at.is_some()))
@@ -410,18 +455,7 @@ impl SqliteResourceHost {
         policy_on(&mut tx, resource).await?;
         let identity_id = identity_id_on(&mut tx, identity).await?;
         let request = if let Some(actor) = actor {
-            let device = PeerKey::parse(&receipt.by_node_id).map_err(|_| StoreError::NotFound)?;
-            if identity_id_on(&mut tx, &device).await? != actor
-                || !direct_standing_on(&mut tx, actor, resource)
-                    .await?
-                    .is_some_and(|row| {
-                        row.role.is_admin()
-                            && row.removed_at.is_none()
-                            && row.expires_at.is_none_or(|at| at > receipt.at)
-                    })
-            {
-                return Err(StoreError::NotFound);
-            }
+            require_app_admin_on(&mut tx, resource, actor, receipt.at).await?;
             let row = crate::knock::sqlite::resource_knock_on(&mut tx, receipt.knock_id).await?;
             let identity_text = identity
                 .canonical_text()

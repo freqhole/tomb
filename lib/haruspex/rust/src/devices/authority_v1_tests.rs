@@ -70,7 +70,6 @@ fn signed_history(steps: &[AbstractOp], signers: &[Ed25519Signer; 4], salt: i64)
             by: signers[op.by].key().clone(),
             deps: op.deps.iter().map(|&i| ops[i].id.clone()).collect(),
             at: UnixMillis::new(salt + op.index as i64).unwrap(),
-            label: None,
             rules: op.rules,
             unknown_kind: None,
             extensions: Default::default(),

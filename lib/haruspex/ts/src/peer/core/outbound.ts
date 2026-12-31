@@ -1,5 +1,6 @@
 // the commands a user gives this peer, and the answer to a request that was already resolved.
 
+import { deviceAppearanceFields, type DeviceAppearance } from "../../devices/schema.js";
 import type { PeerKey } from "../../identity/index.js";
 import type { FriendRequestAction } from "../../panel/view-models/friend-requests.js";
 import { liveEdge } from "../../social/friend/edge.js";
@@ -40,7 +41,8 @@ export type CoreCommand =
   | { kind: "setReachability"; reachability: Reachability }
   | { kind: "updateSettings"; patch: SettingsPatch }
   | { kind: "updateProfile"; patch: ProfilePatch }
-  | { kind: "removeDevice" | "restoreDevice" | "renameDevice"; key: PeerKey; label?: string };
+  | { kind: "removeDevice" | "restoreDevice"; key: PeerKey }
+  | { kind: "editDeviceAppearance"; key: PeerKey; appearance: DeviceAppearance };
 
 const refused = (detail: string): CommandResult => ({ ok: false, reason: "refused", detail });
 
@@ -252,10 +254,9 @@ export async function runCommand(
     case "block": return blockPeer(ctx, command.peer);
     case "unblock": return unblockPeer(ctx, command.peer);
     case "removeDevice":
-    case "restoreDevice":
-    case "renameDevice": {
+    case "restoreDevice": {
       if (!ctx.devices) return refused("device operations are not configured");
-      const result = await ctx.devices.changeOwn(command.kind, command.key, ctx.options.signer, command.label);
+      const result = await ctx.devices.changeOwn(command.kind, command.key, ctx.options.signer);
       if (result.ok) {
         if (result.removal && command.key !== ctx.options.signer.key) {
           try {
@@ -268,6 +269,23 @@ export async function runCommand(
         return { ok: true };
       }
       return result;
+    }
+    case "editDeviceAppearance": {
+      const devices = ctx.devices;
+      if (!devices) return refused("device operations are not configured");
+      return devices.serialize(ctx.key, async (): Promise<CommandResult> => {
+        const { set } = await devices.readOwn();
+        if (set?.retired || ![ctx.options.signer.key, command.key].every(key =>
+          set?.devices.some(entry => entry.key === key && entry.status === "active"))) {
+          return { ok: false, reason: "not_active", detail: "this device or the target is not active" };
+        }
+        const edit = deviceAppearanceFields.safeParse(command.appearance);
+        if (!edit.success || (edit.data.label === undefined && edit.data.icon === undefined)) return refused("invalid device appearance");
+        const row = await ctx.syncStore.writeAppearance(command.key, edit.data);
+        if (row && ctx.sync) ctx.track(ctx.sync.push([row]));
+        if (row) ctx.options.onChange?.();
+        return { ok: true };
+      });
     }
     case "remove": return removeFriend(ctx, command.peer);
     case "updateProfile": return updateProfile(ctx, command.patch);

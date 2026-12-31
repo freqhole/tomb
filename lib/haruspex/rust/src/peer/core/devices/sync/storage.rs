@@ -14,12 +14,12 @@ use crate::{
         hlc::{encode_hlc, parse_hlc, receive, tick, Hlc},
         labels,
         merge::{merge_record, MergeResult, SyncRecord},
-        messages::{SkewItem, SyncKind, JOINED_APP_KIND},
+        messages::{SkewItem, SyncKind, DEVICE_APPEARANCE, JOINED_APP_KIND},
         notices::{decide_notices, SyncNotice},
     },
 };
 
-use super::{records, Context, PeerError};
+use super::{records, Context, DeviceAppearance, PeerError};
 use crate::peer::core::{access::joined_apps, profile::OWN_PROFILE_KIND, settings, State};
 use crate::social::MAX_UNIX_MILLIS;
 
@@ -814,11 +814,64 @@ impl Context {
         thread: &str,
         muted: bool,
     ) -> Result<(), PeerError> {
-        let _state = self.state.lock().await;
+        let state = self.state.lock().await;
+        self.write_private_fields(
+            CHAT_MUTE,
+            thread,
+            BTreeMap::from([("muted".into(), json!(muted))]),
+        )
+        .await?;
+        drop(state);
+        self.changed();
+        Ok(())
+    }
+
+    pub(in crate::peer::core::devices) async fn read_device_appearances(
+        &self,
+    ) -> Result<HashMap<String, DeviceAppearance>, PeerError> {
+        let mut tx = self.options.store.begin().await?;
+        let held = tx.list_opaque(MARKS, RecordLimits::DEFAULT).await;
+        tx.rollback().await;
+        let prefix = format!("[\"{DEVICE_APPEARANCE}\",");
+        Ok(held?
+            .into_iter()
+            .filter(|row| row.id.as_str().starts_with(&prefix) && row.deleted_at.is_none())
+            .filter_map(|row| records::parse(row.value, crate::sync::messages::DEVICE_SYNC_VERSION))
+            .filter_map(|row| {
+                Some((
+                    row.record.envelope.id,
+                    records::appearance(&row.record.fields)?,
+                ))
+            })
+            .collect())
+    }
+
+    pub(in crate::peer::core::devices) async fn write_device_appearance(
+        &self,
+        key: &PeerKey,
+        edit: DeviceAppearance,
+    ) -> Result<(), PeerError> {
+        let id = key
+            .canonical_text()
+            .map_err(|_| PeerError::Invalid("invalid device key"))?;
+        self.write_private_fields(
+            DEVICE_APPEARANCE,
+            &id,
+            serde_json::from_value(serde_json::to_value(edit)?)?,
+        )
+        .await
+    }
+
+    async fn write_private_fields(
+        &self,
+        kind: &str,
+        id: &str,
+        changes: BTreeMap<String, Value>,
+    ) -> Result<(), PeerError> {
         let now = self.options.clock.now();
         let mut tx = self.options.store.begin().await?;
         let result = async {
-            let base = records::empty(CHAT_MUTE, thread, now.get())?;
+            let base = records::empty(kind, id, now.get())?;
             let key = RecordId::new(records::key(&base)?).map_err(PeerError::Invalid)?;
             let old: SyncRecord = tx
                 .load_opaque(MARKS, &key, RecordLimits::DEFAULT)
@@ -827,10 +880,10 @@ impl Context {
                 .transpose()?
                 .unwrap_or(base);
             if old.record.envelope.v != 1 {
-                return Err(PeerError::Invalid("unsupported chat mute version"));
+                return Err(PeerError::Invalid("unsupported sync record version"));
             }
             let mut next = old.clone();
-            next.record.fields.insert("muted".to_owned(), json!(muted));
+            next.record.fields.extend(changes);
             let mut clock = sync_clock(tx.as_mut(), self.options.signer.key()).await?;
             if !update_fields(&mut clock, &old, &mut next, now)? {
                 return Ok(None);
@@ -844,7 +897,6 @@ impl Context {
             Ok(row) => {
                 tx.commit().await?;
                 self.queue_sync(row.into_iter().collect());
-                self.changed();
                 Ok(())
             }
             Err(error) => {
@@ -864,6 +916,19 @@ impl Context {
         let mut state = self.state.lock().await;
         let directory_gate = self.directory.gate.lock().await;
         self.require_sync_peer(peer).await?;
+        let appearance_targets = if records
+            .iter()
+            .any(|value| value.get("kind").and_then(Value::as_str) == Some(DEVICE_APPEARANCE))
+        {
+            self.device_set(self.key()).await?.map(|set| {
+                set.devices
+                    .into_iter()
+                    .map(|entry| entry.key)
+                    .collect::<HashSet<_>>()
+            })
+        } else {
+            None
+        };
         self.capture_sync_locked(&state).await?;
         let mut tx = self.options.store.begin().await?;
         let now = self.options.clock.now();
@@ -885,6 +950,16 @@ impl Context {
                     continue;
                 };
                 let item = records::item(&row)?;
+                if item.kind == SyncKind::DeviceAppearance
+                    && !PeerKey::parse(&item.id).is_ok_and(|key| {
+                        appearance_targets
+                            .as_ref()
+                            .is_some_and(|keys| keys.contains(&key))
+                    })
+                {
+                    ignored += 1;
+                    continue;
+                }
                 if item.kind == SyncKind::DeviceActivity
                     && PeerKey::parse(&item.id).ok().as_ref() != Some(peer)
                 {
@@ -1230,7 +1305,7 @@ async fn stage_row(
                 });
             settings::put_values(tx, ctx.options.clock.now(), values).await?;
         }
-        ACTIVITY | CHAT_READ | CHAT_MUTE | IGNORED | INBOX_STATE => {}
+        ACTIVITY | DEVICE_APPEARANCE | CHAT_READ | CHAT_MUTE | IGNORED | INBOX_STATE => {}
         _ => {
             // the store's revision is local concurrency control; the shared winner is the HLC.
             if let Some(local) = local {

@@ -42,17 +42,17 @@ pub use core::{
 };
 pub use core::{
     AppError, AppExtensions, AppRegistration, AvatarView, ChangeHook, ConsentAccess,
-    ConsentRequest, ConsentScopes, DeviceChangeRefusal, DeviceLinkApproval, DeviceLinkError,
-    DevicePlatform, EraseNotice, EraseOutcome, EraseRecipient, EraseReport, EraseRetract,
-    FriendHostedApp, GroupCreateOptions, GroupError, GroupErrorCode, InviteInput, InviteResult,
-    KnockAnswer, KnockAnswerOptions, KnockAudience, KnockError, KnockErrorCode, LinkBundleImport,
-    LinkHost, LinkHostError, LinkHostOptions, LinkHostResult, LinkOfferOptions, LinkRequestHook,
-    LinkedHostedApp, NewDeviceLink, PeerAccess, PeerApps, PeerConsent, PeerCore, PeerDeviceLink,
-    PeerDeviceOptions, PeerError, PeerFinding, PeerGroupsSnapshot, PeerInvites, PeerLimits,
-    PeerOptions, PeerProfile, PeerRelayOptions, PeerSettings, PeerSigner, PeerSnapshot,
-    PeerSyncOptions, ProfilePatch, ProfileUpdateError, RequestsAnswer, ScopedError, ScopedPeer,
-    SettingLock, SettingLocks, SettingName, SettingsPatch, VersionNotice, WipePort,
-    ERASE_WINDOW_MS, PEER_CORE_APP,
+    ConsentRequest, ConsentScopes, DeviceAppearance, DeviceChangeRefusal, DeviceIcon,
+    DeviceLinkApproval, DeviceLinkError, DevicePlatform, EraseNotice, EraseOutcome, EraseRecipient,
+    EraseReport, EraseRetract, FriendHostedApp, GroupCreateOptions, GroupError, GroupErrorCode,
+    InviteInput, InviteResult, KnockAnswer, KnockAnswerOptions, KnockAudience, KnockError,
+    KnockErrorCode, LinkBundleImport, LinkHost, LinkHostError, LinkHostOptions, LinkHostResult,
+    LinkOfferOptions, LinkRequestHook, LinkedHostedApp, NewDeviceLink, PeerAccess, PeerApps,
+    PeerConsent, PeerCore, PeerDeviceLink, PeerDeviceOptions, PeerError, PeerFinding,
+    PeerGroupsSnapshot, PeerInvites, PeerLimits, PeerOptions, PeerProfile, PeerRelayOptions,
+    PeerSettings, PeerSigner, PeerSnapshot, PeerSyncOptions, ProfilePatch, ProfileUpdateError,
+    RequestsAnswer, ScopedError, ScopedPeer, SettingLock, SettingLocks, SettingName, SettingsPatch,
+    VersionNotice, WipePort, ERASE_WINDOW_MS, PEER_CORE_APP,
 };
 #[cfg(feature = "backup")]
 pub use core::{

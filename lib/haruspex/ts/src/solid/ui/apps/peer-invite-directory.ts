@@ -4,12 +4,11 @@ import type { LocalPeer, PeerSnapshot } from "../../../peer/api.js";
 import type { RemotePeer } from "../../../peer/remote.js";
 import type { LinkedHostedApp } from "../../../peer/schema.js";
 import type { PeerShares } from "../../../peer/shares.js";
-import type { PersonView } from "../../../panel/view-models/add-friend.js";
+import { appAccountPerson } from "../../../panel/view-models/add-friend.js";
 import type { GrantLifetime } from "../../../panel/view-models/grant-lifetime.js";
 import { defaultUiTranslator } from "../../../i18n/index.js";
 import { FREQHOLE_ROLE_HIERARCHY } from "../../../permissions/role-table.js";
 import { inviteForms, type InviteSharePayload } from "../../../share/codec.js";
-import { accentToneFor } from "../../../state/accent-color.js";
 import { useT } from "../i18n/context.jsx";
 import { withAdminRequestTrust } from "./app-knock-trust.js";
 import { inviteExpiry, type AppDirectory, type AppInviteDraft, type AppInviteStatus, type AppInviteView, type AppView } from "./app-directory.js";
@@ -84,18 +83,6 @@ function adminFor(peer: Pick<LocalPeer, "admin">, app: Pick<AppView, "id" | "adm
   return app.adminRoute
     ? peer.admin(resource(app.adminRoute.app), app.adminRoute.authority)
     : peer.admin(resource(app.id));
-}
-
-/** a person for an app account or requester, with a tone that stays put for the same id. */
-export function appAccountPerson(id: string, username: string): PersonView {
-  const name = username.trim() || id.slice(0, 12);
-  return {
-    id,
-    name,
-    initials: name.split(/\s+/).slice(0, 2).map(word => [...word][0] ?? "").join("").toUpperCase(),
-    tone: accentToneFor(id),
-    description: "",
-  };
 }
 
 const grantableRole = (role: string): role is GrantableAdminRole => role === "admin" || inviteRole(role);

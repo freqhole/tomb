@@ -45,6 +45,48 @@ pub enum DevicePlatform {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, zod_gen_derive::ZodSchema)]
+#[non_exhaustive]
+pub enum DeviceIcon {
+    #[serde(rename = "laptop")]
+    Laptop,
+    #[serde(rename = "desktop")]
+    Desktop,
+    #[serde(rename = "phone")]
+    Phone,
+    #[serde(rename = "tablet")]
+    Tablet,
+    #[serde(rename = "key")]
+    Key,
+}
+
+/// a private appearance or a partial edit; missing fields do not change.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, zod_gen_derive::ZodSchema,
+)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct DeviceAppearance {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<DeviceIcon>,
+}
+
+impl DeviceAppearance {
+    pub fn new(label: Option<String>, icon: Option<DeviceIcon>) -> Self {
+        Self { label, icon }
+    }
+
+    pub(super) fn valid(&self) -> bool {
+        (self.label.is_some() || self.icon.is_some())
+            && self
+                .label
+                .as_ref()
+                .is_none_or(|label| (1..=64).contains(&label.chars().count()))
+    }
+}
+
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct PeerSyncOptions {

@@ -4,7 +4,7 @@ use serde_json::Value;
 use super::hlc::{parse_hlc, MAX_CLOCK_SKEW_MS};
 use crate::devices::DeviceOp;
 use crate::identity::PeerKey;
-use crate::protocol::{kinds::app_leave::MAX_APP_ID_CHARS, KindEntry, RegisteredKind};
+use crate::protocol::{kinds::app_membership::MAX_APP_ID_CHARS, KindEntry, RegisteredKind};
 use crate::record::RecordLimits;
 
 pub const DEVICE_SYNC_FEATURE: &str = "device-sync";
@@ -12,9 +12,11 @@ pub const DEVICE_SYNC_FEATURE: &str = "device-sync";
 /// what its merge changed; a session below 3 sends the old shape.
 /// 4 adds chat read markers (`chat_read`, one per thread). 5 adds requester ignore markers.
 /// 6 adds per-entry inbox state; notification policy is an additive settings field.
-/// 7 adds per-thread chat mute state. 8 adds joined-app rows and tombstones.
+/// 7 adds per-thread chat mute state. 8 adds joined apps and private device appearance.
 pub const DEVICE_SYNC_VERSION: u32 = JOINED_APP_VERSION;
 pub(crate) const JOINED_APP_VERSION: u32 = 8;
+const DEVICE_APPEARANCE_VERSION: u32 = 8;
+pub(crate) const DEVICE_APPEARANCE: &str = "device_appearance";
 pub(crate) const JOINED_APP_KIND: &str = "peer_joined_app";
 pub(crate) const LABEL_CLOCKS_VERSION: u32 = 3;
 pub(crate) const MAX_BYTES: usize = 256 * 1024;
@@ -45,6 +47,7 @@ pub enum SyncKind {
     OwnProfile,
     PeerSettings,
     DeviceActivity,
+    DeviceAppearance,
     ChatRead,
     ChatMute,
     IgnoredIdentity,
@@ -56,6 +59,7 @@ impl SyncKind {
     pub(crate) fn supports(&self, version: u32) -> bool {
         match self {
             Self::DeviceActivity => version >= 2,
+            Self::DeviceAppearance => version >= DEVICE_APPEARANCE_VERSION,
             Self::ChatRead => version >= 4,
             Self::ChatMute => version >= 7,
             Self::IgnoredIdentity => version >= 5,
@@ -193,11 +197,7 @@ fn within_bounds(message: &SyncMessage) -> bool {
                         id(&op.id)
                             && op.statement.deps.len() <= 64
                             && op.statement.deps.iter().all(|dep| id(dep))
-                            && op
-                                .statement
-                                .label
-                                .as_ref()
-                                .is_none_or(|label| label.chars().count() <= 64)
+                            && !op.statement.has_private_appearance()
                             && signature(&op.signature)
                             && op.accepted.as_ref().is_none_or(signature)
                     })

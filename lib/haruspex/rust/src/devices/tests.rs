@@ -97,20 +97,11 @@ fn builders_match_fixture_with_local_signers_or_remote_acceptance() {
         NewDevice::Signer(&b),
         vec![genesis.id.clone()],
         at(20),
-        Some("laptop".into()),
     )
     .unwrap();
     assert_eq!(add, fixture.op("b"));
     let deps = vec![genesis.id, add.id.clone()];
-    let accepted = accept_add_key(
-        a.key(),
-        b.key(),
-        &c,
-        deps.clone(),
-        at(10),
-        Some("phone".into()),
-    )
-    .unwrap();
+    let accepted = accept_add_key(a.key(), b.key(), &c, deps.clone(), at(10)).unwrap();
     let child = create_add_key(
         a.key(),
         &b,
@@ -120,7 +111,6 @@ fn builders_match_fixture_with_local_signers_or_remote_acceptance() {
         },
         deps,
         at(10),
-        Some("phone".into()),
     )
     .unwrap();
     let mut expected = fixture.op("child");
@@ -133,38 +123,22 @@ fn builders_match_fixture_with_local_signers_or_remote_acceptance() {
 }
 
 #[test]
-fn labels_are_bounded_in_unicode_code_points_in_both_builders() {
+fn signed_appearance_fields_are_not_forward_compatible_extensions() {
     let fixture = Fixture::load();
-    let [a, b] = ["a", "b"].map(|name| fixture.signer(name));
-    let deps = vec![fixture.id("g").into()];
-    let label = "\u{1f3a7}".repeat(64);
-    let too_long = Some("\u{1f3a7}".repeat(65));
-    assert!(matches!(
-        accept_add_key(a.key(), a.key(), &b, deps.clone(), at(0), too_long.clone()),
-        Err(DeviceOpError::Malformed(DeviceOpKind::AddKey)),
-    ));
-    assert!(matches!(
-        create_add_key(
-            a.key(),
-            &a,
-            NewDevice::Signer(&b),
-            deps.clone(),
-            at(0),
-            too_long
-        ),
-        Err(DeviceOpError::Malformed(DeviceOpKind::AddKey)),
-    ));
-    let add = create_add_key(
-        a.key(),
-        &a,
-        NewDevice::Signer(&b),
-        deps,
-        at(0),
-        Some(label.clone()),
-    )
-    .unwrap();
-    let set = derive_device_set(a.key(), &[add, fixture.op("g")]).unwrap();
-    assert_eq!(set.devices[1].label, Some(label));
+    for (field, text) in [
+        ("label", "attic workstation"),
+        ("icon", "tablet"),
+        ("kind", "rename_key"),
+    ] {
+        let pristine = fixture.op("b").statement;
+        let mut json = serde_json::to_value(pristine).unwrap();
+        json[field] = text.into();
+        let statement: DeviceOpStatement = serde_json::from_value(json).unwrap();
+        assert!(matches!(
+            statement.bytes_for_signing(),
+            Err(DeviceOpError::Malformed(_))
+        ));
+    }
 }
 
 #[test]
@@ -205,7 +179,6 @@ fn seeded_replay_is_order_independent_before_and_after_subset_growth() {
             NewDevice::Signer(&b),
             vec![genesis.id.clone()],
             at(next()),
-            None,
         )
         .unwrap();
         let child = create_add_key(
@@ -214,7 +187,6 @@ fn seeded_replay_is_order_independent_before_and_after_subset_growth() {
             NewDevice::Signer(&c),
             vec![add.id.clone(), genesis.id.clone()],
             at(next()),
-            None,
         )
         .unwrap();
         let remove_a =
@@ -267,7 +239,6 @@ fn a_removed_signer_cannot_change_the_active_set_by_racing_its_removal() {
             NewDevice::Signer(&d),
             vec![fixture.id("b").into()],
             at(seed),
-            None,
         )
         .unwrap();
         lower += usize::from(add.id < base[2].id);
@@ -330,8 +301,7 @@ fn unseen_ops_by_an_effectively_removed_key_never_change_generated_active_sets()
                 added.push(fresh);
                 fresh += 1;
                 ops.push(
-                    create_add_key(identity, by, NewDevice::Signer(key), op_deps, time, None)
-                        .unwrap(),
+                    create_add_key(identity, by, NewDevice::Signer(key), op_deps, time).unwrap(),
                 );
             } else {
                 let target = pool[added[next() as usize % added.len()]].key();
@@ -357,7 +327,6 @@ fn unseen_ops_by_an_effectively_removed_key_never_change_generated_active_sets()
                 NewDevice::Signer(extra),
                 op_deps.clone(),
                 at(next()),
-                None,
             )
             .unwrap();
             let follow = create_add_key(
@@ -366,7 +335,6 @@ fn unseen_ops_by_an_effectively_removed_key_never_change_generated_active_sets()
                 NewDevice::Signer(&pool[6]),
                 vec![add.id.clone()],
                 at(next()),
-                None,
             )
             .unwrap();
             let mut input = ops.clone();

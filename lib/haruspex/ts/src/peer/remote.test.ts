@@ -180,6 +180,7 @@ it("projects bridge device state and exposes empty apps/access support", async (
     devices: {
       currentKey: KEYS.sluggo,
       now: 100,
+      appearance: { [KEYS.nancy]: { label: "laptop" }, [KEYS.sluggo]: { label: "phone" } },
       history: {
         set: {
           identity: KEYS.nancy,
@@ -187,11 +188,11 @@ it("projects bridge device state and exposes empty apps/access support", async (
           retired: false,
           devices: [
             {
-              key: KEYS.nancy, status: "active", label: "laptop", addedBy: null, addedAt: 1,
+              key: KEYS.nancy, status: "active", addedBy: null, addedAt: 1,
               removedBy: null, removedAt: null, conflict: false,
             },
             {
-              key: KEYS.sluggo, status: "active", label: "phone", addedBy: KEYS.nancy, addedAt: 2,
+              key: KEYS.sluggo, status: "active", addedBy: KEYS.nancy, addedAt: 2,
               removedBy: null, removedAt: null, conflict: false,
             },
           ],
@@ -805,6 +806,19 @@ describe("createRemotePeer over the shared bridge fixtures", () => {
     }
     expect(call.mock.calls.map(([request]) => request)).toEqual(renames.map(({ request }) => request));
     expect(results.map((result) => result.ok || result.reason)).toEqual(["not_implemented", true, "refused", "not_active"]);
+  });
+
+  it("edits and projects private device appearance separately from signed history", async () => {
+    const fixtureCalls = fixture("device-calls.json") as { calls: { request: BridgeRequest; reply: BridgeReply }[] };
+    const edit = fixtureCalls.calls.find(({ request }) => request.method === "editDeviceAppearance")!;
+    const { key, appearance } = edit.request.params as { key: string; appearance: { icon: "tablet" } };
+    const wire = fixture("device-snapshot.json") as { devices: { appearance?: unknown } };
+    wire.devices.appearance = { [key]: { label: "private-studio", ...appearance } };
+    const call = vi.fn((request: BridgeRequest): BridgeReply => request.method === "snapshot" ? { ok: true, value: wire } : edit.reply);
+    const peer = createRemotePeer(createLoopbackChannel(call));
+    expect(await peer.devices.editDeviceAppearance(key, appearance)).toEqual({ ok: true });
+    expect(call).toHaveBeenCalledWith(edit.request);
+    expect((await peer.snapshot()).devices.entries).toContainEqual(expect.objectContaining({ key, label: "private-studio", icon: "tablet" }));
   });
 
   it("projects a frozen history when device rules are too new", async () => {

@@ -97,7 +97,6 @@ fn verifies_shared_authority_cases() {
         NewDevice::Signer(&phone),
         vec![first.id.clone()],
         now,
-        None,
     )
     .unwrap();
     let mut bad = added.clone();

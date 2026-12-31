@@ -43,7 +43,7 @@ impl PeerAdmin<'_> {
         &self,
         options: AdminMemberListOptions,
     ) -> Result<Vec<AdminMember>, AdminError> {
-        let (session, _) = self.authorize().await?;
+        let (session, _, _directory) = self.authorize().await?;
         if options.limit == Some(0) {
             return Err(AdminError::InvalidOptions);
         }
@@ -100,7 +100,7 @@ impl PeerAdmin<'_> {
         edit: Edit,
         proof: Option<&StrongAssertion>,
     ) -> Result<(), AdminError> {
-        let (session, caller) = self.authorize().await?;
+        let (session, caller, _directory) = self.authorize().await?;
         let (action, next) = match edit {
             Edit::ChangeRole(role) => {
                 if role == Role::Root {

@@ -111,6 +111,18 @@ it("lists devices, confirms removal, and accepts a link offer", async () => {
     name.dispatchEvent(new Event("blur"));
     await vi.waitFor(async () => expect((await world.peers.nancy.snapshot()).devices.entries.find(entry => entry.key === phone)?.label).toBe("studio"));
     await vi.waitFor(() => expect(host.textContent).toContain("studio"));
+    host.querySelector<HTMLButtonElement>('[aria-label^="device icon:"]')!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }),
+    );
+    const icon = await vi.waitFor(() => {
+      const item = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+        .find(element => element.textContent?.includes("tablet"));
+      expect(item).toBeDefined();
+      return item!;
+    });
+    icon.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await vi.waitFor(async () => expect((await world.peers["nancy.phone"].snapshot()).devices.entries.find(
+      entry => entry.key === phone)).toMatchObject({ label: "studio", icon: "tablet" }));
     button(host, "remove").click();
     button(host, "continue").click();
     host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();

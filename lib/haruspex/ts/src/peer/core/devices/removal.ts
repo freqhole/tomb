@@ -42,8 +42,7 @@ export function registerRemovalOutbox(ctx: CoreContext) {
         Math.min(ctx.clock.now() + 30_000, MAX_UNIX_MILLIS),
       ), () => stream.close());
       try {
-        // a newly eligible destination must not learn private labels from a dependency.
-        if (batch.length > 1 && batch.length <= MAX_DEVICE_OPS && batch.every(({ statement }) => statement.label === undefined)) {
+        if (batch.length > 1 && batch.length <= MAX_DEVICE_OPS) {
           await stream.send(encodeOps(ctx.key, batch));
         }
         await stream.send(encodeOps(ctx.key, [removal]));

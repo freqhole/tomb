@@ -184,13 +184,17 @@ describe("device link admission in the peer core", () => {
   it("links through the core's verifier, imports the bundle and syncs the new sibling", async () => {
     const env = await world();
     await env.laptop.setSyncProfile({ bio: "from the laptop" });
+    const appearance = { label: "private-link-name", icon: "desktop" } as const;
+    expect(await env.laptop.run({ kind: "editDeviceAppearance", key: identity, appearance })).toEqual({ ok: true });
     const linked = await env.link();
     expect(linked.opened.link.words()).toEqual(linked.existing.words());
     expect(linked.opened.link.words()).toHaveLength(4);
     await env.confirm(linked);
     expect([linked.opened.link.state().phase, linked.existing.state().phase]).toEqual(["done", "done"]);
     expect(linked.opened.link.imported()).toBeDefined();
+    expect(JSON.stringify(linked.opened.link.imported())).not.toMatch(/private-link-name|desktop/);
     expect(env.verify).toHaveBeenCalled();
     expect((await env.phone.read()).sync?.profile.bio).toBe("from the laptop");
+    expect((await env.phone.read()).devices.appearance?.[identity]).toEqual(appearance);
   });
 });

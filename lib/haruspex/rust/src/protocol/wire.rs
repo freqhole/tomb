@@ -36,7 +36,7 @@ pub fn register_types(generator: &mut zod_gen::ZodGenerator) {
     };
     generator.add_schema::<AclChangeWire>("AclChange");
     super::kinds::admin::register_types(generator);
-    super::kinds::app_leave::register_types(generator);
+    super::kinds::app_membership::register_types(generator);
     generator.add_schema::<BlobOfferWire>("BlobOffer");
     generator.add_schema::<BlobSeekWire>("BlobSeek");
     generator.add_schema::<ErrorWire>("ErrorMessage");

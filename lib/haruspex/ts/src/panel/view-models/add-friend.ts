@@ -1,6 +1,6 @@
 import type { ContactProfile } from "../../social/profile/contact-profile.js";
 import type { ProfileStatus } from "../../social/profile/profile.js";
-import type { AccentTone } from "../../state/accent-color.js";
+import { accentToneFor, type AccentTone } from "../../state/accent-color.js";
 
 export type AddFriendState = "composing" | "sending" | "pending" | "accepted" | "declined" | "expired" | "queued offline";
 
@@ -22,6 +22,18 @@ export interface PersonView extends PresentationCard {
   status?: ProfileStatus;
   /** a contact card shown only in this request or receipt, not the person's directory profile. */
   profile?: ContactProfile;
+}
+
+/** a person for an app account or requester, with a tone that stays put for the same id. */
+export function appAccountPerson(id: string, username: string): PersonView {
+  const name = username.trim() || id.slice(0, 12);
+  return {
+    id,
+    name,
+    initials: name.split(/\s+/).slice(0, 2).map(word => [...word][0] ?? "").join("").toUpperCase(),
+    tone: accentToneFor(id),
+    description: "",
+  };
 }
 
 export function withRequestProfile(person: PersonView, profile?: ContactProfile): PersonView {

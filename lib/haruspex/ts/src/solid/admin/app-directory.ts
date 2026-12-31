@@ -8,12 +8,11 @@ import type { KnockRow } from "../../admin/knocks.js";
 import { adminUserOps, type AdminUserSummary } from "../../admin/users.js";
 import { sendKnock } from "../../knock/requester.js";
 import type { KnockScope, KnockStore, KnockTransport } from "../../knock/types.js";
-import type { PersonView } from "../../panel/view-models/add-friend.js";
+import { appAccountPerson, type PersonView } from "../../panel/view-models/add-friend.js";
 import { imageSchema, serverInfoSchema } from "./schema.js";
 import type {
   AppAccess, AppDetailsPatch, AppDirectory, AppKnockDecision, AppKnockView, AppMemberView, AppRole, AppView,
 } from "../ui/apps/app-directory.js";
-import { appAccountPerson } from "../ui/apps/peer-invite-directory.js";
 
 export { appAccountPerson };
 

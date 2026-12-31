@@ -239,7 +239,6 @@ impl ZodSchema for DeviceOpStatement {
             ("by", &PeerKey::zod_schema()),
             ("deps", &zod_array(zod_string())),
             ("at", &UnixMillis::zod_schema()),
-            ("label", &zod_nullable(zod_string())),
             ("rules", &zod_nullable(&zod_count())),
         ]);
         format!("{fields}.catchall(z.unknown())")
@@ -475,15 +474,13 @@ mod tests {
                     K::RemoveKey,
                     K::RestoreKey,
                     K::IdentityRetired,
-                    K::RenameKey,
                 ]),
                 json!([
                     "genesis",
                     "add_key",
                     "remove_key",
                     "restore_key",
-                    "identity_retired",
-                    "rename_key"
+                    "identity_retired"
                 ]),
             ),
             (
@@ -700,14 +697,14 @@ mod tests {
         assert!(serde_json::from_value::<SettingLocks>(json!({ "future": 1 })).is_err());
 
         let entry: DeviceEntry = serde_json::from_value(json!({
-            "key": key(), "status": "suspended", "label": null, "addedBy": null, "addedAt": 1,
+            "key": key(), "status": "suspended", "addedBy": null, "addedAt": 1,
             "removedBy": null, "removedAt": null, "reason": "dispute"
         }))
         .unwrap();
         assert_eq!(
             serde_json::to_value(entry).unwrap(),
             json!({
-                "key": key(), "status": "suspended", "label": null, "addedBy": null, "addedAt": 1,
+                "key": key(), "status": "suspended", "addedBy": null, "addedAt": 1,
                 "removedBy": null, "removedAt": null, "conflict": false, "reason": "dispute"
             })
         );

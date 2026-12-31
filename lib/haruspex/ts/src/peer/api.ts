@@ -4,6 +4,7 @@
 // `not_implemented` and names the capability; it never pretends to work.
 
 import type { ExistingDeviceLink, LinkApprovalGate } from "../devices/link/existing.js";
+import type { DeviceAppearance } from "../devices/schema.js";
 import type { PeerKey } from "../identity/index.js";
 import type { AddFriendViewModel, PersonView } from "../panel/view-models/add-friend.js";
 import type { DeviceSnapshot } from "../panel/view-models/devices.js";
@@ -32,7 +33,7 @@ import type { ConsentRequestView } from "../panel/view-models/consent.js";
 import type { AppGrantRecord } from "../social/access/grant.js";
 import type { PeerAccess } from "./access.js";
 import type { PeerInvites } from "./invites.js";
-import type { JoinedApp } from "./joined-apps/schema.js";
+import type { AppAccessStatus, JoinedApp } from "./joined-apps/schema.js";
 import type { KnockRecord } from "../knock/types.js";
 import type { AdminResource, PeerAdmin } from "./admin.js";
 import type { BridgeSnapshot } from "./codegen/schema.js";
@@ -160,10 +161,12 @@ export interface PeerDevices {
   /** restores a suspended key, not a permanently removed key. also used to undo a disputed removal. */
   restoreDevice(key: string): Promise<PeerResult>;
   /**
-   * signs a new label for an active device of this identity; siblings learn it through device sync.
+   * privately names an active device of this identity; siblings learn it through device sync.
    * the label is 1 to 64 characters and is not trimmed; renaming to the current label is a no-op.
    */
   renameDevice(key: string, label: string): Promise<PeerResult>;
+  /** saves a private label or icon, without changing signed device history. */
+  editDeviceAppearance(key: string, appearance: DeviceAppearance): Promise<PeerResult>;
   /**
    * removes this device, retracts its backup slot, tells its siblings, relays and friends within
    * `ERASE_WINDOW_MS`, closes the peer and calls the host's `wipe` once. refuses with no side
@@ -318,6 +321,8 @@ export interface LocalPeer extends Peer {
   admin(resource: AdminResource, authority?: string): Promise<PeerAdmin>;
   administeredResources(): Promise<AdminResource[]>;
   readonly access: PeerAccess & {
+    /** checks this person's access at the exact authority; only confirmed no access clears a join. */
+    checkAppAccess(authority: string, app: string): Promise<AppAccessStatus>;
     /** asks the exact online authority to revoke this member's grant; clears the join only on confirmation. */
     leaveApp(authority: string, app: string): Promise<PeerResult>;
     /** removes one local membership without changing the app registry or other authorities. */

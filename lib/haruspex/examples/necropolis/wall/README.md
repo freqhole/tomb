@@ -16,7 +16,8 @@ the outlined cell follows the pointer or keyboard selection without changing the
 argument rules, `live.rs` encodes requests and snapshots, and `link.ts` formats and reads wall
 links. the two integration files declare the app scopes, bind app-data peers, recheck effective
 access at commit, resolve ACL identities, and expose the status, share and knock seams. the host
-seeds a persistent wall ACL and identity store; board state remains in memory. grant and group
+seeds a persistent wall ACL and identity store. the title is saved in the authority's app
+metadata before it is published; board state remains in memory. title, grant and group
 writers share the authority's commit lock; the caller's supplied role is never trusted. a
 configured owner or host-seeded cast identity can establish friendship with the app peer; other
 visitors need the existing friend/admission flow.

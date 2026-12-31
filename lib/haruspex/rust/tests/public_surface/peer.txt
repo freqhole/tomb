@@ -50,7 +50,9 @@ use Clock
 use ConsentAccess
 use ConsentRequest
 use ConsentScopes
+use DeviceAppearance
 use DeviceChangeRefusal
+use DeviceIcon
 use DeviceLinkApproval
 use DeviceLinkError
 use DevicePlatform

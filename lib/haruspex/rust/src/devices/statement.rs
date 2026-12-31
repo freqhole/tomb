@@ -24,28 +24,6 @@ pub enum NewDevice<'a> {
     },
 }
 
-fn add_statement(
-    identity: &IdentityRef,
-    by: &PeerKey,
-    key: &PeerKey,
-    deps: Vec<String>,
-    at: UnixMillis,
-    label: Option<String>,
-) -> DeviceOpStatement {
-    DeviceOpStatement {
-        identity: identity.clone(),
-        kind: DeviceOpKind::AddKey,
-        key: key.clone(),
-        by: by.clone(),
-        deps,
-        at,
-        label,
-        rules: None,
-        unknown_kind: None,
-        extensions: Default::default(),
-    }
-}
-
 fn signing_bytes(statement: &DeviceOpStatement) -> Result<Vec<u8>, DeviceOpError> {
     if !statement.valid() {
         return Err(DeviceOpError::Malformed(statement.kind));
@@ -60,9 +38,9 @@ pub fn accept_add_key(
     signer: &Ed25519Signer,
     deps: Vec<String>,
     at: UnixMillis,
-    label: Option<String>,
 ) -> Result<Signature, DeviceOpError> {
-    let statement = add_statement(identity, by, signer.key(), deps, at, label);
+    let statement =
+        DeviceOpStatement::key_change(identity, by, signer.key(), deps, at, DeviceOpKind::AddKey);
     Ok(signer.sign(&signing_bytes(&statement)?))
 }
 
@@ -91,7 +69,6 @@ pub fn create_genesis(signer: &Ed25519Signer) -> Result<DeviceOp, DeviceOpError>
             by: signer.key().clone(),
             deps: Vec::new(),
             at: UnixMillis::new(0).unwrap(),
-            label: None,
             rules: None,
             unknown_kind: None,
             extensions: Default::default(),
@@ -107,13 +84,13 @@ pub fn create_add_key(
     new_device: NewDevice<'_>,
     deps: Vec<String>,
     at: UnixMillis,
-    label: Option<String>,
 ) -> Result<DeviceOp, DeviceOpError> {
     let key = match &new_device {
         NewDevice::Signer(signer) => signer.key(),
         NewDevice::Accepted { key, .. } => key,
     };
-    let statement = add_statement(identity, signer.key(), key, deps, at, label);
+    let statement =
+        DeviceOpStatement::key_change(identity, signer.key(), key, deps, at, DeviceOpKind::AddKey);
     sign(statement, signer, |bytes| {
         Some(match new_device {
             NewDevice::Signer(new_device) => new_device.sign(bytes),
@@ -140,27 +117,6 @@ pub fn create_restore_key(
     at: UnixMillis,
 ) -> Result<DeviceOp, DeviceOpError> {
     change_key(identity, signer, key, deps, at, DeviceOpKind::RestoreKey)
-}
-
-/// sets the label of an active device of the identity; any active device may sign it.
-pub fn create_rename_key(
-    identity: &IdentityRef,
-    signer: &Ed25519Signer,
-    key: &PeerKey,
-    deps: Vec<String>,
-    at: UnixMillis,
-    label: String,
-) -> Result<DeviceOp, DeviceOpError> {
-    let mut statement = DeviceOpStatement::key_change(
-        identity,
-        signer.key(),
-        key,
-        deps,
-        at,
-        DeviceOpKind::RenameKey,
-    );
-    statement.label = Some(label);
-    sign(statement, signer, |_| None)
 }
 
 fn change_key(
@@ -195,7 +151,6 @@ impl DeviceOpStatement {
             by: by.clone(),
             deps,
             at,
-            label: None,
             rules: None,
             unknown_kind: None,
             extensions: Default::default(),

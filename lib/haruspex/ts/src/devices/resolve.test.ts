@@ -15,7 +15,7 @@ const key = (name: string) => ed25519Signer(new Uint8Array(32).fill(fixture.keys
 const set = (name: string): DeviceSet => ({
   identity: key(name.replace(/^suspended-/u, "")), heads: [], rejected: [], degraded: [], rules: DEVICE_RULES, retired: false,
   devices: Object.entries(fixture.sets[name]).map(([device, status]) => ({
-    key: key(device), status, label: null, addedAt: UnixMillisSchema.parse(0),
+    key: key(device), status, addedAt: UnixMillisSchema.parse(0),
     addedBy: null, removedAt: null, removedBy: null,
   })),
 });

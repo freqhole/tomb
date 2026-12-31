@@ -8,12 +8,11 @@ import { canonicalJson } from "../record/canonical.js";
 import { UnixMillisSchema, type UnixMillis } from "../social/core/primitives.js";
 import type { DeviceOp, DeviceOpStatement, IdentityRef } from "./ops.js";
 
-const KNOWN_KINDS: readonly string[] = ["genesis", "add_key", "remove_key", "restore_key", "identity_retired", "rename_key"];
-const SIGNED_FIELDS = new Set(["domain", "identity", "kind", "key", "by", "deps", "at", "label", "rules"]);
+const KNOWN_KINDS: readonly string[] = ["genesis", "add_key", "remove_key", "restore_key", "identity_retired"];
 const MAX_DEVICE_OP_EXTENSION_BYTES = 4096;
 
 function extensions(statement: DeviceOpStatement): Record<string, unknown> {
-  const { identity: _i, kind: _k, key: _key, by: _b, deps: _d, at: _a, label: _l, rules: _r, ...rest } = statement;
+  const { identity: _i, kind: _k, key: _key, by: _b, deps: _d, at: _a, rules: _r, ...rest } = statement;
   return rest;
 }
 
@@ -22,13 +21,16 @@ export function understoodDeviceOp(statement: DeviceOpStatement): boolean {
   return KNOWN_KINDS.includes(statement.kind) && Object.keys(extensions(statement)).length === 0;
 }
 
+export function hasPrivateDeviceAppearance(statement: DeviceOpStatement): boolean {
+  return statement.kind === "rename_key" || "label" in statement || "icon" in statement;
+}
+
 export function deviceOpStatementBytes(statement: DeviceOpStatement): Uint8Array {
-  const { identity, kind, key, by, deps, at, label, rules } = statement;
+  const { identity, kind, key, by, deps, at, rules } = statement;
   return canonicalJson({
     ...extensions(statement),
     domain: "haruspex/device-op/v1",
     identity, kind, key, by, deps: [...deps].sort(), at,
-    ...(label === undefined ? {} : { label }),
     ...(rules === undefined ? {} : { rules }),
   });
 }
@@ -38,7 +40,7 @@ export function deviceOpId(bytes: Uint8Array): string {
 }
 
 export function validDeviceOpStatement(statement: DeviceOpStatement): boolean {
-  const { identity, kind, key, by, deps, at, label, rules } = statement;
+  const { identity, kind, key, by, deps, at, rules } = statement;
   const extra = Object.keys(extensions(statement));
   const known = KNOWN_KINDS.includes(kind);
   if (![identity, key, by].every(text => {
@@ -49,17 +51,13 @@ export function validDeviceOpStatement(statement: DeviceOpStatement): boolean {
       (rules !== undefined && (!Number.isSafeInteger(rules) || rules < 2 || rules > 1000)) ||
       !Array.isArray(deps) || [...deps].some((dep) => typeof dep !== "string") ||
       (!known && !/^[a-z0-9_]{1,64}$/.test(kind)) ||
-      (label !== undefined && ((known && kind !== "add_key" && kind !== "rename_key") ||
-        typeof label !== "string" || [...label].length > 64)) ||
-      extra.some((name) => SIGNED_FIELDS.has(name)) ||
+      hasPrivateDeviceAppearance(statement) || extra.includes("domain") ||
       (extra.length > 0 && !withinExtensionBytes(extensions(statement)))) return false;
   switch (kind) {
     case "genesis":
       return identity === key && key === by && deps.length === 0 && extra.length === 0;
     case "identity_retired":
       return key === identity && deps.length > 0;
-    case "rename_key":
-      return deps.length > 0 && !!label;
     default:
       return deps.length > 0;
   }
@@ -74,9 +72,9 @@ function withinExtensionBytes(extra: Record<string, unknown>): boolean {
 }
 
 function addStatement(
-  identity: IdentityRef, by: PeerKey, key: PeerKey, deps: readonly string[], at: UnixMillis, label?: string,
+  identity: IdentityRef, by: PeerKey, key: PeerKey, deps: readonly string[], at: UnixMillis,
 ): DeviceOpStatement {
-  return { identity, kind: "add_key", key, by, deps, at, ...(label === undefined ? {} : { label }) };
+  return { identity, kind: "add_key", key, by, deps, at };
 }
 
 function signingBytes(statement: DeviceOpStatement): Uint8Array {
@@ -97,9 +95,9 @@ async function sign(signer: Signer, statement: DeviceOpStatement, device?: NewDe
 
 /** the new device signs the proposed add without handing out its private key. */
 export async function acceptAddKey(
-  identity: IdentityRef, by: PeerKey, signer: Signer, deps: readonly string[], at: UnixMillis, label?: string,
+  identity: IdentityRef, by: PeerKey, signer: Signer, deps: readonly string[], at: UnixMillis,
 ): Promise<Signature> {
-  return signer.sign(signingBytes(addStatement(identity, by, signer.key, deps, at, label)));
+  return signer.sign(signingBytes(addStatement(identity, by, signer.key, deps, at)));
 }
 
 /** genesis has a fixed clock value so a key has a canonical starting point. */
@@ -111,9 +109,9 @@ export function createGenesis(signer: Signer): Promise<DeviceOp> {
 
 export function createAddKey(
   identity: IdentityRef, signer: Signer, newDevice: NewDevice,
-  deps: readonly string[], at: UnixMillis, label?: string,
+  deps: readonly string[], at: UnixMillis,
 ): Promise<DeviceOp> {
-  return sign(signer, addStatement(identity, signer.key, newDevice.key, deps, at, label), newDevice);
+  return sign(signer, addStatement(identity, signer.key, newDevice.key, deps, at), newDevice);
 }
 
 export function createRemoveKey(
@@ -127,13 +125,6 @@ export function createRestoreKey(
   identity: IdentityRef, signer: Signer, key: PeerKey, deps: readonly string[], at: UnixMillis,
 ): Promise<DeviceOp> {
   return sign(signer, { identity, kind: "restore_key", key, by: signer.key, deps, at });
-}
-
-/** sets the label of an active device of the identity; any active device may sign it. */
-export function createRenameKey(
-  identity: IdentityRef, signer: Signer, key: PeerKey, deps: readonly string[], at: UnixMillis, label: string,
-): Promise<DeviceOp> {
-  return sign(signer, { identity, kind: "rename_key", key, by: signer.key, deps, at, label });
 }
 
 export function createIdentityRetired(

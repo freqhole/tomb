@@ -2,6 +2,7 @@
 // the scenario runner can reach core-level methods the facade does not offer yet.
 
 import { parsePeerKey } from "../identity/index.js";
+import type { DeviceAppearance } from "../devices/schema.js";
 import { logger } from "../log.js";
 import type { LocalPeer, PeerFailure, PeerResult } from "./api.js";
 import { IMPLEMENTED_CAPABILITIES } from "./capabilities.js";
@@ -74,11 +75,12 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
     }
   }
 
-  const changeDevice = (kind: "removeDevice" | "restoreDevice" | "renameDevice", text: string, label?: string): Promise<PeerResult> =>
+  const changeDevice = (kind: "removeDevice" | "restoreDevice" | "editDeviceAppearance", text: string, appearance?: DeviceAppearance): Promise<PeerResult> =>
     options.devices
       ? run(() => {
         const key = parsePeerKey(text);
-        return key.ok ? { kind, key: key.peer_key, label } : undefined;
+        if (!key.ok) return;
+        return kind === "editDeviceAppearance" ? { kind, key: key.peer_key, appearance: appearance ?? {} } : { kind, key: key.peer_key };
       })
       : Promise.resolve({ ok: false, reason: "not_implemented", capability: "deviceOps" });
 
@@ -131,7 +133,8 @@ export function assemblePeer(options: PeerOptions): { peer: LocalPeer; core: Pee
       linkNewDevice: (text, gate) => startLink(() => core.linkNewDevice(text, gate)),
       removeDevice: (key) => changeDevice("removeDevice", key),
       restoreDevice: (key) => changeDevice("restoreDevice", key),
-      renameDevice: (key, label) => changeDevice("renameDevice", key, label),
+      renameDevice: (key, label) => changeDevice("editDeviceAppearance", key, { label }),
+      editDeviceAppearance: (key, appearance) => changeDevice("editDeviceAppearance", key, appearance),
       eraseDevice: (progress) => erase("eraseDevice", progress),
       destroyIdentity: (progress) => erase("destroyIdentity", progress),
       wipeLocal: () => erase("wipeLocal"),

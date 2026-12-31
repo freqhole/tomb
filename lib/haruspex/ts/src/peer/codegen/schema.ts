@@ -639,7 +639,6 @@ export const BridgeDeviceSnapshotSchema = z.object({
   devices: z.array(z.object({
   key: z.string().min(1),
   status: z.union([z.literal('active'), z.literal('suspended'), z.literal('removed')]),
-  label: z.string().nullish(),
   addedBy: z.string().min(1).nullish(),
   addedAt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   removedBy: z.string().min(1).nullish(),
@@ -663,7 +662,6 @@ export const BridgeDeviceSnapshotSchema = z.object({
   by: z.string().min(1),
   deps: z.array(z.string()),
   at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-  label: z.string().nullish(),
   rules: z.number().int().nonnegative().nullish()
 }).catchall(z.unknown()),
   signature: z.object({
@@ -677,7 +675,11 @@ export const BridgeDeviceSnapshotSchema = z.object({
 })),
   frozen: z.boolean(),
   rulesTooNew: z.boolean()
-})
+}),
+  appearance: z.record(z.string(), z.object({
+  label: z.string().nullish(),
+  icon: z.union([z.literal('laptop'), z.literal('desktop'), z.literal('phone'), z.literal('tablet'), z.literal('key')]).nullish()
+})).nullish()
 });
 export type BridgeDeviceSnapshot = z.infer<typeof BridgeDeviceSnapshotSchema>;
 
@@ -1057,7 +1059,6 @@ export const BridgeSnapshotSchema = z.object({
   devices: z.array(z.object({
   key: z.string().min(1),
   status: z.union([z.literal('active'), z.literal('suspended'), z.literal('removed')]),
-  label: z.string().nullish(),
   addedBy: z.string().min(1).nullish(),
   addedAt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   removedBy: z.string().min(1).nullish(),
@@ -1081,7 +1082,6 @@ export const BridgeSnapshotSchema = z.object({
   by: z.string().min(1),
   deps: z.array(z.string()),
   at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
-  label: z.string().nullish(),
   rules: z.number().int().nonnegative().nullish()
 }).catchall(z.unknown()),
   signature: z.object({
@@ -1095,7 +1095,11 @@ export const BridgeSnapshotSchema = z.object({
 })),
   frozen: z.boolean(),
   rulesTooNew: z.boolean()
-})
+}),
+  appearance: z.record(z.string(), z.object({
+  label: z.string().nullish(),
+  icon: z.union([z.literal('laptop'), z.literal('desktop'), z.literal('phone'), z.literal('tablet'), z.literal('key')]).nullish()
+})).nullish()
 }).nullish(),
   registeredApps: z.array(z.object({
   app: z.string(),
@@ -1228,7 +1232,6 @@ export const DeviceSetSchema = z.object({
   devices: z.array(z.object({
   key: z.string().min(1),
   status: z.union([z.literal('active'), z.literal('suspended'), z.literal('removed')]),
-  label: z.string().nullish(),
   addedBy: z.string().min(1).nullish(),
   addedAt: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   removedBy: z.string().min(1).nullish(),

@@ -14,6 +14,7 @@ import type { Peer, PeerSnapshot } from "../../../peer/api.js";
 import { createRemotePeer } from "../../../peer/remote.js";
 import { defaultUiTranslator } from "../../../i18n/index.js";
 import { UiI18nProvider } from "../i18n/context.jsx";
+import { memberAppRowId } from "../apps/member-app-directory.js";
 import { navigate, type SocialPanelRoute } from "./route.js";
 import { SocialPanel } from "./social-panel.jsx";
 import { Workspace } from "./workspace.jsx";
@@ -245,6 +246,7 @@ it("requests a friend's hosted app by authority, then shows waiting and the join
   const wire = JSON.parse(readFileSync("../rust/fixtures/peer/snapshot.json", "utf8"));
   const friend = wire.edges.find((edge: { peer_key: string }) => edge.peer_key === cast.sluggo.key);
   let stage: "draft" | "pending" | "member" = "draft";
+  let advertises = true;
   const call = vi.fn(({ method }: { method: string }) => {
     if (method === "access_knock") {
       stage = "pending";
@@ -256,7 +258,7 @@ it("requests a friend's hosted app by authority, then shows waiting and the join
       ...snapshot, key: cast.sluggo.key, name: "sluggo", online: [authority], registeredApps: [],
       edges: [{ ...friend, peer_key: authority, tags: [], card: { ...friend.card, name: "nancy" } }],
       friendHostedApps: {
-        [authority]: [{ id: "wall", name: "Necropolis" }, { id: "", name: "invalid listing" }],
+        [authority]: advertises ? [{ id: "wall", name: "Necropolis" }, { id: "", name: "invalid listing" }] : [],
         [cast.butch.key]: [{ id: "hidden", name: "stranger listing" }],
       },
       access: {
@@ -300,6 +302,26 @@ it("requests a friend's hosted app by authority, then shows waiting and the join
     expect(row("Necropolis")?.textContent).toContain("joined");
     setRoute({ tab: "apps" });
     await vi.waitFor(() => expect(row("Necropolis")?.textContent).toContain("joined"));
+    row("Necropolis")!.querySelector<HTMLButtonElement>("[data-row-trigger]")!.click();
+    const detailRoute = route();
+    expect(detailRoute.screens?.at(-1)?.id).toBe(memberAppRowId(authority, "wall"));
+    stage = "draft";
+    channel.emit({ type: "changed" });
+    await vi.waitFor(() => expect(button(".hx-app-detail button[type=submit]")?.textContent).toBe("ask for access"));
+    expect(route()).toEqual(detailRoute);
+    expect(host.querySelector(".hx-app-detail [role=alert]")).toBeNull();
+    expect(host.querySelector(".hx-app-detail")?.textContent).not.toContain("you have access");
+    button(".hx-app-detail button[type=submit]").click();
+    await vi.waitFor(() => expect(host.querySelector(".hx-app-detail")?.textContent).toContain("waiting for an admin"));
+    expect(call.mock.calls.filter(([{ method }]) => method === "access_knock")).toHaveLength(2);
+    expect(call).toHaveBeenCalledWith({ method: "access_knock",
+      params: { app: "wall", to: authority, scope: { kind: "resource", resourceId: "wall" }, message: "" } });
+    stage = "draft";
+    advertises = false;
+    channel.emit({ type: "changed" });
+    await vi.waitFor(() => expect(host.querySelector(".hx-app-detail")?.textContent).toContain("wall"));
+    expect(host.querySelector(".hx-app-detail form")).toBeNull();
+    expect(route()).toEqual(detailRoute);
   } finally {
     dispose();
     host.remove();

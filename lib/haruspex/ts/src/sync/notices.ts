@@ -22,6 +22,7 @@ const VISIBLE: Record<SyncKind, readonly string[]> = {
   own_profile: ["name", "bio", "accent", "avatar"],
   peer_settings: ["audience", "relay_use", "requests"],
   device_activity: [],
+  device_appearance: [],
   chat_read: [],
   chat_mute: [],
   ignored_identity: [],

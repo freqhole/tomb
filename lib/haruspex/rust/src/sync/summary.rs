@@ -9,7 +9,10 @@ fn ahead(local: &[SummaryItem], remote: &[SummaryItem]) -> Vec<SyncItem> {
         .filter(|row| {
             matches!(
                 row.item.kind,
-                SyncKind::OwnProfile | SyncKind::PeerSettings | SyncKind::ChatMute
+                SyncKind::OwnProfile
+                    | SyncKind::PeerSettings
+                    | SyncKind::ChatMute
+                    | SyncKind::DeviceAppearance
             ) || held.get(&row.item).is_none_or(|other| &row.hlc > *other)
         })
         .map(|row| row.item.clone())

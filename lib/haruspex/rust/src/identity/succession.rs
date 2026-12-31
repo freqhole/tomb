@@ -469,7 +469,7 @@ mod tests {
             },
         );
         let b = devices.signer("b");
-        let add = create_add_key(identity, &e, NewDevice::Signer(&b), deps, at, None).unwrap();
+        let add = create_add_key(identity, &e, NewDevice::Signer(&b), deps, at).unwrap();
         let remove = create_remove_key(
             identity,
             &b,

@@ -14,11 +14,11 @@ use crate::{
         hlc::parse_hlc,
         labels,
         merge::{SyncBody, SyncRecord},
-        messages::{SyncItem, SyncKind, JOINED_APP_KIND, MAX_BYTES},
+        messages::{SyncItem, SyncKind, DEVICE_APPEARANCE, JOINED_APP_KIND, MAX_BYTES},
     },
 };
 
-use super::{DevicePlatform, PeerError};
+use super::{DeviceAppearance, DevicePlatform, PeerError};
 
 fn fields(kind: &str) -> &'static [&'static str] {
     match kind {
@@ -52,6 +52,7 @@ fn fields(kind: &str) -> &'static [&'static str] {
             "knocks",
         ],
         "device_activity" => &["lastActiveAt", "app", "platform"],
+        DEVICE_APPEARANCE => &["label", "icon"],
         "chat_read" => &["upTo"],
         "chat_mute" => &["muted"],
         JOINED_APP_KIND => &["value"],
@@ -335,6 +336,18 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
                     serde_json::from_value::<DevicePlatform>(value.clone()).is_ok()
                 })
         }
+        SyncKind::DeviceAppearance => {
+            PeerKey::parse(&item.id)
+                .is_ok_and(|key| key.canonical_text().as_deref() == Ok(item.id.as_str()))
+                && envelope.deleted_at.is_none()
+                && envelope.origin.is_some()
+                && body.fields.len() == body.field_hlc.len()
+                && body
+                    .fields
+                    .keys()
+                    .all(|field| body.field_hlc.contains_key(field))
+                && appearance(&body.fields).is_some()
+        }
         SyncKind::IgnoredIdentity => {
             PeerKey::parse(&item.id).is_ok()
                 && parse_hlc(&envelope.hlc).is_some_and(|(wall, _, _)| {
@@ -345,6 +358,7 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
                 })
                 && body.field_hlc.is_empty()
         }
+
         SyncKind::ChatRead => body
             .fields
             .get("upTo")
@@ -378,6 +392,16 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
         }
     };
     valid.then_some(row)
+}
+
+pub(super) fn appearance(fields: &BTreeMap<String, Value>) -> Option<DeviceAppearance> {
+    if fields.values().any(Value::is_null) {
+        return None;
+    }
+    let value = serde_json::to_value(fields).ok()?;
+    serde_json::from_value::<DeviceAppearance>(value)
+        .ok()
+        .filter(DeviceAppearance::valid)
 }
 
 pub(super) fn valid_inbox_id(id: &str) -> bool {

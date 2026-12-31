@@ -24,28 +24,24 @@ pub enum DeviceOpKind {
     RestoreKey,
     #[serde(rename = "identity_retired")]
     IdentityRetired,
-    /// sets an active device's label. noncritical: older rules keep it with no effect.
-    #[serde(rename = "rename_key")]
-    RenameKey,
     /// a kind from newer rules; the statement keeps its name so the signed bytes round-trip.
     #[serde(skip)]
     Unknown,
 }
 
 impl DeviceOpKind {
-    const KNOWN: [(&str, Self); 6] = [
+    const KNOWN: [(&str, Self); 5] = [
         ("genesis", Self::Genesis),
         ("add_key", Self::AddKey),
         ("remove_key", Self::RemoveKey),
         ("restore_key", Self::RestoreKey),
         ("identity_retired", Self::IdentityRetired),
-        ("rename_key", Self::RenameKey),
     ];
 }
 
 const MAX_DEVICE_OP_EXTENSION_BYTES: usize = 4096;
-const SIGNED_FIELDS: [&str; 9] = [
-    "domain", "identity", "kind", "key", "by", "deps", "at", "label", "rules",
+const SIGNED_FIELDS: [&str; 8] = [
+    "domain", "identity", "kind", "key", "by", "deps", "at", "rules",
 ];
 
 /// an unknown kind or field is critical only with `rules`; without it the op is kept and has no effect.
@@ -59,7 +55,6 @@ pub struct DeviceOpStatement {
     pub by: PeerKey,
     pub deps: Vec<String>,
     pub at: UnixMillis,
-    pub label: Option<String>,
     pub rules: Option<u16>,
     /// the kind's name when `kind` is [`DeviceOpKind::Unknown`].
     pub(crate) unknown_kind: Option<String>,
@@ -75,8 +70,6 @@ struct StatementFields {
     by: PeerKey,
     deps: Vec<String>,
     at: UnixMillis,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rules: Option<u16>,
     #[serde(flatten)]
@@ -96,7 +89,6 @@ impl From<StatementFields> for DeviceOpStatement {
             by: fields.by,
             deps: fields.deps,
             at: fields.at,
-            label: fields.label,
             rules: fields.rules,
             extensions: fields.extensions,
         }
@@ -116,7 +108,6 @@ impl From<DeviceOpStatement> for StatementFields {
             by: statement.by,
             deps: statement.deps,
             at: statement.at,
-            label: statement.label,
             rules: statement.rules,
             extensions: statement.extensions,
         }
@@ -128,9 +119,6 @@ impl DeviceOpStatement {
     pub(crate) fn succession_anchor(&self) -> Option<(&str, Option<&str>)> {
         let kind = self.unknown_kind.as_deref()?;
         if !matches!(kind, "succeeded_by" | "absorbs") {
-            return None;
-        }
-        if self.label.is_some() {
             return None;
         }
         let id = self.extensions.get("succession")?.as_str()?;
@@ -168,6 +156,12 @@ impl DeviceOpStatement {
         self.kind != DeviceOpKind::Unknown && self.extensions.is_empty()
     }
 
+    pub(crate) fn has_private_appearance(&self) -> bool {
+        self.unknown_kind.as_deref() == Some("rename_key")
+            || self.extensions.contains_key("label")
+            || self.extensions.contains_key("icon")
+    }
+
     pub(crate) fn valid(&self) -> bool {
         let unknown_name = self.unknown_kind.as_ref().is_some_and(|name| {
             (1..=64).contains(&name.len())
@@ -177,12 +171,7 @@ impl DeviceOpStatement {
         });
         if self.rules.is_some_and(|rules| !(2..=1000).contains(&rules))
             || (self.kind == DeviceOpKind::Unknown) != unknown_name
-            || self.label.as_ref().is_some_and(|label| {
-                !matches!(
-                    self.kind,
-                    DeviceOpKind::AddKey | DeviceOpKind::RenameKey | DeviceOpKind::Unknown
-                ) || label.chars().count() > 64
-            })
+            || self.has_private_appearance()
             || self
                 .extensions
                 .keys()
@@ -206,9 +195,6 @@ impl DeviceOpStatement {
             | DeviceOpKind::RestoreKey
             | DeviceOpKind::Unknown => !self.deps.is_empty(),
             DeviceOpKind::IdentityRetired => self.key == self.identity && !self.deps.is_empty(),
-            DeviceOpKind::RenameKey => {
-                !self.deps.is_empty() && self.label.as_ref().is_some_and(|label| !label.is_empty())
-            }
         }
     }
 }
@@ -248,7 +234,6 @@ pub enum DeviceSuspensionReason {
 pub struct DeviceEntry {
     pub key: PeerKey,
     pub status: DeviceStatus,
-    pub label: Option<String>,
     #[serde(rename = "addedBy")]
     pub added_by: Option<PeerKey>,
     #[serde(rename = "addedAt")]

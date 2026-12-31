@@ -14,7 +14,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use zod_gen_derive::ZodSchema;
 
-use super::super::{frame, Context, PeerError};
+use super::super::{devices::AppDeviceIdentity, frame, Context, PeerError};
 
 /// failed answers per caller identity, and across all callers, per clock minute.
 pub(in crate::peer::core) const INVITE_FAILURES_PER_CALLER: usize = 5;
@@ -168,10 +168,14 @@ impl Context {
                 return Ok(None);
             }
             Some(identity.clone())
-        } else if is_friend {
-            Some(from.clone())
         } else {
-            self.registered_identity_for_device(from).await?
+            match self.app_device_identity(device, None).await? {
+                AppDeviceIdentity::Active(identity) if !is_friend || &identity == from => {
+                    Some(identity)
+                }
+                AppDeviceIdentity::Unproven if is_friend && from == device => Some(device.clone()),
+                _ => None,
+            }
         };
         let Some(identity) = identity else {
             return Ok(None);
@@ -192,6 +196,14 @@ impl Context {
         proof: Option<&[DeviceOp]>,
     ) -> Result<Option<Vec<DeviceOp>>, PeerError> {
         let Some(ops) = proof else {
+            let bound = match self.app_device_identity(device, None).await? {
+                AppDeviceIdentity::Active(resolved) => &resolved == identity,
+                AppDeviceIdentity::Unproven => is_friend && device == identity,
+                AppDeviceIdentity::Refused => false,
+            };
+            if !bound {
+                return Ok(None);
+            }
             let active = match self.device_set(identity).await? {
                 Some(set) => app_device_active(&set, device),
                 None => is_friend && identity == device,
@@ -203,17 +215,6 @@ impl Context {
         };
         if ops.iter().any(|op| !proves_op(identity, op)) {
             return Ok(None);
-        }
-        for known in options.ops.identities().await? {
-            if &known != identity
-                && self.device_set(&known).await?.is_some_and(|set| {
-                    set.devices
-                        .iter()
-                        .any(|entry| &entry.key == device || &entry.key == identity)
-                })
-            {
-                return Ok(None);
-            }
         }
         let stored = options.ops.list(identity).await?;
         let mut held = self.held_authority(identity).await?;
@@ -233,6 +234,10 @@ impl Context {
             return Ok(None);
         };
         if !app_device_active(&set, device)
+            || !matches!(
+                self.app_device_identity(device, Some(&set)).await?,
+                AppDeviceIdentity::Active(ref resolved) if resolved == identity
+            )
             || ops
                 .iter()
                 .any(|op| set.rejected.iter().any(|entry| entry.id == op.id))

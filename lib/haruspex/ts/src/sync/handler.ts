@@ -41,6 +41,7 @@ export function createSyncHandler(
     applied(records: readonly SyncRecord[]): Promise<void>;
     connected?(peer: PeerKey, receivedAvatar: unknown): void;
     authorityChanged?(): Promise<boolean>;
+    serialize?<T>(work: () => Promise<T>): Promise<T>;
   },
   /** the other active devices of the own identity, so a newly linked sibling is dialed too. */
   others: () => Promise<readonly PeerKey[]> = () => Promise.resolve([]),
@@ -53,14 +54,16 @@ export function createSyncHandler(
   let closed = false;
   let operationTail = Promise.resolve();
   let lastSync: number | null = null;
+  const serialize = events.serialize ?? (<T>(work: () => Promise<T>) => work());
 
-  async function allowed(peer: PeerKey): Promise<boolean> {
-    if (closed || peer === self) return false;
+  async function authority(peer: PeerKey) {
+    if (closed || peer === self) return;
     const known = await ops.list(identity);
-    if (!known.length) return false;
+    if (!known.length) return;
     const set = await derive(identity, known);
-    return activeDevice(set, identity, self) && activeDevice(set, identity, peer);
+    if (activeDevice(set, identity, self) && activeDevice(set, identity, peer)) return set;
   }
+  const allowed = async (peer: PeerKey) => Boolean(await authority(peer));
 
   async function run(peer: PeerKey, stream: Stream, incoming?: { frames: AsyncIterator<Uint8Array>; hello: Hello }, push?: SyncRecord) {
     let receivedAvatar: unknown;
@@ -77,7 +80,11 @@ export function createSyncHandler(
         return valid.filter(({ kind, record }) => kind !== "device_activity" || record.id === self);
       },
       async apply(batch, kinds) {
-        const result = await store.apply(batch, peer, kinds);
+        const result = await serialize(async () => {
+          const set = await authority(peer);
+          if (!set) throw new Error("device sync counterparty is not active");
+          return store.apply(batch, peer, kinds, new Set(set.devices.map(({ key }) => key)));
+        });
         if (result.ignored) events.ignored(peer, result.ignored);
         for (const item of result.notOwn) events.finding({ ...item, code: "sync_record_not_own", peer });
         if (result.truncated) events.truncated(peer, result.truncated);
@@ -90,7 +97,7 @@ export function createSyncHandler(
       },
       operations: () => ops.list(identity),
       async admitOperations(received) {
-        const work = operationTail.then(async () => {
+        const work = operationTail.then(() => serialize(async () => {
           if (!await allowed(peer)) throw new Error("device sync counterparty is not active");
           const known = await ops.list(identity);
           const ids = new Set(known.map(({ id }) => id));
@@ -123,7 +130,7 @@ export function createSyncHandler(
             if (invalid.length) events.rejected(peer, invalid.length);
             if (await events.authorityChanged?.()) throw new Error("this identity is retired");
           }
-        });
+        }));
         operationTail = work.then(() => undefined, () => undefined);
         await work;
       },

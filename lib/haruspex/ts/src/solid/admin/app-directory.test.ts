@@ -245,10 +245,10 @@ describe("app directories", () => {
       const joined = cast.fritzi.key;
       const nonAdmin = cast.butch.key;
       const resource = { kind: "app", id: appId };
-      const device = (key: string, label: string, status = "active") => ({
-        key, label, status, addedBy: cast.nancy.key, addedAt: 1, removedBy: null, removedAt: null, conflict: false,
+      const device = (key: string, status = "active") => ({
+        key, status, addedBy: cast.nancy.key, addedAt: 1, removedBy: null, removedAt: null, conflict: false,
       });
-      let devices = [device(phone, "phone"), device(laptop, "laptop"), device(desktop, "desktop"), device(spare, "spare", "removed")];
+      let devices = [device(phone), device(laptop), device(desktop), device(spare, "removed")];
       let failedHost: string | undefined;
       const refused = new Set<string>([nonAdmin]);
       let rulesTooNew = false;
@@ -264,7 +264,9 @@ describe("app directories", () => {
               { authority: joined, app: appId, title: "joined wall", joined_at: 1 },
               { authority: nonAdmin, app: appId, title: "viewer wall", joined_at: 1 },
             ] },
-            devices: { currentKey: phone, now: 100, history: {
+            devices: { currentKey: phone, now: 100, appearance: {
+              [phone]: { label: "phone" }, [laptop]: { label: "laptop" }, [desktop]: { label: "desktop" },
+            }, history: {
               set: { identity: cast.nancy.key, rules: 1, retired: false, devices, heads: [], rejected: [], degraded: [] },
               ops: [], frozen: false, rulesTooNew,
             } },

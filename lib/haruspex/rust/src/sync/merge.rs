@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::hlc::{parse_hlc, MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER};
 use super::labels;
-use super::messages::JOINED_APP_KIND;
+use super::messages::{DEVICE_APPEARANCE, JOINED_APP_KIND};
 use crate::record::Envelope;
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -49,6 +49,7 @@ pub fn merge_record(local: Option<&SyncRecord>, remote: &SyncRecord, now: u64) -
         "own_profile" => &["name", "bio", "accent", "avatar", "status"],
         "peer_settings" => &["audience", "relay_use", "requests", "notification_policy"],
         "chat_mute" => &["muted"],
+        DEVICE_APPEARANCE => &["label", "icon"],
         "friend_edge" | "pending_request" | "outbound_request" | "device_activity"
         | "chat_read" | "ignored_identity" | "inbox_entry_state" | JOINED_APP_KIND => &[],
         _ => return invalid,

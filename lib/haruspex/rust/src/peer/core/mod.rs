@@ -116,7 +116,9 @@ pub use devices::link::host::{
 };
 pub(super) use devices::link::words as link_words;
 pub use devices::link::{DeviceLinkApproval, DeviceLinkError, PeerDeviceLink};
-pub use devices::sync::{DevicePlatform, LinkedHostedApp, PeerSyncOptions};
+pub use devices::sync::{
+    DeviceAppearance, DeviceIcon, DevicePlatform, LinkedHostedApp, PeerSyncOptions,
+};
 pub(super) use devices::BridgeDeviceSnapshot;
 pub use devices::{DeviceChangeRefusal, PeerDeviceOptions};
 pub use groups::{GroupCreateOptions, GroupError, GroupErrorCode, PeerGroupsSnapshot};
@@ -406,6 +408,7 @@ pub(super) struct Context {
     chat: chat::ChatState,
     consent: access::ConsentState,
     app_data: access::AppDataState,
+    app_access_recheck: AsyncMutex<()>,
     knock_lock: AsyncMutex<()>,
     knock_checking: Mutex<HashSet<uuid::Uuid>>,
     /// failed app invite answers per caller identity, so a stranger cannot grind codes.
@@ -537,6 +540,7 @@ impl PeerCore {
             chat: chat::ChatState::default(),
             consent: access::ConsentState::default(),
             app_data: access::AppDataState::default(),
+            app_access_recheck: AsyncMutex::default(),
             knock_lock: AsyncMutex::default(),
             knock_checking: Mutex::default(),
             invite_failures: Mutex::default(),
@@ -554,6 +558,7 @@ impl PeerCore {
                     if let Some(peer) = &target {
                         ctx.start_avatar_exchange(peer, profile::AvatarExchange::Reachable);
                     }
+                    ctx.fire(timers::Timer::AppAccessReachable(target.clone()));
                     ctx.fire(timers::Timer::OutboxReachable(target, None));
                 }
             }));
@@ -574,13 +579,20 @@ impl PeerCore {
                 })
             }));
         let weak = Arc::downgrade(&inner);
-        let status_subscription = inner.options.transport.subscribe_status(Arc::new(move |_| {
-            if let Some(ctx) = weak.upgrade() {
-                if let Some(changed) = &ctx.options.on_change {
-                    changed();
-                }
-            }
-        }));
+        let status_subscription =
+            inner
+                .options
+                .transport
+                .subscribe_status(Arc::new(move |status| {
+                    if let Some(ctx) = weak.upgrade() {
+                        if status == super::TransportStatus::Online {
+                            ctx.fire(timers::Timer::AppAccessReachable(None));
+                        }
+                        if let Some(changed) = &ctx.options.on_change {
+                            changed();
+                        }
+                    }
+                }));
         *inner.network_subscriptions.lock().unwrap() =
             vec![subscription, reachable, status_subscription];
         inner.start_presence();

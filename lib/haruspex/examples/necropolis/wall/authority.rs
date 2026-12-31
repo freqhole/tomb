@@ -1,3 +1,5 @@
+use std::ops::AsyncFnOnce;
+
 use tokio::sync::Mutex;
 
 use super::board::{Board, BoardError, Image};
@@ -64,6 +66,13 @@ pub enum Error {
     Board(BoardError),
     Clock,
     Name,
+    Storage(String),
+}
+
+pub(super) const MAX_TITLE_CHARS: usize = 128;
+
+pub(super) fn valid_name(name: &str, max_chars: usize) -> bool {
+    !name.is_empty() && name.chars().count() <= max_chars && !name.chars().any(char::is_control)
 }
 
 #[derive(Clone, Copy)]
@@ -79,8 +88,7 @@ struct State {
     board: Board,
     sequence: u64,
     revision: u64,
-    name: String,
-    name_initialized: bool,
+    name: Option<String>,
 }
 
 pub(crate) struct WallEngine {
@@ -90,8 +98,7 @@ pub(crate) struct WallEngine {
 
 impl WallEngine {
     pub(crate) fn new(
-        username: &str,
-        name_initialized: bool,
+        name: Option<String>,
         seed_source: impl Fn() -> u32 + Send + Sync + 'static,
     ) -> Result<Self, BoardError> {
         let seed = seed_source();
@@ -100,14 +107,18 @@ impl WallEngine {
                 board: Board::new(Image::Logo, 0, seed)?,
                 sequence: 0,
                 revision: 0,
-                name: format!("{username}'s wall"),
-                name_initialized,
+                name,
             }),
             seed_source: Box::new(seed_source),
         })
     }
 
-    pub(crate) async fn apply(&self, op: Operation, access: Access) -> Result<View, Error> {
+    pub(crate) async fn apply(
+        &self,
+        op: Operation,
+        access: Access,
+        save_name: impl AsyncFnOnce(&str, bool) -> Result<(), Error>,
+    ) -> Result<View, Error> {
         let mut state = self.state.lock().await;
         if !access.can_view {
             return Err(Error::Denied);
@@ -116,7 +127,7 @@ impl WallEngine {
         let can_reset = access.can_reset;
         let can_share = access.can_share;
         let changed = !matches!(&op, Operation::View)
-            && !(matches!(&op, Operation::InitializeName { .. }) && state.name_initialized);
+            && !(matches!(&op, Operation::InitializeName { .. }) && state.name.is_some());
         let next_revision = if changed {
             Some(
                 state
@@ -162,29 +173,24 @@ impl WallEngine {
                     return Err(Error::Denied);
                 }
                 let name = name.trim();
-                if name.is_empty()
-                    || name.chars().count() > 128
-                    || name.chars().any(char::is_control)
-                {
+                if !valid_name(name, MAX_TITLE_CHARS) {
                     return Err(Error::Name);
                 }
-                state.name = name.to_owned();
-                state.name_initialized = true;
+                save_name(name, state.name.is_some()).await?;
+                state.name = Some(name.to_owned());
             }
             Operation::InitializeName { username } => {
                 if !can_reset {
                     return Err(Error::Denied);
                 }
-                if !state.name_initialized {
+                if state.name.is_none() {
                     let username = username.trim();
-                    if username.is_empty()
-                        || username.chars().count() > 120
-                        || username.chars().any(char::is_control)
-                    {
+                    if !valid_name(username, 120) {
                         return Err(Error::Name);
                     }
-                    state.name = format!("{username}'s wall");
-                    state.name_initialized = true;
+                    let name = format!("{username}'s wall");
+                    save_name(&name, false).await?;
+                    state.name = Some(name);
                 }
             }
         }
@@ -193,7 +199,10 @@ impl WallEngine {
         }
         Ok(View {
             board: state.board.clone(),
-            name: state.name.clone(),
+            name: state
+                .name
+                .clone()
+                .unwrap_or_else(|| "owner's wall".to_owned()),
             revision: state.revision,
             can_paint,
             can_reset,

@@ -55,7 +55,6 @@ impl DeviceWorld {
                                 NewDevice::Signer(cast_signer(member)),
                                 vec![genesis.id.clone()],
                                 now,
-                                None,
                             )
                             .map_err(display)?,
                         );
@@ -104,7 +103,6 @@ impl DeviceWorld {
                         NewDevice::Signer(cast_signer(name)),
                         vec![ops.last().unwrap().id.clone()],
                         UnixMillis::new(0)?,
-                        None,
                     )
                     .map_err(display)?,
                 );
@@ -331,7 +329,6 @@ impl CoreScenarioPeer {
                         NewDevice::Signer(cast_signer(target)),
                         set.heads,
                         now,
-                        None,
                     )
                 } else {
                     create_remove_key(identity, signer, cast_key(target), set.heads, now)

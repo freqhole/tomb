@@ -337,7 +337,7 @@ function ConnectedPanel(props: SocialPanelProps & {
     const appActions = (id: string) => {
       const bound = peerDirectory();
       if (bound?.apps.some(app => app.adminRoute && app.id === id)) return bound;
-      return isMemberAppRowId(id) ? memberApps : hostDirectory() ?? bound;
+      return isMemberAppRowId(id) ? memberApps.forDetail(id) : hostDirectory() ?? bound;
     };
     const memberApps = createMemberAppDirectory(() => view.snapshot,
       "access" in peer ? peer : { apps: peer.apps },

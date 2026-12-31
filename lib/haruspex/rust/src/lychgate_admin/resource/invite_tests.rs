@@ -15,7 +15,10 @@ use crate::{
         create_add_key, create_genesis, create_remove_key, DeviceOp, MemoryDeviceOpStore, NewDevice,
     },
     identity::{sqlite::SqliteIdentityStore, DeviceNode, Ed25519Signer, Identity, IdentityStore},
-    inbox::{AppPatch, AppVisibility},
+    inbox::{
+        read_model::{InboxEntryState, InboxListOptions},
+        AppPatch, AppVisibility,
+    },
     invite::{
         sqlite::SqliteInviteStore, AppInviteStatus, InviteCode, InviteCodeType,
         InviteManagementError, InviteStore, ManagedInviteStore, NewResourceInvite,
@@ -387,7 +390,6 @@ async fn remote_admin_bridge_routes_same_app_to_exact_hosts_as_the_phone() {
         NewDevice::Signer(&phone),
         vec![genesis.id.clone()],
         home.clock.now(),
-        None,
     )
     .unwrap();
     let devices = device_options(root.key(), &[genesis, add]).await;
@@ -1551,7 +1553,6 @@ async fn signed_unknown_sibling_requests_access_and_stale_proof_is_refused() {
         NewDevice::Signer(&sibling),
         vec![genesis.id.clone()],
         setup.clock.now(),
-        None,
     )
     .unwrap();
     let ops = [genesis, add.clone()];
@@ -1611,7 +1612,7 @@ async fn signed_unknown_sibling_requests_access_and_stale_proof_is_refused() {
         )
         .await
         .is_none());
-    client
+    let sent = client
         .access()
         .knock_for_app(&app.id, nancy.key(), scope, message.clone())
         .await
@@ -1676,6 +1677,19 @@ async fn signed_unknown_sibling_requests_access_and_stale_proof_is_refused() {
     })
     .await
     .unwrap();
+    let sent = sent.to_string();
+    let notice = client
+        .inbox()
+        .list(InboxListOptions::default())
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|item| item.kind == "knock-outcome" && item.target.id == sent)
+        .expect("exact app request gets an outcome in the requester's inbox");
+    assert_eq!(notice.state, InboxEntryState::Unread);
+    assert_eq!(&notice.from.unwrap().id, nancy.key());
+    assert_eq!(notice.summary.key, "inbox-notification-access-outcome");
     assert!(client.snapshot().await.unwrap().social.edges.is_empty());
     assert!(host.snapshot().await.unwrap().social.edges.is_empty());
     let available = admin

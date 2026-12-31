@@ -19,7 +19,8 @@ use crate::{
 };
 
 use super::super::{
-    devices::sync, frame, Context, KnockAudience, PeerCore, PeerError, PeerFinding,
+    devices::{sync, AppDeviceIdentity},
+    frame, Context, KnockAudience, PeerCore, PeerError, PeerFinding,
 };
 
 const MAX_PENDING: usize = 256;
@@ -210,12 +211,13 @@ impl PeerAccess<'_> {
             Some(identity) => identity,
             None => match self
                 .0
-                .registered_identity_for_device(&node)
+                .app_device_identity(&node, None)
                 .await
                 .map_err(|_| AdminError::Failed)?
             {
-                Some(identity) => identity,
-                None => {
+                AppDeviceIdentity::Active(identity) => identity,
+                AppDeviceIdentity::Refused => return Ok(None),
+                AppDeviceIdentity::Unproven => {
                     let (_, friend) = self
                         .0
                         .friend_standing(&node)
@@ -365,25 +367,43 @@ impl PeerAccess<'_> {
         }
     }
 
+    pub(crate) async fn lock_admin_knocks(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.0.knock_lock.lock().await
+    }
+
+    pub(crate) async fn ignore_admin_knock(
+        &self,
+        id: Uuid,
+        resource: &crate::peer::admin::AdminResource,
+    ) -> Result<(), KnockError> {
+        let ctx = self.0;
+        let _changed = ctx.changed_on_return();
+        let store = ctx.knock_store()?;
+        let row = store
+            .get_knock(id)
+            .await?
+            .filter(|row| resource.matches_knock(row) && row.status == KnockStatus::Pending)
+            .ok_or(KnockError::new(NotFound, "pending knock not found"))?;
+        let to = PeerKey::parse(&row.node_id)
+            .map_err(|_| KnockError::new(Refused, "invalid requester"))?;
+        accept_existing_knock(
+            store,
+            id,
+            &row,
+            KnockAnswer::Ignore,
+            Default::default(),
+            ctx,
+            &to,
+        )
+        .await?;
+        Ok(())
+    }
+
     pub async fn respond_to_knock(
         &self,
         id: Uuid,
         answer: KnockAnswer,
         options: KnockAnswerOptions,
-    ) -> Result<(), KnockError> {
-        let app_authority = self.0.options.admin_authority.is_some();
-        self.respond_to_scoped_knock(id, answer, options, |row| {
-            !app_authority || !row.app_qualified()
-        })
-        .await
-    }
-
-    pub(crate) async fn respond_to_scoped_knock(
-        &self,
-        id: Uuid,
-        answer: KnockAnswer,
-        options: KnockAnswerOptions,
-        matches_scope: impl FnOnce(&KnockRecord) -> bool,
     ) -> Result<(), KnockError> {
         let ctx = self.0;
         let _changed = ctx.changed_on_return();
@@ -397,7 +417,7 @@ impl PeerAccess<'_> {
                 .filter(|row| {
                     row.direction == KnockDirection::Inbound && row.status == KnockStatus::Pending
                 })
-                .filter(matches_scope)
+                .filter(|row| ctx.options.admin_authority.is_none() || !row.app_qualified())
                 .ok_or(KnockError::new(NotFound, "pending knock not found"))?;
             let to = PeerKey::parse(&row.node_id)
                 .map_err(|_| KnockError::new(Refused, "invalid requester"))?;

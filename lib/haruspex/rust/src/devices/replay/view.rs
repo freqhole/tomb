@@ -48,7 +48,7 @@ pub(super) fn view<'a>(
                 .entry(&event.statement.key)
                 .or_default()
                 .push(event),
-            RestoreKey | IdentityRetired | RenameKey | Unknown => {}
+            RestoreKey | IdentityRetired | Unknown => {}
         }
     }
     let mut vouchers = HashMap::<_, Vec<&Event<'_>>>::new();

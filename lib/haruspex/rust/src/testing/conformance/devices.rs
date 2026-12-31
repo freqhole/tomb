@@ -74,24 +74,8 @@ pub(crate) struct Expected {
 }
 
 impl Fixture {
-    /// the shared vectors plus `rename.json`, kept apart until every reader replays renames.
     pub fn load() -> Self {
-        #[derive(Deserialize)]
-        struct Extension {
-            ops: BTreeMap<String, OpVector>,
-            variants: BTreeMap<String, Variant>,
-            entries: BTreeMap<String, Value>,
-            cases: Vec<Case>,
-        }
-        let mut fixture: Self =
-            serde_json::from_str(include_str!("../../../fixtures/devices/ops.json")).unwrap();
-        let rename: Extension =
-            serde_json::from_str(include_str!("../../../fixtures/devices/rename.json")).unwrap();
-        fixture.ops.extend(rename.ops);
-        fixture.variants.extend(rename.variants);
-        fixture.entries.extend(rename.entries);
-        fixture.cases.extend(rename.cases);
-        fixture
+        serde_json::from_str(include_str!("../../../fixtures/devices/ops.json")).unwrap()
     }
 
     pub fn peer(&self, name: &str) -> &IdentityRef {

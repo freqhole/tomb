@@ -91,7 +91,7 @@ pub(super) fn notice(error: Error) -> &'static str {
         Error::Denied => "operation not allowed",
         Error::Board(BoardError::Generation) => "wall changed; paint again",
         Error::Board(_) | Error::Name => "invalid wall operation",
-        Error::Access(_) | Error::Clock => {
+        Error::Access(_) | Error::Clock | Error::Storage(_) => {
             tracing::error!(?error, "wall operation failed");
             "wall operation failed"
         }

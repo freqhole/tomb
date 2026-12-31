@@ -41,7 +41,7 @@ import { PEER_CORE_CALLER } from "./ids.js";
 import { settingsFields } from "../../sync/records.js";
 import { createKnocks } from "./knocks.js";
 import { exchangeInvite } from "./invites.js";
-import { leaveApp } from "./app-access.js";
+import { createAppAccess, leaveApp } from "./app-access.js";
 import { readJoinedApps, writeJoinedApp } from "./joined-apps.js";
 import type { PeerInvites } from "../invites.js";
 import type { KnockResult, PeerAccess } from "../access.js";
@@ -198,6 +198,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     connection = options.transport.status?.() ?? "online";
     const current = new CoreContext(settings, trace);
     ctx = current;
+    current.appAccess = createAppAccess(current);
     current.avatars = createAvatarExchange(current, avatarStore);
     current.outbox = createOutbox({
       store: current.store, clock: current.clock, limits: current.limits, track: (work) => current.track(work),
@@ -274,10 +275,12 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       if (status === "online") {
         current.track(loaded.then(() => current.outbox.reachable()));
         current.track(loaded.then(() => current.knocksAccess.arrived()));
+        current.track(loaded.then(() => current.appAccess.arrived()));
       }
     });
     const unsubscribeReachable = options.transport.subscribeReachable?.((target) =>
       current.track(loaded.then(async () => {
+        current.track(current.appAccess.arrived(target));
         await current.outbox.reachable(target);
         await current.knocksAccess.arrived(target);
         current.track(current.avatars.arrived(target, true));
@@ -311,6 +314,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       consent.clear();
       links.close();
       current.timers.close();
+      current.appAccess.close();
       current.outbox.close();
       current.presence.close();
       current.relay.close();
@@ -341,6 +345,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         arm();
       }
       if (stopped) return;
+      if (connection === "online") current.track(current.appAccess.arrived());
       current.deviceExchange?.start(async (identity) => {
         if (identity === current.key && await current.freezeIfRetired()) return;
         current.sealed?.startSync(identity);
@@ -433,6 +438,10 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       knock: (...args) => accessCommand<string>((access) => access.knock(...args)),
       knockForApp: (...args) => accessCommand<string>((access) => access.knockForApp(...args)),
       respondToKnock: (...args) => accessCommand<void>((access) => access.respondToKnock(...args)),
+      checkAppAccess: async (authority, app) => {
+        await ready;
+        return ctx.appAccess.check(authority, app);
+      },
       leaveApp: (authority, app) => enqueue(async () => {
         await ready;
         return leaveApp(ctx, authority, app);
@@ -508,6 +517,12 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       const apps = snapshot.pendingRequests.some(({ extra }) => Object.hasOwn(extra, REQUEST_APPS_KEY))
         ? await current.inbox.listApps() : undefined;
       const knocks = await current.knocksAccess.records();
+      const directory = await current.devices?.serialize(current.key, async () => {
+        const history = await current.devices!.readOwn();
+        const active = history.set?.retired === false && history.set.devices.some(
+          ({ key, status }) => key === options.transport.self && status === "active");
+        return { history, appearance: active ? await current.syncStore.appearances() : undefined };
+      });
       return {
         connection: current.retired ? "offline" : connection,
         snapshot, avatars: await current.avatars.read(snapshot), profiles: await readProfiles(current, snapshot),
@@ -531,7 +546,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         settings: readSettings(current, snapshot.policy),
         limits: current.limits,
         devices: {
-          currentKey: options.transport.self, now: current.clock.now(), history: await current.devices?.readOwn(),
+          currentKey: options.transport.self, now: current.clock.now(), ...directory,
           activity: current.sync && await current.syncStore.activity(),
         },
         findings: [...findings, ...current.inboundBudget.summary(), ...suppressed ? [{

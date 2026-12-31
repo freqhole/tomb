@@ -29,7 +29,7 @@ use crate::{
     testing::peer::{ManualClock, SeqIds},
 };
 
-#[path = "iroh_transport_tests/linked_hosted_apps.rs"]
+#[path = "iroh_transport_tests/linked_hosted_apps_tests.rs"]
 mod linked_hosted_apps;
 
 #[derive(Default)]

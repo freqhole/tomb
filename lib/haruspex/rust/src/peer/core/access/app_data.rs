@@ -356,6 +356,11 @@ impl Context {
         if frame.len() > APP_DATA_MAX_BYTES {
             return AppSend::Refused;
         }
+        match self.check_app_access(to, app, true).await {
+            Ok(super::AppAccessStatus::NoAccess) => return AppSend::Refused,
+            Ok(_) => {}
+            Err(error) => self.finding("app_access_check_failed", error),
+        }
         let Ok(devices) = self.active_devices(to).await else {
             return AppSend::Unreachable;
         };

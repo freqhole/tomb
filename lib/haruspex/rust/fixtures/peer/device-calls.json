@@ -42,7 +42,11 @@
     },
     {
       "request": { "method": "renameDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "label": "" } },
-      "reply": { "ok": false, "error": { "code": "refused", "message": "invalid RenameKey device operation statement" } }
+      "reply": { "ok": false, "error": { "code": "refused", "message": "invalid device appearance" } }
+    },
+    {
+      "request": { "method": "editDeviceAppearance", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "appearance": { "icon": "tablet" } } },
+      "reply": { "ok": true, "value": null }
     },
     {
       "request": { "method": "removeDevice", "params": { "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d" } },

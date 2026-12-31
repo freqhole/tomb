@@ -1,4 +1,5 @@
 import { createSignal, createUniqueId, For, onCleanup, Show } from "solid-js";
+import { DEVICE_ICONS } from "../../../devices/appearance.js";
 import type { DeviceListView } from "../../../panel/view-models/devices.js";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { Menu } from "../patterns/menu/index.jsx";
@@ -8,7 +9,7 @@ import { useHostBack } from "../shared/host-back.jsx";
 import { DeviceRemovalFlow } from "./security-flows.jsx";
 
 export type SecurityDeviceKind = "this-device" | "laptop" | "phone" | "security-key";
-export const SECURITY_DEVICE_ICONS = ["laptop", "desktop", "phone", "tablet", "key"] as const;
+export const SECURITY_DEVICE_ICONS = DEVICE_ICONS;
 export type SecurityDeviceIcon = typeof SECURITY_DEVICE_ICONS[number];
 
 type DeviceView = DeviceListView["devices"][number];
@@ -17,7 +18,6 @@ type DeviceView = DeviceListView["devices"][number];
 export interface SecurityDeviceItem extends Omit<DeviceView, "lastSeen"> {
   lastSeen?: DeviceView["lastSeen"];
   kind?: SecurityDeviceKind;
-  icon?: SecurityDeviceIcon;
   active?: boolean;
   current?: boolean;
 }

@@ -24,13 +24,15 @@ use haruspex::{
         lookup::active_identity_for_device, DeviceNode, Identity, IdentityStore,
         IdentityUniqueMetadataStore, PeerKey,
     },
+    inbox::{AppEntry, AppPatch, AppWrite, InboxStore, SocialInboxStore},
     peer::{
         admin::{AdminInviteOptions, AdminInvitePayload, AdminResource, AdminResourceKind},
         bootstrap::{open_bootstrap, BootstrapOptions, BootstrapState},
         AppData, AppError, AppRegistration, AppSend, Cancel, ChangeHook, PeerBridge, PeerCore,
         ScopedError, SystemClock,
     },
-    social::{Scope, ScopedVerb, Verb},
+    record::{ExtRegistry, RecordLimits},
+    social::{Scope, ScopedVerb, SocialOwner, SqliteSocialStore, Verb},
 };
 use serde_json::Value;
 use tokio::{
@@ -40,7 +42,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use authority::{Access, WallEngine};
+use authority::{valid_name, Access, WallEngine, MAX_TITLE_CHARS};
 pub use authority::{Error, Operation, Paint, View};
 #[cfg(test)]
 pub use board::Board;
@@ -105,8 +107,28 @@ pub struct WallHost {
 
 impl WallHost {
     pub async fn prepare(options: &mut BootstrapOptions, dir: &Path) -> Result<Self, HostError> {
-        // keep the example's grants and identity bindings in the app's own store.
+        // keep the wall title apart from every peer's app registration.
         let pool = haruspex::sqlite::open(dir).await?;
+        let names = SocialInboxStore::new(
+            Arc::new(SqliteSocialStore::with_owner(
+                pool.clone(),
+                SocialOwner::app(APP, "wall")?,
+            )?),
+            RecordLimits::DEFAULT,
+            ExtRegistry::standard(),
+            RecordLimits::DEFAULT,
+        );
+        let name = names
+            .get_app(APP)
+            .await
+            .map_err(|error| format!("could not load wall title: {error:?}"))?
+            .map(|entry| entry.name);
+        if name
+            .as_deref()
+            .is_some_and(|name| name != name.trim() || !valid_name(name, MAX_TITLE_CHARS))
+        {
+            return Err("invalid stored wall title".into());
+        }
         let identities = haruspex::identity::sqlite::SqliteIdentityStore::new(pool.clone());
         let grants = Arc::new(haruspex::acl::sqlite::SqliteGrantStore::new(pool.clone()));
         let groups = Arc::new(haruspex::group::sqlite::SqliteGroupStore::new(pool.clone()));
@@ -132,12 +154,18 @@ impl WallHost {
             Err(error) => return Err(error.into()),
         }
         let commit_lock = admin.commit_lock();
-        options.admin_authority = Some(admin);
         let evaluator = AclEvaluator::new(grants.clone(), groups);
-        let authority = Arc::new(
-            WallAuthority::new(evaluator, commit_lock.clone())
-                .map_err(|error| format!("invalid wall board: {error:?}"))?,
-        );
+        let authority = Arc::new(WallAuthority {
+            names: Some(names),
+            ..WallAuthority::create(
+                evaluator,
+                commit_lock.clone(),
+                name,
+                WallAuthority::random_seed,
+            )
+            .map_err(|error| format!("invalid wall board: {error:?}"))?
+        });
+        options.admin_authority = Some(admin);
         Ok(Self {
             authority,
             identities,
@@ -277,12 +305,13 @@ pub struct WallAuthority {
     pub(crate) actions: ActionScopes,
     commit_lock: Arc<Mutex<()>>,
     engine: WallEngine,
+    names: Option<SocialInboxStore>,
 }
 
 impl WallAuthority {
     /// all writers of the resource's grants and access groups must hold `commit_lock`.
     pub fn new(evaluator: AclEvaluator, commit_lock: Arc<Mutex<()>>) -> Result<Self, BoardError> {
-        Self::create(evaluator, commit_lock, "owner", false, Self::random_seed)
+        Self::create(evaluator, commit_lock, None, Self::random_seed)
     }
 
     pub fn with_owner(
@@ -290,14 +319,18 @@ impl WallAuthority {
         commit_lock: Arc<Mutex<()>>,
         username: &str,
     ) -> Result<Self, BoardError> {
-        Self::create(evaluator, commit_lock, username, true, Self::random_seed)
+        Self::create(
+            evaluator,
+            commit_lock,
+            Some(format!("{username}'s wall")),
+            Self::random_seed,
+        )
     }
 
     pub(crate) fn create<F>(
         evaluator: AclEvaluator,
         commit_lock: Arc<Mutex<()>>,
-        username: &str,
-        name_initialized: bool,
+        name: Option<String>,
         seed_source: F,
     ) -> Result<Self, BoardError>
     where
@@ -307,7 +340,8 @@ impl WallAuthority {
             evaluator,
             actions: actions(),
             commit_lock,
-            engine: WallEngine::new(username, name_initialized, seed_source)?,
+            engine: WallEngine::new(name, seed_source)?,
+            names: None,
         })
     }
 
@@ -343,7 +377,34 @@ impl WallAuthority {
             can_rename: allows("wall:rename", Verb::Write) && access.role.is_admin(),
             can_share: allows("wall:share", Verb::Write),
         };
-        self.engine.apply(op, access).await
+        self.engine
+            .apply(op, access, async |name, initialized| {
+                let Some(names) = &self.names else {
+                    return Ok(());
+                };
+                let write = if initialized {
+                    let mut patch = AppPatch::default();
+                    patch.name = Some(name.to_owned());
+                    AppWrite::Update {
+                        id: APP.into(),
+                        patch,
+                    }
+                } else {
+                    AppWrite::Register {
+                        entry: AppEntry::new(APP, name, 1),
+                        if_absent: true,
+                    }
+                };
+                if !names
+                    .write_app(write)
+                    .await
+                    .map_err(|error| Error::Storage(format!("{error:?}")))?
+                {
+                    return Err(Error::Storage("wall title was not saved".into()));
+                }
+                Ok(())
+            })
+            .await
     }
 }
 

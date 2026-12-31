@@ -11,8 +11,8 @@ export interface Preview {
 export function successionAnchor(statement: DeviceOpStatement): { id: string; target?: IdentityRef } | undefined {
   const { kind } = statement;
   if (kind !== "succeeded_by" && kind !== "absorbs") return;
-  const { identity, kind: _kind, key, by: _by, deps: _deps, at: _at, label, rules, succession: id, ...extra } = statement;
-  if (label !== undefined || typeof id !== "string" || id.length !== 64 || !/^[0-9a-f]{64}$/.test(id)) return;
+  const { identity, kind: _kind, key, by: _by, deps: _deps, at: _at, rules, succession: id, ...extra } = statement;
+  if (typeof id !== "string" || id.length !== 64 || !/^[0-9a-f]{64}$/.test(id)) return;
   if (kind === "absorbs" && rules === undefined && key !== identity && Object.keys(extra).length === 0) return { id };
   if (kind === "succeeded_by" && rules === 2 && key === identity && Object.keys(extra).length === 1 &&
       typeof extra.target === "string") {

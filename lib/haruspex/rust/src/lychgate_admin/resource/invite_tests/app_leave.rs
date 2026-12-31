@@ -1,4 +1,5 @@
 use super::*;
+use crate::peer::PeerBridge;
 
 async fn request(setup: &Setup, device: &PeerKey, app: &str) -> bool {
     let transport = setup.net.probe_transport_for(device.clone());
@@ -25,6 +26,101 @@ async fn request(setup: &Setup, device: &PeerKey, app: &str) -> bool {
         json!({"type": "haruspex:app-leave-reply", "v": 1, "requestId": "probe", "app": app, "left": left})
     );
     left
+}
+
+#[tokio::test]
+async fn app_access_keeps_offline_membership_but_reconciles_a_live_refusal() {
+    let setup = Setup::new().await;
+    let authority = setup.key("agnes");
+    let sluggo = setup.key("sluggo");
+    let other_host = setup.peer("nancy");
+    let member =
+        PeerCore::open(setup.peer_options("sluggo", setup.people["sluggo"].0.clone())).unwrap();
+    for (host, resource, key, role) in [
+        (setup.host(), wall(), authority.clone(), Role::Member),
+        (&other_host, other(), setup.key("nancy"), Role::Viewer),
+    ] {
+        let app = resource.id.clone();
+        let code = host
+            .admin(resource)
+            .await
+            .unwrap()
+            .generate_invites(options(role), None)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(
+            member
+                .invites()
+                .redeem(InviteInput::new(key, app, code))
+                .await
+                .unwrap(),
+            InviteResult::Joined { role }
+        );
+    }
+    let bridge = PeerBridge::new(member);
+    let check = || {
+        bridge.handle(json!({
+            "method": "access_check_app", "params": { "authority": authority, "app": "wall" }
+        }))
+    };
+    let snapshot = || bridge.handle(json!({"method": "snapshot", "params": {}}));
+    assert_eq!(check().await, json!({ "ok": true, "value": "granted" }));
+    assert!(request(&setup, &sluggo, "wall").await);
+    setup.net.set_online(&authority, false);
+    assert_eq!(check().await, json!({ "ok": true, "value": "unconfirmed" }));
+    assert_eq!(
+        snapshot().await["value"]["access"]["joinedApps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    setup.net.set_online(&authority, true);
+    let state = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let state = snapshot().await;
+            if state["value"]["access"]["joinedApps"]
+                .as_array()
+                .unwrap()
+                .len()
+                == 1
+            {
+                break state;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("reconnect reconciles the removed app");
+    assert_eq!(check().await, json!({ "ok": true, "value": "no_access" }));
+    let joined = state["value"]["access"]["joinedApps"].as_array().unwrap();
+    assert_eq!(joined.len(), 1);
+    assert_eq!(joined[0]["app"], "other");
+    assert!(setup.standing("sluggo").await.unwrap().removed_at.is_some());
+
+    for device in [
+        sluggo,
+        setup.key("blocky"),
+        Ed25519Signer::from_seed(&[45; 32]).key().clone(),
+    ] {
+        let transport = setup.net.probe_transport_for(device);
+        let stream = transport.dial(&authority).await.unwrap();
+        stream.send(serde_json::to_vec(&json!({
+            "type": "haruspex:app-access-request", "v": 1, "requestId": "probe", "app": "wall",
+        })).unwrap()).await.unwrap();
+        let bytes = tokio::time::timeout(Duration::from_secs(2), stream.next_frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        stream.close();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"type": "haruspex:app-access-reply", "v": 1, "requestId": "probe", "app": "wall", "hasAccess": false})
+        );
+    }
 }
 
 #[tokio::test]
@@ -86,19 +182,6 @@ async fn app_leave_clears_only_the_confirmed_join_and_grant() {
     assert_eq!(initial.len(), 2);
     let home_admin = home.standing("agnes").await.unwrap();
     let away_grant = away.standing("sluggo").await.unwrap();
-    home.net.set_online(&authority, false);
-    assert_eq!(
-        member
-            .leave_app(&authority, "wall")
-            .await
-            .unwrap_err()
-            .to_string(),
-        "app authority is unreachable"
-    );
-    assert_eq!(member.joined_apps().await.unwrap(), initial);
-    assert!(home.standing("sluggo").await.unwrap().removed_at.is_none());
-    home.net.set_online(&authority, true);
-
     assert!(member.leave_app(&authority, "other").await.is_err());
     // the host commits on a stream whose confirmation the member facade never sees.
     assert!(request(&home, &member_key, "wall").await);
@@ -113,7 +196,7 @@ async fn app_leave_clears_only_the_confirmed_join_and_grant() {
             .filter(|app| app.authority != authority)
             .collect::<Vec<_>>()
     );
-    assert_eq!(away.standing("sluggo").await, Some(away_grant));
+    assert_eq!(away.standing("sluggo").await, Some(away_grant.clone()));
     assert_eq!(home.standing("agnes").await, Some(home_admin));
     let mut tx = store.begin().await.unwrap();
     let social = tx
@@ -129,6 +212,20 @@ async fn app_leave_clears_only_the_confirmed_join_and_grant() {
     assert_eq!(social.edges, vec![friendship]);
     assert_eq!(home.standing("sluggo").await, Some(removed));
     assert!(member.leave_app(&authority, "wall").await.is_err());
+
+    // check an offline leave on the remaining authority so its reconnect check
+    // can't race with the deliberately lost confirmation above.
+    home.net.set_online(&away_key, false);
+    assert_eq!(
+        member
+            .leave_app(&away_key, "wall")
+            .await
+            .unwrap_err()
+            .to_string(),
+        "app authority is unreachable"
+    );
+    assert_eq!(away.standing("sluggo").await, Some(away_grant));
+    assert_eq!(member.joined_apps().await.unwrap()[0].authority, away_key);
 
     // the remaining authority's transport replies with the wrong app.
     drop(away.host.take());
@@ -147,6 +244,7 @@ async fn app_leave_clears_only_the_confirmed_join_and_grant() {
             stream.send(serde_json::to_vec(&reply).unwrap()).await
         })
     }));
+    home.net.set_online(&away_key, true);
     assert_eq!(
         member
             .leave_app(&away_key, "wall")
@@ -187,7 +285,6 @@ async fn app_leave_refuses_missing_grants_protected_roles_and_revoked_devices() 
         NewDevice::Signer(&sibling),
         vec![genesis.id.clone()],
         setup.clock.now(),
-        None,
     )
     .unwrap();
     let devices = device_options(root.key(), &[genesis, add.clone()]).await;

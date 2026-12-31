@@ -15,6 +15,23 @@ export const AclChangeSchema = z.object({
 });
 export type AclChange = z.infer<typeof AclChangeSchema>;
 
+export const AppAccessReplySchema = z.object({
+  type: z.literal('haruspex:app-access-reply'),
+  v: z.literal(1),
+  requestId: z.string().refine(s => [...s].length >= 1 && [...s].length <= 128),
+  app: z.string().refine(s => [...s].length >= 1 && [...s].length <= 256),
+  hasAccess: z.boolean()
+}).strict();
+export type AppAccessReply = z.infer<typeof AppAccessReplySchema>;
+
+export const AppAccessRequestSchema = z.object({
+  type: z.literal('haruspex:app-access-request'),
+  v: z.literal(1),
+  requestId: z.string().refine(s => [...s].length >= 1 && [...s].length <= 128),
+  app: z.string().refine(s => [...s].length >= 1 && [...s].length <= 256)
+}).strict();
+export type AppAccessRequest = z.infer<typeof AppAccessRequestSchema>;
+
 export const AppLeaveReplySchema = z.object({
   type: z.literal('haruspex:app-leave-reply'),
   v: z.literal(1),

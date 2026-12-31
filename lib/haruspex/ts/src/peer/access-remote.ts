@@ -6,6 +6,7 @@ import type { LocalPeer } from "./api.js";
 import type { AppConsent } from "./apps.js";
 import type { ProfileStatus } from "../social/profile/profile.js";
 import { validRequestIntro } from "../social/request/wire.js";
+import { AppAccessStatusSchema } from "./joined-apps/schema.js";
 import type { ScopedResult } from "./apps.js";
 import type { Channel } from "./ports.js";
 import {
@@ -61,6 +62,10 @@ export function createRemoteAccess(channel: Channel): {
       knockForApp,
       respondToKnock: (id, decision, options) => call("access_answer", { id, decision, ...(options === undefined ? {} : { options }) },
         knockDone, true),
+      async checkAppAccess(authority, app) {
+        const result = await call("access_check_app", { authority, app }, AppAccessStatusSchema);
+        return typeof result === "string" ? result : "unconfirmed";
+      },
       leaveApp: (authority, app) => call("access_leave_app", { authority, app }, bridgeDone),
       removeJoinedApp: (authority, app) => call("access_remove_joined_app", { authority, app }, bridgeDone),
     },

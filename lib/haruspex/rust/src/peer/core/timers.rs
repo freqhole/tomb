@@ -36,6 +36,7 @@ pub(super) enum Timer {
     OutboxRestore(Vec<OutboxItem>),
     OutboxDue(UnixMillis),
     OutboxReachable(Option<PeerKey>, Option<String>),
+    AppAccessReachable(Option<PeerKey>),
     PresenceTick,
     PresenceStale(PeerKey, PeerKey, u64),
     RelayWatch,
@@ -141,12 +142,13 @@ impl Context {
         if self.network_stopped.is_cancelled() {
             return;
         }
-        let outbox = matches!(
+        let notifies_changes = matches!(
             timer,
             Timer::OutboxStart
                 | Timer::OutboxRestore(_)
                 | Timer::OutboxReachable(_, _)
                 | Timer::OutboxDue(_)
+                | Timer::AppAccessReachable(_)
         );
         let weak = Arc::downgrade(self);
         let mut tasks = self.tasks.lock().unwrap();
@@ -161,7 +163,7 @@ impl Context {
                     if let Err(error) = Box::pin(ctx.run_timer(timer)).await {
                         ctx.finding("timer_failed", error);
                     }
-                    if !outbox {
+                    if !notifies_changes {
                         ctx.changed();
                     }
                 }
@@ -194,6 +196,9 @@ impl Context {
             }
             Timer::OutboxReachable(target, kind) => {
                 return self.outbox_sweep(None, target, kind).await
+            }
+            Timer::AppAccessReachable(target) => {
+                return self.recheck_joined_apps(target.as_ref()).await
             }
             _ => {}
         }
@@ -260,6 +265,7 @@ impl Context {
             | Timer::KnockRefresh(_)
             | Timer::RelayAppRefresh(_)
             | Timer::RelayAppBind(_, _)
+            | Timer::AppAccessReachable(_)
             | Timer::OutboxReachable(_, _) => {
                 unreachable!("background watches are handled before taking peer state")
             }

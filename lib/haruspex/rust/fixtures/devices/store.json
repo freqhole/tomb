@@ -13,6 +13,6 @@
     { "list": "d", "expect": ["other"] },
     { "identities": ["a", "d"] },
     { "put": "a", "ops": ["ext_kind", "ext_field", "ext_kind_child"] },
-    { "list": "a", "expect": ["b", "ext_kind", "ext_field", "ext_kind_child", "g", "remove_b"] }
+    { "list": "a", "expect": ["ext_field", "b", "ext_kind", "g", "ext_kind_child", "remove_b"] }
   ]
 }

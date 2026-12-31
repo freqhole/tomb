@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { IdentityRef } from "../devices/ops.js";
+import { deviceAppearanceFields, type DeviceAppearance } from "../devices/schema.js";
 import type { PeerKey } from "../identity/index.js";
 import { JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
 import type { Clock } from "../peer/ports.js";
@@ -21,10 +22,13 @@ type ChatReadMarker = z.output<typeof chatReadFields>["upTo"];
 
 type SocialSyncRecord = Parameters<typeof projectSocialRecord>[0];
 type FieldsKind = "own_profile" | "peer_settings";
-type MergedKind = FieldsKind | "chat_mute";
+type MergedKind = FieldsKind | "chat_mute" | "device_appearance";
+const MERGED_FIELDS = {
+  own_profile: profileFields, peer_settings: settingsFields, chat_mute: chatMuteFields, device_appearance: deviceAppearanceFields,
+} as const;
 const FIELDS_KINDS = ["own_profile", "peer_settings"] as const;
 const SOCIAL_KINDS = ["friend_edge", "pending_request", "outbound_request"] as const;
-const OPAQUE_KINDS = ["device_activity", "chat_read", "chat_mute", "ignored_identity", "inbox_entry_state"] as const;
+const OPAQUE_KINDS = ["device_activity", "device_appearance", "chat_read", "chat_mute", "ignored_identity", "inbox_entry_state"] as const;
 const JOINED_CLOCK = "sync_joined_app_clock";
 const noticeLimits = { ...DEFAULT_RECORD_LIMITS, maxBytes: 512 * 1024 };
 
@@ -227,7 +231,7 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
   async function updateFields(
     tx: SocialTransaction, kind: MergedKind, change: Record<string, unknown>, force = false, id: string = kind,
   ): Promise<SyncRecord | undefined> {
-    const fields = (kind === "own_profile" ? profileFields : kind === "peer_settings" ? settingsFields : chatMuteFields).parse(change);
+    const fields = MERGED_FIELDS[kind].parse(change);
     const held = await readFieldRecord(tx, kind, id);
     if (held) seed([held]);
     const changed = Object.entries(fields).filter(([key, value]) =>
@@ -339,6 +343,11 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
     /** every device's activity entry, by device key. */
     activity: () => transact(async (tx) => new Map((await opaqueRows(tx, "device_activity")).map(({ record }) =>
       [record.id, activityEntry.parse(record)]))),
+    appearances: () => transact(async tx => Object.fromEntries(
+      (await opaqueRows(tx, "device_appearance")).map(({ record }) => [record.id, deviceAppearanceFields.strip().parse(record)]),
+    )),
+    writeAppearance: (key: PeerKey, edit: DeviceAppearance) =>
+      transact(tx => updateFields(tx, "device_appearance", edit, false, key), Boolean),
     notices: () => transact(notices),
     inboxStates: () => transact(async (tx) => new Map((await opaqueRows(tx, "inbox_entry_state")).map(({ record }) =>
       [record.id, { ...inboxEntryStatus.strip().parse(record), stamp: record.hlc }]))),
@@ -375,7 +384,7 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
       [record.id, chatMuteFields.parse({ muted: record.muted }).muted]))),
     writeChatMute: (thread: string, muted: boolean) =>
       transact((tx) => updateFields(tx, "chat_mute", { muted }, false, thread), Boolean),
-    apply: (batch: readonly unknown[], sender: PeerKey, kinds: readonly SyncKind[]) => transact(async (tx): Promise<SyncApplyResult> => {
+    apply: (batch: readonly unknown[], sender: PeerKey, kinds: readonly SyncKind[], appearanceTargets?: ReadonlySet<string>) => transact(async (tx): Promise<SyncApplyResult> => {
       const { records, social } = await all(tx);
       const result: SyncApplyResult = { ignored: 0, accepted: [], skew: [], notOwn: [], truncated: 0 };
       const changes: SyncNotice[] = [];
@@ -385,6 +394,10 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
       for (const raw of batch) {
         const remote = parseSyncRecord(raw);
         if (!remote || !kinds.includes(remote.kind)) { result.ignored++; continue; }
+        if (remote.kind === "device_appearance" && !appearanceTargets?.has(remote.record.id)) {
+          result.ignored++;
+          continue;
+        }
         if (remote.kind === "device_activity" && remote.record.id !== sender) {
           result.ignored++;
           result.notOwn.push({ kind: remote.kind, id: remote.record.id });

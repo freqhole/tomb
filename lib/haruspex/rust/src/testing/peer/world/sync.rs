@@ -144,7 +144,6 @@ impl CoreScenarioPeer {
                         NewDevice::Signer(cast_signer(address(args, "peer")?)),
                         set.heads,
                         now,
-                        None,
                     )
                 } else {
                     create_remove_key(identity, signer, peer, set.heads, now)

@@ -15,7 +15,7 @@ export const DEVICE_SYNC_FEATURE = "device-sync";
  * version 5 adds `ignored_identity` under the same rule.
  * version 6 adds `inbox_entry_state` under the same rule.
  * version 7 adds `chat_mute` under the same rule.
- * version 8 adds `peer_joined_app` under the same rule.
+ * version 8 adds `peer_joined_app` and `device_appearance` under the same rule.
  */
 export const DEVICE_SYNC_VERSION = 8;
 const IGNORED_IDENTITY_VERSION = 5;
@@ -24,7 +24,7 @@ export const LABEL_CLOCKS_VERSION = 3;
 /** the first version that syncs chat read markers. */
 export const CHAT_READ_VERSION = 4;
 
-const V7_KINDS = SYNC_KINDS.filter((kind) => kind !== JOINED_APP_KIND);
+const V7_KINDS = SYNC_KINDS.filter((kind) => kind !== JOINED_APP_KIND && kind !== "device_appearance");
 const V6_KINDS = V7_KINDS.filter((kind) => kind !== "chat_mute");
 const V5_KINDS = V6_KINDS.filter((kind) => kind !== "inbox_entry_state");
 const V4_KINDS = V5_KINDS.filter((kind) => kind !== "ignored_identity");

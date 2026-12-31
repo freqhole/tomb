@@ -24,7 +24,9 @@ pub struct JoinedApp {
 }
 
 fn key(authority: &PeerKey, app: &str) -> Result<RecordId, PeerError> {
-    if app.is_empty() || app.chars().count() > crate::protocol::kinds::app_leave::MAX_APP_ID_CHARS {
+    if app.is_empty()
+        || app.chars().count() > crate::protocol::kinds::app_membership::MAX_APP_ID_CHARS
+    {
         return Err(PeerError::Invalid("invalid joined app id"));
     }
     let authority = authority
@@ -83,11 +85,22 @@ pub(super) async fn contains(
     authority: &PeerKey,
     app: &str,
 ) -> Result<bool, PeerError> {
+    Ok(revision(store, authority, app).await?.is_some())
+}
+
+pub(super) async fn revision(
+    store: &dyn SocialStore,
+    authority: &PeerKey,
+    app: &str,
+) -> Result<Option<u64>, PeerError> {
     let id = key(authority, app)?;
     let mut tx = store.begin().await?;
     let row = tx.load_opaque(KIND, &id, RecordLimits::DEFAULT).await;
     tx.rollback_checked().await?;
-    Ok(row?.and_then(decode).is_some())
+    Ok(row?.and_then(|row| {
+        let revision = row.revision;
+        decode(row).map(|_| revision)
+    }))
 }
 
 async fn change(
@@ -97,6 +110,7 @@ async fn change(
     now: UnixMillis,
     join: bool,
     sync: Option<&Context>,
+    expected_revision: Option<u64>,
 ) -> Result<bool, PeerError> {
     let id = key(authority, app)?;
     let limits = RecordLimits::DEFAULT;
@@ -115,6 +129,9 @@ async fn change(
                 return Ok((false, None));
             }
             let revision = previous.as_ref().map(|row| row.revision);
+            if expected_revision.is_some_and(|expected| revision != Some(expected)) {
+                return Ok((false, None));
+            }
             let now_ms = now.get();
             let value = if join {
                 serde_json::to_value(JoinedApp {
@@ -188,8 +205,31 @@ pub(in crate::peer::core) async fn accept(
         ctx.options.clock.now(),
         true,
         Some(ctx),
+        None,
     )
     .await
+}
+
+pub(super) async fn forget_if_current(
+    ctx: &Context,
+    authority: &PeerKey,
+    app: &str,
+    revision: u64,
+) -> Result<bool, PeerError> {
+    let removed = change(
+        ctx.options.store.as_ref(),
+        authority,
+        app,
+        ctx.options.clock.now(),
+        false,
+        Some(ctx),
+        Some(revision),
+    )
+    .await?;
+    if removed {
+        ctx.changed();
+    }
+    Ok(removed)
 }
 
 impl PeerCore {
@@ -206,6 +246,7 @@ impl PeerCore {
             self.inner.options.clock.now(),
             false,
             Some(&self.inner),
+            None,
         )
         .await?
         {
@@ -230,19 +271,31 @@ mod tests {
         let open = || SqliteSocialStore::new(pool.clone(), owner.clone()).unwrap();
         let store = open();
         for app in &fixture {
-            assert!(
-                change(&store, &app.authority, &app.app, app.joined_at, true, None)
-                    .await
-                    .unwrap()
-            );
+            assert!(change(
+                &store,
+                &app.authority,
+                &app.app,
+                app.joined_at,
+                true,
+                None,
+                None
+            )
+            .await
+            .unwrap());
         }
         let alice = &fixture[0];
         let later = UnixMillis::new(alice.joined_at.get() + 30).unwrap();
-        assert!(
-            !change(&store, &alice.authority, &alice.app, later, true, None)
-                .await
-                .unwrap()
-        );
+        assert!(!change(
+            &store,
+            &alice.authority,
+            &alice.app,
+            later,
+            true,
+            None,
+            None
+        )
+        .await
+        .unwrap());
         drop(store);
         let store = open();
         assert_eq!(list(&store).await.unwrap(), fixture);
@@ -250,11 +303,17 @@ mod tests {
             .await
             .unwrap());
         assert!(!contains(&store, &alice.authority, "other").await.unwrap());
-        assert!(
-            change(&store, &alice.authority, &alice.app, later, false, None)
-                .await
-                .unwrap()
-        );
+        assert!(change(
+            &store,
+            &alice.authority,
+            &alice.app,
+            later,
+            false,
+            None,
+            None
+        )
+        .await
+        .unwrap());
         assert!(!contains(&store, &alice.authority, &alice.app)
             .await
             .unwrap());

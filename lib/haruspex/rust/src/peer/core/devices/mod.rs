@@ -9,7 +9,10 @@ pub(super) mod removal;
 mod rename_tests;
 pub(super) mod sync;
 
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
 
 use tokio::sync::Mutex;
 
@@ -25,10 +28,11 @@ use crate::{
         codec::{resolve_sender, DeviceOpsMessage, SenderResolution, DEVICE_OPS_KINDS},
         encode_with_registry, RegisteredMessage,
     },
-    social::{may_receive_presence, UnixMillis},
+    social::{may_receive_presence, Reachability, UnixMillis},
 };
 
 use super::{Context, PeerCore, PeerError, State};
+use sync::DeviceAppearance;
 
 #[derive(Clone)]
 #[non_exhaustive]
@@ -64,19 +68,28 @@ pub(super) enum Sender {
     Unknown,
 }
 
+pub(super) enum AppDeviceIdentity {
+    Active(PeerKey),
+    Unproven,
+    Refused,
+}
+
 #[derive(serde::Serialize, zod_gen_derive::ZodSchema)]
 pub(in crate::peer) struct BridgeDeviceSnapshot {
     #[serde(rename = "currentKey")]
     current_key: PeerKey,
     now: UnixMillis,
     history: BridgeDeviceHistory,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appearance: Option<HashMap<String, DeviceAppearance>>,
 }
 
 impl BridgeDeviceSnapshot {
     pub(in crate::peer) fn current_is_active(&self) -> bool {
-        self.history.set.as_ref().is_some_and(|set| {
-            !set.retired && status(set, &self.current_key) == Some(DeviceStatus::Active)
-        })
+        self.history
+            .set
+            .as_ref()
+            .is_some_and(|set| own_active(set, &self.current_key))
     }
 }
 
@@ -112,6 +125,7 @@ impl PeerCore {
         if self.inner.options.devices.is_none() {
             return Ok(None);
         }
+        let _gate = self.inner.directory.gate.lock().await;
         let (set, ops, rules_too_new) = match self.inner.own_device_history_with_set().await {
             Ok((set, ops)) => (set, ops, false),
             Err(PeerError::Device(crate::devices::DeviceOpError::DeviceRulesTooNew { .. })) => {
@@ -120,8 +134,18 @@ impl PeerCore {
             Err(error) => return Err(error),
         };
         let frozen = rules_too_new || set.as_ref().is_some_and(own_frozen);
+        let current_key = self.inner.options.signer.key().clone();
+        let appearance = if set
+            .as_ref()
+            .is_some_and(|set| own_active(set, &current_key))
+        {
+            let held = self.inner.read_device_appearances().await?;
+            (!held.is_empty()).then_some(held)
+        } else {
+            None
+        };
         Ok(Some(BridgeDeviceSnapshot {
-            current_key: self.inner.options.signer.key().clone(),
+            current_key,
             now: self.inner.options.clock.now(),
             history: BridgeDeviceHistory {
                 set,
@@ -129,31 +153,73 @@ impl PeerCore {
                 frozen,
                 rules_too_new,
             },
+            appearance,
         }))
     }
 
     pub async fn remove_device(&self, device: &PeerKey) -> Result<(), PeerError> {
-        self.change_device(device, DeviceOpKind::RemoveKey, None)
-            .await
+        self.change_device(device, DeviceOpKind::RemoveKey).await
     }
 
     pub async fn restore_device(&self, device: &PeerKey) -> Result<(), PeerError> {
-        self.change_device(device, DeviceOpKind::RestoreKey, None)
-            .await
+        self.change_device(device, DeviceOpKind::RestoreKey).await
     }
 
-    /// signs a new label for an active device of this identity; siblings learn it through device sync.
+    /// edits the private label of an active device; no device operation is signed.
     pub async fn rename_device(&self, device: &PeerKey, label: &str) -> Result<(), PeerError> {
-        self.change_device(device, DeviceOpKind::RenameKey, Some(label))
+        self.edit_device_appearance(device, DeviceAppearance::new(Some(label.to_owned()), None))
             .await
     }
 
-    async fn change_device(
+    /// reads the private labels and icons on this active device, by canonical key.
+    pub async fn device_appearances(&self) -> Result<HashMap<String, DeviceAppearance>, PeerError> {
+        let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
+        let _gate = ctx.directory.gate.lock().await;
+        if !ctx
+            .device_set(ctx.key())
+            .await?
+            .is_some_and(|set| own_active(&set, ctx.options.signer.key()))
+        {
+            return Err(DeviceChangeRefusal::NotActive.into());
+        }
+        ctx.read_device_appearances().await
+    }
+
+    /// saves a private label or icon, and shares it only over active sibling sync.
+    pub async fn edit_device_appearance(
         &self,
         device: &PeerKey,
-        kind: DeviceOpKind,
-        label: Option<&str>,
+        edit: DeviceAppearance,
     ) -> Result<(), PeerError> {
+        let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
+        let state = ctx.state.lock().await;
+        let gate = ctx.directory.gate.lock().await;
+        let set = match ctx.device_set(ctx.key()).await {
+            Ok(Some(set)) => set,
+            Ok(None)
+            | Err(PeerError::Device(crate::devices::DeviceOpError::DeviceRulesTooNew { .. })) => {
+                return Err(DeviceChangeRefusal::NotActive.into());
+            }
+            Err(error) => return Err(error),
+        };
+        if !own_active(&set, ctx.options.signer.key())
+            || status(&set, device) != Some(DeviceStatus::Active)
+        {
+            return Err(DeviceChangeRefusal::NotActive.into());
+        }
+        if !edit.valid() {
+            return Err(PeerError::Invalid("invalid device appearance"));
+        }
+        ctx.write_device_appearance(device, edit).await?;
+        drop(gate);
+        drop(state);
+        ctx.changed();
+        Ok(())
+    }
+
+    async fn change_device(&self, device: &PeerKey, kind: DeviceOpKind) -> Result<(), PeerError> {
         let ctx = &self.inner;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
@@ -175,21 +241,16 @@ impl PeerCore {
         let target = set.devices.iter().find(|entry| &entry.key == device);
         let allowed = matches!(
             (kind, target.map(|entry| entry.status)),
-            (
-                DeviceOpKind::RemoveKey | DeviceOpKind::RenameKey,
-                Some(DeviceStatus::Active)
-            ) | (
-                DeviceOpKind::RemoveKey | DeviceOpKind::RestoreKey,
-                Some(DeviceStatus::Suspended)
-            )
+            (DeviceOpKind::RemoveKey, Some(DeviceStatus::Active))
+                | (
+                    DeviceOpKind::RemoveKey | DeviceOpKind::RestoreKey,
+                    Some(DeviceStatus::Suspended)
+                )
         );
         if set.retired || status(&set, signer.key()) != Some(DeviceStatus::Active) || !allowed {
             return Err(DeviceChangeRefusal::NotActive.into());
         }
-        if label.is_some() && target.and_then(|entry| entry.label.as_deref()) == label {
-            return Ok(());
-        }
-        let mut statement = DeviceOpStatement::key_change(
+        let statement = DeviceOpStatement::key_change(
             ctx.key(),
             signer.key(),
             device,
@@ -197,7 +258,6 @@ impl PeerCore {
             ctx.options.clock.now(),
             kind,
         );
-        statement.label = label.map(str::to_owned);
         let bytes = statement.bytes_for_signing()?;
         held.push(DeviceOp {
             id: device_op_id(&bytes),
@@ -240,6 +300,10 @@ fn status(set: &DeviceSet, key: &PeerKey) -> Option<DeviceStatus> {
         .map(|entry| entry.status)
 }
 
+fn own_active(set: &DeviceSet, key: &PeerKey) -> bool {
+    !set.retired && status(set, key) == Some(DeviceStatus::Active)
+}
+
 fn friend(status: FriendStatus) -> bool {
     matches!(status, FriendStatus::Accepted | FriendStatus::Allowed)
 }
@@ -270,27 +334,42 @@ impl Context {
         ))
     }
 
-    pub(super) async fn registered_identity_for_device(
+    /// resolve the transport key without assuming friendship or consulting app grants.
+    /// callers may use the key itself only when there is no signed binding, never on refusal.
+    pub(super) async fn app_device_identity(
         &self,
         device: &PeerKey,
-    ) -> Result<Option<PeerKey>, PeerError> {
+        proved: Option<&DeviceSet>,
+    ) -> Result<AppDeviceIdentity, PeerError> {
         let Some(options) = &self.options.devices else {
-            return Ok(None);
+            return Ok(AppDeviceIdentity::Unproven);
+        };
+        let mut active = match proved {
+            Some(set) if !set.retired && status(set, device) == Some(DeviceStatus::Active) => {
+                Some(set.identity.clone())
+            }
+            Some(_) => return Ok(AppDeviceIdentity::Refused),
+            None => None,
         };
         for identity in options.ops.identities().await? {
+            if proved.is_some_and(|set| set.identity == identity) {
+                continue;
+            }
             let Some(set) = self.device_set(&identity).await? else {
                 continue;
             };
-            if !set.retired
-                && set
-                    .devices
-                    .iter()
-                    .any(|entry| &entry.key == device && entry.status == DeviceStatus::Active)
-            {
-                return Ok(Some(identity));
+            if proved.is_some_and(|proof| status(&set, &proof.identity).is_some()) {
+                return Ok(AppDeviceIdentity::Refused);
+            }
+            match status(&set, device) {
+                Some(DeviceStatus::Active) if !set.retired && active.is_none() => {
+                    active = Some(identity);
+                }
+                None if &identity != device => {}
+                _ => return Ok(AppDeviceIdentity::Refused),
             }
         }
-        Ok(None)
+        Ok(active.map_or(AppDeviceIdentity::Unproven, AppDeviceIdentity::Active))
     }
 
     pub(super) async fn device_set(
@@ -539,7 +618,11 @@ impl Context {
         stream: &dyn Stream,
         opening: bool,
     ) -> Result<bool, PeerError> {
+        // admin and sibling sync take state before the device directory.
+        let state = self.state.lock().await;
         let _gate = self.directory.gate.lock().await;
+        let quiet = state.reachability == Reachability::Nobody;
+        drop(state);
         let own = message.identity == *self.key();
         let receipt = message.ops.len() == 1;
         let remove = (opening || receipt)
@@ -550,8 +633,10 @@ impl Context {
         if registered
             && (remove.is_none()
                 || self.options.resource_host.is_none()
-                || !self.app_peer_allowed(&message.identity).await?
-                || !self.app_peer_allowed(device).await?)
+                || quiet
+                || !self
+                    .app_peers_unblocked(&[&message.identity, device])
+                    .await?)
         {
             return Ok(false);
         }

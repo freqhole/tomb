@@ -73,7 +73,7 @@ async fn shared_quota_cases_in_both_stores() {
                 let at = UnixMillis::new(built.len() as i64).unwrap();
                 let mut op = match step.kind.as_str() {
                     "genesis" => create_genesis(by),
-                    "add" => create_add_key(root, by, NewDevice::Signer(target), deps, at, None),
+                    "add" => create_add_key(root, by, NewDevice::Signer(target), deps, at),
                     "remove" => create_remove_key(root, by, target.key(), deps, at),
                     kind => panic!("unknown operation {kind}"),
                 }

@@ -39,7 +39,6 @@ export interface ExistingDeviceOptions extends Pick<DeviceOptions, "identity" | 
   /** the profile, friend edges and settings to hand over, read when the link starts. */
   readonly bundle: () => Promise<LinkBundle>;
   readonly gate?: LinkApprovalGate;
-  readonly label?: string;
   readonly overQuota?: (count: number) => void;
 }
 
@@ -70,7 +69,6 @@ export function linkNewDevice(options: ExistingDeviceOptions): ExistingDeviceLin
     bundle = parsed.data;
     statement = {
       identity, kind: "add_key", key: offer.key, by: signer.key, deps: [...set.heads].sort(), at: clock.now(),
-      ...(options.label === undefined ? {} : { label: options.label }),
     };
     return { kind: "checked", ok: true };
   }
@@ -89,8 +87,8 @@ export function linkNewDevice(options: ExistingDeviceOptions): ExistingDeviceLin
 
   async function accept(effect: Extract<LinkEffect, { kind: "verify_acceptance" }>): Promise<LinkEvent> {
     if (!await verify(offer.key, deviceOpStatementBytes(statement!), effect.accepted)) return failed("bad_offer");
-    const { deps, at, label } = statement!;
-    added = await createAddKey(identity, signer, { key: offer.key, accepted: effect.accepted }, deps, at, label);
+    const { deps, at } = statement!;
+    added = await createAddKey(identity, signer, { key: offer.key, accepted: effect.accepted }, deps, at);
     history = await options.ops.list(identity);
     const admission = await admitDeviceOps(identity, history, [added], options.limits, verify);
     if (!admission.accepted.length) {

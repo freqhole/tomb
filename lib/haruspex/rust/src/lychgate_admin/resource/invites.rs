@@ -225,7 +225,7 @@ impl PeerAdmin<'_> {
     }
 
     pub async fn list_invites(&self, active_only: bool) -> Result<Vec<AdminInvite>, AdminError> {
-        let (session, caller) = self.authorize().await?;
+        let (session, caller, _directory) = self.authorize().await?;
         if self.is_app() {
             let now = self.now_seconds();
             let rows = session
@@ -271,7 +271,7 @@ impl PeerAdmin<'_> {
         options: AdminInviteOptions,
         proof: Option<&StrongAssertion>,
     ) -> Result<Vec<String>, AdminError> {
-        let (session, caller) = self.authorize().await?;
+        let (session, caller, _directory) = self.authorize().await?;
         if self.is_app() {
             return self
                 .generate_app_invites(session.invites(), caller.identity_id.unwrap(), options)
@@ -338,7 +338,7 @@ impl PeerAdmin<'_> {
         code: &str,
         proof: Option<&StrongAssertion>,
     ) -> Result<(), AdminError> {
-        let (session, caller) = self.authorize().await?;
+        let (session, caller, _directory) = self.authorize().await?;
         let invites = session.invites();
         let actor = caller.identity_id.unwrap();
         if self.is_app() {
@@ -370,7 +370,7 @@ impl PeerAdmin<'_> {
         role: Role,
         proof: Option<&StrongAssertion>,
     ) -> Result<(), AdminError> {
-        let (session, caller) = self.authorize().await?;
+        let (session, caller, _directory) = self.authorize().await?;
         let invites = session.invites();
         let actor = caller.identity_id.unwrap();
         if self.is_app() {
@@ -420,7 +420,7 @@ impl PeerAdmin<'_> {
     }
 
     pub async fn share_invite_text(&self, code: &str) -> Result<String, AdminError> {
-        let (session, caller) = self.authorize().await?;
+        let (session, caller, _directory) = self.authorize().await?;
         if self.is_app() {
             let row = self
                 .find_app(session.invites(), caller.identity_id.unwrap(), code)
@@ -441,7 +441,7 @@ impl PeerAdmin<'_> {
     }
 
     pub async fn invite_payload(&self, code: &str) -> Result<AdminInvitePayload, AdminError> {
-        let (session, caller) = self.authorize().await?;
+        let (session, caller, _directory) = self.authorize().await?;
         if !self.is_app() {
             return Err(AdminError::NotImplemented);
         }

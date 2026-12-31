@@ -451,7 +451,7 @@ export const groupErrorSchema = z.enum(GroupErrorCodeSchema.options
 
 // area: snapshot rest (remote.ts)
 // imports for this area sit here so concurrent area edits do not touch the shared import block.
-import { DeviceOpWireSchema } from "../devices/schema.js";
+import { deviceAppearanceFields, DeviceOpWireSchema } from "../devices/schema.js";
 import type { ExistingDeviceState } from "../devices/link/machine.js";
 import { UnixMillisSchema } from "../social/core/primitives.js";
 import type { PeerFinding } from "./api.js";
@@ -514,7 +514,6 @@ export const deviceSetSchema = DeviceSetSchema.extend({
   identity: bridgeKey,
   devices: z.array(deviceEntry.extend({
     key: bridgeKey,
-    label: deviceEntry.shape.label.unwrap(),
     addedBy: bridgeKey.nullable(),
     // the ts device entry keeps branded `UnixMillis`.
     addedAt: UnixMillisSchema,
@@ -532,6 +531,7 @@ const deviceHistorySchema = BridgeDeviceSnapshotSchema.shape.history.extend({
 export const devicesSchema = BridgeDeviceSnapshotSchema.extend({
   currentKey: bridgeKey,
   history: deviceHistorySchema.optional(),
+  appearance: z.record(peerKeyText, deviceAppearanceFields).optional(),
 });
 
 // the link state is passed through as sent once its phase and offer nonce look right.

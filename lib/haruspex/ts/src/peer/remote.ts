@@ -431,6 +431,7 @@ export function createRemotePeer(channel: Channel): RemotePeer {
       removeDevice: (key) => command("removeDevice", { key }),
       restoreDevice: (key) => command("restoreDevice", { key }),
       renameDevice: (key, label) => command("renameDevice", { key, label }),
+      editDeviceAppearance: (key, appearance) => command("editDeviceAppearance", { key, appearance }),
       eraseDevice: progress => erase("eraseDevice", progress),
       destroyIdentity: progress => erase("destroyIdentity", progress),
       wipeLocal: () => erase("wipeLocal"),

@@ -4,14 +4,59 @@ use serde_json::Value;
 
 use crate::{
     identity::PeerKey,
+    peer::admin::AdminError,
     protocol::kinds::admin::{self, AdminMessage, AdminResult},
     social::{Reachability, UnixMillis},
 };
 
 use super::{
-    super::{frame, PeerCore},
-    CloseStream,
+    super::{devices::AppDeviceIdentity, frame, PeerCore},
+    CloseStream, PeerAccess,
 };
+
+impl PeerAccess<'_> {
+    pub(crate) async fn admin_binding(
+        &self,
+        device: &PeerKey,
+    ) -> Result<(PeerKey, tokio::sync::MutexGuard<'_, ()>), AdminError> {
+        let ctx = self.0;
+        let local = device == ctx.options.signer.key();
+        // device sync takes state before the directory gate.
+        let state = if local {
+            None
+        } else {
+            Some(ctx.state.lock().await)
+        };
+        if state
+            .as_ref()
+            .is_some_and(|state| state.reachability == Reachability::Nobody)
+        {
+            return Err(AdminError::NotAdmin);
+        }
+        let gate = ctx.directory.gate.lock().await;
+        let identity = match ctx
+            .app_device_identity(device, None)
+            .await
+            .map_err(|_| AdminError::Failed)?
+        {
+            AppDeviceIdentity::Active(identity) => identity,
+            AppDeviceIdentity::Unproven => device.clone(),
+            AppDeviceIdentity::Refused => return Err(AdminError::NotAdmin),
+        };
+        if local {
+            if &identity != ctx.key() {
+                return Err(AdminError::NotAdmin);
+            }
+        } else if !ctx
+            .app_peers_unblocked(&[device, &identity])
+            .await
+            .map_err(|_| AdminError::Failed)?
+        {
+            return Err(AdminError::NotAdmin);
+        }
+        Ok((identity, gate))
+    }
+}
 
 impl PeerCore {
     pub(in crate::peer) async fn admin_via(

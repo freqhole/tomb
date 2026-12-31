@@ -117,7 +117,6 @@ fn history(applicant: &Ed25519Signer, rotations: u8) -> Vec<DeviceOp> {
                 NewDevice::Signer(&sibling),
                 vec![ops.last().unwrap().id.clone()],
                 UnixMillis::new(i64::from(n) * 2 + 1).unwrap(),
-                None,
             )
             .unwrap(),
         );

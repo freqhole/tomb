@@ -74,7 +74,6 @@ fn request_profile_encoding_budget() {
         NewDevice::Signer(&sibling),
         vec![genesis.id.clone()],
         UnixMillis::new(1).unwrap(),
-        None,
     )
     .unwrap();
     let remove = create_remove_key(

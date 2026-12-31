@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use super::{
     devices::link::wire as link,
-    devices::Sender,
+    devices::{AppDeviceIdentity, Sender},
     frame::{self, WireMessage},
     profile::{agrees_on_avatar, AvatarExchange},
     proof,
@@ -94,6 +94,7 @@ impl Context {
         }
         stream.close();
         if let Some(from) = arrived {
+            self.fire(super::timers::Timer::AppAccessReachable(Some(from.clone())));
             if self.options.knock_store.is_some() {
                 self.fire(super::timers::Timer::KnockRefresh(from.clone()));
             }
@@ -113,11 +114,14 @@ impl Context {
             session.started = true;
             let result = match message {
                 Some(AdminMessage::Reply { .. }) => return Ok(None),
-                Some(AdminMessage::Request { params, .. }) => self
-                    .remote_admin(device, params)
-                    .await
-                    .map_or(AdminResult::Unavailable, |value| AdminResult::Ok { value }),
-                None => AdminResult::Unavailable,
+                Some(AdminMessage::Request { params, .. })
+                    if device != self.options.signer.key() =>
+                {
+                    crate::peer::bridge::admin::remote(self, device, params)
+                        .await
+                        .map_or(AdminResult::Unavailable, |value| AdminResult::Ok { value })
+                }
+                _ => AdminResult::Unavailable,
             };
             stream
                 .send(frame::encode_admin(AdminMessage::Reply {
@@ -177,15 +181,20 @@ impl Context {
             }
             return Ok(None);
         }
-        if let WireMessage::AppLeave(message) = wire {
-            self.receive_app_leave(device, message, stream).await?;
+        if let WireMessage::AppMembership(message) = wire {
+            if opening {
+                self.receive_app_membership(device, message, stream).await?;
+            }
             return Ok(None);
         }
         if let WireMessage::App { app, body } = wire {
             let verified = match sender {
                 Sender::Friend(identity) => Some(identity),
                 Sender::Sibling => Some(self.key().clone()),
-                _ => self.registered_identity_for_device(device).await?,
+                _ => match self.app_device_identity(device, None).await? {
+                    AppDeviceIdentity::Active(identity) => Some(identity),
+                    _ => None,
+                },
             };
             let from = verified.as_ref().unwrap_or(device);
             match self
@@ -228,12 +237,10 @@ impl Context {
                         CoreMessage::KnockOutcome { app: Some(_), .. }
                     ) =>
                 {
-                    match self.registered_identity_for_device(device).await? {
-                        Some(identity) => Some((identity, false)),
-                        None if self.active_devices(device).await?.contains(device) => {
-                            Some((device.clone(), false))
-                        }
-                        None => None,
+                    match self.app_device_identity(device, None).await? {
+                        AppDeviceIdentity::Active(identity) => Some((identity, false)),
+                        AppDeviceIdentity::Unproven => Some((device.clone(), false)),
+                        AppDeviceIdentity::Refused => None,
                     }
                 }
                 _ => None,
@@ -372,24 +379,6 @@ impl Context {
         .map(|admitted| admitted.then_some(from))
     }
 
-    async fn remote_admin(&self, device: &PeerKey, params: Value) -> Option<Value> {
-        let from = match self.resolve_device(device).await.ok()? {
-            Sender::Friend(identity) => identity,
-            Sender::Sibling => self.key().clone(),
-            Sender::Unknown => self
-                .registered_identity_for_device(device)
-                .await
-                .ok()?
-                .unwrap_or_else(|| device.clone()),
-            Sender::Removed | Sender::Suspended(_) => return None,
-        };
-        if !self.app_peer_allowed(&from).await.ok()? {
-            return None;
-        }
-        // the social admission key never substitutes for the authenticated device.
-        crate::peer::bridge::admin::remote(self, device, params).await
-    }
-
     #[allow(clippy::too_many_arguments)]
     async fn dispatch(
         self: &Arc<Self>,
@@ -483,7 +472,7 @@ impl Context {
                     }
                 };
             }
-            WireMessage::Admin(_) | WireMessage::AppLeave(_) | WireMessage::App { .. } => {
+            WireMessage::Admin(_) | WireMessage::AppMembership(_) | WireMessage::App { .. } => {
                 unreachable!("app requests are admitted before peer dispatch")
             }
             WireMessage::Other | WireMessage::Devices(_) => {

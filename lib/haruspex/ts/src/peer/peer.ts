@@ -7,6 +7,7 @@ import {
 } from "./assemble.js";
 import { IMPLEMENTED_CAPABILITIES } from "./capabilities.js";
 
+export type { DeviceAppearance } from "../devices/schema.js";
 export type {
   LimitReached, LocalPeer, OwnProfile, Peer, PeerCapability, PeerDeviceLink, PeerDevices, PeerFinding, PeerLinkOffer, PeerProfile, PeerResult,
   PeerAccessSnapshot, PeerSettingsApi, PeerSnapshot, PresenceAudience, ProfilePatch, ProfileUpdateError, Reachability,

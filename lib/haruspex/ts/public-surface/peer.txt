@@ -41,6 +41,7 @@ Channel
 ChatCarrierEnvelope
 Ciphertext
 CiphertextCarrier
+DeviceAppearance
 DeviceNotice
 DevicePlatform
 DeviceSnapshot

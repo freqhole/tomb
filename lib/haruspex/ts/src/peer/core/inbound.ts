@@ -23,6 +23,7 @@ import { MAX_SYNC_BYTES } from "../../sync/messages.js";
 import { agreesOnLink, decodeLink } from "../../devices/link/wire.js";
 import { offersSync } from "../../sync/session.js";
 import { APP_DATA_MAX_BYTES } from "../apps.js";
+import { answerAppAccess } from "./app-access.js";
 import { addressedApp, decodeAppData } from "./app-data.js";
 import type { CoreContext } from "./context.js";
 import { targets } from "./devices/dial.js";
@@ -302,6 +303,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
       const type = frameType(frame);
       if (inboxPeer !== undefined && (typeof type !== "string" || !type.startsWith("haruspex:relay-"))) return;
       const app = addressedApp(type);
+      const accessRequest = type === "haruspex:app-access-request";
       if (app !== undefined && frame.byteLength > APP_DATA_MAX_BYTES) {
         ctx.inboundBudget.drop(device, "app_data_oversize");
         continue;
@@ -317,7 +319,7 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
       try {
         const openingHello = opening && kind === "hello";
         const resolved = (!quiet || (openingHello && frame.byteLength <= MAX_SYNC_BYTES))
-          ? await ctx.devices?.resolve(device, app !== undefined || kind === "knock_outcome") : undefined;
+          ? await ctx.devices?.resolve(device, accessRequest || app !== undefined || kind === "knock_outcome") : undefined;
         if (quiet && sync && resolved?.kind === "own_sibling") {
           const first = decodeWire(frame);
           if (first?.type === "hello" && offersSync(first)) {
@@ -347,6 +349,13 @@ export async function handleStream(ctx: CoreContext, device: PeerKey, stream: St
         }
         if (quiet) {
           ctx.inboundBudget.drop(device, kind);
+          return;
+        }
+        if (accessRequest || type === "haruspex:app-access-reply") {
+          if (accessRequest && opening && resolved?.kind !== "own_sibling") {
+            const person = resolved === undefined ? device : resolved.kind === "friend" ? resolved.identity : undefined;
+            await answerAppAccess(ctx, device, person, frame, stream);
+          }
           return;
         }
         if (sync && (resolved?.kind === "own_sibling" || ctx.reachability === "open")

@@ -4,7 +4,7 @@ use haruspex::{
     acl::{AclEvaluator, Caller, Role, RoleGrant, Subject},
     group::Group,
     identity::{IdentityStore, PeerKey},
-    peer::{AppData, AppSend, Cancel, PeerCore},
+    peer::{AppData, AppSend, Cancel, IdSource, PeerCore, RandomIds},
     social::{Scope, ScopedVerb, Verb},
     testing::{
         evaluator_fixture,
@@ -14,6 +14,8 @@ use haruspex::{
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU32, Ordering},
         Arc,
@@ -21,6 +23,24 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{mpsc, Mutex};
+
+pub(crate) struct Scratch(pub(crate) PathBuf);
+
+impl Scratch {
+    pub(crate) fn new() -> Self {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(RandomIds.next("necropolis-test"));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("could not remove test data: {error}");
+        }
+    }
+}
 
 fn image(value: &Value) -> Image {
     match value.as_str().unwrap() {
@@ -217,14 +237,8 @@ async fn authority_checks_live_access_and_generation() {
         let seed_counter = seed_counter.clone();
         move || seed_counter.fetch_add(1, Ordering::Relaxed)
     };
-    let authority = WallAuthority::create(
-        fx.evaluator,
-        Arc::new(Mutex::new(())),
-        "owner",
-        false,
-        seed_source,
-    )
-    .unwrap();
+    let authority =
+        WallAuthority::create(fx.evaluator, Arc::new(Mutex::new(())), None, seed_source).unwrap();
     let paint = |generation, x, y| Operation::Paint {
         generation,
         x,
@@ -665,7 +679,7 @@ async fn live_wall_uses_authenticated_app_data_and_live_access() {
     use haruspex::{
         friend::{FriendDirection, FriendEdge, FriendStatus},
         identity::Ed25519Signer,
-        peer::{PeerOptions, PEER_CORE_APP},
+        peer::{bootstrap::BootstrapOptions, PeerOptions, PEER_CORE_APP},
         record::{Envelope, Enveloped},
         social::{
             AppGrantBody, DeltaOperation, MemorySocialStore, SenderProfile, SocialDelta,
@@ -791,23 +805,12 @@ async fn live_wall_uses_authenticated_app_data_and_live_access() {
     let viewer = peer(3, &network, &keys[..1]).await;
     let admin = peer(4, &network, &keys[..1]).await;
     let blocked = peer(5, &network, &keys[..1]).await;
-    let pool = haruspex::testing::open_in_memory().await;
-    let identities = haruspex::testing::identity_store(&pool);
-    let grants = Arc::new(haruspex::testing::grant_store(&pool));
-    let groups = Arc::new(haruspex::testing::group_store(&pool));
-    let commit_lock = Arc::new(Mutex::new(()));
-    let host = Arc::new(WallHost {
-        authority: Arc::new(
-            WallAuthority::new(
-                AclEvaluator::new(grants.clone(), groups),
-                commit_lock.clone(),
-            )
-            .unwrap(),
-        ),
-        identities,
-        grants,
-        commit_lock,
-    });
+    let root = Scratch::new();
+    let open_host = || async {
+        let mut options = BootstrapOptions::new(&root.0);
+        Arc::new(WallHost::prepare(&mut options, &root.0).await.unwrap())
+    };
+    let host = open_host().await;
     for (key, role) in [
         (&keys[1], Role::Member),
         (&keys[2], Role::Viewer),
@@ -940,6 +943,80 @@ async fn live_wall_uses_authenticated_app_data_and_live_access() {
             .await
             .is_err()
     );
+
+    send(
+        &admin,
+        &keys[0],
+        json!({"op": "rename", "id": "rename", "name": "  new wall  "}),
+    )
+    .await;
+    let renamed = receive_id(&mut admin_rx, "rename").await;
+    assert_eq!(renamed["results"], json!([{"id": "rename", "error": null}]));
+    assert_eq!(renamed["name"], "new wall");
+    let observed = receive(&mut viewer_rx, "viewer rename delta", |body| {
+        body["name"] == "new wall"
+    })
+    .await;
+    assert_eq!(observed["kind"], "delta");
+    assert_eq!(observed["cells"], json!([]));
+    assert_eq!(observed["revision"], renamed["revision"]);
+
+    send(
+        &member,
+        &keys[0],
+        json!({"op": "rename", "id": "member-rename", "name": "another wall"}),
+    )
+    .await;
+    send(
+        &admin,
+        &keys[0],
+        json!({"op": "rename", "id": "invalid-rename", "name": " \n "}),
+    )
+    .await;
+    for (body, id, error) in [
+        (
+            receive_id(&mut member_rx, "member-rename").await,
+            "member-rename",
+            "operation not allowed",
+        ),
+        (
+            receive_id(&mut admin_rx, "invalid-rename").await,
+            "invalid-rename",
+            "invalid wall operation",
+        ),
+    ] {
+        assert_eq!(body["results"], json!([{"id": id, "error": error}]));
+        assert_eq!(body["name"], "new wall");
+        assert_eq!(body["revision"], renamed["revision"]);
+    }
+
+    drop(service);
+    authority.shutdown().await.unwrap();
+    drop(authority);
+    drop(host);
+
+    let authority = peer(1, &network, &keys[1..]).await;
+    let service = open_host().await.start_live(authority.clone()).unwrap();
+    send(
+        &admin,
+        &keys[0],
+        json!({"op": "view", "id": "reopened-admin", "username": "rollo"}),
+    )
+    .await;
+    send(
+        &viewer,
+        &keys[0],
+        json!({"op": "view", "id": "reopened-viewer"}),
+    )
+    .await;
+    let reopened_admin = receive_id(&mut admin_rx, "reopened-admin").await;
+    let reopened_viewer = receive_id(&mut viewer_rx, "reopened-viewer").await;
+    for body in [reopened_admin, reopened_viewer] {
+        assert_eq!(body["kind"], "snapshot");
+        assert_eq!(body["name"], "new wall");
+        assert_eq!(body["revision"], 0);
+        assert_eq!(body["board"]["generation"], 0);
+    }
 
     drop(service);
     for subscription in [member_sub, viewer_sub, admin_sub, blocked_sub] {

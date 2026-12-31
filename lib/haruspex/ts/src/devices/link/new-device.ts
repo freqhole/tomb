@@ -68,8 +68,8 @@ export function awaitLink(options: NewDeviceOptions): NewDeviceLink {
   }
 
   async function sign(effect: Extract<LinkEffect, { kind: "sign_acceptance" }>): Promise<LinkEvent> {
-    const { identity, by, deps, at, label } = effect.statement;
-    return { kind: "signed", accepted: await acceptAddKey(identity, by, signer, deps, at, label) };
+    const { identity, by, deps, at } = effect.statement;
+    return { kind: "signed", accepted: await acceptAddKey(identity, by, signer, deps, at) };
   }
 
   const run: LinkRun<NewDeviceState> = runLink(newDeviceState(offer), stepNewDevice, clock, (effect) => {

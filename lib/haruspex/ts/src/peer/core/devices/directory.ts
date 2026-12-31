@@ -2,7 +2,7 @@ import { replayAuthority } from "../../../devices/authority.js";
 import type { DeviceOp, DeviceOptions, DeviceSet, IdentityRef } from "../../../devices/ops.js";
 import { DeviceRulesTooNew, deriveDeviceSet } from "../../../devices/replay/index.js";
 import { resolveSender } from "../../../devices/resolve.js";
-import { createIdentityRetired, createRemoveKey, createRenameKey, createRestoreKey, validDeviceOpStatement } from "../../../devices/statement.js";
+import { createIdentityRetired, createRemoveKey, createRestoreKey } from "../../../devices/statement.js";
 import { admitDeviceOps } from "../../../devices/store.js";
 import type { PeerKey } from "../../../identity/index.js";
 import type { Signer } from "../../../identity/signing.js";
@@ -88,9 +88,8 @@ export function createDeviceDirectory(view: {
         return { set: undefined, ops: [], frozen: true, rulesTooNew: true };
       }
     },
-    /** `label` is the new name for `renameDevice`; renaming to the current label signs nothing. */
     changeOwn(
-      kind: "removeDevice" | "restoreDevice" | "renameDevice" | "destroyIdentity", key: PeerKey, signer: Signer, label?: string,
+      kind: "removeDevice" | "restoreDevice" | "destroyIdentity", key: PeerKey, signer: Signer,
     ): Promise<DeviceChangeResult & { removal?: DeviceOp }> {
       return serialize(identity, async () => {
         const held = await ops.list(identity);
@@ -123,23 +122,11 @@ export function createDeviceDirectory(view: {
           return { ok: true };
         }
         const target = set.devices.find((entry) => entry.key === key);
-        const at = view.clock.now();
-        let op: DeviceOp;
-        if (kind === "renameDevice") {
-          if (target?.status !== "active") return { ok: false, reason: "not_active", detail: "device is not active" };
-          if (target.label === label) return { ok: true };
-          // labels are 1..=64 characters and never trimmed, so both languages refuse the same text.
-          if (label === undefined || !validDeviceOpStatement({ identity, kind: "rename_key", key, by: signer.key, deps: set.heads, at, label })) {
-            return { ok: false, reason: "refused", detail: "invalid device label" };
-          }
-          op = await createRenameKey(identity, signer, key, set.heads, at, label);
-        } else {
-          const remove = kind === "removeDevice";
-          if (target?.status !== "suspended" && !(remove && target?.status === "active")) {
-            return { ok: false, reason: "not_active", detail: remove ? "device is not removable" : "device is not suspended" };
-          }
-          op = await (remove ? createRemoveKey : createRestoreKey)(identity, signer, key, set.heads, at);
+        const remove = kind === "removeDevice";
+        if (target?.status !== "suspended" && !(remove && target?.status === "active")) {
+          return { ok: false, reason: "not_active", detail: remove ? "device is not removable" : "device is not suspended" };
         }
+        const op = await (remove ? createRemoveKey : createRestoreKey)(identity, signer, key, set.heads, view.clock.now());
         const next = await derive(identity, [...held, op]);
         const rejection = next.rejected.find(({ id }) => id === op.id);
         if (rejection?.reason === "would_leave_no_devices") {

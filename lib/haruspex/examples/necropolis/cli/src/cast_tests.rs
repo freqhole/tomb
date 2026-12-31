@@ -4,25 +4,16 @@ use haruspex::{
     friend::FriendStatus,
     peer::{
         admin::{AdminInviteOptions, AdminRequestDecision},
-        IdSource, PeerBridge, SealedState,
+        PeerBridge, SealedState,
     },
     social::{FriendRequestStatus, OrderedPage},
     testing::peer::{cast_key, CastName},
 };
 use serde_json::json;
 
+use crate::wall_tests::Scratch;
+
 use super::*;
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Self {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(RandomIds.next("necropolis-cast-test"));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
 
 #[tokio::test]
 async fn own_wall_bridge_attaches_after_bootstrap_and_dispatches_directly() -> Result<(), Error> {
@@ -359,14 +350,6 @@ fn owner_any_only_opens_command_scope_for_this_run() -> Result<(), Error> {
     assert_eq!(open.enabled, restricted.enabled);
     assert_eq!(fs::read(&path)?, before);
     Ok(())
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0) {
-            eprintln!("could not remove test data: {error}");
-        }
-    }
 }
 
 #[tokio::test]

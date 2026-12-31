@@ -8,7 +8,7 @@ import { JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
 import { parseHlc } from "./hlc.js";
 import type { SyncRecord } from "./merge.js";
 import {
-  activityBody, chatMuteBody, chatReadBody, inboxEntryBody, joinedAppRecord, MAX_SYNC_BYTES, profileBody, rawRecord, settingsBody,
+  activityBody, appearanceBody, chatMuteBody, chatReadBody, inboxEntryBody, joinedAppRecord, MAX_SYNC_BYTES, profileBody, rawRecord, settingsBody,
   type activityFields, type DEVICE_PLATFORMS,
 } from "./schema.js";
 
@@ -51,6 +51,7 @@ export function toSocialSyncRecord(row: SyncRecord, local?: SocialSyncRecord): S
     case "own_profile":
     case "peer_settings":
     case "device_activity":
+    case "device_appearance":
     case "ignored_identity":
     case "inbox_entry_state":
     case JOINED_APP_KIND:
@@ -116,6 +117,10 @@ export function parseSyncRecord(raw: unknown): SyncRecord | undefined {
     const activity = activityBody.safeParse(data.record);
     return activity.success && (activity.data.hlc === "" || parseHlc(activity.data.hlc)?.[2] === activity.data.id)
       ? { kind: data.kind, record: activity.data } : undefined;
+  }
+  if (data.kind === "device_appearance") {
+    const appearance = appearanceBody.safeParse(data.record);
+    return appearance.success ? { kind: data.kind, record: appearance.data } : undefined;
   }
   if (data.kind === "chat_read") {
     const read = chatReadBody.safeParse(data.record);

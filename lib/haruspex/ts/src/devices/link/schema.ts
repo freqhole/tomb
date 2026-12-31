@@ -33,7 +33,7 @@ const message = <T extends string, S extends z.ZodRawShape>(type: T, shape: S) =
 export const LinkRequestSchema = message("haruspex:link-request", { identity: peerKeyText, existingKey: peerKeyText });
 export const LinkConfirmSchema = message("haruspex:link-confirm", { ok: z.boolean() });
 export const LinkAddSchema = message("haruspex:link-add", {
-  statement: DeviceOpStatementWireSchema.extend({ kind: z.literal("add_key"), deps: DeviceOpDepIds.min(1).readonly() }),
+  statement: DeviceOpStatementWireSchema.safeExtend({ kind: z.literal("add_key"), deps: DeviceOpDepIds.min(1).readonly() }),
 });
 export const LinkAcceptedSchema = message("haruspex:link-accepted", { accepted: SignatureWireSchema });
 export const LinkDoneSchema = message("haruspex:link-done", { ops: z.array(DeviceOpWireSchema).max(MAX_LINK_OPS), bundle: LinkBundleSchema });

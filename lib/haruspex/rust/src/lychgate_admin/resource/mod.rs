@@ -10,11 +10,11 @@ use uuid::Uuid;
 
 use crate::{
     account::{AccountManagementError, ManagedAccountStore},
-    acl::{Caller, Role},
+    acl::{AdmissionReceipt, Caller, Resource, Role},
     api::{knocks::KnockApi, ApiResponse},
     identity::PeerKey,
     invite::{InviteManagementError, ManagedInviteStore},
-    knock::{KnockStore, ManagedKnockStore, StrongAssertion, StrongAuthorizer},
+    knock::{KnockDecision, KnockStore, ManagedKnockStore, StrongAssertion, StrongAuthorizer},
     peer::Clock,
 };
 
@@ -23,6 +23,7 @@ mod members;
 mod requests;
 pub use invites::{AdminInvite, AdminInviteOptions, AdminInvitePayload, AdminInviterCard};
 pub use members::{AdminMember, AdminMemberEdit, AdminMemberListOptions, AdminMemberStatus};
+pub(crate) use requests::request_store_error;
 pub use requests::{
     AdminRequest, AdminRequestDecision, AdminRequestExpiry, AdminRequestFilter,
     AdminRequestOutcome, AdminRequestTrust, AdminSharedApp,
@@ -159,6 +160,37 @@ pub trait LocalAdminSession: Send + Sync {
     fn resource_host(&self) -> Option<&dyn crate::acl::ResourceHost> {
         None
     }
+    async fn admit_app_request(
+        &self,
+        resource: &Resource,
+        requester: &PeerKey,
+        role: Role,
+        expires_at: Option<i64>,
+        receipt: AdmissionReceipt,
+    ) -> Result<(), AdminError> {
+        self.resource_host()
+            .ok_or(AdminError::NotImplemented)?
+            .admit_as_admin(
+                resource,
+                requester,
+                role,
+                expires_at,
+                receipt,
+                self.account_id(),
+            )
+            .await
+            .map(|_| ())
+            .map_err(requests::request_store_error)
+    }
+    async fn deny_app_request(&self, id: Uuid, decision: KnockDecision) -> Result<(), AdminError> {
+        self.knocks()
+            .knocks
+            .reject_decision(id, decision)
+            .await
+            .map_err(request_store_error)?
+            .ok_or(AdminError::NotFound)?;
+        Ok(())
+    }
     fn knocks(&self) -> KnockApi<'_, dyn AdminKnockStore + '_>;
     fn invites(&self) -> &dyn ManagedInviteStore;
     /// opt in only if this exact app's admin knock approvals accept an absolute
@@ -194,7 +226,27 @@ pub trait LocalAdminAuthority: Send + Sync {
         resource: &AdminResource,
         actor: &PeerKey,
     ) -> Result<Option<Box<dyn LocalAdminSession + '_>>, AdminError>;
+
+    /// `identity` comes from the host's signed device history, not request data.
+    /// the returned session still authenticates `device` as the actor.
+    async fn acquire_for_identity(
+        &self,
+        resource: &AdminResource,
+        device: &PeerKey,
+        identity: &PeerKey,
+    ) -> Result<Option<Box<dyn LocalAdminSession + '_>>, AdminError> {
+        if device != identity {
+            return Ok(None);
+        }
+        self.acquire(resource, device).await
+    }
 }
+
+type AdminLease<'a> = (
+    Box<dyn LocalAdminSession + 'a>,
+    Caller,
+    Option<tokio::sync::MutexGuard<'a, ()>>,
+);
 
 pub struct PeerAdmin<'a> {
     authority: Arc<dyn LocalAdminAuthority>,
@@ -223,17 +275,25 @@ impl<'a> PeerAdmin<'a> {
         Ok(handle)
     }
 
-    async fn authorize(&self) -> Result<(Box<dyn LocalAdminSession + '_>, Caller), AdminError> {
+    async fn authorize(&self) -> Result<AdminLease<'_>, AdminError> {
         if self.resource.id.is_empty() {
             return Err(AdminError::NotAdmin);
         }
+        // device changes take the same gate; keep it until the host operation commits.
+        let binding = match &self.access {
+            Some(access) => Some(access.admin_binding(&self.actor).await?),
+            None => None,
+        };
+        let identity = binding
+            .as_ref()
+            .map_or(&self.actor, |(identity, _)| identity);
         let session = self
             .authority
-            .acquire(&self.resource, &self.actor)
+            .acquire_for_identity(&self.resource, &self.actor, identity)
             .await?
             .ok_or(AdminError::NotAdmin)?;
         let caller = self.check_session(session.as_ref()).await?;
-        Ok((session, caller))
+        Ok((session, caller, binding.map(|(_, gate)| gate)))
     }
 
     async fn check_session(&self, session: &dyn LocalAdminSession) -> Result<Caller, AdminError> {

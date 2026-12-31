@@ -172,10 +172,17 @@ impl Context {
         if self.state.lock().await.reachability == Reachability::Nobody {
             return Ok(false);
         }
-        let snapshot = self.read(self.scope([peer])).await?;
+        self.app_peers_unblocked(&[peer]).await
+    }
+
+    pub(super) async fn app_peers_unblocked(&self, peers: &[&PeerKey]) -> Result<bool, PeerError> {
+        let snapshot = self.read(self.scope(peers.iter().copied())).await?;
         Ok(!snapshot.edges.iter().any(|edge| {
             edge.deleted_at.is_none()
-                && edge.peer_key.as_ref() == Some(peer)
+                && edge
+                    .peer_key
+                    .as_ref()
+                    .is_some_and(|key| peers.contains(&key))
                 && edge.status == crate::friend::FriendStatus::Blocked
         }))
     }

@@ -115,6 +115,8 @@ export async function sendAppData(ctx: CoreContext, app: string, to: PeerKey, bo
     return "refused";
   }
   if (frame.byteLength > APP_DATA_MAX_BYTES) return "refused";
+  // a one-way data write cannot tell whether the host admitted it.
+  if (await ctx.appAccess.check(to, app, true) === "no_access") return "refused";
   let delivered = false;
   const devices = await targets(ctx, to).catch(() => []);
   if (to === ctx.key && !devices.some(device => device !== ctx.options.transport.self)) return "refused";

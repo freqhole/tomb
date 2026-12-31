@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MAX_LINK_OPS } from "../devices/link/schema.js";
-import { DeviceOpWireSchema, peerKeyText } from "../devices/schema.js";
+import { deviceAppearanceFields, DeviceOpWireSchema, peerKeyText } from "../devices/schema.js";
 import { peerKeyCanonical } from "../identity/foundation/schema.js";
 import { inboxEntryId, inboxEntryStatus, notificationPolicy } from "../inbox/read-model/schema.js";
 import { joinedAppName, joinedAppSchema, JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
@@ -69,6 +69,13 @@ export const activityFields = z.strictObject({
 export const activityBody = activityFields.extend({ ...envelope, id: peerKeyText });
 /** a stored activity entry read back without its envelope fields. */
 export const activityEntry = z.object(activityFields.shape);
+export const appearanceBody = deviceAppearanceFields.extend({
+  ...envelope, id: peerKeyText, deleted_at: z.null(), origin: peerKeyText, field_hlc: fieldHlc,
+}).refine(({ label, icon, field_hlc }) =>
+  (label !== undefined || icon !== undefined) &&
+  (label === undefined ? !("label" in field_hlc) : "label" in field_hlc) &&
+  (icon === undefined ? !("icon" in field_hlc) : "icon" in field_hlc) &&
+  Object.keys(field_hlc).every(key => key === "label" || key === "icon"));
 /** how far this identity has read one chat thread; the record id is the thread id. */
 export const chatReadFields = z.strictObject({
   upTo: z.strictObject({ at: z.int().nonnegative(), id: z.string().min(1).max(128) }),

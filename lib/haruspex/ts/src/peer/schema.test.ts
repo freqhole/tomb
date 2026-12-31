@@ -175,11 +175,11 @@ describe("snapshot rest schemas", () => {
     const settings = { presence: "friends", requests: "allowed", reachability: "open", locks: {} };
     expect(peerSettingsSchema.parse(settings)).toEqual({ ...settings, relay_use: {} });
     expect(peerSettingsSchema.safeParse({ ...settings, locks: { knocks: null } }).success).toBe(false);
-    const device = { key, status: "active", label: null, addedBy: null, addedAt: 1, removedBy: null, removedAt: null };
+    const device = { key, status: "active", addedBy: null, addedAt: 1, removedBy: null, removedAt: null };
     const set = { identity: key, rules: 2, retired: false, devices: [device], heads: [], rejected: [], degraded: [] };
     expect(deviceSetSchema.parse(set)).toEqual(set);
     expect(deviceSetSchema.safeParse({ ...set, devices: [{ ...device, reason: null }] }).success).toBe(false);
-    expect(deviceSetSchema.safeParse({ ...set, devices: [{ ...device, label: undefined }] }).success).toBe(false);
+    expect(deviceSetSchema.safeParse({ ...set, devices: [{ ...device, addedBy: undefined }] }).success).toBe(false);
   });
 
   it("pass the link state through and keep only a suppressed-requests count", async () => {

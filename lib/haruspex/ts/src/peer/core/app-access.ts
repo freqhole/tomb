@@ -1,6 +1,10 @@
+import { isBarred } from "../../devices/resolve.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
-import { decodeWithRegistry, encodeMessageWithRegistry, MAX_FRAME_BYTES } from "../../protocol/codec.js";
+import { logger } from "../../log.js";
+import { FREQHOLE_ROLE_HIERARCHY, hasAtLeastRole } from "../../permissions/index.js";
+import { decodeWithRegistry, encodeMessageWithRegistry } from "../../protocol/codec.js";
 import {
+  AppAccessReplySchema, AppAccessRequestSchema, type AppAccessReply, type AppAccessRequest,
   AppLeaveReplySchema, AppLeaveRequestSchema, type AppLeaveReply, type AppLeaveRequest,
 } from "../../protocol/codegen/schema.js";
 import type { KindEntry } from "../../protocol/messages.js";
@@ -8,9 +12,10 @@ import { reserveHaruspexKinds } from "../../protocol/registry.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import type { Stream } from "../../transport/ports.js";
 import type { PeerResult } from "../api.js";
+import type { AppAccessStatus } from "../joined-apps/schema.js";
 import type { CoreContext } from "./context.js";
 import { dialDevice, targets } from "./devices/dial.js";
-import { hasJoinedApp, writeJoinedApp } from "./joined-apps.js";
+import { hasJoinedApp, joinedAppRevision, readJoinedApps, writeJoinedApp } from "./joined-apps.js";
 import { appPeerAllowed } from "./reachability/inbound.js";
 
 /** the shared knock/invite acceptance path; registry metadata is not an access grant. */
@@ -22,14 +27,92 @@ export async function acceptAppAccess(ctx: CoreContext, app: string, authority: 
   ctx.options.onChange?.();
 }
 
-const leaveKinds = reserveHaruspexKinds<KindEntry<AppLeaveRequest | AppLeaveReply>>([
+type Request = AppLeaveRequest | AppAccessRequest;
+type Reply = AppLeaveReply | AppAccessReply;
+const appAccessKinds = reserveHaruspexKinds<KindEntry<Request | Reply>>([
+  { ty: "haruspex:app-access-request", request: true, max_v: 1, encode: AppAccessRequestSchema.parse, decode: AppAccessRequestSchema.parse },
+  { ty: "haruspex:app-access-reply", request: false, max_v: 1, encode: AppAccessReplySchema.parse, decode: AppAccessReplySchema.parse },
   { ty: "haruspex:app-leave-request", request: true, max_v: 1, encode: AppLeaveRequestSchema.parse, decode: AppLeaveRequestSchema.parse },
   { ty: "haruspex:app-leave-reply", request: false, max_v: 1, encode: AppLeaveReplySchema.parse, decode: AppLeaveReplySchema.parse },
 ]);
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const MAX_REPLY_BYTES = 4096;
 const failed = (detail: string) => ({ ok: false as const, reason: "failed" as const, detail });
 const unreachable = "app authority is unreachable";
 const unconfirmed = "app leave was not confirmed";
+const log = logger("peer.app-access");
+
+async function exchange(ctx: CoreContext, authority: PeerKey, request: Request, pending?: Set<() => void>) {
+  const check = request.type === "haruspex:app-access-request";
+  async function allowed() {
+    if (await ctx.freezeIfRetired() || !await appPeerAllowed(ctx, authority) ||
+        !(await targets(ctx, authority)).includes(authority) ||
+        !(await targets(ctx, ctx.key)).includes(ctx.options.transport.self)) return false;
+    if (!check) return true;
+    const endpoint = await ctx.devices?.resolve(authority, true);
+    return !isBarred(endpoint) && endpoint?.kind !== "own_sibling" &&
+      (endpoint?.kind !== "friend" || endpoint.identity === authority);
+  }
+
+  let stream: Stream | undefined;
+  let expired = false;
+  let abort!: () => void;
+  const timeout = new Promise<{ failure: string }>((resolve) => {
+    abort = () => {
+      expired = true;
+      resolve({ failure: unreachable });
+      stream?.close();
+    };
+  });
+  const cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + 5_000), abort);
+  pending?.add(abort);
+  async function direct(): Promise<{ reply: Reply } | { failure: string }> {
+    if (!await allowed() || expired) return { failure: unreachable };
+    const opened = await dialDevice(ctx, authority, authority);
+    if (!opened) return { failure: unreachable };
+    if (expired) {
+      opened.close();
+      return { failure: unreachable };
+    }
+    stream = opened;
+    await opened.send(encodeMessageWithRegistry({ kind: "core", message: request }, appAccessKinds));
+    const next = await opened.frames()[Symbol.asyncIterator]().next();
+    if (next.done) {
+      log.debug("missing-reply", "app authority closed without a reply");
+      return { failure: unconfirmed };
+    }
+    // this caller-opened stream accepts one bounded, correlated reply, even if unsolicited traffic filled its budget.
+    if (next.value.byteLength > MAX_REPLY_BYTES) {
+      log.debug("oversize-reply", "app authority reply exceeds the size limit");
+      return { failure: unconfirmed };
+    }
+    if ((check && !await allowed()) || expired) {
+      log.debug("authority-unavailable", "app authority is no longer available for this exchange");
+      return { failure: unconfirmed };
+    }
+    try {
+      const decoded = decodeWithRegistry(JSON.parse(decoder.decode(next.value)), appAccessKinds);
+      const reply = decoded.kind === "message" && decoded.message.kind === "core" && decoded.message.message;
+      const replyType = check ? "haruspex:app-access-reply" : "haruspex:app-leave-reply";
+      if (reply && reply.type === replyType && reply.requestId === request.requestId && reply.app === request.app) return { reply };
+    } catch {
+      log.debug("malformed-reply", "app authority reply could not be decoded");
+      return { failure: unconfirmed };
+    }
+    log.debug("unexpected-reply", "app authority reply does not match the request");
+    return { failure: unconfirmed };
+  }
+  try {
+    return await Promise.race([direct(), timeout]);
+  } catch {
+    log.debug("exchange-unavailable", "app authority exchange failed");
+    return { failure: unreachable };
+  } finally {
+    cancel();
+    pending?.delete(abort);
+    stream?.close();
+  }
+}
 
 export async function leaveApp(ctx: CoreContext, to: string, app: string): Promise<PeerResult> {
   const endpoint = parsePeerKey(to);
@@ -38,57 +121,97 @@ export async function leaveApp(ctx: CoreContext, to: string, app: string): Promi
   });
   if (!endpoint.ok || !parsed.success) return failed("invalid app leave request");
   const authority = endpoint.peer_key;
-  const request = parsed.data;
   if (authority === ctx.key || !await hasJoinedApp(ctx.store, app, authority)) {
     return failed("app is not joined at this authority");
   }
-  if (await ctx.freezeIfRetired() || !await appPeerAllowed(ctx, authority) ||
-      !(await targets(ctx, authority)).includes(authority) ||
-      !(await targets(ctx, ctx.key)).includes(ctx.options.transport.self)) return failed(unreachable);
-
-  let stream: Stream | undefined;
-  let expired = false;
-  let cancel = () => {};
-  const timeout = new Promise<string>((resolve) => {
-    cancel = ctx.clock.schedule(UnixMillisSchema.parse(ctx.clock.now() + 5_000), () => {
-      expired = true;
-      resolve(unreachable);
-    });
-  });
-  async function exchange(): Promise<string | undefined> {
-    const opened = await dialDevice(ctx, authority, authority);
-    if (!opened) return unreachable;
-    if (expired) {
-      opened.close();
-      return unreachable;
-    }
-    stream = opened;
-    await opened.send(encodeMessageWithRegistry({ kind: "core", message: request }, leaveKinds));
-    const next = await opened.frames()[Symbol.asyncIterator]().next();
-    if (expired || next.done || !ctx.inboundBudget.allow(authority) || next.value.byteLength > MAX_FRAME_BYTES) {
-      return unconfirmed;
-    }
-    try {
-      const reply = decodeWithRegistry(JSON.parse(decoder.decode(next.value)), leaveKinds);
-      if (reply.kind !== "message" || reply.message.kind !== "core") return unconfirmed;
-      const message = reply.message.message;
-      if (message.type !== "haruspex:app-leave-reply" ||
-          message.requestId !== request.requestId || message.app !== app) return unconfirmed;
-      return message.left ? undefined : "app leave refused";
-    } catch {
-      return unconfirmed;
-    }
-  }
-  let failure: string | undefined;
-  try {
-    failure = await Promise.race([exchange(), timeout]);
-  } catch {
-    return failed(unreachable);
-  } finally {
-    cancel();
-    stream?.close();
-  }
-  if (failure !== undefined) return failed(failure);
+  const result = await exchange(ctx, authority, parsed.data);
+  if ("failure" in result) return failed(result.failure);
+  if (result.reply.type !== "haruspex:app-leave-reply" || !result.reply.left) return failed("app leave refused");
   if (await writeJoinedApp(ctx, authority, app, false)) ctx.options.onChange?.();
   return { ok: true };
+}
+
+/** a bare direct request names only the app; the transport/directory supplies the person. */
+export async function answerAppAccess(
+  ctx: CoreContext, device: PeerKey, from: PeerKey | undefined, frame: Uint8Array, stream: Stream,
+) {
+  const { adminAuthority } = ctx.options;
+  if (!adminAuthority || device === ctx.key || from === ctx.key || ctx.versions.refusal(from ?? device)) return;
+  try {
+    const request = AppAccessRequestSchema.safeParse(JSON.parse(decoder.decode(frame)));
+    if (!request.success) {
+      log.debug("invalid-request", "invalid app access request");
+      return;
+    }
+    const { app, requestId } = request.data;
+    const hasAccess = await adminAuthority.withResource({ kind: "app", id: app }, async session => {
+      if (session.identity !== ctx.key) return undefined;
+      if (from === undefined || !await appPeerAllowed(ctx, device) ||
+          (device !== from && !await appPeerAllowed(ctx, from))) return false;
+      const role = await session.roleOf(from);
+      return role !== null && hasAtLeastRole(FREQHOLE_ROLE_HIERARCHY, role, "viewer");
+    });
+    if (hasAccess === undefined || ctx.retired || ctx.reachability === "nobody") return;
+    await stream.send(encodeMessageWithRegistry({ kind: "core", message: {
+      type: "haruspex:app-access-reply", v: 1, app, requestId, hasAccess,
+    } }, appAccessKinds));
+  } catch {
+    log.warn("answer-failed", "could not answer app access request");
+  }
+}
+
+export function createAppAccess(ctx: CoreContext) {
+  const pending = new Map<string, Promise<AppAccessStatus>>();
+  const exchanges = new Set<() => void>();
+  let closed = false;
+
+  async function check(to: string, app: string, joinedOnly = false): Promise<AppAccessStatus> {
+    const key = parsePeerKey(to);
+    if (!key.ok || key.peer_key === ctx.key || closed) return "unconfirmed";
+    const authority = key.peer_key;
+    try {
+      const revision = await joinedAppRevision(ctx.store, app, authority);
+      if (closed || (joinedOnly && revision === undefined)) return "unconfirmed";
+      const id = JSON.stringify([authority, app, revision]);
+      const checking = pending.get(id);
+      if (checking) return await checking;
+      const request = AppAccessRequestSchema.safeParse({
+        type: "haruspex:app-access-request", v: 1, requestId: ctx.ids.next("app-access"), app,
+      });
+      if (!request.success) {
+        log.debug("invalid-query", "invalid app access query");
+        return "unconfirmed";
+      }
+      const work = exchange(ctx, authority, request.data, exchanges).then(async (result): Promise<AppAccessStatus> => {
+        if (closed || "failure" in result || result.reply.type !== "haruspex:app-access-reply") return "unconfirmed";
+        if (result.reply.hasAccess) return "granted";
+        if (revision !== undefined) {
+          if (!await writeJoinedApp(ctx, authority, app, false, revision)) return "unconfirmed";
+          ctx.options.onChange?.();
+        }
+        return "no_access";
+      }).finally(() => pending.delete(id));
+      pending.set(id, work);
+      return await work;
+    } catch {
+      log.warn("check-failed", "could not reconcile app access");
+      return "unconfirmed";
+    }
+  }
+  return {
+    check,
+    async arrived(authority?: PeerKey) {
+      if (closed || ctx.reachability === "nobody") return;
+      try {
+        const apps = (await readJoinedApps(ctx.store)).filter(row => authority === undefined || row.authority === authority);
+        await Promise.all(apps.map(row => check(row.authority, row.app, true)));
+      } catch {
+        log.warn("list-failed", "could not read joined apps for access reconciliation");
+      }
+    },
+    close() {
+      closed = true;
+      for (const abort of exchanges) abort();
+    },
+  };
 }

@@ -111,9 +111,7 @@ impl OutboxHandler for RemovalOutbox {
             return OutboxDelivery::Cancelled;
         };
         let evidence = evidence(&history, op);
-        // a newly eligible destination must not learn private device labels from a dependency.
-        let shareable = (2..=MAX_DEVICE_OPS).contains(&evidence.len())
-            && evidence.iter().all(|op| op.statement.label.is_none());
+        let shareable = (2..=MAX_DEVICE_OPS).contains(&evidence.len());
         let Ok(stream) = ctx.dial_identity(&item.target).await else {
             return retry();
         };

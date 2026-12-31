@@ -11,18 +11,25 @@ use crate::{
         Account, AccountQuery, AccountStore, ManagedAccountStore,
     },
     acl::{
-        sqlite::{direct_standing_on, policy_on, SqliteGrantStore, SqliteResourceHost},
-        AclEvaluator, Resource, ResourceHost, Role,
+        sqlite::{
+            admin_identity_on, direct_standing_on, policy_on, require_app_admin_on,
+            SqliteGrantStore, SqliteResourceHost,
+        },
+        AclEvaluator, AdmissionReceipt, Resource, ResourceHost, Role,
     },
     api::knocks::{KnockApi, KnockEvents},
     error::StoreError,
     group::sqlite::SqliteGroupStore,
     identity::{lookup::active_identity_for_device, sqlite::SqliteIdentityStore, PeerKey},
     invite::{code::generate_word_code, sqlite::SqliteInviteStore, ManagedInviteStore},
-    knock::{sqlite::SqliteKnockStore, StrongAuthorizer},
+    knock::{
+        sqlite::{record_resource_receipt_on, resource_knock_on, SqliteKnockStore},
+        KnockDecision, KnockStatus, StrongAuthorizer,
+    },
     lychgate_admin::resource::{
-        account_error, AdminError, AdminKnockStore, AdminMemberEdit, AdminRequestExpiry,
-        AdminResource, AdminResourceKind, AdminSharedApp, LocalAdminAuthority, LocalAdminSession,
+        account_error, request_store_error, AdminError, AdminKnockStore, AdminMemberEdit,
+        AdminRequestExpiry, AdminResource, AdminResourceKind, AdminSharedApp, LocalAdminAuthority,
+        LocalAdminSession,
     },
     peer::{Clock, PeerOptions},
 };
@@ -96,6 +103,7 @@ struct Session<'a> {
     host: &'a SqliteAdminAuthority,
     _guard: MutexGuard<'a, ()>,
     device: PeerKey,
+    bound_identity: PeerKey,
     actor: Uuid,
     resource: Resource,
 }
@@ -109,7 +117,16 @@ impl LocalAdminAuthority for SqliteAdminAuthority {
     async fn acquire(
         &self,
         resource: &AdminResource,
-        actor: &PeerKey,
+        device: &PeerKey,
+    ) -> Result<Option<Box<dyn LocalAdminSession + '_>>, AdminError> {
+        self.acquire_for_identity(resource, device, device).await
+    }
+
+    async fn acquire_for_identity(
+        &self,
+        resource: &AdminResource,
+        device: &PeerKey,
+        identity: &PeerKey,
     ) -> Result<Option<Box<dyn LocalAdminSession + '_>>, AdminError> {
         if !self.resources.contains(resource) {
             return Ok(None);
@@ -126,18 +143,20 @@ impl LocalAdminAuthority for SqliteAdminAuthority {
             }
             AdminResourceKind::Hub => Resource::instance(),
         };
-        let node = actor.canonical_text().map_err(|_| AdminError::NotAdmin)?;
-        let Some(identity) = active_identity_for_device(&self.identities, &node)
-            .await
-            .map_err(failed)?
-        else {
-            return Ok(None);
+        let actor = {
+            let mut connection = self.pool.acquire().await.map_err(failed)?;
+            match admin_identity_on(&mut connection, identity, device).await {
+                Ok(actor) => actor,
+                Err(StoreError::NotFound) => return Ok(None),
+                Err(error) => return Err(failed(error)),
+            }
         };
         Ok(Some(Box::new(Session {
             host: self,
             _guard: guard,
-            device: actor.clone(),
-            actor: identity.id,
+            device: device.clone(),
+            bound_identity: identity.clone(),
+            actor,
             resource,
         })))
     }
@@ -217,19 +236,17 @@ impl LocalAdminSession for Session<'_> {
         self.actor
     }
 
-    async fn role_of(&self, identity: &PeerKey) -> Result<Option<Role>, AdminError> {
-        if identity != &self.device {
+    async fn role_of(&self, device: &PeerKey) -> Result<Option<Role>, AdminError> {
+        if device != &self.device {
             return Ok(None);
         }
-        let node = identity
-            .canonical_text()
-            .map_err(|_| AdminError::NotAdmin)?;
-        if !active_identity_for_device(&self.host.identities, &node)
-            .await
-            .map_err(failed)?
-            .is_some_and(|identity| identity.id == self.actor)
         {
-            return Ok(None);
+            let mut connection = self.host.pool.acquire().await.map_err(failed)?;
+            match admin_identity_on(&mut connection, &self.bound_identity, device).await {
+                Ok(actor) if actor == self.actor => {}
+                Ok(_) | Err(StoreError::NotFound) => return Ok(None),
+                Err(error) => return Err(failed(error)),
+            }
         }
         let now = self.host.clock.now().get().div_euclid(1000);
         self.host
@@ -355,6 +372,80 @@ impl LocalAdminSession for Session<'_> {
         Some(self.host.admission.as_ref())
     }
 
+    async fn admit_app_request(
+        &self,
+        resource: &Resource,
+        requester: &PeerKey,
+        role: Role,
+        expires_at: Option<i64>,
+        receipt: AdmissionReceipt,
+    ) -> Result<(), AdminError> {
+        if resource != &self.resource
+            || self.device.canonical_text().map_err(failed)? != receipt.by_node_id
+        {
+            return Err(AdminError::NotAdmin);
+        }
+        self.host
+            .admission
+            .admit_checked(
+                resource,
+                requester,
+                role,
+                expires_at,
+                receipt,
+                Some((&self.bound_identity, &self.device, self.actor)),
+            )
+            .await
+            .map(|_| ())
+            .map_err(request_store_error)
+    }
+
+    async fn deny_app_request(
+        &self,
+        id: Uuid,
+        mut decision: KnockDecision,
+    ) -> Result<(), AdminError> {
+        if self.resource.kind != "app"
+            || decision.outcome != KnockStatus::Denied
+            || self.device.canonical_text().map_err(failed)? != decision.by_node_id
+        {
+            return Err(AdminError::NotAdmin);
+        }
+        let mut tx = self
+            .host
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(failed)?;
+        decision.at = decision
+            .at
+            .max(self.host.clock.now().get().div_euclid(1000));
+        policy_on(&mut tx, &self.resource)
+            .await
+            .map_err(request_store_error)?;
+        require_app_admin_on(
+            &mut tx,
+            &self.resource,
+            (&self.bound_identity, &self.device, self.actor),
+            decision.at,
+        )
+        .await
+        .map_err(request_store_error)?;
+        if !resource_knock_on(&mut tx, id)
+            .await
+            .map_err(request_store_error)?
+            .is_some_and(|row| {
+                row.status == KnockStatus::Pending && row.app_request(&self.resource.id)
+            })
+        {
+            return Err(AdminError::NotFound);
+        }
+        record_resource_receipt_on(&mut tx, id, &decision)
+            .await
+            .map_err(request_store_error)?;
+        tx.commit().await.map_err(failed)
+    }
+
     fn invites(&self) -> &dyn ManagedInviteStore {
         &self.host.invites
     }
@@ -398,12 +489,10 @@ impl Session<'_> {
             .device
             .canonical_text()
             .map_err(|_| AdminError::NotAdmin)?;
-        let still_bound: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM device_nodez WHERE node_id = ?1 AND identity_id = ?2 AND deleted_at IS NULL)",
-        )
-        .bind(&node).bind(self.actor.to_string()).fetch_one(&mut *tx).await.map_err(failed)?;
-        if !still_bound {
-            return Err(AdminError::NotAdmin);
+        match admin_identity_on(&mut tx, &self.bound_identity, &self.device).await {
+            Ok(actor) if actor == self.actor => {}
+            Ok(_) | Err(StoreError::NotFound) => return Err(AdminError::NotAdmin),
+            Err(error) => return Err(failed(error)),
         }
         let actor = member_on(&mut tx, &self.resource, self.actor).await?;
         let (id, current) = if let Some(target) = target {

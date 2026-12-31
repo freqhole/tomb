@@ -1189,7 +1189,31 @@ async fn configured_device_calls_use_the_device_directory() {
             "{}",
             call["request"]
         );
+        if call["request"]["method"] == "editDeviceAppearance" {
+            let after = peer.bridge(json!({ "method": "snapshot" })).await.unwrap();
+            let device = value["deviceKey"].as_str().unwrap();
+            let devices = &after["value"]["devices"];
+            assert_eq!(
+                devices["appearance"][device],
+                json!({ "label": "studio", "icon": "tablet" })
+            );
+            assert_eq!(devices["history"], value["devices"]["history"]);
+            world.settle().await.unwrap();
+            let sibling = world.peer(CastName::NancyPhone).unwrap();
+            let synced = sibling
+                .bridge(json!({ "method": "snapshot" }))
+                .await
+                .unwrap();
+            assert_eq!(
+                synced["value"]["devices"]["appearance"][device],
+                devices["appearance"][device]
+            );
+        }
     }
+    let after = peer.bridge(json!({ "method": "snapshot" })).await.unwrap();
+    assert_eq!(after["ok"], false, "{after}");
+    assert_eq!(after["error"]["code"], "refused");
+    assert!(!after.to_string().contains("studio") && !after.to_string().contains("tablet"));
 }
 
 #[cfg(feature = "backup")]
@@ -1217,6 +1241,14 @@ async fn bridge_exports_a_backup_file_and_retracts_the_slot_on_destroy() {
     }
     let nancy = world.peer(CastName::Nancy).unwrap();
     let phone = world.peer(CastName::NancyPhone).unwrap();
+    let edit = nancy
+        .bridge(json!({ "method": "editDeviceAppearance", "params": {
+            "key": cast_key(CastName::NancyPhone),
+            "appearance": { "label": "backup-private-studio", "icon": "tablet" },
+        }}))
+        .await
+        .unwrap();
+    assert_eq!(edit["ok"], true);
     let export = nancy
         .bridge(json!({"method":"backup_export_file","params":{"scope":"full"}}))
         .await
@@ -1229,6 +1261,10 @@ async fn bridge_exports_a_backup_file_and_retracts_the_slot_on_destroy() {
     let code = RecoveryCode::parse(value["recoveryCode"].as_str().unwrap()).unwrap();
     let (scope, payload) = open_file(&bytes, &code).unwrap();
     assert_eq!(scope, BackupScope::Full);
+    assert!(
+        !payload.to_string().contains("backup-private-studio")
+            && !payload.to_string().contains("tablet")
+    );
     assert_eq!(
         payload["friends"],
         json!([{"peer":cast_key(CastName::Rollo),"status":"accepted"}])

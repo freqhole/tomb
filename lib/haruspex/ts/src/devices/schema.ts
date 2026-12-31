@@ -4,7 +4,9 @@ import { peerKeyCanonical } from "../identity/foundation/schema.js";
 import type { PeerKey } from "../identity/foundation/types.js";
 import { MAX_SIGNATURE_SUITE_BYTES, MAX_SIGNATURE_VALUE_BYTES } from "../identity/verify-signature.js";
 import { UnixMillisSchema } from "../social/core/primitives.js";
+import { DEVICE_ICONS } from "./appearance.js";
 import type { DeviceOp, DeviceOpStatement } from "./ops.js";
+import { hasPrivateDeviceAppearance } from "./statement.js";
 
 export const MAX_FRIEND_AUTHORITY = 32;
 export const MAX_DEVICE_OPS = 64;
@@ -24,6 +26,11 @@ export const FriendSignatureWireSchema = z.object({ ...SignatureWireSchema.shape
 export type FriendSignature = z.infer<typeof FriendSignatureWireSchema>;
 
 export const DeviceOpDepIds = z.array(z.string().min(1).max(128)).max(MAX_DEVICE_OP_DEPS);
+export const deviceAppearanceFields = z.strictObject({
+  label: z.string().min(1).refine(text => [...text].length <= 64).optional(),
+  icon: z.enum(DEVICE_ICONS).optional(),
+});
+export type DeviceAppearance = z.infer<typeof deviceAppearanceFields>;
 // unknown kinds and fields decode and stay in the signed bytes; replay judges them.
 export const DeviceOpStatementWireSchema = z.looseObject({
   identity: peerKeyText,
@@ -32,10 +39,9 @@ export const DeviceOpStatementWireSchema = z.looseObject({
   by: peerKeyText,
   deps: DeviceOpDepIds.readonly(),
   at: UnixMillisSchema,
-  label: z.string().refine((text) => [...text].length <= 64).optional(),
   // replay judges the value; the wire only bounds it.
   rules: z.number().int().min(0).max(65535).optional(),
-}) satisfies z.ZodType<DeviceOpStatement, unknown>;
+}).refine(statement => !hasPrivateDeviceAppearance(statement)) satisfies z.ZodType<DeviceOpStatement, unknown>;
 export const DeviceOpWireSchema = z.object({
   id: z.string().min(1).max(128),
   statement: DeviceOpStatementWireSchema,

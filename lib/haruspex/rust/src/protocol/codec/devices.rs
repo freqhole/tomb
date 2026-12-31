@@ -93,10 +93,7 @@ fn bounded_ops(ops: &[DeviceOp], max: usize) -> bool {
                     .all(bounded_key)
                 && statement.deps.len() <= MAX_DEVICE_OP_DEPS
                 && statement.deps.iter().all(|dep| id(dep))
-                && statement
-                    .label
-                    .as_ref()
-                    .is_none_or(|label| label.chars().count() <= 64)
+                && !statement.has_private_appearance()
                 && bounded_signature(&op.signature)
                 && op.accepted.as_ref().is_none_or(bounded_signature)
         })

@@ -305,7 +305,6 @@ async fn shared_notification_policy_and_read_reach_sibling_without_realert() {
         NewDevice::Signer(&phone_key),
         vec![genesis.id.clone()],
         clock.now(),
-        None,
     )
     .unwrap();
     let ops = Arc::new(MemoryDeviceOpStore::default());

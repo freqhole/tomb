@@ -50,6 +50,7 @@ import { DialMeter } from "./dial-meter.js";
 import type { createTrace } from "./trace.js";
 import { createInboundBudget, type InboundBudgetOptions } from "./reachability/budget.js";
 import { createAppData } from "./app-data.js";
+import type { AppAccessStatus } from "../joined-apps/schema.js";
 import { createSyncHandler, type DeviceSyncOptions, type SyncFinding } from "../../sync/handler.js";
 import { createSyncStore } from "../../sync/store.js";
 import { profileFields, settingsFields } from "../../sync/records.js";
@@ -246,6 +247,11 @@ export class CoreContext {
   readonly silentService: SocialService;
   readonly inboundBudget: ReturnType<typeof createInboundBudget>;
   readonly appData: ReturnType<typeof createAppData>;
+  appAccess!: {
+    check(authority: string, app: string, joinedOnly?: boolean): Promise<AppAccessStatus>;
+    arrived(authority?: PeerKey): Promise<void>;
+    close(): void;
+  };
   readonly friends: FriendEdgeService;
   readonly intro: Introduction;
   readonly profile: SenderProfile;
@@ -374,6 +380,7 @@ export class CoreContext {
         },
         connected: (peer, avatar) => { this.track(this.avatars.synced(peer, avatar)); },
         authorityChanged: () => this.freezeIfRetired(),
+        serialize: work => this.devices!.serialize(this.key, work),
       }, async () => (await this.devices!.active(this.key)).filter((key) => key !== transport.self));
     }
     this.service = this.createService(false);
@@ -474,7 +481,7 @@ export class CoreContext {
         const knocks = settingsFields.shape.knocks.safeParse(record.knocks);
         this.storeSettings({ presence: audience, requests, ...(knocks.success ? { knocks: knocks.data } : {}) });
         await this.projectAnswers();
-      } else if (kind !== "device_activity" && kind !== "chat_read" && kind !== "chat_mute" && kind !== "inbox_entry_state") {
+      } else if (kind === "friend_edge" || kind === "pending_request" || kind === "outbound_request") {
         const party = kind === "friend_edge" ? record.peer_key : kind === "pending_request" ? record.from : record.to;
         const text = typeof party === "object" && party !== null && "key" in party ? party.key : party;
         if (typeof text === "string") {

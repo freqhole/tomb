@@ -7,10 +7,14 @@ import type { AppDirectory, AppView } from "./app-directory.js";
 const log = logger("solid.apps.membership");
 const memberPrefix = "member:";
 export const memberAppRowId = (authority: string, app: string) => `${memberPrefix}${authority}/${app}`;
-export function isMemberAppRowId(id: string): boolean {
+function memberAppRoute(id: string) {
   const separator = id.indexOf("/", memberPrefix.length);
-  return id.startsWith(memberPrefix) && separator > 0 && parsePeerKey(id.slice(memberPrefix.length, separator)).ok;
+  if (!id.startsWith(memberPrefix) || separator < 0) return;
+  const key = parsePeerKey(id.slice(memberPrefix.length, separator));
+  const app = id.slice(separator + 1);
+  if (key.ok && app && memberAppRowId(key.peer_key, app) === id) return { authority: key.peer_key, app };
 }
+export const isMemberAppRowId = (id: string): boolean => memberAppRoute(id) !== undefined;
 
 export function createMemberAppDirectory(
   snapshot: Accessor<Pick<PeerSnapshot, "access" | "friendHostedApps">>,
@@ -65,12 +69,14 @@ export function createMemberAppDirectory(
       access: membership.access,
     }];
   })));
-  return {
+  const unjoined = (id: string, row: { app: string; authority: string; title?: string }): AppView => ({
+    id, name: row.title ?? row.app, authority: nameOf(row.authority) ?? row.authority, access: "none",
+  });
+  const directory: AppDirectory & {
+    hostedBy(authority: string): AppView[];
+    forDetail(id: string): AppDirectory | undefined;
+  } = {
     get apps() { return [...apps().values()]; },
-    hostedBy(authority: string) {
-      return Array.from(hosted()).flatMap(([id, row]): AppView[] => row.authority === authority
-        ? [apps().get(id) ?? { id, name: row.title, authority: nameOf(authority) ?? authority, access: "none" }] : []);
-    },
     get onKnock(): AppDirectory["onKnock"] {
       const requester = peer.access;
       if (!requester || !access()) return undefined;
@@ -98,5 +104,21 @@ export function createMemberAppDirectory(
         return row?.access === "member" && run(() => peer.access!.removeJoinedApp(row.authority, row.app));
       };
     },
-  } satisfies AppDirectory & { hostedBy(authority: string): AppView[] };
+    hostedBy(authority: string) {
+      return Array.from(hosted()).flatMap(([id, row]) => row.authority === authority
+        ? [apps().get(id) ?? unjoined(id, row)] : []);
+    },
+    forDetail(id: string): AppDirectory | undefined {
+      const route = memberAppRoute(id);
+      if (!route || !access()) return;
+      const listing = hosted().get(id);
+      return {
+        apps: [apps().get(id) ?? unjoined(id, listing ?? route)],
+        onKnock: listing ? directory.onKnock : undefined,
+        onRelayUse: directory.onRelayUse,
+        onRemoveJoinedApp: directory.onRemoveJoinedApp,
+      };
+    },
+  };
+  return directory;
 }

@@ -54,7 +54,8 @@
 //! - `snapshot.deviceOps` and `snapshot.deviceLink`
 //!   indicate device support, with `snapshot.devices` carrying the device history when configured.
 //!   history includes `set`, `ops`, `frozen` and `rulesTooNew`; newer rules freeze the view.
-//!   `removeDevice {key}`, `restoreDevice {key}` and `renameDevice {key, label}` sign device ops.
+//!   `removeDevice {key}` and `restoreDevice {key}` sign device ops.
+//!   `renameDevice {key, label}` and `editDeviceAppearance {key, appearance}` edit private appearance.
 //!   absent relay support returns `not_available` until its provider is configured.
 //!   `backup_export_file {scope}` seals a `.haruspex-backup` file locally (no relay) and answers
 //!   `{file, recoveryCode, scope, summary}`, with `file` as unpadded base64url.
@@ -306,6 +307,9 @@ const METHODS: &[(&str, Method)] = &[
     ("access_leave_app", |core, input| {
         Box::pin(joined_app_action(core, input, true))
     }),
+    ("access_check_app", |core, input| {
+        Box::pin(check_app_access(core, input))
+    }),
     ("consent_request", |core, input| {
         Box::pin(access::request(core, input))
     }),
@@ -413,7 +417,10 @@ const METHODS: &[(&str, Method)] = &[
         Box::pin(change_device(core, params, DeviceOpKind::RestoreKey))
     }),
     ("renameDevice", |core, params| {
-        Box::pin(change_device(core, params, DeviceOpKind::RenameKey))
+        Box::pin(edit_device_appearance(core, params, true))
+    }),
+    ("editDeviceAppearance", |core, params| {
+        Box::pin(edit_device_appearance(core, params, false))
     }),
     ("chat_threads", |core, _| Box::pin(chat::threads(core))),
     ("chat_messages", |core, params| {
@@ -542,7 +549,7 @@ impl From<PeerError> for BridgeError {
                 DeviceChangeRefusal::WouldLeaveNoDevices => "would_leave_no_devices",
                 DeviceChangeRefusal::Refused => "refused",
             },
-            // a statement this peer refused to sign, such as an empty or oversized device label.
+            // a statement this peer refused to sign.
             PeerError::Device(DeviceOpError::Malformed(_)) => "refused",
             _ => "failed",
         };
@@ -853,23 +860,29 @@ fn params<T: DeserializeOwned>(params: Value) -> Result<T, BridgeError> {
     serde_json::from_value(params).map_err(|error| BridgeError::new("bad_request", error))
 }
 
+#[derive(Deserialize)]
+struct JoinedAppParams {
+    authority: PeerKey,
+    app: String,
+}
+
 async fn joined_app_action(
     core: &PeerCore,
     input: Value,
     leave: bool,
 ) -> Result<Value, BridgeError> {
-    #[derive(Deserialize)]
-    struct Params {
-        authority: PeerKey,
-        app: String,
-    }
-    let Params { authority, app } = params(input)?;
+    let JoinedAppParams { authority, app } = params(input)?;
     if leave {
         core.leave_app(&authority, &app).await?;
     } else {
         core.remove_joined_app(&authority, &app).await?;
     }
     Ok(json!({ "ok": true }))
+}
+
+async fn check_app_access(core: &PeerCore, input: Value) -> Result<Value, BridgeError> {
+    let JoinedAppParams { authority, app } = params(input)?;
+    json_value(core.check_app_access(&authority, &app).await?)
 }
 
 fn person(text: &str) -> Result<PeerKey, BridgeError> {
@@ -971,22 +984,45 @@ async fn change_device(
     #[derive(Deserialize)]
     struct Device {
         key: String,
-        #[serde(default)]
-        label: Option<String>,
     }
     if !core.devices_configured() {
         return Err(BridgeError::not_implemented("deviceOps"));
     }
-    let Device { key, label } = params(value)?;
+    let Device { key } = params(value)?;
     let key = person(&key)?;
-    done(match (kind, label) {
-        (DeviceOpKind::RenameKey, Some(label)) => core.rename_device(&key, &label).await,
-        (DeviceOpKind::RenameKey, None) => {
-            return Err(BridgeError::new("bad_request", "missing field `label`"))
-        }
-        (DeviceOpKind::RestoreKey, _) => core.restore_device(&key).await,
+    done(match kind {
+        DeviceOpKind::RestoreKey => core.restore_device(&key).await,
         _ => core.remove_device(&key).await,
     })
+}
+
+async fn edit_device_appearance(
+    core: &PeerCore,
+    value: Value,
+    rename: bool,
+) -> Result<Value, BridgeError> {
+    if !core.devices_configured() {
+        return Err(BridgeError::not_implemented("deviceOps"));
+    }
+    if rename {
+        #[derive(Deserialize)]
+        struct Rename {
+            key: String,
+            label: String,
+        }
+        let Rename { key, label } = params(value)?;
+        return done(core.rename_device(&person(&key)?, &label).await);
+    }
+    #[derive(Deserialize)]
+    struct Edit {
+        key: String,
+        appearance: super::DeviceAppearance,
+    }
+    let Edit { key, appearance } = params(value)?;
+    done(
+        core.edit_device_appearance(&person(&key)?, appearance)
+            .await,
+    )
 }
 
 /// the report only; progress stays in process.

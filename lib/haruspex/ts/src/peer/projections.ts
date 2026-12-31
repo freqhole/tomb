@@ -1,4 +1,5 @@
 import type { DeviceOp, DeviceSet } from "../devices/ops.js";
+import type { DeviceAppearance } from "../devices/schema.js";
 import type { PeerKey } from "../identity/index.js";
 import type { PersonView } from "../panel/view-models/add-friend.js";
 import type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
@@ -21,6 +22,7 @@ export interface DeviceProjectionInput {
   };
   /** each device's own activity entry, by device key, as synced between siblings. */
   readonly activity?: ReadonlyMap<string, DeviceActivity>;
+  readonly appearance?: Readonly<Record<string, DeviceAppearance>>;
 }
 
 export function personView(key: PeerKey, name: string | undefined, description = ""): PersonView {
@@ -34,18 +36,21 @@ export function personView(key: PeerKey, name: string | undefined, description =
   };
 }
 
-export function projectDevices({ currentKey, history, now, activity }: DeviceProjectionInput, includeLocal = false): DeviceSnapshot {
+export function projectDevices({ currentKey, history, now, activity, appearance }: DeviceProjectionInput, includeLocal = false): DeviceSnapshot {
   const { set, ops, frozen, rulesTooNew } = history ?? { set: undefined, ops: [], frozen: false, rulesTooNew: false };
+  const currentActive = !set?.retired && set?.devices.some(({ key, status }) => key === currentKey && status === "active");
   const entries = set?.devices.map((entry) => {
     const own = activity?.get(entry.key);
+    const look = currentActive ? appearance?.[entry.key] : undefined;
     return {
       ...entry, isCurrent: entry.key === currentKey,
+      label: look?.label ?? null, ...(look?.icon && { icon: look.icon }),
       lastActive: own?.lastActiveAt ?? null, app: own?.app ? { ...own.app } : null, platform: own?.platform ?? null,
     };
   }) ?? [];
   const byKey = new Map(entries.map((entry) => [entry.key, entry]));
   const retired = set?.retired ?? false;
-  const currentActive = !retired && byKey.get(currentKey)?.status === "active";
+  const canUndo = currentActive === true;
   const degraded = new Set(set?.degraded);
   const disputedRemovals: DeviceSnapshot["disputedRemovals"][number][] = [];
   const notices: DeviceNotice[] = [];
@@ -60,7 +65,7 @@ export function projectDevices({ currentKey, history, now, activity }: DevicePro
       const suspended = entry.status === "suspended" && degraded.has(id);
       notices.push({ id, key, origin: by, at, kind: suspended ? "suspended" : "added", canUndo: false });
     } else if (disputed) {
-      notices.push({ id, key, origin: by, at, kind: "suspended", canUndo: currentActive });
+      notices.push({ id, key, origin: by, at, kind: "suspended", canUndo });
     } else if (kind === "remove_key" && entry.removedBy === by && entry.removedAt === at) {
       notices.push({ id, key, origin: by, at, kind: "removed", canUndo: false });
     }

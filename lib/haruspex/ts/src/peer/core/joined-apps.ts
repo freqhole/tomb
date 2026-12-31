@@ -22,10 +22,15 @@ export async function readJoinedApps(store: SocialStore) {
 }
 
 export async function hasJoinedApp(store: SocialStore, app: string, authority: PeerKey): Promise<boolean> {
+  return await joinedAppRevision(store, app, authority) !== undefined;
+}
+
+export async function joinedAppRevision(store: SocialStore, app: string, authority: PeerKey): Promise<number | undefined> {
   const id = RecordIdSchema.parse(`${authority}/${app}`);
   const tx = await store.begin();
   try {
-    return readJoinedApp(await tx.loadOpaque(KIND, id, DEFAULT_RECORD_LIMITS)) !== undefined;
+    const row = await tx.loadOpaque(KIND, id, DEFAULT_RECORD_LIMITS);
+    return row && readJoinedApp(row) ? row.revision : undefined;
   } finally {
     await tx.rollback();
   }
@@ -33,7 +38,7 @@ export async function hasJoinedApp(store: SocialStore, app: string, authority: P
 
 export async function writeJoinedApp(
   ctx: Pick<CoreContext, "store" | "clock"> & Partial<Pick<CoreContext, "sync" | "syncStore" | "track">>,
-  authority: string, app: string, join: boolean,
+  authority: string, app: string, join: boolean, expectedRevision?: number,
 ) {
   const joined = joinedAppSchema.parse({ authority, app, joined_at: ctx.clock.now() });
   const id = RecordIdSchema.parse(`${joined.authority}/${app}`);
@@ -42,6 +47,7 @@ export async function writeJoinedApp(
   try {
     const previous = await tx.loadOpaque(KIND, id, DEFAULT_RECORD_LIMITS);
     if (previous && previous.version !== 1) throw new Error("unsupported joined app record version");
+    if (expectedRevision !== undefined && previous?.revision !== expectedRevision) return false;
     if ((previous?.deletedAt === null) === join) return false;
     const row = await putRecord(tx, KIND, id, join ? joined : null, previous ?? undefined, joined.joined_at, !join);
     const stamp = ctx.sync && await ctx.syncStore?.stampJoinedApp(tx, row, previous);

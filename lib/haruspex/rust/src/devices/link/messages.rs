@@ -131,10 +131,7 @@ fn statement_bounded(statement: &DeviceOpStatement) -> bool {
             .deps
             .iter()
             .all(|dep| !dep.is_empty() && dep.chars().count() <= 128)
-        && statement
-            .label
-            .as_ref()
-            .is_none_or(|label| label.chars().count() <= 64)
+        && !statement.has_private_appearance()
 }
 
 fn bundle_bounded(bundle: &LinkBundle) -> bool {

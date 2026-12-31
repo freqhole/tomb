@@ -4,7 +4,7 @@ import type { DeviceEntry, DeviceOp, DeviceOpStatement, DeviceSet, IdentityRef, 
 import { ReadyIds } from "../order.js";
 import { understoodDeviceOp } from "../statement.js";
 import { inspect } from "./proof.js";
-import { group, saw, successionAnchor, understood, view, type Event, type Preview } from "./view.js";
+import { saw, successionAnchor, understood, view, type Event, type Preview } from "./view.js";
 
 export { hasDeviceOpProof } from "./proof.js";
 export { successionAnchor } from "./view.js";
@@ -38,7 +38,6 @@ function validate(statement: DeviceOpStatement, statuses: ReturnType<typeof view
   const target = statuses.get(key)?.status;
   if (kind === "add_key") return target === undefined ? undefined : "key_already_known";
   if (kind === "restore_key") return target === "suspended" ? undefined : "malformed";
-  if (kind === "rename_key") return target === "active" ? undefined : "malformed";
   if (target !== "active" && target !== "suspended") return "malformed";
   for (const [other, { status }] of statuses) if (other !== key && status === "active") return;
   return "would_leave_no_devices";
@@ -138,27 +137,18 @@ async function replay(
   }
 
   const devices = new Map<IdentityRef, DeviceEntry>();
-  for (const { statement: { kind, key, by, at, label } } of recognized) {
+  for (const { statement: { kind, key, by, at } } of recognized) {
     if ((kind === "genesis" || kind === "add_key") && !devices.has(key)) {
-      devices.set(key, { key, ...statuses.get(key)!, label: label ?? null,
+      devices.set(key, { key, ...statuses.get(key)!,
         addedBy: kind === "genesis" ? null : by, addedAt: at, removedBy: null, removedAt: null });
     }
   }
-  const renames = new Map<IdentityRef, Event[]>();
   for (const event of standing) {
     const { kind, key, by, at } = event.statement;
     const device = devices.get(key);
     if (kind === "remove_key" && device?.status === "removed" && device.removedBy === null) {
       devices.set(key, { ...device, removedBy: by, removedAt: at });
     }
-    if (kind === "rename_key") group(renames, key, event);
-  }
-  // the newest rename wins: one that saw another always does, concurrent ones by clock then id.
-  for (const [key, events] of renames) {
-    const device = devices.get(key);
-    const [latest] = events.filter((event) => !events.some((other) => saw(other.past, event.index)))
-      .sort((a, b) => b.statement.at - a.statement.at || (a.id < b.id ? 1 : -1));
-    if (device) devices.set(key, { ...device, label: latest.statement.label ?? null });
   }
   return {
     identity, rules, retired: [...standing].some(({ statement }) => statement.kind === "identity_retired"),
