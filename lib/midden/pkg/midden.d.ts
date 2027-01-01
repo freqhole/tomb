@@ -37,6 +37,10 @@ export class BiStream {
      */
     close(): void;
     /**
+     * closes the exact pooled outbound connection after a reply deadline.
+     */
+    close_stale(): void;
+    /**
      * the remote peer's node ID (iroh public key as hex string).
      */
     peer_node_id(): string;
@@ -281,7 +285,7 @@ export class MiddenNode {
      * deprecated: use `create_with_options` instead.
      *
      * `connect_timeout_ms` is an optional per-dial timeout for `open_bi`
-     * (defaults to 10s when omitted/undefined).
+     * (defaults to 30s when omitted/undefined).
      */
     static create(connect_timeout_ms?: number | null): Promise<MiddenNode>;
     /**
@@ -291,7 +295,7 @@ export class MiddenNode {
      * deprecated: use `create_with_options` instead.
      *
      * `connect_timeout_ms` is an optional per-dial timeout for `open_bi`
-     * (defaults to 10s when omitted/undefined).
+     * (defaults to 30s when omitted/undefined).
      */
     static create_from_key(key_bytes: Uint8Array | number[], connect_timeout_ms?: number | null): Promise<MiddenNode>;
     /**
@@ -303,7 +307,7 @@ export class MiddenNode {
      * the node always registers the default ALPN set plus whatever extra ALPNs are given.
      *
      * `connect_timeout_ms` is an optional per-dial timeout for `open_bi`
-     * (defaults to 10s when omitted/undefined).
+     * (defaults to 30s when omitted/undefined).
      */
     static create_with_alpns(key_bytes: Uint8Array | number[], extra_alpns: Array<any>, connect_timeout_ms?: number | null): Promise<MiddenNode>;
     /**

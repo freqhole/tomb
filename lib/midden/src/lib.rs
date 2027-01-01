@@ -39,7 +39,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{mpsc, watch, Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
 use tracing::level_filters::LevelFilter;
 use tracing::{debug, info, warn};
 use tracing_subscriber::EnvFilter;
@@ -68,7 +68,8 @@ const EVENTS_ALPN: &[u8] = b"freqhole-events/1";
 /// retries discovery internally for ~2 minutes when a peer isn't reachable yet;
 /// a bounded failure lets callers retry (or surface an error) promptly. can be
 /// overridden per node via the optional `connect_timeout_ms` constructor arg.
-const DEFAULT_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+const DEFAULT_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const STREAM_CLOSE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 const MAX_INBOUND_STREAMS: usize = 32;
 const INBOUND_STREAM_QUEUE: usize = 128;
 const MAX_PENDING_HANDSHAKES: usize = 64;
@@ -194,9 +195,8 @@ pub struct BiStream {
     recv: RefCell<Option<RecvStream>>,
     peer_node_id: String,
     alpn: String,
-    // never read directly - held purely so the connection stays alive for
-    // as long as this stream does. see the struct doc comment above.
-    _connection: Connection,
+    connection: Connection,
+    closed: watch::Sender<bool>,
     inbound_permit: RefCell<Option<OwnedSemaphorePermit>>,
     pool_ref: RefCell<Option<Arc<ConnectionRef>>>,
 }
@@ -251,52 +251,41 @@ impl BiStream {
     /// by the remote peer (EOF on the length prefix read).
     pub async fn read_message(&self) -> Result<JsValue, JsError> {
         let _pool_ref = self.pool_ref.borrow().clone();
+        let mut closed = self.closed.subscribe();
         let mut recv = self
             .recv
             .borrow_mut()
             .take()
             .ok_or_else(|| JsError::new("recv stream busy or closed"))?;
 
-        // read 4-byte length prefix
-        let mut len_buf = [0u8; 4];
-        let read_result = recv.read_exact(&mut len_buf).await;
-
-        match read_result {
-            Ok(()) => {}
-            Err(e) => {
-                // put stream back before returning
-                *self.recv.borrow_mut() = Some(recv);
-
+        let read = async {
+            let mut len_buf = [0u8; 4];
+            if let Err(error) = recv.read_exact(&mut len_buf).await {
                 // check if this is a clean stream close (FinishedEarly with 0 bytes)
-                let err_str = e.to_string();
+                let err_str = error.to_string();
                 if err_str.contains("finished")
                     || err_str.contains("closed")
                     || err_str.contains("eof")
                 {
                     return Ok(JsValue::NULL);
                 }
-                return Err(to_js_err(e));
+                return Err(to_js_err(error));
             }
-        }
-
-        let len = u32::from_be_bytes(len_buf) as usize;
-
-        // sanity check: reject absurdly large messages (256 MB)
-        if len > 256 * 1024 * 1024 {
-            *self.recv.borrow_mut() = Some(recv);
-            return Err(JsError::new(&format!("message too large: {} bytes", len)));
-        }
-
-        let mut buf = vec![0u8; len];
-        let payload_result = recv.read_exact(&mut buf).await;
-
-        // put stream back
+            let len = u32::from_be_bytes(len_buf) as usize;
+            if len > 256 * 1024 * 1024 {
+                return Err(JsError::new(&format!("message too large: {} bytes", len)));
+            }
+            let mut buf = vec![0u8; len];
+            recv.read_exact(&mut buf).await.map_err(to_js_err)?;
+            Ok(Uint8Array::from(&buf[..]).into())
+        };
+        let result = tokio::select! {
+            biased;
+            _ = closed.wait_for(|closed| *closed) => return Ok(JsValue::NULL),
+            result = read => result,
+        };
         *self.recv.borrow_mut() = Some(recv);
-
-        match payload_result {
-            Ok(()) => Ok(Uint8Array::from(&buf[..]).into()),
-            Err(e) => Err(to_js_err(e)),
-        }
+        result
     }
 
     /// read all remaining bytes from the recv stream (no length prefix).
@@ -447,18 +436,28 @@ impl BiStream {
     ///
     /// finishes the send half and drops both halves.
     pub fn close(&self) {
+        self.closed.send_replace(true);
         let pool_ref = self.pool_ref.borrow_mut().take();
         if let Some(mut send) = self.send.borrow_mut().take() {
             if send.finish().is_ok() && pool_ref.is_some() {
                 n0_future::task::spawn(async move {
                     let _pool_ref = pool_ref;
-                    let _ = n0_future::time::timeout(DEFAULT_CONNECT_TIMEOUT, send.stopped()).await;
+                    let _ = n0_future::time::timeout(STREAM_CLOSE_TIMEOUT, send.stopped()).await;
                 });
             }
         }
         // drop the recv half
         self.recv.borrow_mut().take();
         self.inbound_permit.borrow_mut().take();
+    }
+
+    /// closes the exact pooled outbound connection after a reply deadline.
+    pub fn close_stale(&self) {
+        if self.pool_ref.borrow().is_some() {
+            self.connection
+                .close(0u32.into(), b"reply deadline expired");
+        }
+        self.close();
     }
 }
 
@@ -480,7 +479,8 @@ async fn accept_connection_streams(conn: Connection, streams: mpsc::Sender<BiStr
             recv: RefCell::new(Some(recv)),
             peer_node_id: peer_node_id.clone(),
             alpn: alpn.clone(),
-            _connection: conn.clone(),
+            connection: conn.clone(),
+            closed: watch::Sender::new(false),
             inbound_permit: RefCell::new(Some(permit)),
             pool_ref: RefCell::new(None),
         };
@@ -1311,7 +1311,7 @@ impl MiddenNode {
     /// deprecated: use `create_with_options` instead.
     ///
     /// `connect_timeout_ms` is an optional per-dial timeout for `open_bi`
-    /// (defaults to 10s when omitted/undefined).
+    /// (defaults to 30s when omitted/undefined).
     pub async fn create(connect_timeout_ms: Option<u32>) -> Result<MiddenNode, JsError> {
         let mut options = MiddenNodeOptions::new();
         options.connect_timeout_ms = connect_timeout_ms;
@@ -1324,7 +1324,7 @@ impl MiddenNode {
     /// deprecated: use `create_with_options` instead.
     ///
     /// `connect_timeout_ms` is an optional per-dial timeout for `open_bi`
-    /// (defaults to 10s when omitted/undefined).
+    /// (defaults to 30s when omitted/undefined).
     pub async fn create_from_key(
         key_bytes: &[u8],
         connect_timeout_ms: Option<u32>,
@@ -1347,7 +1347,7 @@ impl MiddenNode {
     /// the node always registers the default ALPN set plus whatever extra ALPNs are given.
     ///
     /// `connect_timeout_ms` is an optional per-dial timeout for `open_bi`
-    /// (defaults to 10s when omitted/undefined).
+    /// (defaults to 30s when omitted/undefined).
     pub async fn create_with_alpns(
         key_bytes: &[u8],
         extra_alpns: &js_sys::Array,
@@ -1616,7 +1616,10 @@ impl MiddenNode {
             }
             JsValue::from(js_error)
         })?);
-        let (send, recv) = pooled.open_bi().await.map_err(to_js_err)?;
+        let (send, recv) = n0_future::time::timeout(self.connect_timeout, pooled.open_bi())
+            .await
+            .map_err(|_| JsError::new("iroh stream open timed out"))?
+            .map_err(to_js_err)?;
         let conn = (**pooled).clone();
 
         // iroh 0.97: Connection::remote_id() returns EndpointId (= PublicKey)
@@ -1633,7 +1636,8 @@ impl MiddenNode {
             recv: RefCell::new(Some(recv)),
             peer_node_id,
             alpn: alpn.to_string(),
-            _connection: conn,
+            connection: conn,
+            closed: watch::Sender::new(false),
             inbound_permit: RefCell::new(None),
             pool_ref: RefCell::new(Some(pooled)),
         })
@@ -3294,7 +3298,15 @@ mod stream_tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(stream.alpn(), String::from_utf8_lossy(FRIENDZ_ALPN));
-            stream.close();
+            let (read, ()) = tokio::time::timeout(Duration::from_secs(2), async {
+                tokio::join!(stream.read_message(), async {
+                    tokio::task::yield_now().await;
+                    stream.close();
+                })
+            })
+            .await
+            .expect("closing should wake a pending frame read");
+            assert!(read.is_ok());
         }
 
         let (mut queued_send, _queued_recv) = connection.open_bi().await.unwrap();

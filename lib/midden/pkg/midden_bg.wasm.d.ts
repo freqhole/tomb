@@ -14,6 +14,7 @@ export const __wbg_middennodeoptions_free: (a: number, b: number) => void;
 export const __wbg_radiohandle_free: (a: number, b: number) => void;
 export const bistream_alpn: (a: number) => [number, number];
 export const bistream_close: (a: number) => void;
+export const bistream_close_stale: (a: number) => void;
 export const bistream_peer_node_id: (a: number) => [number, number];
 export const bistream_read_line: (a: number) => any;
 export const bistream_read_message: (a: number) => any;
