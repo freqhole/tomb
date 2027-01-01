@@ -1,0 +1,16 @@
+.hx-avatar-picker { position: relative; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: var(--hx-space-2) var(--hx-space-4); color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
+.hx-avatar-picker__label { grid-column: 1 / -1; }
+.hx-avatar-picker__preview { position: relative; display: grid; place-items: center; inline-size: 4rem; block-size: 4rem; padding: 0; border: 0; border-radius: var(--hx-radius-full); background: none; color: inherit; cursor: pointer; }
+.hx-avatar-picker__preview:disabled { cursor: not-allowed; }
+.hx-avatar-picker__preview:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: calc(2 * var(--hx-border-focus)); }
+.hx-avatar-picker__avatar.hx-avatar { inline-size: 4rem; block-size: 4rem; font-size: var(--hx-type-heading); }
+/* a see-through pencil over the picture says it can be changed by clicking it. */
+.hx-avatar-picker__edit { position: absolute; inset: 0; display: grid; place-items: center; border-radius: var(--hx-radius-full); background: color-mix(in srgb, var(--hx-surface) 55%, transparent); color: var(--hx-text); opacity: 0; transition: opacity 120ms ease; pointer-events: none; }
+.hx-avatar-picker__preview:is(:hover, :focus-visible):not(:disabled) .hx-avatar-picker__edit { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .hx-avatar-picker__edit { transition: none; } }
+.hx-avatar-picker__controls { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); }
+.hx-avatar-picker__button { display: inline-flex; align-items: center; padding: var(--hx-inset-sm) var(--hx-inset-md); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); color: var(--hx-text); font: inherit; cursor: pointer; }
+.hx-avatar-picker__button:disabled { opacity: 0.6; cursor: not-allowed; }
+.hx-avatar-picker__button:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: var(--hx-border-focus); }
+.hx-avatar-picker__message { grid-column: 1 / -1; margin: 0; color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-avatar-picker__message[role="alert"] { color: var(--hx-danger); }

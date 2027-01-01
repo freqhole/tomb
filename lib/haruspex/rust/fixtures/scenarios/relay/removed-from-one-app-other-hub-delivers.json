@@ -1,0 +1,22 @@
+{
+  "name": "removed-from-one-app-other-hub-delivers",
+  "cast": ["nancy", "sluggo", "rollo", "irma"],
+  "use": ["nancy-joins-garden-on-rollo", "nancy-joins-orchard-on-irma", "sluggo-and-rollo-are-friends", "sluggo-and-irma-are-friends"],
+  "peers": {
+    "nancy": { "disclosedApps": ["garden", "orchard"] },
+    "sluggo": { "disclosedApps": ["garden", "orchard"], "apps": { "garden": { "name": "garden", "relay": "rollo" }, "orchard": { "name": "orchard", "relay": "irma" } } }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "removeMember", "args": { "app": "garden", "member": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "target": "sluggo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:mls", "suite": "mls-1", "payload": "YQ", "app": "garden" } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "refused", "reason": "not_a_member" } } },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "offline": "nancy" },
+    { "online": "sluggo" },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } }
+  ]
+}

@@ -1,0 +1,30 @@
+[
+  {
+    "request": { "method": "snapshot", "params": {} },
+    "reply": { "ok": false, "error": { "code": "not_ready", "message": "no peer is ready" } }
+  },
+  {
+    "request": { "method": "bootstrap_state", "params": {} },
+    "reply": { "ok": true, "value": { "phase": "empty", "capabilities": { "connectExisting": true, "restore": false } } }
+  },
+  {
+    "request": { "method": "bootstrap_confirm_link", "params": { "offer": "stale", "accepted": true } },
+    "reply": { "ok": false, "error": { "code": "busy", "message": "bootstrap is busy" } }
+  },
+  {
+    "request": { "method": "bootstrap_create_identity", "params": { "name": " " } },
+    "reply": { "ok": false, "error": { "code": "invalid_profile", "message": "display_name_required", "field": "name" } }
+  },
+  {
+    "request": { "method": "bootstrap_cancel", "params": {} },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "bootstrap_create_identity", "params": { "name": "nancy" } },
+    "reply": { "ok": true, "value": null }
+  },
+  {
+    "request": { "method": "bootstrap_state", "params": {} },
+    "reply": { "ok": true, "value": { "phase": "ready", "capabilities": { "connectExisting": true, "restore": false } } }
+  }
+]

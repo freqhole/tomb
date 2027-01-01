@@ -1,0 +1,7 @@
+{
+  "name": "routine strong operation after strong credential",
+  "strong_required": true,
+  "signer_class": "routine",
+  "operation": "rotate_key",
+  "expected": "strong_assertion_required"
+}

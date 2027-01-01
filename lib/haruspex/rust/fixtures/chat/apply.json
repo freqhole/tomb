@@ -1,0 +1,176 @@
+[
+  {
+    "name": "react-add-remove",
+    "target": "7c190a4ce05ec275d0cb30efdeeff993",
+    "start": [],
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000001", "at": 1, "key": "like", "on": true },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000002", "at": 2, "key": "like", "on": false }
+    ],
+    "expect": { "reactions": [], "registers": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000002", "at": 2, "key": "like", "on": false }
+    ] }
+  },
+  {
+    "name": "react-clock-beats-nonce",
+    "target": "7c190a4ce05ec275d0cb30efdeeff993",
+    "start": [],
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000002", "at": 1, "key": "like", "on": false },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000001", "at": 2, "key": "like", "on": true }
+    ],
+    "expect": { "reactions": [
+      { "key": "like", "by": ["ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d"] }
+    ], "registers": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000001", "at": 2, "key": "like", "on": true }
+    ] }
+  },
+  {
+    "name": "react-sibling-tie",
+    "target": "7c190a4ce05ec275d0cb30efdeeff993",
+    "start": [],
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000002", "at": 3, "key": "like", "on": true },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000003", "at": 3, "key": "like", "on": false },
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "nonce": "00000000000000000000000000000004", "at": 1, "key": "like", "on": true }
+    ],
+    "expect": { "reactions": [
+      { "key": "like", "by": ["ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d"] }
+    ], "registers": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000003", "at": 3, "key": "like", "on": false },
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "nonce": "00000000000000000000000000000004", "at": 1, "key": "like", "on": true }
+    ] }
+  },
+  {
+    "name": "react-two-senders",
+    "target": "7c190a4ce05ec275d0cb30efdeeff993",
+    "start": [],
+    "events": [
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "nonce": "00000000000000000000000000000004", "at": 1, "key": "like", "on": true },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000002", "at": 1, "key": "like", "on": true }
+    ],
+    "expect": { "reactions": [
+      { "key": "like", "by": [
+        "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+        "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d"
+      ] }
+    ], "registers": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "nonce": "00000000000000000000000000000002", "at": 1, "key": "like", "on": true },
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "nonce": "00000000000000000000000000000004", "at": 1, "key": "like", "on": true }
+    ] }
+  },
+  {
+    "name": "reply-parent-arrives",
+    "start": [],
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 1, "text": "parent" } },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000002", "at": 2, "text": "reply", "reply": { "to": "7c190a4ce05ec275d0cb30efdeeff993", "quote": "untrusted" } } }
+    ],
+    "expect": { "reply": { "to": "7c190a4ce05ec275d0cb30efdeeff993", "state": "held" }, "quotes": {} }
+  },
+  {
+    "name": "reply-parent-arrives-without-quote",
+    "start": [],
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 1, "text": "parent" } },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000002", "at": 2, "text": "reply", "reply": { "to": "7c190a4ce05ec275d0cb30efdeeff993" } } }
+    ],
+    "expect": { "reply": { "to": "7c190a4ce05ec275d0cb30efdeeff993", "state": "held" }, "quotes": {} }
+  },
+  {
+    "name": "reply-parent-missing",
+    "start": [],
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000002", "at": 2, "text": "reply", "reply": { "to": "7c190a4ce05ec275d0cb30efdeeff993", "quote": "untrusted" } } }
+    ],
+    "expect": { "reply": { "to": "7c190a4ce05ec275d0cb30efdeeff993", "state": "missing", "quote": "untrusted" }, "quotes": { "1580120cd403405564d4dd0ff4e3b572": "untrusted" } }
+  },
+  {
+    "name": "edit-revision-converges",
+    "thread": "thread",
+    "start": { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 1, "text": "original" } },
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "edit", "nonce": "00000000000000000000000000000002", "at": 100, "of": "00000000000000000000000000000001", "rev": 1, "text": "first edit" } },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "edit", "nonce": "00000000000000000000000000000003", "at": 101, "of": "00000000000000000000000000000001", "rev": 2, "text": "second edit" } },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "edit", "nonce": "00000000000000000000000000000004", "at": 101, "of": "00000000000000000000000000000001", "rev": 2, "text": "tie winner" } }
+    ],
+    "expect": { "text": "tie winner", "edited": { "at": 101, "count": 2 }, "deleted": null }
+  },
+  {
+    "name": "edit-own-sibling",
+    "thread": "thread",
+    "start": { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "body": { "v": 2, "kind": "text", "nonce": "0000000000000000000000000000000d", "at": 1, "text": "sibling original" } },
+    "events": [
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "thread": "thread", "body": { "v": 2, "kind": "edit", "nonce": "0000000000000000000000000000000e", "at": 100, "of": "0000000000000000000000000000000d", "rev": 1, "text": "sibling edit" } }
+    ],
+    "expect": { "text": "sibling edit", "edited": { "at": 100, "count": 1 }, "deleted": null }
+  },
+  {
+    "name": "edit-forged-sender",
+    "thread": "thread",
+    "start": { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 1, "text": "original" } },
+    "events": [
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "thread": "thread", "body": { "v": 2, "kind": "edit", "nonce": "00000000000000000000000000000005", "at": 100, "of": "00000000000000000000000000000001", "rev": 1, "text": "forged" } }
+    ],
+    "expect": { "text": "original", "edited": null, "deleted": null }
+  },
+  {
+    "name": "edit-wrong-thread",
+    "thread": "thread",
+    "start": { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 1, "text": "original" } },
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "other", "body": { "v": 2, "kind": "edit", "nonce": "00000000000000000000000000000006", "at": 100, "of": "00000000000000000000000000000001", "rev": 1, "text": "wrong thread" } }
+    ],
+    "expect": { "text": "original", "edited": null, "deleted": null }
+  },
+  {
+    "name": "edit-revision-eleven-dropped",
+    "thread": "thread",
+    "start": { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 1, "text": "original" } },
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "edit", "nonce": "00000000000000000000000000000007", "at": 100, "of": "00000000000000000000000000000001", "rev": 11, "text": "over cap" } }
+    ],
+    "expect": { "text": "original", "edited": null, "deleted": null }
+  },
+  {
+    "name": "delete-edit-is-absorbing",
+    "thread": "thread",
+    "start": { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 1, "text": "original" } },
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "edit", "nonce": "00000000000000000000000000000008", "at": 110, "of": "00000000000000000000000000000001", "rev": 1, "text": "must disappear" } },
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "thread": "thread", "body": { "v": 2, "kind": "react", "nonce": "0000000000000000000000000000000b", "at": 115, "to": "7c190a4ce05ec275d0cb30efdeeff993", "key": "like", "on": true } },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "delete", "nonce": "00000000000000000000000000000009", "at": 120, "of": "00000000000000000000000000000001" } }
+    ],
+    "expect": { "text": "", "edited": null, "deleted": { "at": 120, "scope": "everyone" } }
+  },
+  {
+    "name": "delete-before-text",
+    "thread": "thread",
+    "start": null,
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "delete", "nonce": "0000000000000000000000000000000a", "at": 130, "of": "00000000000000000000000000000001" } },
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "thread": "thread", "body": { "v": 2, "kind": "react", "nonce": "0000000000000000000000000000000c", "at": 125, "to": "7c190a4ce05ec275d0cb30efdeeff993", "key": "like", "on": true } },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 1, "text": "never persist me" } }
+    ],
+    "expect": { "text": "", "edited": null, "deleted": { "at": 130, "scope": "everyone" } }
+  },
+  {
+    "name": "read-cursor-beats-receipt-clock",
+    "thread": "thread",
+    "owner": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d",
+    "messages": [
+      { "at": 1, "id": "00000000000000000000000000000001" },
+      { "at": 1, "id": "00000000000000000000000000000002" },
+      { "at": 2, "id": "00000000000000000000000000000003" }
+    ],
+    "events": [
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "read", "nonce": "00000000000000000000000000000005", "at": 120, "to": "00000000000000000000000000000001" } },
+      { "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d", "thread": "thread", "body": { "v": 2, "kind": "read", "nonce": "00000000000000000000000000000004", "at": 100, "to": "00000000000000000000000000000002" } },
+      { "sender": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d", "thread": "thread", "body": { "v": 2, "kind": "read", "nonce": "00000000000000000000000000000006", "at": 130, "to": "00000000000000000000000000000003" } }
+    ],
+    "expect": {
+      "readUpTo": { "at": 1, "id": "00000000000000000000000000000002" },
+      "statuses": ["read", "read", "delivered"]
+    }
+  }
+]

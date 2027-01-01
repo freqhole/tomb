@@ -1,0 +1,7 @@
+{
+  "name": "tampered assertion",
+  "operation_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+  "challenge": "base64url-different-challenge",
+  "signature": "base64url-tampered-signature",
+  "expected": "signature_invalid"
+}

@@ -304,6 +304,22 @@ queue_size_limit = 150
 max_concurrency = 0
 
 # ============================================================================
+# OPTIONAL: backups
+# before applying database migrations to an existing library, freqhole copies
+# its databases, this config file and the node identity key into a backup
+# directory, so a failed or unwanted upgrade can be undone.
+# ============================================================================
+[backup]
+# OPTIONAL: where backups are written (default: a "backups" folder inside
+# data_dir). pick a folder outside data_dir if you want backups to survive the
+# data directory being removed. existing backups are never overwritten.
+# dir = "/path/to/backups"
+# how many automatic pre-migration backups to keep, newest first.
+# -1 keeps every backup, 0 turns automatic backups off. manual backups are
+# never deleted automatically.
+keep_pre_migration = 10
+
+# ============================================================================
 # OPTIONAL: new-version update checks
 # when enabled, freqhole periodically queries the github releases api to see
 # if a newer release exists, and surfaces a dismissible notice (spume toast /
@@ -618,7 +634,11 @@ haruspex_anon_key = ""
 # gets access. set to false for more control over who can access your server.
 auto_create_users = false
 
-# OPTIONAL: role to assign auto-created users (default: "viewer")
+# OPTIONAL: role for accounts created without an explicit role: auto-created
+# peers, and any invite code, knock or request that does not name one.
+# must be one of the options below. if it is missing or not one of them (a typo,
+# say), new accounts get the least privileged role, so a mistake never grants
+# extra access. new accounts are never root by default.
 # options:
 #   - "viewer": read-only (browse, play, but no edits)
 #   - "member": standard user (upload, edit, create playlists)

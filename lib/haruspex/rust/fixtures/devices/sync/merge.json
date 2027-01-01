@@ -1,0 +1,53 @@
+[
+  {
+    "name": "deletion supersedes edit even with lower revision",
+    "now": 20,
+    "local": { "kind": "friend_edge", "record": { "id": "edge", "v": 1, "rev": 9, "updated_at": 10, "deleted_at": null, "hlc": "0000000000000010:0000000000000000:laptop", "origin": "laptop", "alias": "edited" } },
+    "remote": { "kind": "friend_edge", "record": { "id": "edge", "v": 1, "rev": 2, "updated_at": 20, "deleted_at": 20, "hlc": "0000000000000020:0000000000000000:phone", "origin": "phone", "alias": "old" } },
+    "action": "take",
+    "changes": { "rev": 9, "deleted_at": 20 }
+  },
+  {
+    "name": "older edit does not revive a tombstone",
+    "now": 20,
+    "local": { "kind": "friend_edge", "record": { "id": "edge", "v": 1, "rev": 9, "updated_at": 20, "deleted_at": 20, "hlc": "0000000000000020:0000000000000000:phone", "origin": "phone" } },
+    "remote": { "kind": "friend_edge", "record": { "id": "edge", "v": 1, "rev": 3, "updated_at": 10, "deleted_at": null, "hlc": "0000000000000010:0000000000000000:laptop", "origin": "laptop" } },
+    "action": "keep"
+  },
+  {
+    "name": "later edit revives a tombstone",
+    "now": 30,
+    "local": { "kind": "friend_edge", "record": { "id": "edge", "v": 1, "rev": 9, "updated_at": 20, "deleted_at": 20, "hlc": "0000000000000020:0000000000000000:phone", "origin": "phone" } },
+    "remote": { "kind": "friend_edge", "record": { "id": "edge", "v": 1, "rev": 2, "updated_at": 30, "deleted_at": null, "hlc": "0000000000000030:0000000000000000:laptop", "origin": "laptop" } },
+    "action": "take",
+    "changes": { "rev": 9, "deleted_at": null }
+  },
+  {
+    "name": "different profile fields merge even when envelope loses",
+    "now": 30,
+    "local": { "kind": "own_profile", "record": { "id": "profile", "v": 1, "rev": 3, "updated_at": 30, "deleted_at": null, "hlc": "0000000000000030:0000000000000000:phone", "origin": "phone", "name": "new name", "bio": "old bio", "field_hlc": { "name": "0000000000000030:0000000000000000:phone", "bio": "0000000000000010:0000000000000000:phone" } } },
+    "remote": { "kind": "own_profile", "record": { "id": "profile", "v": 1, "rev": 5, "updated_at": 20, "deleted_at": null, "hlc": "0000000000000020:0000000000000000:laptop", "origin": "laptop", "name": "old name", "bio": "new bio", "field_hlc": { "name": "0000000000000010:0000000000000000:laptop", "bio": "0000000000000020:0000000000000000:laptop" } } },
+    "action": "merge",
+    "changes": { "name": "new name", "bio": "new bio", "rev": 5, "origin": "phone", "field_hlc": { "name": "0000000000000030:0000000000000000:phone", "bio": "0000000000000020:0000000000000000:laptop" } },
+    "notices": [{ "id":"[\"own_profile\",\"profile\",\"bio\",\"0000000000000020:0000000000000000:laptop\"]", "kind":"own_profile", "recordId":"profile", "field":"bio", "previous":"old bio", "next":"new bio", "origin":"laptop", "at":30 }]
+  },
+  {
+    "name": "out-of-range record is not applied",
+    "now": 20,
+    "remote": { "kind": "friend_edge", "record": { "id": "edge", "v": 1, "rev": 1, "updated_at": 172800020, "deleted_at": null, "hlc": "0000000172800020:0000000000000000:phone", "origin": "phone" } },
+    "action": "ignore",
+    "ahead": 172800000
+  },
+  {
+    "name": "the same record is accepted when within range",
+    "now": 86400020,
+    "remote": { "kind": "friend_edge", "record": { "id": "edge", "v": 1, "rev": 1, "updated_at": 172800020, "deleted_at": null, "hlc": "0000000172800020:0000000000000000:phone", "origin": "phone" } },
+    "action": "take"
+  },
+  {
+    "name": "unknown kind is ignored",
+    "now": 20,
+    "remote": { "kind": "presence", "record": { "id": "device" } },
+    "action": "ignore"
+  }
+]

@@ -1,0 +1,89 @@
+[
+  {
+    "name": "first matching rule",
+    "rules": [
+      { "when": { "type": "is_friend" }, "then": "accept" },
+      { "when": { "type": "has_outbound_request" }, "then": "reject" }
+    ],
+    "facts": { "is_friend": true, "has_outbound_request": true },
+    "expected": { "action": "accept", "matched_rule_index": 0 }
+  },
+  {
+    "name": "blocked overrides positive facts",
+    "rules": [{ "when": { "type": "is_friend" }, "then": "accept" }],
+    "facts": { "is_friend": true, "friend_status": "blocked" },
+    "expected": { "blocked": true }
+  },
+  {
+    "name": "unmatched defaults to pending",
+    "rules": [{ "when": { "type": "known_identity" }, "then": "accept" }],
+    "facts": {},
+    "expected": { "action": "pending", "matched_rule_index": null }
+  },
+  {
+    "name": "friend status matches",
+    "rules": [{ "when": { "type": "friend_status_is", "status": "allowed" }, "then": "accept" }],
+    "facts": { "friend_status": "allowed" },
+    "expected": { "action": "accept", "matched_rule_index": 0 }
+  },
+  {
+    "name": "trusted voucher matches",
+    "rules": [{ "when": { "type": "vouched_by", "source": "hub" }, "then": "reject" }],
+    "facts": { "vouched_sources": ["hub"] },
+    "expected": { "action": "reject", "matched_rule_index": 0 }
+  },
+  {
+    "name": "role hierarchy matches",
+    "rules": [{
+      "when": { "type": "has_access_elsewhere", "service": "music", "min_role": "member" },
+      "then": "accept"
+    }],
+    "facts": { "access": [{ "service": "music", "role": "admin" }] },
+    "expected": { "action": "accept", "matched_rule_index": 0 }
+  },
+  {
+    "name": "wrong service does not match",
+    "rules": [{
+      "when": { "type": "has_access_elsewhere", "service": "music", "min_role": "member" },
+      "then": "accept"
+    }],
+    "facts": { "access": [{ "service": "other", "role": "root" }] },
+    "expected": { "action": "pending", "matched_rule_index": null }
+  },
+  {
+    "name": "relay type matches",
+    "rules": [{ "when": { "type": "relayed_by", "kind": "hub" }, "then": "ignore" }],
+    "facts": { "relayed_by": "hub" },
+    "expected": { "action": "ignore", "matched_rule_index": 0 }
+  },
+  {
+    "name": "invite fact matches",
+    "rules": [{ "when": { "type": "valid_invite_code" }, "then": "accept" }],
+    "facts": { "valid_invite_code": true },
+    "expected": { "action": "accept", "matched_rule_index": 0 }
+  },
+  {
+    "name": "unknown condition fails closed",
+    "rules": [{ "when": { "type": "future" }, "then": "accept" }],
+    "facts": {},
+    "expected": { "error": true }
+  },
+  {
+    "name": "unknown condition field fails closed",
+    "rules": [{ "when": { "type": "is_friend", "future_requirement": true }, "then": "accept" }],
+    "facts": { "is_friend": true },
+    "expected": { "error": true }
+  },
+  {
+    "name": "unknown rule field fails closed",
+    "rules": [{ "when": { "type": "is_friend" }, "then": "accept", "future_requirement": true }],
+    "facts": { "is_friend": true },
+    "expected": { "error": true }
+  },
+  {
+    "name": "empty fact service fails closed",
+    "rules": [{ "when": { "type": "is_friend" }, "then": "accept" }],
+    "facts": { "is_friend": true, "access": [{ "service": "", "role": "member" }] },
+    "expected": { "error": true }
+  }
+]

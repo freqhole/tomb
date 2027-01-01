@@ -1,0 +1,8 @@
+{
+  "name": "create-with-settings-writes-them",
+  "steps": [
+    { "do": "open", "result": "ok" },
+    { "do": "create", "input": { "name": "sluggo", "settings": { "reachability": "open", "presenceAudience": "everyone", "requests": "not_allowed" } }, "result": "ok" },
+    { "expect": { "phase": "ready", "generates": 1, "writes": 1, "starts": 1, "stored": true, "reachability": "open", "presenceAudience": "everyone", "requests": "not_allowed", "sameIdentity": true } }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+    "description": "relay negotiation uses the lower supported version",
+    "input": {
+        "v": 1,
+        "type": "hello",
+        "nodeId": "node-abc",
+        "capabilities": {
+            "browse": "knock",
+            "features": {
+                "relay": 3
+            }
+        }
+    },
+    "expect": {
+        "kind": "core",
+        "message": {
+            "v": 1,
+            "type": "hello",
+            "nodeId": "node-abc",
+            "capabilities": {
+                "browse": "knock",
+                "features": {
+                    "relay": 3
+                }
+            }
+        },
+        "agreedRelay": 1
+    }
+}

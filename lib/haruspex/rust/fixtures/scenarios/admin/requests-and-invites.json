@@ -1,0 +1,34 @@
+{
+  "name": "requests-and-invites",
+  "resource": { "kind": "hub", "id": "host" },
+  "app": {
+    "resource": { "kind": "app", "id": "wall" },
+    "now": 2000,
+    "expiresAt": 4000,
+    "requests": [
+      { "id": "candidate", "status": "pending", "createdAt": 1000 },
+      { "id": "ignore", "status": "pending", "createdAt": 1000 }
+    ]
+  },
+  "members": [{ "id": "agnes", "role": "admin" }],
+  "requests": [
+    { "id": "candidate", "status": "pending", "createdAt": 1000 },
+    { "id": "later", "status": "pending", "createdAt": 3000 },
+    { "id": "resolved", "status": "rejected", "createdAt": 1000 }
+  ],
+  "invites": [
+    { "code": "moss-ink-lamp", "type": "invite" },
+    { "code": "privileged-invite", "type": "invite", "role": "admin" },
+    { "code": "private-account-link", "type": "account-link" },
+    { "code": "already-expired", "type": "invite", "expiresAt": 1000 }
+  ],
+  "expected": {
+    "bulkBefore": 3000,
+    "bulkRequests": ["candidate"],
+    "visibleInvites": ["moss-ink-lamp", "privileged-invite", "already-expired"],
+    "activeInvites": ["moss-ink-lamp", "privileged-invite"],
+    "persistentIgnore": "not_implemented",
+    "grantExpiry": "not_implemented",
+    "adminInvite": "strong_required"
+  }
+}

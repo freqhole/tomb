@@ -1,0 +1,37 @@
+[
+  {
+    "group": "group-a",
+    "preview": { "group": "group-a", "resources": [{ "app": "skein", "resource": "canvas-a", "role": "member" }], "max_role": "member" },
+    "requires_strong": false
+  },
+  {
+    "group": "group-a",
+    "preview": { "group": "group-a", "resources": [{ "app": "skein", "resource": "canvas-a", "role": "admin" }], "max_role": "admin" },
+    "requires_strong": true
+  },
+  {
+    "group": "group-a",
+    "preview": { "group": "other", "resources": [], "max_role": "viewer" },
+    "error": true
+  },
+  {
+    "group": "group-a",
+    "preview": { "group": "group-a", "resources": [{ "app": "skein", "resource": "canvas-a", "role": "admin" }], "max_role": "member" },
+    "error": true
+  },
+  {
+    "group": "group-a",
+    "preview": { "group": "group-a", "resources": [], "max_role": "root" },
+    "error": true
+  },
+  {
+    "group": "group-a",
+    "preview": { "group": "group-a", "resources": [{ "app": "", "resource": "canvas-a", "role": "viewer" }], "max_role": "viewer" },
+    "error": true
+  },
+  {
+    "group": "group-a",
+    "preview": { "group": "group-a", "resources": [{ "app": "skein", "resource": "canvas-a", "role": "unknown" }], "max_role": "member" },
+    "error": true
+  }
+]

@@ -1,0 +1,19 @@
+{
+  "draft": {
+    "appId": "radio",
+    "summary": { "title": "record swap playlist" },
+    "payloadRef": { "target": "app", "url": "radio://playlist/record-swap" }
+  },
+  "receive": {
+    "sourceItemId": "record-swap",
+    "ttlMs": 60000,
+    "states": ["unread", "read", "dismissed", "read"]
+  },
+  "send": {
+    "noWire": "unreachable",
+    "shareLimit": 1,
+    "tooMany": "limit_reached",
+    "groupUnavailable": "group_unavailable",
+    "stranger": "not_a_friend"
+  }
+}

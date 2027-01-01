@@ -1,0 +1,18 @@
+[
+  { "name": "identity key without history", "history": "none", "peer": "main", "device": "main", "allowed": true },
+  { "name": "identity key with active history", "history": "active", "peer": "main", "device": "main", "allowed": true },
+  { "name": "stranger cannot collect another identity", "history": "none", "peer": "main", "device": "other", "allowed": false },
+  { "name": "unproven secondary cannot claim identity", "history": "none", "peer": "main", "device": "phone", "allowed": false },
+  { "name": "active secondary collects for identity", "history": "active", "peer": "main", "device": "phone", "allowed": true },
+  { "name": "secondary cannot claim its own identity", "history": "active", "peer": "phone", "device": "phone", "allowed": false },
+  { "name": "secondary cannot claim another identity", "history": "active", "peer": "other", "device": "phone", "allowed": false },
+  { "name": "removed identity key", "history": "removed-main", "peer": "main", "device": "main", "allowed": false },
+  { "name": "removed secondary", "history": "removed-phone", "peer": "main", "device": "phone", "allowed": false },
+  { "name": "suspended identity key", "history": "suspended", "peer": "main", "device": "main", "allowed": false },
+  { "name": "suspended secondary", "history": "suspended", "peer": "main", "device": "phone", "allowed": false },
+  { "name": "secondary collects with carried history", "history": "none", "carried": "active", "peer": "main", "device": "phone", "allowed": true },
+  { "name": "carried history cannot undo a held removal", "history": "removed-phone", "carried": "active", "peer": "main", "device": "phone", "allowed": false },
+  { "name": "carried history that removes the device", "history": "none", "carried": "removed-phone", "peer": "main", "device": "phone", "allowed": false },
+  { "name": "carried history cannot claim another identity", "history": "none", "carried": "active", "peer": "other", "device": "phone", "allowed": false },
+  { "name": "carried history does not bind another device", "history": "none", "carried": "active", "peer": "main", "device": "other", "allowed": false }
+]

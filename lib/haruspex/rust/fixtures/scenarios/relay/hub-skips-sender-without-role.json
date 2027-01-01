@@ -1,0 +1,17 @@
+{
+  "name": "hub-skips-sender-without-role",
+  "cast": ["nancy", "irma", "rollo"],
+  "use": ["nancy-joins-orchard-on-irma"],
+  "steps": [
+    { "offline": "rollo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "orchard", "target": "rollo" }] } },
+    { "peer": "irma", "do": "removeMember", "args": { "app": "orchard", "member": "nancy" } },
+    { "settle": true },
+    { "offline": "nancy" },
+    { "online": "rollo" },
+    { "advance": "30m" },
+    { "peer": "rollo", "expect": { "requests": { "incoming": { "$length": 0 } } } }
+  ]
+}

@@ -218,7 +218,10 @@ pub extern "C" fn augur_ios_on_resolved(
         )
     };
     let (Some(instance_name), Some(host), Some(user_data), Some(relay_url)) = decoded else {
-        tracing::warn!("augur: failed to decode resolved ios mdns peer");
+        tracing::warn!(
+            code = "augur.ios_decode_failed",
+            "failed to decode resolved ios mdns peer"
+        );
         return;
     };
     wire::deliver_resolved(

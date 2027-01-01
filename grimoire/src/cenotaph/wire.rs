@@ -17,7 +17,7 @@
 //!
 //! this module only holds portable data + pure functions - the actual
 //! iroh/tokio accept-loop lives in `super::endpoint`, and the durable
-//! trust/invite-code store is `crate::users::UserService` (not
+//! trust/invite-code store lives in the haruspex-backed `crate::users` modules (not
 //! reinvented here).
 
 use serde::{Deserialize, Serialize};
@@ -47,14 +47,15 @@ impl PeerRole {
     }
 }
 
-/// maps grimoire's 4-level role onto this protocol's 3-level `PeerRole` -
-/// `Root` has no direct equivalent, so it's treated as `Admin` (the
-/// closest/highest level here).
-pub fn user_role_to_peer_role(role: crate::users::UserRole) -> PeerRole {
+/// maps grimoire's role onto this protocol's 3-level `PeerRole` - `Root` has
+/// no direct equivalent, so it's treated as `Admin` (the closest/highest level
+/// here). `Blocked` is not access and has no peer role.
+pub fn user_role_to_peer_role(role: crate::users::UserRole) -> Option<PeerRole> {
     match role {
-        crate::users::UserRole::Root | crate::users::UserRole::Admin => PeerRole::Admin,
-        crate::users::UserRole::Member => PeerRole::Member,
-        crate::users::UserRole::Viewer => PeerRole::Viewer,
+        crate::users::UserRole::Root | crate::users::UserRole::Admin => Some(PeerRole::Admin),
+        crate::users::UserRole::Member => Some(PeerRole::Member),
+        crate::users::UserRole::Viewer => Some(PeerRole::Viewer),
+        crate::users::UserRole::Blocked => None,
     }
 }
 

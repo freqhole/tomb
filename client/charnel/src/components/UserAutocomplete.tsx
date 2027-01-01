@@ -28,6 +28,8 @@ interface UserAutocompleteProps {
   disabled?: boolean;
   /** default role for new users */
   defaultRole?: string;
+  /** require a click on an existing user before selecting it */
+  requireExplicitSelection?: boolean;
 }
 
 export function UserAutocomplete(props: UserAutocompleteProps) {
@@ -50,6 +52,10 @@ export function UserAutocomplete(props: UserAutocompleteProps) {
     const initial = props.initialValue;
     if (initial !== undefined) {
       setInputValue(initial);
+      if (props.requireExplicitSelection) {
+        setSelectedUser(null);
+        return;
+      }
       // check if this matches an existing user
       const match = users().find((u) => u.username.toLowerCase() === initial.toLowerCase());
       if (match) {
@@ -110,7 +116,7 @@ export function UserAutocomplete(props: UserAutocompleteProps) {
     // check for exact match
     const match = users().find((u) => u.username.toLowerCase() === value.toLowerCase().trim());
 
-    if (match) {
+    if (match && !props.requireExplicitSelection) {
       setSelectedUser(match);
       props.onSelect({
         id: match.id,

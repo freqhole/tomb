@@ -1,0 +1,13 @@
+{
+  "name": "valid p256 assertion",
+  "rp_id": "freqhole.net",
+  "challenge": "base64url-challenge",
+  "authenticator_data": "base64url-authenticator-data",
+  "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiYmFzZTY0dXJsLWNoYWxsZW5nZSIsIm9yaWdpbiI6Imh0dHBzOi8vZnJlcWhvbGUubmV0In0",
+  "signature": "base64url-p256-signature",
+  "signature_suite": {"id":"p256-v1","version":1},
+  "credential_kind": "passkey",
+  "counter": 0,
+  "uv": true,
+  "expected": "accepted"
+}

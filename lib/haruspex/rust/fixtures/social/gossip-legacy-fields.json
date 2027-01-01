@@ -1,0 +1,10 @@
+{
+  "request": {
+    "future": { "v": 2, "nested": [true, null] },
+    "__proto__": { "retained": true }
+  },
+  "outcome": {
+    "future": { "kept": true },
+    "fromUsername": "future origin"
+  }
+}

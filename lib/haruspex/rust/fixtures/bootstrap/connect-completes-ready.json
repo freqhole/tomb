@@ -1,0 +1,10 @@
+{
+  "name": "connect-completes-ready",
+  "steps": [
+    { "do": "open", "result": "ok" },
+    { "do": "connect", "result": "ok" },
+    { "expect": { "phase": "linking", "offer": true, "writes": 0, "stored": false } },
+    { "do": "completeLink", "result": "ok" },
+    { "expect": { "phase": "ready", "offer": false, "generates": 1, "writes": 1, "stored": true, "name": "nancy", "sameIdentity": true, "ops": ["genesis", "add_key"] } }
+  ]
+}

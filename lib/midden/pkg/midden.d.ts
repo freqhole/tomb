@@ -19,14 +19,8 @@ export type ReadableStreamType = "bytes";
  * and write operations can proceed concurrently (safe because WASM is
  * single-threaded).
  *
- * also holds the parent `Connection` handle, purely to keep the QUIC
- * connection alive for as long as this stream is alive: iroh/quinn tears
- * a connection down once its last `Connection` handle is dropped, and
- * neither `accept()` nor `open_bi()` keep any other handle around after
- * handing a `BiStream` to JS. without this field, the connection was
- * dropped (and the peer's in-flight read failed with "connection lost")
- * the moment `accept()`/`open_bi()` returned - often before a response
- * written moments later on the same stream even finished flushing.
+ * holds the parent `Connection` handle so it stays alive while this stream
+ * is in use, including after an outgoing `open_bi()` returns to JS.
  */
 export class BiStream {
     private constructor();
@@ -42,6 +36,10 @@ export class BiStream {
      * finishes the send half and drops both halves.
      */
     close(): void;
+    /**
+     * closes the exact pooled outbound connection after a reply deadline.
+     */
+    close_stale(): void;
     /**
      * the remote peer's node ID (iroh public key as hex string).
      */
@@ -233,9 +231,9 @@ export class MiddenNode {
     free(): void;
     [Symbol.dispose](): void;
     /**
-     * accept the next incoming connection and bidirectional stream.
+     * accept the next incoming bidirectional stream.
      *
-     * blocks until an incoming connection arrives on any registered ALPN.
+     * blocks until an incoming stream arrives on any registered ALPN.
      * returns a BiStream with the peer's node ID and the negotiated ALPN.
      *
      * returns null (JsValue::NULL) if the endpoint has been closed.
@@ -287,7 +285,7 @@ export class MiddenNode {
      * deprecated: use `create_with_options` instead.
      *
      * `connect_timeout_ms` is an optional per-dial timeout for `open_bi`
-     * (defaults to 10s when omitted/undefined).
+     * (defaults to 30s when omitted/undefined).
      */
     static create(connect_timeout_ms?: number | null): Promise<MiddenNode>;
     /**
@@ -297,7 +295,7 @@ export class MiddenNode {
      * deprecated: use `create_with_options` instead.
      *
      * `connect_timeout_ms` is an optional per-dial timeout for `open_bi`
-     * (defaults to 10s when omitted/undefined).
+     * (defaults to 30s when omitted/undefined).
      */
     static create_from_key(key_bytes: Uint8Array | number[], connect_timeout_ms?: number | null): Promise<MiddenNode>;
     /**
@@ -309,7 +307,7 @@ export class MiddenNode {
      * the node always registers the default ALPN set plus whatever extra ALPNs are given.
      *
      * `connect_timeout_ms` is an optional per-dial timeout for `open_bi`
-     * (defaults to 10s when omitted/undefined).
+     * (defaults to 30s when omitted/undefined).
      */
     static create_with_alpns(key_bytes: Uint8Array | number[], extra_alpns: Array<any>, connect_timeout_ms?: number | null): Promise<MiddenNode>;
     /**
@@ -555,6 +553,10 @@ export class MiddenNode {
      * store this in IndexedDB to maintain the same identity across sessions
      */
     secret_key(): Uint8Array;
+    /**
+     * closes the endpoint and waits for peers to receive the close notification.
+     */
+    shutdown(): Promise<void>;
     /**
      * start a background accept loop that handles incoming iroh-blobs connections.
      *

@@ -1,0 +1,20 @@
+{
+  "name": "unanswered-requests-do-not-block-group-invites",
+  "cast": ["nancy", "sluggo", "fritzi", "irma"],
+  "peers": { "nancy": { "limits": { "outboxPending": 2 } } },
+  "steps": [
+    { "peer": "irma", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "irma" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "fritzi", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "irma" } },
+    { "settle": true },
+    { "peer": "irma", "expect": { "groups": { "invites": [{ "name": "garden club", "owner": "nancy" }] } } }
+  ]
+}

@@ -1,0 +1,26 @@
+[package]
+name = "hello-tauri"
+version.workspace = true
+edition.workspace = true
+
+# the macos menu bar shows the executable's name, and `cargo tauri dev` runs it unrenamed.
+[[bin]]
+name = "haruspex"
+path = "src/main.rs"
+doc = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+async-trait = { workspace = true }
+getrandom = { workspace = true }
+haruspex = { path = "../../../rust", features = ["augur", "backup", "seal"] }
+iroh = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true, features = ["sqlite"] }
+tauri = { version = "2.13.0", features = [] }
+tauri-plugin-notification = "2"
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tokio = { workspace = true }

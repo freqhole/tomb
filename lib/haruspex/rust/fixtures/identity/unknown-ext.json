@@ -1,0 +1,6 @@
+{
+  "name": "unknown ext",
+  "before": {"v":1,"ext":{"future.app":{"v":2,"opaque":"preserved"}}},
+  "after": {"v":1,"ext":{"future.app":{"v":2,"opaque":"preserved"}}},
+  "expected": "preserved"
+}

@@ -2,6 +2,7 @@ import { createSignal } from "solid-js";
 import { decodeShareToken, encodeShareToken } from "../../../utils/permalink";
 import { initAppDB } from "./db";
 import { STORE_SHARED_ITEMS, type SharedItemEntry } from "./types";
+import { extractNodeIdStrict } from "../remotes/peerAddr";
 
 const [sharedItems, setSharedItems] = createSignal<SharedItemEntry[]>([]);
 
@@ -12,7 +13,7 @@ function dedupeKeyFromPayload(payload: ReturnType<typeof decodeShareToken>): str
     payload.k,
     payload.i,
     payload.p ?? "",
-    payload.s.n ?? "",
+    payload.s.n ? extractNodeIdStrict(payload.s.n) ?? payload.s.n : "",
     payload.s.h ?? "",
   ].join("|");
 }

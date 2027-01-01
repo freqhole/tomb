@@ -1,0 +1,13 @@
+{
+  "name": "rate-limit-drops-flood",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "probe", "args": { "to": "sluggo", "message": "hello", "frames": 25 } },
+    { "peer": "nancy", "expect": { "probe": { "replies": 20, "closed": 5 } } },
+    { "peer": "sluggo", "expect": { "findings": ["reachability_dropped"] } },
+    { "peer": "sluggo", "expect": { "findings": { "$length": 1 } } },
+    { "advance": "1m" },
+    { "peer": "nancy", "do": "probe", "args": { "to": "sluggo", "message": "hello" } },
+    { "peer": "nancy", "expect": { "probe": { "replies": 1, "closed": 0 } } }
+  ]
+}

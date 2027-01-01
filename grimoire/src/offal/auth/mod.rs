@@ -31,12 +31,6 @@ pub async fn dispatch(
         "/api/auth/api-key/status" => Some(users::api_key_status(caller, body.clone()).await),
         "/api/auth/invite" => Some(users::redeem_invite(caller, body.clone()).await),
 
-        // admin user management (these aren't in routes.ts yet but keep for CLI)
-        "/api/auth/users/list" => Some(users::list(caller, body.clone()).await),
-        "/api/auth/users/create" => Some(users::create(caller, body.clone()).await),
-        "/api/auth/users/update" => Some(users::update(caller, body.clone()).await),
-        "/api/auth/users/delete" => Some(users::delete(caller, body.clone()).await),
-
         // webauthn over p2p transport (sqlite challenge store, no session cookie needed)
         "/api/auth/webauthn/register/start" => {
             Some(webauthn_p2p::register_start(caller, body.clone()).await)
@@ -72,7 +66,7 @@ pub async fn dispatch(
             Some(users::revoke_own_invite(caller, body.clone()).await)
         }
         "/api/auth/profile/passkey-name" => {
-            Some(users::update_passkey_name(caller, body.clone()).await)
+            Some(webauthn_p2p::update_passkey_name(caller, body.clone()).await)
         }
 
         _ => None,

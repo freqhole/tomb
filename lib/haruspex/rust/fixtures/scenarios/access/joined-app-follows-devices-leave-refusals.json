@@ -1,0 +1,27 @@
+{
+  "name": "joined-app-follows-devices-leave-refusals",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "peers": {
+    "nancy": {
+      "knows": ["sluggo", "fritzi"],
+      "resourcePolicies": {"wall": {"v": 1, "knock": "anyone", "memberInvites": false}}
+    }
+  },
+  "use": ["sluggo-has-a-phone"],
+  "steps": [
+    {"peer":"nancy","do":"createInvite","args":{"app":"wall","code":"wall-for-sluggo-01"}},
+    {"peer":"sluggo","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-for-sluggo-01","result":"joined"}},
+    {"peer":"fritzi","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-for-sluggo-01","result":"joined"}},
+    {"settle":true},
+    {"peer":"sluggo","expect":{"access":{"joinedApps":[{"authority":"nancy","app":"wall"}]}}},
+    {"peer":"sluggo.phone","expect":{"access":{"joinedApps":[{"authority":"nancy","app":"wall"}]}}},
+    {"peer":"sluggo.phone","do":"leaveApp","args":{"at":"nancy","app":"garden","refused":{"detail":"app is not joined at this authority"}}},
+    {"offline":"nancy"},
+    {"peer":"sluggo.phone","do":"leaveApp","args":{"at":"nancy","app":"wall","refused":{"detail":"app authority is unreachable"}}},
+    {"online":"nancy"},
+    {"peer":"sluggo.phone","expect":{"access":{"joinedApps":[{"authority":"nancy","app":"wall"}]}}},
+    {"peer":"sluggo.phone","do":"checkAccess","args":{"at":"nancy","app":"wall","result":"granted"}},
+    {"peer":"fritzi","do":"checkAccess","args":{"at":"nancy","app":"wall","result":"granted"}},
+    {"peer":"fritzi","expect":{"access":{"joinedApps":[{"authority":"nancy","app":"wall"}]},"friends":{"$length":0}}}
+  ]
+}

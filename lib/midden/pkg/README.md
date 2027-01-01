@@ -42,6 +42,8 @@ Makefile           build targets
 `pkg/` is checked into git: rebuild it whenever Rust source or dependencies change or
 consumers won't see the change. midden has its own `Cargo.lock`, separate from the root
 workspace; update both dependency graphs when upgrading shared crates such as iroh.
+`make bump-version` updates both Cargo lockfiles and the checked-in `pkg/` version
+metadata; rebuild `pkg/` when its wasm output needs to change.
 
 ## getting started
 

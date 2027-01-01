@@ -4,6 +4,7 @@ import {
   getPendingRemoteByPeerAddr,
 } from "../../app/services/storage/db";
 import { debug } from "../../utils/logger";
+import { extractNodeIdStrict } from "../../app/services/remotes/peerAddr";
 
 export interface StartSharedRadioStationOptions {
   nodeId: string;
@@ -39,8 +40,8 @@ export async function ensurePendingRemoteForNode(nodeId: string): Promise<void> 
 }
 
 export async function startSharedRadioStation(opts: StartSharedRadioStationOptions): Promise<void> {
-  const nodeId = opts.nodeId.trim();
-  if (!nodeId) return;
+  const nodeId = extractNodeIdStrict(opts.nodeId);
+  if (!nodeId) throw new Error("share source is not an iroh node id");
 
   await ensurePendingRemoteForNode(nodeId);
 

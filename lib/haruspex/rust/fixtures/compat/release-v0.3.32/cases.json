@@ -1,0 +1,102 @@
+[
+  {
+    "name": "gossip-digest",
+    "source": "v0.3.32@174d6f72b1cacc40d1b570fac9d2b840ccf2e0d3:lib/haruspex/rust/fixtures/protocol/gossip-digest.json",
+    "sourceSha256": "8fbd4eefa1a3a5a0facc0dd62a4519c05dfa2cee85fce2f5696cc046c2aa4d67",
+    "category": "wire",
+    "input": {
+      "v": 1,
+      "type": "gossip-digest",
+      "pendingKnocks": [
+        {
+          "knockId": "knock-1",
+          "nodeId": "node-stranger",
+          "username": "stranger",
+          "message": "let me in",
+          "scope": {
+            "kind": "browse"
+          },
+          "knockedAt": "2026-07-01T00:00:00Z"
+        }
+      ],
+      "profiles": [
+        {
+          "peerNodeId": "node-abc123",
+          "profileDocId": "doc-profile-alice",
+          "updatedAt": "2026-07-01T12:00:00Z"
+        }
+      ],
+      "appPayload": {
+        "skein": {
+          "sharedCanvasIds": [
+            "doc-canvas-1"
+          ]
+        }
+      }
+    },
+    "expect": {
+      "kind": "core",
+      "sameWire": true,
+      "rust": {
+        "v": 1,
+        "type": "gossip-digest",
+        "pendingKnocks": [
+          {
+            "knockId": "knock-1",
+            "nodeId": "node-stranger",
+            "username": "stranger",
+            "message": "let me in",
+            "scope": {
+              "kind": "browse"
+            },
+            "knockedAt": "2026-07-01T00:00:00Z"
+          }
+        ],
+        "profiles": [
+          {
+            "peerNodeId": "node-abc123",
+            "profileDocId": "doc-profile-alice",
+            "updatedAt": "2026-07-01T12:00:00Z"
+          }
+        ],
+        "appPayload": {
+          "skein": {
+            "sharedCanvasIds": [
+              "doc-canvas-1"
+            ]
+          }
+        }
+      },
+      "ts": {
+        "v": 1,
+        "type": "gossip-digest",
+        "pendingKnocks": [
+          {
+            "knockId": "knock-1",
+            "nodeId": "node-stranger",
+            "username": "stranger",
+            "message": "let me in",
+            "scope": {
+              "kind": "browse"
+            },
+            "knockedAt": "2026-07-01T00:00:00Z"
+          }
+        ],
+        "profiles": [
+          {
+            "peerNodeId": "node-abc123",
+            "profileDocId": "doc-profile-alice",
+            "updatedAt": "2026-07-01T12:00:00Z"
+          }
+        ],
+        "appPayload": {
+          "skein": {
+            "sharedCanvasIds": [
+              "doc-canvas-1"
+            ]
+          }
+        }
+      }
+    }
+  }
+]

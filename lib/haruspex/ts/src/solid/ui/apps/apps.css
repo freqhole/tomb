@@ -1,0 +1,78 @@
+.hx-app-rows { display: grid; margin: 0; padding: 0; list-style: none; min-inline-size: 0; }
+.hx-app-rows__item { min-inline-size: 0; }
+.hx-app-rows__item + .hx-app-rows__item { border-top: var(--hx-border-thin) solid var(--hx-border); }
+.hx-app-row [data-row-text] { overflow-wrap: normal; }
+.hx-app-row :is(.hx-app-row__name, .hx-app-row__detail) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hx-app-row__name { font-weight: 600; }
+.hx-app-row__shared { color: var(--hx-accent); font-size: var(--hx-type-small); }
+.hx-app-row__waiting { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-app-detail { display: grid; gap: var(--hx-gap-lg); padding: var(--hx-space-4); --hx-back-inset: var(--hx-space-4); min-inline-size: 0; container-type: inline-size; }
+.hx-app-detail__status, .hx-app-detail__empty { margin: 0; color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-app-detail__empty { list-style: none; }
+.hx-app-detail__section { display: grid; gap: var(--hx-gap-md); padding-top: var(--hx-inset-lg); border-top: var(--hx-border-thin) solid var(--hx-border); min-inline-size: 0; }
+.hx-app-detail__title { display: flex; align-items: baseline; gap: var(--hx-gap-sm); margin: 0; font-size: var(--hx-type-body); }
+/* the next section's top border already separates the last request */
+.hx-app-detail__section > .hx-request-card:last-child { border-block-end: none; }
+/* the admin part opens with the same rule as every section, under one heading; its first section drops its own rule. */
+.hx-app-detail__admin { display: grid; gap: var(--hx-gap-lg); padding-top: var(--hx-inset-lg); border-top: var(--hx-border-thin) solid var(--hx-border); min-inline-size: 0; }
+/* the same small caps heading the settings screens use, in the accent colour. */
+.hx-app-detail__admin-title { margin: 0; color: var(--hx-accent-text); font-size: var(--hx-type-small); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+/* the admin holding setting reads as plain text, not a heading. */
+.hx-app-detail__setting-label { font-weight: 400; }
+.hx-app-detail__admin-title + .hx-app-detail__section { padding-top: 0; border-top: none; }
+.hx-app-detail__panel { display: grid; gap: var(--hx-gap-md); min-inline-size: 0; padding-block-start: var(--hx-gap-sm); }
+.hx-app-detail__header-row { display: flex; align-items: center; justify-content: space-between; gap: var(--hx-gap-sm); }
+.hx-app-detail__new-invite, .hx-app-detail__ignore-all { flex: none; }
+.hx-app-detail__count { color: var(--hx-text-muted); font-size: var(--hx-type-small); font-weight: 400; white-space: nowrap; }
+.hx-app-detail__list { display: grid; margin: 0; padding: 0; list-style: none; }
+.hx-app-detail__member { display: grid; gap: var(--hx-gap-sm); min-inline-size: 0; }
+/* a member's role and remove sit at the end of their row; the role saves on change. */
+.hx-app-detail__member-controls { display: flex; align-items: center; gap: var(--hx-gap-xs); }
+.hx-app-detail__role { max-inline-size: 8rem; padding: var(--hx-gap-xs) var(--hx-inset-sm); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-raised); color: var(--hx-text); font: inherit; font-size: var(--hx-type-small); }
+/* member rows open nothing, but they are not inactive: keep their text at full strength. */
+.hx-app-detail__list .hx-app-detail__member[data-member] [data-row-trigger]:disabled ~ * { color: var(--hx-text); }
+.hx-app-detail__member + .hx-app-detail__member { border-top: var(--hx-border-thin) solid var(--hx-border); }
+.hx-app-detail__form { display: grid; gap: var(--hx-gap-md); }
+.hx-app-detail__field { display: grid; gap: var(--hx-gap-xs); min-inline-size: 0; }
+.hx-app-detail__label { color: var(--hx-text); font-size: var(--hx-font-label); }
+.hx-app-detail__textarea { box-sizing: border-box; inline-size: 100%; padding: var(--hx-inset-sm); border: var(--hx-border-thin) solid var(--hx-control-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface-inset); color: var(--hx-text); font: inherit; resize: vertical; }
+.hx-app-detail__textarea:focus-visible { outline: var(--hx-border-focus) solid var(--hx-focus); outline-offset: var(--hx-border-focus); }
+.hx-app-detail__icon { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-gap-md); }
+.hx-app-detail__icon-preview .hx-person__avatar { inline-size: 3rem; block-size: 3rem; }
+.hx-app-detail__icon-pick { position: relative; }
+.hx-app-detail__icon-pick:focus-within { outline: var(--hx-border-focus) solid var(--hx-focus); outline-offset: var(--hx-border-focus); }
+/* the picker is the button; the file input stays for keyboard and screen readers but takes no space. */
+.hx-app-detail__icon-pick input { position: absolute; inline-size: var(--hx-visually-hidden-size); block-size: var(--hx-visually-hidden-size); overflow: hidden; clip-path: inset(50%); white-space: nowrap; opacity: 0; }
+.hx-app-detail__error { margin: 0; color: var(--hx-danger); font-size: var(--hx-type-small); }
+.hx-app-detail__back { justify-self: start; }
+.hx-app-detail__top { display: flex; align-items: flex-start; gap: var(--hx-gap-md); min-inline-size: 0; }
+.hx-app-detail__top > .hx-app-detail__header { flex: 1 1 auto; min-inline-size: 0; }
+.hx-app-detail__edit { justify-self: start; margin-block-start: var(--hx-space-2); }
+.hx-app-detail__header { gap: var(--hx-space-4); }
+.hx-app-detail__header .hx-person__avatar { inline-size: 4.5rem; block-size: 4.5rem; font-size: var(--hx-type-heading); }
+@container (max-inline-size: 26rem) {
+  .hx-app-detail__header { gap: var(--hx-space-3); }
+  .hx-app-detail__header .hx-person__avatar { inline-size: 3rem; block-size: 3rem; font-size: var(--hx-font-title); }
+}
+.hx-app-detail__header h2 { font-size: var(--hx-type-heading); }
+.hx-app-detail__edit-title { margin: 0; align-self: center; font-size: var(--hx-type-heading); }
+.hx-app-detail__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--hx-gap-sm); }
+.hx-app-detail__member[data-status]:not([data-status="open"]) { color: var(--hx-text-muted); }
+
+/* invite choices sit in one even row; a narrow panel folds them into two columns rather than ragged wraps. */
+.hx-app-invite [data-hxp="radio-list"][data-layout="segmented"] [data-radio-options] { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.hx-app-invite [data-hxp="radio-list"][data-layout="segmented"] label { justify-content: center; text-align: center; }
+@container (max-inline-size: 22rem) {
+  .hx-app-invite [data-hxp="radio-list"][data-layout="segmented"] [data-radio-options] { grid-auto-flow: row; grid-template-columns: repeat(2, 1fr); }
+}
+
+/* approve sits on its own line, a primary button with a chevron that picks the role. */
+.hx-app-knock__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-gap-sm); }
+.hx-app-knock__actions > .hx-approve-as { flex: 1 1 12rem; }
+.hx-approve-as { display: flex; }
+:is(.hx-app-knock, .hx-access-approval) .hx-segmented__group { display: flex; justify-self: stretch; max-inline-size: 30rem; }
+:is(.hx-app-knock, .hx-access-approval) .hx-segmented__option { flex: 1; padding-inline: var(--hx-space-2); }
+:is(.hx-app-knock, .hx-access-approval) [data-hxp="text-field"] { max-inline-size: 30rem; }
+.hx-approve-as > :first-child { flex: 1; }
+.hx-approve-as > :not(:only-child):first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.hx-approve-as > :last-child:not(:only-child) { border-start-start-radius: 0; border-end-start-radius: 0; border-inline-start: var(--hx-border-thin) solid color-mix(in srgb, var(--hx-accent-contrast) 35%, transparent); }

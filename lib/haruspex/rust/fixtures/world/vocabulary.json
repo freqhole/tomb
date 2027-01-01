@@ -1,0 +1,192 @@
+{
+  "version": 1,
+  "commands": {
+    "/accept-next": { "args": {} },
+    "/decline-next": { "args": {} },
+    "/ignore-next": { "args": {} },
+    "/delay": {
+      "args": {
+        "type": "object",
+        "properties": { "duration": { "type": "string", "format": "scenario-duration" } },
+        "required": ["duration"],
+        "additionalProperties": false
+      }
+    },
+    "/status": {
+      "args": {
+        "type": "object",
+        "properties": { "text": { "type": "string" } },
+        "required": ["text"],
+        "additionalProperties": false
+      }
+    },
+    "/offline": {
+      "args": {
+        "type": "object",
+        "properties": { "duration": { "type": "string", "format": "scenario-duration" } },
+        "required": ["duration"],
+        "additionalProperties": false
+      }
+    },
+    "/online": { "args": {} },
+    "/paint": {
+      "args": {
+        "type": "object",
+        "properties": { "name": { "type": "string" } },
+        "required": ["name"],
+        "additionalProperties": false
+      }
+    },
+    "/share-wall": {
+      "args": {
+        "type": "object",
+        "properties": { "recipient": { "type": "string" } },
+        "additionalProperties": false
+      }
+    },
+    "/redeem-invite": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "authority": { "type": "string" },
+          "app": { "type": "string" },
+          "code": { "type": "string" }
+        },
+        "required": ["authority", "app", "code"],
+        "additionalProperties": false
+      }
+    },
+    "/ask-access": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "authority": { "type": "string" },
+          "app": { "type": "string" }
+        },
+        "required": ["authority", "app"],
+        "additionalProperties": false
+      }
+    },
+    "/approve-access": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "app": { "type": "string" },
+          "from": { "type": "string" },
+          "role": { "type": "string", "enum": ["viewer", "member"] }
+        },
+        "required": ["app", "from"],
+        "additionalProperties": false
+      }
+    },
+    "/deny-access": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "app": { "type": "string" },
+          "from": { "type": "string" }
+        },
+        "required": ["app", "from"],
+        "additionalProperties": false
+      }
+    },
+    "/invite-link": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "app": { "type": "string" },
+          "uses": { "type": "integer", "minimum": 0 },
+          "role": { "type": "string", "enum": ["viewer", "member"] }
+        },
+        "required": ["app"],
+        "additionalProperties": false
+      }
+    },
+    "/remove-member": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "app": { "type": "string" },
+          "member": { "type": "string" }
+        },
+        "required": ["app", "member"],
+        "additionalProperties": false
+      }
+    },
+    "/leave-app": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "authority": { "type": "string" },
+          "app": { "type": "string" }
+        },
+        "required": ["authority", "app"],
+        "additionalProperties": false
+      }
+    },
+    "/mode": {
+      "args": {
+        "type": "object",
+        "properties": { "mode": { "type": "string", "enum": ["reply", "noreply", "emoji", "cycle"] } },
+        "required": ["mode"],
+        "additionalProperties": false
+      }
+    },
+    "/help": { "args": {} },
+    "/reset": { "args": {} },
+    "/who": { "args": {} },
+    "/requests": { "args": {} },
+    "/approve": {
+      "args": {
+        "type": "object",
+        "properties": { "target": { "type": "string" } },
+        "required": ["target"],
+        "additionalProperties": false
+      }
+    },
+    "/decline": {
+      "args": {
+        "type": "object",
+        "properties": { "target": { "type": "string" } },
+        "required": ["target"],
+        "additionalProperties": false
+      }
+    },
+    "/send-request": {
+      "args": {
+        "type": "object",
+        "properties": { "target": { "type": "string" } },
+        "required": ["target"],
+        "additionalProperties": false
+      }
+    },
+    "/unfriend": {
+      "args": {
+        "type": "object",
+        "properties": { "target": { "type": "string" }, "keep": { "const": "keep" } },
+        "required": ["target"],
+        "additionalProperties": false
+      }
+    },
+    "/block": {
+      "args": {
+        "type": "object",
+        "properties": { "target": { "type": "string" } },
+        "required": ["target"],
+        "additionalProperties": false
+      }
+    },
+    "/state": { "args": {} },
+    "/cast": {
+      "args": {
+        "type": "object",
+        "properties": {
+          "target": { "type": "string" },
+          "command": { "type": "string" }
+        },
+        "required": ["target", "command"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

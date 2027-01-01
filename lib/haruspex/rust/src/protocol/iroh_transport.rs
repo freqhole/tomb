@@ -1,9 +1,8 @@
 //! the `iroh` feature: a thin transport shell over [`FriendzService`].
 //!
-//! every iroh-specific type (`Connection`, `ProtocolHandler`, `Endpoint`,
-//! `EndpointAddr`, `PublicKey`, `AcceptError`) lives only in this file,
-//! gated behind the `iroh` cargo feature, to keep the protocol core
-//! transport-agnostic. [`FriendzProtocolHandler::accept`] does nothing but:
+//! iroh-specific types live in the feature-gated adapters: this file for the
+//! legacy friendz handler and `peer/iroh_transport.rs` for the peer core.
+//! [`FriendzProtocolHandler::accept`] does nothing but:
 //! extract the caller's identity from the connection (`remote_id()`), read
 //! a framed message via [`super::codec`], call [`FriendzService::dispatch`]
 //! (zero iroh types in that signature), and write the response back via the
@@ -18,11 +17,14 @@ use iroh::protocol::{AcceptError, ProtocolHandler};
 use iroh::{Endpoint, EndpointAddr, PublicKey};
 
 use crate::acl::caller::Caller;
-use crate::stores::Role;
+use crate::acl::Role;
 
-use super::codec::{self, CodecError};
+use super::codec::{self, CodecError, GossipDigestSidecar};
 use super::messages::{FriendzMessage, DISCOVERY_SWEEP_MS, FRIENDZ_ALPN, HEARTBEAT_INTERVAL_MS};
-use super::service::{FriendzResponse, FriendzService};
+use super::service::{
+    serve_registered_stream, DynamicRegisteredKind, FriendzService, RegisteredRouter,
+};
+use super::RegisteredMessage;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FriendzTransportError {
@@ -39,15 +41,25 @@ pub enum FriendzTransportError {
 #[derive(Debug, Clone)]
 pub struct FriendzProtocolHandler {
     service: Arc<FriendzService>,
+    router: Arc<RegisteredRouter>,
 }
 
 impl FriendzProtocolHandler {
     pub fn new(service: Arc<FriendzService>) -> Self {
-        Self { service }
+        Self {
+            service,
+            router: Arc::new(RegisteredRouter::default()),
+        }
     }
 
     pub fn service(&self) -> &Arc<FriendzService> {
         &self.service
+    }
+
+    /// use additional registered kinds on inbound and outbound streams.
+    pub fn with_registered_router(mut self, router: Arc<RegisteredRouter>) -> Self {
+        self.router = router;
+        self
     }
 
     /// open a bi-stream to `peer` over `endpoint` and send one message.
@@ -68,6 +80,38 @@ impl FriendzProtocolHandler {
         peer: impl Into<EndpointAddr>,
         msg: &FriendzMessage,
     ) -> Result<(), FriendzTransportError> {
+        self.send_frame(endpoint, peer, codec::encode_message(msg)?)
+            .await
+    }
+
+    /// send a shipped or additional kind using this handler's registry.
+    pub async fn send_registered_message(
+        &self,
+        endpoint: &Endpoint,
+        peer: impl Into<EndpointAddr>,
+        msg: &RegisteredMessage<DynamicRegisteredKind>,
+    ) -> Result<(), FriendzTransportError> {
+        let frame = codec::encode_message_with_registry(msg, self.router.kinds())?;
+        self.send_frame(endpoint, peer, frame).await
+    }
+
+    /// send a validated raw digest without stripping unknown fields.
+    pub async fn send_gossip_digest(
+        &self,
+        endpoint: &Endpoint,
+        peer: impl Into<EndpointAddr>,
+        sidecar: &GossipDigestSidecar,
+    ) -> Result<(), FriendzTransportError> {
+        self.send_frame(endpoint, peer, codec::encode_gossip_digest(sidecar)?)
+            .await
+    }
+
+    async fn send_frame(
+        &self,
+        endpoint: &Endpoint,
+        peer: impl Into<EndpointAddr>,
+        frame: Vec<u8>,
+    ) -> Result<(), FriendzTransportError> {
         let addr = peer.into();
         let peer_node_id = addr.id.to_string();
 
@@ -80,7 +124,9 @@ impl FriendzProtocolHandler {
             .await
             .map_err(|e| FriendzTransportError::Connect(e.to_string()))?;
 
-        codec::write_message(&mut send, msg).await?;
+        tokio::io::AsyncWriteExt::write_all(&mut send, &frame)
+            .await
+            .map_err(CodecError::from)?;
         // dropping an unfinished send stream is an abrupt reset, not a
         // graceful close - finish() signals "no more data" so the peer's
         // read of what was just written actually completes.
@@ -96,7 +142,7 @@ impl FriendzProtocolHandler {
         // short timeout as a safety net) before letting the connection
         // close on drop.
         let _ = tokio::time::timeout(std::time::Duration::from_secs(5), send.stopped()).await;
-        tracing::debug!(peer = %peer_node_id, "friendz: sent message on new outbound stream");
+        tracing::debug!(peer = %peer_node_id.chars().take(8).collect::<String>(), "friendz: sent message on new outbound stream");
         Ok(())
     }
 
@@ -128,13 +174,13 @@ impl FriendzProtocolHandler {
         for peer_id in get_friend_ids() {
             let addr = match bare_addr(&peer_id) {
                 Ok(addr) => addr,
-                Err(e) => {
-                    tracing::debug!(peer = %peer_id, error = %e, "friendz: invalid friend node id");
+                Err(_) => {
+                    tracing::debug!("friendz: invalid friend node id");
                     continue;
                 }
             };
-            if let Err(e) = self.send_heartbeat_to(&endpoint, addr).await {
-                tracing::debug!(peer = %peer_id, error = %e, "friendz: initial announce failed");
+            if self.send_heartbeat_to(&endpoint, addr).await.is_err() {
+                tracing::debug!("friendz: initial announce failed");
             }
         }
 
@@ -144,17 +190,17 @@ impl FriendzProtocolHandler {
                     for peer_id in self.service.online_peers().await {
                         let addr = match bare_addr(&peer_id) {
                             Ok(addr) => addr,
-                            Err(e) => {
-                                tracing::debug!(peer = %peer_id, error = %e, "friendz: invalid friend node id");
+                            Err(_) => {
+                                tracing::debug!("friendz: invalid friend node id");
                                 continue;
                             }
                         };
-                        if let Err(e) = self.send_heartbeat_to(&endpoint, addr).await {
-                            tracing::debug!(peer = %peer_id, error = %e, "friendz: heartbeat failed");
+                        if self.send_heartbeat_to(&endpoint, addr).await.is_err() {
+                            tracing::debug!("friendz: heartbeat failed");
                         }
                     }
-                    for id in self.service.sweep_timeouts().await {
-                        tracing::debug!(peer = %id, "friendz: peer offline (timeout)");
+                    for _id in self.service.sweep_timeouts().await {
+                        tracing::debug!("friendz: peer offline (timeout)");
                     }
                 }
                 _ = discovery_interval.tick() => {
@@ -189,7 +235,7 @@ fn bare_addr(peer_id: &str) -> Result<EndpointAddr, FriendzTransportError> {
 impl ProtocolHandler for FriendzProtocolHandler {
     async fn accept(&self, connection: Connection) -> Result<(), AcceptError> {
         let node_id = connection.remote_id().to_string();
-        tracing::info!(peer = %node_id, "friendz: accepted inbound connection");
+        tracing::info!(peer = %node_id.chars().take(8).collect::<String>(), "friendz: accepted inbound connection");
 
         // the caller's role is a transport/app concern this handler does
         // not resolve (haruspex's acl evaluator needs an identity lookup +
@@ -198,29 +244,18 @@ impl ProtocolHandler for FriendzProtocolHandler {
         // with its own resolution before calling `dispatch`.
         let caller = Caller::new(node_id.clone(), Role::Viewer);
 
-        let (mut send, mut recv) = connection.accept_bi().await.map_err(|e| {
-            tracing::warn!(peer = %node_id, error = %e, "friendz: failed to accept bi stream");
-            e
+        let (mut send, mut recv) = connection.accept_bi().await.inspect_err(|_| {
+            tracing::warn!(
+                code = "transport.accept_stream_failed",
+                "failed to accept bi stream"
+            );
         })?;
 
-        loop {
-            let msg = match codec::read_message(&mut recv).await {
-                Ok(msg) => msg,
-                Err(CodecError::StreamClosed) => break,
-                Err(e) => {
-                    tracing::warn!(peer = %node_id, error = %e, "friendz: failed to read message, closing stream");
-                    break;
-                }
-            };
-
-            tracing::debug!(peer = %node_id, msg_type = %msg.message_type(), "friendz: received message");
-            let response = self.service.dispatch(&caller, msg).await;
-            if let FriendzResponse::Message(reply) = response {
-                if let Err(e) = codec::write_message(&mut send, &reply).await {
-                    tracing::warn!(peer = %node_id, error = %e, "friendz: failed to write response");
-                    break;
-                }
-            }
+        if let Err(_error) =
+            serve_registered_stream(&self.service, &caller, &self.router, &mut recv, &mut send)
+                .await
+        {
+            tracing::warn!(code = "transport.stream_failed", "stream failed");
         }
 
         Ok(())
@@ -229,4 +264,20 @@ impl ProtocolHandler for FriendzProtocolHandler {
     async fn shutdown(&self) {
         tracing::debug!("friendz: protocol handler shutting down");
     }
+}
+
+/// a loopback address for a relay-less test endpoint. `endpoint.addr()`
+/// only lists the interface addresses iroh has discovered so far (the lan
+/// ip, published asynchronously), so dialing it depends on the host's
+/// network and can stall until a test timeout; the bound socket's port on
+/// 127.0.0.1 is always reachable.
+#[cfg(test)]
+pub(crate) fn loopback_addr(endpoint: &Endpoint) -> EndpointAddr {
+    let port = endpoint
+        .bound_sockets()
+        .into_iter()
+        .find(std::net::SocketAddr::is_ipv4)
+        .expect("endpoint bound an ipv4 socket")
+        .port();
+    EndpointAddr::new(endpoint.id()).with_ip_addr((std::net::Ipv4Addr::LOCALHOST, port).into())
 }

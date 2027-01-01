@@ -1,0 +1,22 @@
+{
+  "name": "offline-friend-answers-when-it-connects",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "steps": [
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "settle": true },
+    { "offline": "fritzi" },
+    { "advance": "2m" },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "fritzi", "presence": "offline" }] } },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "open": [{ "from": "sluggo", "status": "pending", "mutualFriends": null }] } } },
+    { "online": "fritzi" },
+    { "advance": "30s" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "open": [{ "from": "sluggo", "status": "pending", "mutualFriends": ["fritzi"] }] } } }
+  ]
+}

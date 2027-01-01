@@ -1,0 +1,35 @@
+{
+  "name": "removed-member-with-bystanders-asks-again",
+  "cast": ["nancy", "sluggo", "fritzi", "butch"],
+  "peers": {
+    "nancy": {
+      "resourcePolicies": {"wall": {"v": 1, "knock": "friends", "memberInvites": false}}
+    }
+  },
+  "use": [
+    "nancy-and-sluggo-are-friends",
+    "nancy-and-fritzi-are-friends",
+    "nancy-and-butch-are-friends"
+  ],
+  "steps": [
+    {"peer":"nancy","do":"createInvite","args":{"app":"wall","code":"wall-for-friends-01","role":"member"}},
+    {"peer":"sluggo","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-for-friends-01","result":"joined"}},
+    {"peer":"fritzi","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-for-friends-01","result":"joined"}},
+    {"peer":"butch","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-for-friends-01","result":"joined"}},
+    {"peer":"nancy","do":"subscribeAppData","args":{"app":"wall"}},
+    {"peer":"nancy","do":"removeMember","args":{"app":"wall","member":"sluggo"}},
+    {"peer":"sluggo","do":"checkAccess","args":{"at":"nancy","app":"wall","result":"no_access"}},
+    {"peer":"sluggo","expect":{"access":{"joinedApps":{"$length":0}}}},
+    {"peer":"fritzi","do":"checkAccess","args":{"at":"nancy","app":"wall","result":"granted"}},
+    {"peer":"butch","do":"checkAccess","args":{"at":"nancy","app":"wall","result":"granted"}},
+    {"peer":"fritzi","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"still here","result":"delivered"}},
+    {"peer":"sluggo","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"after removal","result":"delivered"}},
+    {"peer":"nancy","expect":{"appData":{"received":[{"app":"wall","from":"fritzi","body":"still here"}]}}},
+    {"peer":"nancy","expect":{"appData":{"received":{"$length":1}}}},
+    {"peer":"fritzi","expect":{"access":{"joinedApps":[{"authority":"nancy","app":"wall"}]}}},
+    {"peer":"sluggo","do":"redeemInvite","args":{"at":"nancy","app":"wall","code":"wall-for-friends-01","result":"unavailable"}},
+    {"peer":"sluggo","do":"probeKnock","args":{"to":"nancy","app":"wall","wireId":"removed-asks-again","scope":{"kind":"resource","resourceId":"wall","requestedRole":"member"}}},
+    {"peer":"sluggo","expect":{"probe":{"replies":0},"access":{"knocksOut":{"$length":0}}}},
+    {"peer":"nancy","expect":{"access":{"knocksIn":{"$length":0}}}}
+  ]
+}

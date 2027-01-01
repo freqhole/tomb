@@ -1,0 +1,15 @@
+{
+  "name": "app-data-sender-is-the-transport-identity",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "peers": { "sluggo": { "reachability": "open" }, "nancy": { "reachability": "friends" } },
+  "steps": [
+    { "peer": "sluggo", "do": "subscribeAppData", "args": { "app": "wall" } },
+    { "peer": "nancy", "do": "subscribeAppData", "args": { "app": "wall" } },
+    { "peer": "rollo", "do": "probeAppData", "args": { "app": "wall", "to": "sluggo", "body": "from a stranger", "fields": { "from": "nancy" } } },
+    { "peer": "rollo", "do": "sendAppData", "args": { "app": "wall", "to": "nancy", "body": "knock knock", "result": "delivered" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "appData": { "received": [{ "app": "wall", "from": "rollo", "body": "from a stranger" }] } } },
+    { "peer": "sluggo", "expect": { "appData": { "received": { "$length": 1 } } } },
+    { "peer": "nancy", "expect": { "appData": { "received": { "$length": 0 }, "dropped": { "app_data": 1 } } } }
+  ]
+}

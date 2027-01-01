@@ -28,6 +28,28 @@ interface SetupResult {
   admin_username: string | null;
   invite_code: string | null;
   errors: string[];
+  error: {
+    error_type: string;
+    detail: string;
+    details: DataDirReport | null;
+  } | null;
+}
+
+interface DataDirReport {
+  canonical_data_dir: string;
+  config_file: boolean;
+  grimoire_db: {
+    users: number | null;
+    songs: number | null;
+    highest_migration: number | null;
+    counts_unavailable: boolean;
+  } | null;
+  haruspex_db: boolean;
+  reliquary_db: boolean;
+  identity_key: boolean;
+  blob_storage: boolean;
+  backups: string[];
+  backup_exclusion: string;
 }
 
 interface CreateAdminResult {
@@ -53,7 +75,7 @@ interface MusicDir {
 interface SetupStatus {
   needs_setup: boolean;
   config_exists: boolean;
-  has_root_user: boolean;
+  has_root_user: boolean | null;
   config_path: string | null;
   data_dir: string | null;
 }
@@ -65,6 +87,10 @@ export default function SetupView() {
   const [appDataDir, setAppDataDir] = createSignal("");
   // dataDir is customizable - where database/cache/media live (defaults to appDataDir)
   const [dataDir, setDataDir] = createSignal("");
+  const [existingConfig, setExistingConfig] = createSignal<{
+    dataDir: string;
+    configPath: string;
+  } | null>(null);
   // fetchMusicDir backs both fetch_music and fetch_video's output_dir -
   // where fetched/uploaded music AND video filez are stored
   const [fetchMusicDir, setFetchMusicDir] = createSignal("");
@@ -76,6 +102,11 @@ export default function SetupView() {
   // setup results
   const [error, setError] = createSignal("");
   const [loading, setLoading] = createSignal(false);
+  const [dirReport, setDirReport] = createSignal<DataDirReport | null>(null);
+  const [inspectedDir, setInspectedDir] = createSignal<string | null>(null);
+  const [inspecting, setInspecting] = createSignal(false);
+  const [confirmation, setConfirmation] = createSignal("");
+  let inspectionId = 0;
   // music step state
   const [musicDirs, setMusicDirs] = createSignal<MusicDir[]>([]);
   const [scanning, setScanning] = createSignal(false);
@@ -140,12 +171,17 @@ export default function SetupView() {
       if (status.needs_setup && status.data_dir) {
         setDataDir(status.data_dir);
         setFetchMusicDir(`${status.data_dir}/fetch`);
+        if (status.config_path) {
+          setExistingConfig({ dataDir: status.data_dir, configPath: status.config_path });
+        }
       }
       if (!status.needs_setup) {
         // setup is complete, redirect to logs
         navigate("/logs", { replace: true });
         return;
       }
+
+      await inspectDirectory(dataDir());
 
       // subscribe to job lifecycle events via the typed broker channel
       const channel = new Channel<{
@@ -188,15 +224,77 @@ export default function SetupView() {
       };
     } catch (e) {
       console.error("init error:", e);
+      setError(`could not check setup status: ${String(e)}`);
       setDepCheckLoading(false);
     }
   });
 
   onCleanup(() => {
+    inspectionId++;
     if (unlistenProgress) {
       unlistenProgress();
     }
   });
+
+  function hasExistingData(report: DataDirReport) {
+    return report.config_file || report.grimoire_db !== null || report.haruspex_db
+      || report.reliquary_db || report.identity_key || report.blob_storage
+      || report.backups.length > 0;
+  }
+
+  function existingReport() {
+    const report = dirReport();
+    return report && hasExistingData(report) ? report : undefined;
+  }
+
+  function canRunSetup() {
+    const report = dirReport();
+    return !!report && !!dataDir() && !!serverName() && !loading() && !inspecting()
+      && inspectedDir() === dataDir()
+      && (!hasExistingData(report) || confirmation() === report.canonical_data_dir);
+  }
+
+  function changeDataDir(path: string) {
+    inspectionId++;
+    setDataDir(path);
+    setDirReport(null);
+    setInspectedDir(null);
+    setConfirmation("");
+    setInspecting(false);
+    setError("");
+  }
+
+  function configPathFor(path: string) {
+    const config = existingConfig();
+    return config?.dataDir === path ? config.configPath : `${path}/freqhole-config.toml`;
+  }
+
+  async function inspectDirectory(path: string) {
+    const id = ++inspectionId;
+    setDirReport(null);
+    setInspectedDir(null);
+    setConfirmation("");
+    setError("");
+    if (!path) {
+      setInspecting(false);
+      return;
+    }
+    setInspecting(true);
+    try {
+      const report = await invoke<DataDirReport>("inspect_setup_dir", {
+        configPath: configPathFor(path),
+        dataDir: path,
+      });
+      if (id !== inspectionId || path !== dataDir()) return;
+      setDirReport(report);
+      setInspectedDir(path);
+    } catch (cause) {
+      if (id !== inspectionId || path !== dataDir()) return;
+      setError(`could not inspect the data directory: ${String(cause)}`);
+    } finally {
+      if (id === inspectionId) setInspecting(false);
+    }
+  }
 
   async function browseDir() {
     try {
@@ -207,7 +305,9 @@ export default function SetupView() {
         defaultPath: dataDir() || appDataDir() || undefined,
       });
       if (selected) {
-        setDataDir(await resolvePath(selected as string));
+        const path = await resolvePath(selected as string);
+        changeDataDir(path);
+        await inspectDirectory(path);
       }
     } catch (e) {
       console.error("browse error:", e);
@@ -248,12 +348,14 @@ export default function SetupView() {
 
   // core setup - creates config, database, and root user (no admin)
   async function runSetup() {
+    const report = dirReport();
+    if (!report || !canRunSetup()) return;
     setLoading(true);
     setError("");
     setStep("running");
 
     try {
-      const configPath = `${dataDir()}/freqhole-config.toml`;
+      const configPath = configPathFor(dataDir());
 
       const result = await invoke<SetupResult>("run_setup_core", {
         configPath,
@@ -268,11 +370,20 @@ export default function SetupView() {
         radioEnabled: radioEnabled(),
         fetchMusicEnabled: fetchMusicEnabled(),
         controlSocketEnabled: controlSocketEnabled(),
+        existingDataConfirmation: hasExistingData(report) ? confirmation() : null,
       });
 
       if (result.success) {
         // core setup done, now go to admin user step
         setStep("admin");
+      } else if (result.error?.error_type === "existing_data_found" && result.error.details) {
+        setDirReport(result.error.details);
+        setInspectedDir(dataDir());
+        setConfirmation("");
+        setStep("config");
+      } else if (result.error?.error_type === "setup_pending_storage_move") {
+        setError(result.error.detail);
+        setStep("config");
       } else {
         const errorMsg = result.errors.join("; ") || "setup failed";
         throw new Error(errorMsg);
@@ -385,7 +496,7 @@ export default function SetupView() {
         .replace(/^-|-$/g, "");
 
       // open the main window before closing the wizard
-      const configPath = `${dataDir()}/freqhole-config.toml`;
+      const configPath = configPathFor(dataDir());
       await invoke("close_setup_wizard", {
         configPath,
         route: `/${remoteSlug}/songs`,
@@ -800,7 +911,12 @@ export default function SetupView() {
                     type="text"
                     id="data-dir"
                     value={dataDir()}
-                    onInput={(e) => setDataDir(e.currentTarget.value)}
+                    onInput={(e) => changeDataDir(e.currentTarget.value)}
+                    onBlur={(e) => {
+                      if (inspectedDir() !== e.currentTarget.value) {
+                        void inspectDirectory(e.currentTarget.value);
+                      }
+                    }}
                     placeholder="/path/to/freqhole/data"
                     readOnly={isFlatpak()}
                   />
@@ -817,21 +933,70 @@ export default function SetupView() {
             </div>
           </Show>
 
+          <Show when={inspecting()}>
+            <p class="hint">checking data directory...</p>
+          </Show>
+
+          <Show when={existingReport()}>
+            {(report) => (
+              <section class="form-group" role="alert">
+                <p>
+                  a freqhole library already exists here ({report().grimoire_db?.users ?? "unavailable"} users,
+                  {" "}{report().grimoire_db?.songs ?? "unavailable"} songs, node identity key{" "}
+                  {report().identity_key ? "present" : "not present"}). continuing will open and
+                  upgrade it. to start a separate library, go back and pick a different folder.
+                  a different folder creates a new library, identity and access. type the folder path
+                  to confirm.
+                </p>
+                <ul>
+                  <Show when={report().config_file}><li>config file</li></Show>
+                  <Show when={report().grimoire_db}><li>grimoire.db</li></Show>
+                  <Show when={report().haruspex_db}><li>haruspex.db</li></Show>
+                  <Show when={report().reliquary_db}><li>reliquary.db</li></Show>
+                  <Show when={report().blob_storage}><li>freqhole-blobz/</li></Show>
+                  <For each={report().backups}>{(backup) => <li>backup: {backup}</li>}</For>
+                </ul>
+                <p>{report().backup_exclusion}</p>
+                <label for="existing-data-confirmation">
+                  type {report().canonical_data_dir} to confirm
+                </label>
+                <input
+                  id="existing-data-confirmation"
+                  type="text"
+                  value={confirmation()}
+                  onInput={(e) => setConfirmation(e.currentTarget.value)}
+                />
+              </section>
+            )}
+          </Show>
+
           <div class="button-row">
-            <button class="secondary" onClick={() => setStep("welcome")}>
-              back
-            </button>
+            <Show when={existingReport()} fallback={
+              <button class="secondary" onClick={() => setStep("welcome")}>back</button>
+            }>
+              <button class="secondary" onClick={() => {
+                setShowAdvanced(true);
+                document.getElementById("data-dir")?.focus();
+              }}>
+                choose a different directory
+              </button>
+            </Show>
             <button
               class="primary"
               onClick={runSetup}
-              disabled={loading() || !dataDir() || !serverName()}
+              disabled={!canRunSetup()}
             >
-              {loading() ? "setting up..." : "run setup"}
+              {loading() ? "setting up..." : existingReport() ? "use existing data" : "run setup"}
             </button>
           </div>
 
           <Show when={error()}>
             <p class="error">{error()}</p>
+          </Show>
+          <Show when={error() && !dirReport() && dataDir()}>
+            <button class="secondary" onClick={() => void inspectDirectory(dataDir())}>
+              check directory again
+            </button>
           </Show>
         </div>
       </Show>

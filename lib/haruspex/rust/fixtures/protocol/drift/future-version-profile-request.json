@@ -1,0 +1,15 @@
+{
+  "description": "future requests receive an unsupported error",
+  "input": {
+    "type": "profile-request",
+    "v": 2
+  },
+  "expect": {
+    "kind": "unsupported",
+    "messageType": "profile-request",
+    "reason": "version",
+    "v": 2,
+    "reply": "error",
+    "replyText": "unsupported version 2 of friendz message type \"profile-request\""
+  }
+}

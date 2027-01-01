@@ -1,12 +1,141 @@
 import { describe, expect, it } from "vitest";
 
-import { decodeShareToken, encodeShareToken, extractShareToken, shareFragment } from "./codec.js";
-import type { DocSharePayload, EntitySharePayload, NodeSharePayload } from "./codec.js";
+import { decodeShareToken, encodeShareToken, extractShareToken, inviteForms, shareFragment } from "./codec.js";
+import type { DocSharePayload, EntitySharePayload, InviteSharePayload, NodeSharePayload } from "./codec.js";
 
-const NODE_ID = "ab".repeat(32);
-const OTHER_NODE_ID = "cd".repeat(32);
+const NODE_ID = `ed25519-v1:${"ab".repeat(32)}`;
+const OTHER_NODE_ID = `ed25519-v1:${"cd".repeat(32)}`;
+
+describe("invite shares", () => {
+  const invite: InviteSharePayload = {
+    kind: "invite", nodeId: NODE_ID, resourceId: "app:wall", code: "secret_invite_code_123",
+  };
+  const optional = {
+    relayHints: [NODE_ID, OTHER_NODE_ID],
+    title: "the app",
+    inviter: { name: "nancy", key: OTHER_NODE_ID },
+  };
+
+  it("round-trips every combination of optional fields", () => {
+    for (let mask = 0; mask < 8; mask++) {
+      const payload = {
+        ...invite,
+        ...(mask & 1 ? { relayHints: optional.relayHints } : {}),
+        ...(mask & 2 ? { title: optional.title } : {}),
+        ...(mask & 4 ? { inviter: optional.inviter } : {}),
+      };
+      expect(decodeShareToken(encodeShareToken(payload))).toEqual(payload);
+    }
+  });
+
+  it("canonicalizes bare and prefixed keys on encode and decode", () => {
+    const bare = "AB".repeat(32);
+    const payload = { ...invite, nodeId: bare, relayHints: [` ed25519-v1:${bare} `], inviter: { name: "n", key: bare } };
+    const canonical = { ...payload, nodeId: NODE_ID, relayHints: [NODE_ID], inviter: { name: "n", key: NODE_ID } };
+    expect(decodeShareToken(encodeShareToken(payload))).toEqual(canonical);
+    const wire = { v: 2, k: "invite", n: bare, r: invite.resourceId, c: invite.code, rh: [bare], f: payload.inviter };
+    expect(decodeShareToken(btoa(JSON.stringify(wire)))).toEqual(canonical);
+  });
+
+  it("puts the token only in fragments, retaining the base path and query", () => {
+    const forms = inviteForms(invite, { shareUrls: ["https://example.test/app?existing=1"], deepLinks: ["my-app"] });
+    expect(forms.https).toBe(`https://example.test/app/?existing=1#share/${forms.plain}`);
+    expect(forms.scheme).toBe(`my-app://open#share/${forms.plain}`);
+    expect(forms.qr).toBe(forms.https);
+    for (const form of [forms.https, forms.scheme, forms.plain, forms.qr]) {
+      expect(form).toBeDefined();
+      expect(decodeShareToken(form!)).toEqual(invite);
+      if (form !== forms.plain) {
+        const url = new URL(form!);
+        for (const part of [url.host, url.pathname, url.search, url.username, url.password]) {
+          expect(part).not.toContain(invite.code);
+          expect(part).not.toContain(forms.plain);
+        }
+        expect(url.hash).toBe(`#share/${forms.plain}`);
+      }
+    }
+  });
+
+  it("skips unsafe bases and schemes and chooses the first valid form", () => {
+    const hostile = ["http://example.test", "file:///tmp", "data:text/plain,x", "blob:https://example.test/id", "javascript:alert(1)", "not a url"];
+    const schemes = ["http", "https", "file", "data", "blob", "javascript", "vbscript", "about", "UPPER", "bad:scheme", "1app", invite.code];
+    const forms = inviteForms(invite, {
+      shareUrls: [...hostile, `https://example.test/?secret=${invite.code}`, `https://example.test/%73ecret_invite_code_123`, "https://safe.test/path"],
+      deepLinks: [...schemes, "safe.app+v1"],
+    });
+    expect(forms.https).toBe(`https://safe.test/path/#share/${forms.plain}`);
+    expect(forms.scheme).toBe(`safe.app+v1://open#share/${forms.plain}`);
+    const schemeOnly = inviteForms(invite, { shareUrls: hostile, deepLinks: schemes.concat("my-app") });
+    expect(schemeOnly.https).toBeUndefined();
+    expect(schemeOnly.qr).toBe(schemeOnly.scheme);
+    const plainOnly = inviteForms(invite, { shareUrls: hostile, deepLinks: schemes });
+    expect(plainOnly.https).toBeUndefined();
+    expect(plainOnly.scheme).toBeUndefined();
+    expect(plainOnly.qr).toBe(plainOnly.plain);
+  });
+
+  it("keeps a typical maximum-size invite below 1000 characters", () => {
+    const payload = {
+      ...invite, resourceId: "01234567-89ab-cdef-0123-456789abcdef", code: "x".repeat(128),
+      relayHints: [NODE_ID, OTHER_NODE_ID, NODE_ID], title: "an app",
+      inviter: { name: "n".repeat(64), key: OTHER_NODE_ID },
+    };
+    const token = encodeShareToken(payload);
+    expect(token.length).toBeLessThan(1000);
+    expect(decodeShareToken(token)).toEqual(payload);
+  });
+
+  it("rejects invalid invite fields and never falls back to a legacy doc", () => {
+    const wire = { v: 2, k: "invite", n: NODE_ID, r: "app", c: invite.code };
+    for (const invalid of [
+      { ...wire, extra: true }, { ...wire, c: undefined }, { ...wire, k: "wrong" },
+      { ...wire, c: "too-short" }, { ...wire, c: "a".repeat(129) }, { ...wire, c: "a".repeat(15) + "+" },
+      { ...wire, r: "" }, { ...wire, r: "r".repeat(129) }, { ...wire, t: "t".repeat(65) },
+      { ...wire, rh: [NODE_ID, NODE_ID, NODE_ID, NODE_ID] }, { ...wire, f: { name: "n".repeat(65), key: NODE_ID } },
+      { ...wire, f: { name: "n", key: NODE_ID, extra: true } },
+      { ...wire, n: `future-v1:${"ab".repeat(80)}` },
+      { ...wire, n: `future-v1:${"ab".repeat(74)}`, r: "\u0000".repeat(128), t: "\u0000".repeat(64),
+        rh: Array(3).fill(`future-v1:${"ab".repeat(74)}`),
+        f: { name: "\u0000".repeat(64), key: `future-v1:${"ab".repeat(74)}` } },
+      { ...wire, c: undefined, d: "legacy-doc" }, { ...wire, extra: true, d: "legacy-doc" },
+    ]) expect(decodeShareToken(btoa(JSON.stringify(invalid)))).toBeNull();
+  });
+
+  it("preserves legacy payloads whose entity kind or extra key is invite", () => {
+    expect(decodeShareToken(btoa(JSON.stringify({ v: 1, s: { n: NODE_ID }, k: "invite", i: "item" }))))
+      .toMatchObject({ kind: "entity", entityKind: "invite", entityId: "item" });
+    expect(decodeShareToken(btoa(JSON.stringify({ n: NODE_ID, d: "doc", k: "invite" }))))
+      .toMatchObject({ kind: "doc", docId: "doc" });
+  });
+});
+
+it("rejects unknown share payload kinds", () => {
+  expect(() => encodeShareToken({ kind: "future" } as never)).toThrow(
+    /^unreachable/,
+  );
+});
 
 describe("encodeShareToken / decodeShareToken (current wire)", () => {
+  it("normalizes node keys in current and legacy tokens", () => {
+    const bare = "AB".repeat(32);
+    for (const n of [bare, ` ${bare} `, `ed25519-v1:${bare}`, NODE_ID]) {
+      const current = btoa(JSON.stringify({ v: 2, k: "node", n }));
+      const legacy = btoa(JSON.stringify({ n, d: "doc" }));
+      expect(decodeShareToken(current)).toMatchObject({ kind: "node", nodeId: NODE_ID });
+      expect(decodeShareToken(legacy)).toMatchObject({ kind: "doc", nodeId: NODE_ID });
+      expect(decodeShareToken(encodeShareToken({ kind: "node", nodeId: n })))
+        .toMatchObject({ nodeId: NODE_ID });
+    }
+    expect(decodeShareToken(encodeShareToken({ kind: "node", nodeId: "future-v1:ABCD" })))
+      .toMatchObject({ nodeId: "future-v1:abcd" });
+  });
+
+  it("rejects malformed bare and prefixed keys", () => {
+    for (const n of ["ab".repeat(31), "z".repeat(64), "ed25519-v1:ab", "unknown:abcd"]) {
+      expect(decodeShareToken(btoa(JSON.stringify({ v: 2, k: "node", n })))).toBeNull();
+      expect(() => encodeShareToken({ kind: "node", nodeId: n })).toThrow();
+    }
+  });
   it("round-trips a node payload", () => {
     const payload: NodeSharePayload = { kind: "node", nodeId: NODE_ID, title: "my node" };
     const token = encodeShareToken(payload);

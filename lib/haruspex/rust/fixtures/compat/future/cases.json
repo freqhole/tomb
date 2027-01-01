@@ -1,0 +1,320 @@
+[
+  {
+    "name": "unknown-field-heartbeat",
+    "source": "protocol/drift/unknown-field-heartbeat.json",
+    "category": "wire",
+    "input": {
+      "type": "heartbeat",
+      "v": 1,
+      "nodeId": "node-abc",
+      "username": "alice",
+      "future": 1
+    },
+    "expect": {
+      "kind": "core",
+      "ts": {
+        "type": "heartbeat",
+        "v": 1,
+        "nodeId": "node-abc",
+        "username": "alice"
+      },
+      "rust": {
+        "type": "heartbeat",
+        "v": 1,
+        "nodeId": "node-abc",
+        "username": "alice"
+      }
+    }
+  },
+  {
+    "name": "missing-v-profile-request",
+    "source": "protocol/drift/missing-v-profile-request.json",
+    "category": "wire",
+    "input": {
+      "type": "profile-request"
+    },
+    "expect": {
+      "kind": "core",
+      "ts": {
+        "type": "profile-request",
+        "v": 1
+      },
+      "rust": {
+        "type": "profile-request",
+        "v": 1
+      }
+    }
+  },
+  {
+    "name": "unknown-type-request",
+    "source": "protocol/drift/unknown-type-request.json",
+    "category": "wire",
+    "input": {
+      "type": "teleport-request",
+      "v": 1
+    },
+    "expect": {
+      "kind": "unsupported",
+      "messageType": "teleport-request",
+      "reason": "unknown-type",
+      "reply": "error",
+      "replyText": "unknown friendz message type \"teleport-request\""
+    }
+  },
+  {
+    "name": "future-version-profile-request",
+    "source": "protocol/drift/future-version-profile-request.json",
+    "category": "wire",
+    "input": {
+      "type": "profile-request",
+      "v": 2
+    },
+    "expect": {
+      "kind": "unsupported",
+      "messageType": "profile-request",
+      "reason": "version",
+      "v": 2,
+      "reply": "error",
+      "replyText": "unsupported version 2 of friendz message type \"profile-request\""
+    }
+  },
+  {
+    "name": "unknown-role-knock-outcome",
+    "source": "protocol/drift/unknown-role-knock-outcome.json",
+    "category": "wire",
+    "input": {
+      "type": "knock-outcome",
+      "v": 1,
+      "status": "accepted",
+      "grantedRole": "owner"
+    },
+    "expect": {
+      "kind": "unsupported",
+      "messageType": "knock-outcome",
+      "reason": "authorizing-value",
+      "field": "grantedRole",
+      "reply": "none"
+    }
+  },
+  {
+    "name": "unknown-scope-knock-request",
+    "source": "protocol/drift/unknown-scope-knock-request.json",
+    "category": "wire",
+    "input": {
+      "type": "knock-request",
+      "v": 1,
+      "knockId": "k1",
+      "nodeId": "n1",
+      "message": "hi",
+      "scope": {
+        "kind": "teleport"
+      }
+    },
+    "expect": {
+      "kind": "unsupported",
+      "messageType": "knock-request",
+      "reason": "authorizing-value",
+      "field": "scope.kind",
+      "reply": "error",
+      "replyText": "unsupported value in \"scope.kind\" of friendz message type \"knock-request\""
+    }
+  },
+  {
+    "name": "unknown-scope-digest-entry-keeps-others",
+    "source": "protocol/drift/unknown-scope-digest-entry-keeps-others.json",
+    "category": "wire",
+    "input": {
+      "type": "gossip-digest",
+      "v": 1,
+      "pendingKnocks": [
+        {
+          "knockId": "k1",
+          "nodeId": "n1",
+          "message": "hi",
+          "scope": {
+            "kind": "teleport"
+          },
+          "knockedAt": "2026-01-01T00:00:00Z"
+        },
+        {
+          "knockId": "k2",
+          "nodeId": "n2",
+          "message": "hello",
+          "scope": {
+            "kind": "browse"
+          },
+          "knockedAt": "2026-01-01T00:00:00Z"
+        }
+      ]
+    },
+    "expect": {
+      "kind": "core",
+      "ts": {
+        "type": "gossip-digest",
+        "v": 1,
+        "pendingKnocks": [
+          {
+            "knockId": "k2",
+            "nodeId": "n2",
+            "message": "hello",
+            "scope": {
+              "kind": "browse"
+            },
+            "knockedAt": "2026-01-01T00:00:00Z"
+          }
+        ],
+        "profiles": []
+      },
+      "rust": {
+        "type": "gossip-digest",
+        "v": 1,
+        "pendingKnocks": [
+          {
+            "knockId": "k2",
+            "nodeId": "n2",
+            "message": "hello",
+            "scope": {
+              "kind": "browse"
+            },
+            "knockedAt": "2026-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "droppedEntries": 1
+    }
+  },
+  {
+    "name": "namespaced-extension",
+    "source": "protocol/drift/namespaced-extension.json",
+    "category": "wire",
+    "input": {
+      "type": "other:thing",
+      "v": 1,
+      "payload": {
+        "future": true
+      }
+    },
+    "expect": {
+      "kind": "app-extension",
+      "rust": {
+        "type": "other:thing",
+        "v": 1,
+        "payload": {
+          "future": true
+        }
+      },
+      "ts": {
+        "type": "other:thing",
+        "v": 1,
+        "payload": {
+          "future": true
+        }
+      }
+    }
+  },
+  {
+    "name": "malformed-known-message",
+    "source": "protocol/drift/malformed-known-message.json",
+    "category": "wire",
+    "input": {
+      "type": "friend-reject",
+      "v": 1
+    },
+    "expect": {
+      "kind": "error"
+    }
+  },
+  {
+    "name": "unknown-friend-status",
+    "source": "synthetic from record/friend-edge-extra.json",
+    "category": "friend-edge-invalid",
+    "input": {
+      "id": "legacy:6e6f64652d616263",
+      "rev": 3,
+      "updated_at": 1700000000000,
+      "deleted_at": null,
+      "v": 1,
+      "peer_key": null,
+      "peer_key_status": "unresolved",
+      "iroh_node_id": {
+        "transport": "iroh",
+        "node_id": "node-abc"
+      },
+      "status": "future-status",
+      "direction": "outbound",
+      "alias": "bestie",
+      "tags": [],
+      "card": null,
+      "last_seen_at": null,
+      "created_at": 1690000000000,
+      "ext": {
+        "skein": {
+          "v": 1,
+          "color": 255
+        },
+        "other": {
+          "v": 2,
+          "x": [
+            1,
+            2
+          ]
+        }
+      },
+      "future_field": "kept",
+      "nested_future": {
+        "a": [
+          1,
+          {
+            "b": 2
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "missing-friend-status",
+    "source": "synthetic from record/friend-edge-extra.json",
+    "category": "friend-edge-invalid",
+    "input": {
+      "id": "legacy:6e6f64652d616263",
+      "rev": 3,
+      "updated_at": 1700000000000,
+      "deleted_at": null,
+      "v": 1,
+      "peer_key": null,
+      "peer_key_status": "unresolved",
+      "iroh_node_id": {
+        "transport": "iroh",
+        "node_id": "node-abc"
+      },
+      "direction": "outbound",
+      "alias": "bestie",
+      "tags": [],
+      "card": null,
+      "last_seen_at": null,
+      "created_at": 1690000000000,
+      "ext": {
+        "skein": {
+          "v": 1,
+          "color": 255
+        },
+        "other": {
+          "v": 2,
+          "x": [
+            1,
+            2
+          ]
+        }
+      },
+      "future_field": "kept",
+      "nested_future": {
+        "a": [
+          1,
+          {
+            "b": 2
+          }
+        ]
+      }
+    }
+  }
+]

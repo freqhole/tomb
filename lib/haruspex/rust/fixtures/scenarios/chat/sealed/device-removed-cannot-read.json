@@ -1,0 +1,37 @@
+{
+  "name": "device-removed-cannot-read",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone" }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "deviceOps", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "sendMessage", "args": { "with": "nancy", "text": "before the removal" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "chat": { "sealed": [{ "with": "nancy", "state": "ready", "devices": ["nancy", "nancy.phone"] }] } } },
+    { "peer": "nancy.phone", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy.phone", "expect": { "chat": { "page": { "texts": "before the removal" } } } },
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "peer": "nancy", "do": "deviceOps", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "deviceSets": { "nancy": { "active": ["nancy"] } } } },
+    { "peer": "sluggo", "expect": { "chat": { "sealed": [{ "with": "nancy", "state": "ready", "devices": ["nancy"] }] } } },
+    { "peer": "sluggo", "do": "sendMessage", "args": { "with": "nancy", "text": "after the removal" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "chat": { "page": { "texts": "after the removal,before the removal" } } } },
+    { "peer": "nancy.phone", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy.phone", "expect": { "chat": {
+      "page": { "texts": "before the removal" },
+      "wire": { "plaintext": false }
+    } } }
+  ]
+}

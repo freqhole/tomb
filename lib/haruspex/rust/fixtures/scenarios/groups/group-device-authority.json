@@ -1,0 +1,22 @@
+{
+  "name": "group-device-authority",
+  "cast": ["nancy", "nancy.phone", "nancy.spare", "sluggo"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone" },
+    "nancy.spare": { "identity": "nancy", "device": "spare", "linked": false },
+    "sluggo": { "knows": ["nancy"] }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy.spare", "do": "createGroup", "args": { "name": "garden club", "reason": "not_active" } },
+    { "peer": "nancy.spare", "do": "probeGroup", "args": { "to": "sluggo", "message": "invite" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "invites": { "$length": 0 } } } },
+    { "peer": "nancy.phone", "do": "probeGroup", "args": { "to": "sluggo", "message": "invite" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "invites": [{ "name": "probe group 0", "owner": "nancy" }] } } }
+  ]
+}

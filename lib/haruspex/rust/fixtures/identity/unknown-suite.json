@@ -1,0 +1,7 @@
+{
+  "name": "unknown suite",
+  "suite": {"id":"future-signature","version":9},
+  "ext": {"future.app":{"v":1,"opaque":"preserved"}},
+  "expected": "suite_unknown",
+  "authorization": "denied"
+}

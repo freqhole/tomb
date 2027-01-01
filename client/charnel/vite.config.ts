@@ -30,6 +30,7 @@ function uiGitSha(): string {
 // spume (main music player) runs on port 1420
 export default defineConfig(async () => ({
   plugins: [solid()],
+  resolve: { dedupe: ["solid-js"] },
 
   define: {
     __UI_GIT_SHA__: JSON.stringify(uiGitSha()),

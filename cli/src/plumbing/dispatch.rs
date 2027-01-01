@@ -7,7 +7,6 @@
 
 use crate::plumbing::utils::CommandOutput;
 use grimoire::offal::{dispatch, Caller};
-use grimoire::users::UserService;
 use serde_json::Value as JsonValue;
 
 /// dispatch a request to offal and return CommandOutput
@@ -37,8 +36,7 @@ pub async fn dispatch_to_offal(path: &str, body: JsonValue) -> CommandOutput<Jso
 
 /// get the CLI caller (first root user)
 async fn get_cli_caller() -> Result<Caller, CommandOutput<JsonValue>> {
-    let service = UserService::new();
-    let response = service.get_first_root_user().await;
+    let response = grimoire::users::lookup::get_first_root_user().await;
 
     match response.data {
         Some(user) => Ok(Caller::new(&user.id, &user.username, user.role)),

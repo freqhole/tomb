@@ -1,0 +1,28 @@
+{
+  "about": "the relay header a seal authenticates as its aad, read by rust (relay/header.rs) and ts (relay/id.ts). each case gives suite, kind, target and an optional slot; aad is the exact utf-8 text of the canonical json. ttl_ms and app are never in the aad.",
+  "cases": [
+    {
+      "name": "a chat item to a device",
+      "suite": "mls-1",
+      "kind": "haruspex:mls",
+      "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+      "aad": "{\"domain\":\"haruspex/relay-header/v1\",\"kind\":\"haruspex:mls\",\"suite\":\"mls-1\",\"target\":\"ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c\",\"v\":2}"
+    },
+    {
+      "name": "an app item to a slot",
+      "suite": "hpke-1",
+      "kind": "haruspex:app",
+      "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+      "slot": "now-playing",
+      "aad": "{\"domain\":\"haruspex/relay-header/v1\",\"kind\":\"haruspex:app\",\"slot\":\"now-playing\",\"suite\":\"hpke-1\",\"target\":\"ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c\",\"v\":2}"
+    },
+    {
+      "name": "a backup to a locator",
+      "suite": "key-1",
+      "kind": "haruspex:backup",
+      "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "slot": "backup",
+      "aad": "{\"domain\":\"haruspex/relay-header/v1\",\"kind\":\"haruspex:backup\",\"slot\":\"backup\",\"suite\":\"key-1\",\"target\":\"locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"v\":2}"
+    }
+  ]
+}

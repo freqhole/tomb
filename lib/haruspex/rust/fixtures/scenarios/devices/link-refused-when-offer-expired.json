@@ -1,0 +1,18 @@
+{
+  "name": "link-refused-when-offer-expired",
+  "cast": ["nancy", "nancy.phone"],
+  "peers": {
+    "nancy": { "reachability": "friends" },
+    "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false, "reachability": "friends" }
+  },
+  "steps": [
+    { "peer": "nancy.phone", "do": "openLinkOffer" },
+    { "advance": "6m" },
+    { "peer": "nancy.phone", "expect": { "link": { "phase": "failed", "reason": "expired" } } },
+    { "peer": "nancy", "do": "linkFromOffer", "args": { "from": "nancy.phone", "refused": "expired" } },
+    { "peer": "nancy", "do": "probe", "args": { "to": "nancy.phone", "message": "device-link" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "nancy.phone", "expect": { "findings": ["reachability_dropped"], "deviceSets": { "nancy": { "active": ["nancy"] } } } }
+  ]
+}

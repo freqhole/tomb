@@ -1,0 +1,58 @@
+{
+  "name": "app-data-member-not-friend",
+  "cast": ["nancy", "nancy.phone", "sluggo", "butch", "rollo"],
+  "peers": {
+    "nancy": {
+      "reachability": "friends",
+      "knows": ["sluggo", "butch", "rollo"],
+      "resourcePolicies": {
+        "wall": {"v": 1, "knock": "anyone", "memberInvites": false},
+        "other": {"v": 1, "knock": "anyone", "memberInvites": false}
+      },
+      "blockedResources": {"wall": ["butch"]},
+      "removedResources": {"wall": ["rollo"]}
+    },
+    "nancy.phone": {"identity": "nancy", "device": "phone", "reachability": "friends"},
+    "sluggo": {
+      "reachability": "friends",
+      "resourcePolicies": {"wall": {"v": 1, "knock": "off", "memberInvites": false}}
+    }
+  },
+  "steps": [
+    {"peer":"nancy","do":"subscribeAppData","args":{"app":"wall"}},
+    {"peer":"nancy.phone","do":"subscribeAppData","args":{"app":"wall"}},
+    {"peer":"nancy","do":"subscribeAppData","args":{"app":"other"}},
+    {"peer":"sluggo","do":"registerApp","args":{"app":{"id":"wall","name":"wall"}}},
+    {"peer":"sluggo","do":"subscribeAppData","args":{"app":"wall"}},
+    {"peer":"sluggo","do":"subscribeAppData","args":{"app":"other"}},
+    {"peer":"nancy","do":"sendAppData","args":{"to":"sluggo","app":"wall","body":"before joining","result":"refused"}},
+    {"peer":"rollo","do":"sendAppData","args":{"to":"sluggo","app":"wall","body":"registered but not joined","result":"delivered"}},
+    {"settle":true},
+    {"peer":"sluggo","expect":{"appData":{"received":{"$length":0}}}},
+    {"peer":"sluggo","do":"knock","args":{"to":"nancy","app":"wall","scope":{"kind":"resource","resourceId":"wall"}}},
+    {"settle":true},
+    {"peer":"nancy","do":"answerKnock","args":{"app":"wall","decision":"accept","role":"member","expiresAt":1700000060}},
+    {"settle":true},
+    {"peer":"sluggo","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"member","result":"delivered"}},
+    {"peer":"nancy","do":"sendAppData","args":{"to":"sluggo","app":"wall","body":"host","result":"delivered"}},
+    {"settle":true},
+    {"peer":"nancy","expect":{"friends":{"$length":0},"appData":{"received":[{"app":"wall","from":"sluggo","body":"member"}]}}},
+    {"peer":"sluggo","expect":{"friends":{"$length":0},"appData":{"received":[{"app":"wall","from":"nancy","body":"host"}]}}},
+    {"peer":"nancy.phone","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"host sibling","result":"delivered"}},
+    {"peer":"nancy","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"host reply","result":"delivered"}},
+    {"settle":true},
+    {"peer":"nancy","expect":{"appData":{"received":[{"app":"wall","from":"sluggo","body":"member"},{"app":"wall","from":"nancy","body":"host sibling"}]}}},
+    {"peer":"nancy.phone","expect":{"appData":{"received":[{"app":"wall","from":"nancy","body":"host reply"}]}}},
+    {"peer":"sluggo","do":"sendAppData","args":{"to":"nancy","app":"other","body":"foreign app","result":"delivered"}},
+    {"peer":"nancy","do":"sendAppData","args":{"to":"sluggo","app":"other","body":"unjoined app","result":"refused"}},
+    {"peer":"rollo","do":"sendAppData","args":{"to":"sluggo","app":"wall","body":"other authority","result":"delivered"}},
+    {"peer":"butch","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"blocked","result":"delivered"}},
+    {"peer":"rollo","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"removed","result":"delivered"}},
+    {"advance":"60s"},
+    {"peer":"sluggo","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"expired","result":"refused"}},
+    {"peer":"nancy","do":"sendAppData","args":{"to":"sluggo","app":"wall","body":"expired","result":"refused"}},
+    {"settle":true},
+    {"peer":"nancy","expect":{"appData":{"received":{"$length":2}}}},
+    {"peer":"sluggo","expect":{"appData":{"received":{"$length":1}}}}
+  ]
+}

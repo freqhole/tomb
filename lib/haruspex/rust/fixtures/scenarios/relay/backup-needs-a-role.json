@@ -1,0 +1,26 @@
+{
+  "name": "backup-needs-a-role",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "peers": {
+    "rollo": {
+      "hostedRelayApps": ["garden"],
+      "resourcePolicies": { "garden": { "v": 1, "knock": "friends", "memberInvites": false } }
+    }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "YQ", "proof": { "write_pub": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "seq": 1, "sig": { "suite": "ed25519-v1", "value": "i_cF2b5aWlpleFnbqY0NyoZI-Zt2eQQMlT-SCRrh-axVzfvmb2B_at01CbXULoMi-FSaKh1xn4vDC_uPrGmEDA" } } } } },
+    { "peer": "sluggo", "expect": { "relayReply": { "result": "refused", "reason": "not_a_member" } } },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "YQ", "proof": { "write_pub": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "seq": 1, "sig": { "suite": "ed25519-v1", "value": "i_cF2b5aWlpleFnbqY0NyoZI-Zt2eQQMlT-SCRrh-axVzfvmb2B_at01CbXULoMi-FSaKh1xn4vDC_uPrGmEDA" } } } } },
+    { "peer": "nancy", "expect": { "relayReply": { "result": "refused", "reason": "not_a_member" } } },
+    { "peer": "nancy", "do": "knock", "args": { "to": "rollo", "app": "garden", "scope": { "kind": "resource", "resourceId": "garden" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "probeRelay", "args": { "to": "rollo", "message": { "type": "haruspex:relay-put", "v": 2, "kind": "haruspex:backup", "suite": "key-1", "target": "locator:1111111111111111111111111111111111111111111111111111111111111111", "slot": "bundle", "payload": "YQ", "proof": { "write_pub": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "seq": 1, "sig": { "suite": "ed25519-v1", "value": "i_cF2b5aWlpleFnbqY0NyoZI-Zt2eQQMlT-SCRrh-axVzfvmb2B_at01CbXULoMi-FSaKh1xn4vDC_uPrGmEDA" } } } } },
+    { "peer": "nancy", "expect": { "relayReply": { "type": "haruspex:relay-ack", "v": 2, "result": "stored", "granted_ttl_ms": 7776000000 } } }
+  ]
+}

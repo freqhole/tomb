@@ -1,0 +1,16 @@
+{
+  "name": "avatar-hash-mismatch-dropped",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "writeOwnAvatar" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "avatars": { "nancy": "pending" }, "findings": ["avatar_invalid"] } },
+    { "advance": "30s" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "avatars": { "nancy": "pending" }, "invalidAvatarCount": 1 } }
+  ]
+}

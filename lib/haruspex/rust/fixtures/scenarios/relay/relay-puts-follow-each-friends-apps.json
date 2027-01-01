@@ -1,0 +1,34 @@
+{
+  "name": "relay-puts-follow-each-friends-apps",
+  "cast": ["nancy", "rollo", "irma", "sluggo", "fritzi", "oona", "butch"],
+  "peers": {
+    "nancy": { "apps": { "A": { "name": "A", "relay": "rollo" }, "B": { "name": "B", "relay": "irma" } } },
+    "fritzi": { "disclosedApps": ["B"], "apps": { "B": { "name": "B", "relay": "irma" } } },
+    "oona": { "disclosedApps": ["A"], "apps": { "A": { "name": "A", "relay": "rollo" } } }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "irma", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "irma" } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "offline": "fritzi" },
+    { "offline": "oona" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "oona" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "butch" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "A", "target": "sluggo" }, { "app": "B", "target": "sluggo" }] } },
+    { "peer": "nancy", "expect": { "relayPuts": { "$length": 2 }, "friends": [{ "peer": "rollo", "status": "accepted" }, { "peer": "irma", "status": "accepted" }] } },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }, { "to": "fritzi", "status": "pending" }, { "to": "oona", "status": "pending" }, { "to": "butch", "status": "pending" }] } } },
+    { "peer": "butch", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "rollo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }] } },
+    { "peer": "irma", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }] } },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } } } },
+    { "peer": "fritzi", "expect": { "requests": { "incoming": { "$length": 0 } } } },
+    { "peer": "oona", "expect": { "requests": { "incoming": { "$length": 0 } } } }
+  ]
+}

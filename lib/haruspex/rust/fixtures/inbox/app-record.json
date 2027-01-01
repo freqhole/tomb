@@ -1,0 +1,10 @@
+{
+  "app": "demo",
+  "name": "demo",
+  "description": "a place to share",
+  "icon": null,
+  "scheme": null,
+  "web_url_template": "https://example.test/{id}",
+  "kinds": ["share"],
+  "version": 1
+}

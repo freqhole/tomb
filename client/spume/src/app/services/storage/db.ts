@@ -1,7 +1,17 @@
 // application database service (domain-agnostic)
-import { openDB, type IDBPDatabase } from "idb";
+import { openDB, unwrap, type IDBPDatabase } from "idb";
 import { createSignal } from "solid-js";
-import { persistIdentity, resolveIdentity, type IdentityStore } from "@freqhole/haruspex/identity";
+import {
+  createPendingConnectionSchema,
+  createPendingConnectionStore,
+  createSavedConnectionSchema,
+} from "@freqhole/haruspex/flows";
+import {
+  createPeerTrustSchema,
+  persistIdentity,
+  resolveIdentity,
+  type IdentityStore,
+} from "@freqhole/haruspex/identity";
 import { clearInProgressTracking } from "../../../music/services/cache/inProgressTracking";
 import type { ImageMetadata, Song } from "../../../music/services/storage/types";
 import {
@@ -62,14 +72,7 @@ async function initAppDB(): Promise<IDBPDatabase> {
       }
 
       // create remotes store (v2)
-      if (!db.objectStoreNames.contains(STORE_REMOTES)) {
-        const remotesStore = db.createObjectStore(STORE_REMOTES, {
-          keyPath: "remote_id",
-        });
-        remotesStore.createIndex("by_name", "name");
-        remotesStore.createIndex("by_is_active", "is_active");
-        remotesStore.createIndex("by_created_at", "created_at");
-      }
+      createSavedConnectionSchema(unwrap(db), STORE_REMOTES);
 
       // create queue_history store (v3)
       if (!db.objectStoreNames.contains(STORE_QUEUE_HISTORY)) {
@@ -94,14 +97,7 @@ async function initAppDB(): Promise<IDBPDatabase> {
       }
 
       // create pending_remotes store (v6)
-      if (!db.objectStoreNames.contains(STORE_PENDING_REMOTES)) {
-        const pendingStore = db.createObjectStore(STORE_PENDING_REMOTES, {
-          keyPath: "id",
-        });
-        pendingStore.createIndex("by_peer_addr", "peer_addr");
-        pendingStore.createIndex("by_stage", "stage");
-        pendingStore.createIndex("by_created_at", "created_at");
-      }
+      createPendingConnectionSchema(unwrap(db), STORE_PENDING_REMOTES);
 
       // create radio_history store (v7) — capped at 1000 by radioHistory module
       if (!db.objectStoreNames.contains(STORE_RADIO_HISTORY)) {
@@ -147,28 +143,7 @@ async function initAppDB(): Promise<IDBPDatabase> {
         db.createObjectStore(STORE_PLAYER_SESSION);
       }
 
-      // create users store (v13) — mirrors grimoire's `users::User`
-      // exactly, one record per known peer identity (see
-      // app/services/users/usersStore.ts).
-      if (!db.objectStoreNames.contains(STORE_USERS)) {
-        const usersStore = db.createObjectStore(STORE_USERS, { keyPath: "id" });
-        usersStore.createIndex("by_username", "username");
-        usersStore.createIndex("by_created_at", "created_at");
-      }
-
-      // create user_peer_nodes store (v13) — mirrors grimoire's
-      // `users::UserPeerNode` exactly, maps a node_id to a users.id.
-      // replaces both paired_players (outbound - players this instance
-      // dials) and trusted_controllers (inbound - controllers trusted to
-      // dial this instance), since both are just "known peer identities"
-      // (see docs/player-peer-trust-bridge-plan.md).
-      if (!db.objectStoreNames.contains(STORE_USER_PEER_NODES)) {
-        const userPeerNodesStore = db.createObjectStore(STORE_USER_PEER_NODES, {
-          keyPath: "node_id",
-        });
-        userPeerNodesStore.createIndex("by_user_id", "user_id");
-        userPeerNodesStore.createIndex("by_created_at", "created_at");
-      }
+      createPeerTrustSchema(unwrap(db), STORE_USERS, STORE_USER_PEER_NODES);
 
       // one-time app_state data fixup (v14): current_sha256->current_item_key
       // rename + legacy (pre-`kind`-discriminant) queue item backfill. runs
@@ -729,6 +704,12 @@ async function deleteP2PIdentity(): Promise<void> {
 // being purely frontend state, was invisible to it entirely.
 // ============================================================================
 
+const pendingConnections = createPendingConnectionStore<PendingRemote["transport"]>({
+  openDatabase: async () => unwrap(await initAppDB()),
+  storeName: STORE_PENDING_REMOTES,
+  createId: generateUUID,
+});
+
 // create a pending remote (when test connection succeeds)
 async function createPendingRemote(
   pending: Omit<PendingRemote, "id" | "created_at" | "updated_at">
@@ -742,14 +723,7 @@ async function createPendingRemote(
     );
     return created;
   }
-  const db = await initAppDB();
-  const newPending: PendingRemote = {
-    ...pending,
-    id: generateUUID(),
-    created_at: Date.now(),
-    updated_at: Date.now(),
-  };
-  await db.put(STORE_PENDING_REMOTES, newPending);
+  const newPending = await pendingConnections.create(pending);
   debug("appDB", "created pending remote for peer:", pending.peer_addr.slice(0, 16) + "...");
   return newPending;
 }
@@ -757,23 +731,19 @@ async function createPendingRemote(
 // get all pending remotes
 async function getAllPendingRemotes(): Promise<PendingRemote[]> {
   if (isCharnelMode()) return listPendingRemotesSqlite();
-  const db = await initAppDB();
-  return db.getAll(STORE_PENDING_REMOTES);
+  return pendingConnections.list();
 }
 
 // get pending remote by peer_addr
 async function getPendingRemoteByPeerAddr(peerAddr: string): Promise<PendingRemote | undefined> {
   if (isCharnelMode()) return (await getPendingRemoteByPeerAddrSqlite(peerAddr)) ?? undefined;
-  const db = await initAppDB();
-  const index = db.transaction(STORE_PENDING_REMOTES).store.index("by_peer_addr");
-  return index.get(peerAddr);
+  return pendingConnections.getByPeerAddr(peerAddr);
 }
 
 // get pending remote by id
 async function getPendingRemoteById(id: string): Promise<PendingRemote | undefined> {
   if (isCharnelMode()) return (await getPendingRemoteSqlite(id)) ?? undefined;
-  const db = await initAppDB();
-  return db.get(STORE_PENDING_REMOTES, id);
+  return pendingConnections.get(id);
 }
 
 // update pending remote
@@ -786,17 +756,8 @@ async function updatePendingRemote(
     if (updated) debug("appDB", "updated pending remote (sqlite):", id, "stage:", updated.stage);
     return updated;
   }
-  const db = await initAppDB();
-  const pending = (await db.get(STORE_PENDING_REMOTES, id)) as PendingRemote | undefined;
-  if (!pending) return undefined;
-
-  const updated: PendingRemote = {
-    ...pending,
-    ...updates,
-    updated_at: Date.now(),
-  };
-  await db.put(STORE_PENDING_REMOTES, updated);
-  debug("appDB", "updated pending remote:", id, "stage:", updated.stage);
+  const updated = await pendingConnections.update(id, updates);
+  if (updated) debug("appDB", "updated pending remote:", id, "stage:", updated.stage);
   return updated;
 }
 
@@ -807,8 +768,7 @@ async function deletePendingRemote(id: string): Promise<void> {
     debug("appDB", "deleted pending remote (sqlite):", id);
     return;
   }
-  const db = await initAppDB();
-  await db.delete(STORE_PENDING_REMOTES, id);
+  await pendingConnections.remove(id);
   debug("appDB", "deleted pending remote:", id);
 }
 
@@ -819,12 +779,8 @@ async function deletePendingRemoteByPeerAddr(peerAddr: string): Promise<void> {
     debug("appDB", "deleted pending remote (sqlite) for peer:", peerAddr.slice(0, 16) + "...");
     return;
   }
-  const db = await initAppDB();
-  const pending = await getPendingRemoteByPeerAddr(peerAddr);
-  if (pending) {
-    await db.delete(STORE_PENDING_REMOTES, pending.id);
-    debug("appDB", "deleted pending remote for peer:", peerAddr.slice(0, 16) + "...");
-  }
+  await pendingConnections.removeByPeerAddr(peerAddr);
+  debug("appDB", "deleted pending remote for peer:", peerAddr.slice(0, 16) + "...");
 }
 
 export {

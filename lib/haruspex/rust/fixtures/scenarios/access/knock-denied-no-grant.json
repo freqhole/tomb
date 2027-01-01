@@ -1,0 +1,13 @@
+{
+  "name": "knock-denied-no-grant",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+    {"peer":"sluggo","do":"acceptRequest","args":{"from":"nancy"}},
+    {"peer":"nancy","do":"knock","args":{"to":"sluggo","scope":{"kind":"resource","resourceId":"notes","requestedRole":"viewer"}}},
+    {"peer":"sluggo","expect":{"access":{"knocksIn":["pending"],"inboxKnocks":1}}},
+    {"peer":"sluggo","do":"answerKnock","args":{"decision":"deny"}},
+    {"peer":"sluggo","expect":{"access":{"knocksIn":["denied"],"inboxKnocks":0}}},
+    {"peer":"nancy","expect":{"access":{"knocksOut":["denied"],"inboxOutcomes":1}}}
+  ]
+}

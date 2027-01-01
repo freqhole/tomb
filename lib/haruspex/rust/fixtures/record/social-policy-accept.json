@@ -1,0 +1,39 @@
+[
+  {
+    "name": "both app bounds apply before clamping",
+    "rules": [
+      {"when": {"type": "is_friend"}, "then": "accept"},
+      {"when": {"type": "known_identity"}, "then": "pending"},
+      {"when": {"type": "valid_invite_code"}, "then": "ignore"}
+    ],
+    "stored_allowed": ["is_friend", "known_identity"],
+    "external_allowed": ["is_friend", "valid_invite_code"],
+    "stored_minimum": "pending",
+    "external_minimum": "reject",
+    "expected": [{"when": {"type": "is_friend"}, "then": "reject"}]
+  },
+  {
+    "name": "restrictive user actions are never weakened",
+    "rules": [
+      {"when": {"type": "is_friend"}, "then": "ignore"},
+      {"when": {"type": "known_identity"}, "then": "reject"}
+    ],
+    "stored_allowed": ["is_friend", "known_identity"],
+    "external_allowed": ["is_friend", "known_identity"],
+    "stored_minimum": "accept",
+    "external_minimum": "pending",
+    "expected": [
+      {"when": {"type": "is_friend"}, "then": "ignore"},
+      {"when": {"type": "known_identity"}, "then": "reject"}
+    ]
+  },
+  {
+    "name": "an empty bound allows no conditions",
+    "rules": [{"when": {"type": "is_friend"}, "then": "accept"}],
+    "stored_allowed": ["is_friend"],
+    "external_allowed": [],
+    "stored_minimum": "accept",
+    "external_minimum": "accept",
+    "expected": []
+  }
+]

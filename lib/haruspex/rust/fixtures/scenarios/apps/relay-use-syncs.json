@@ -1,0 +1,21 @@
+{
+  "name": "relay-use-syncs",
+  "cast": ["nancy", "nancy.phone", "rollo"],
+  "peers": {
+    "nancy": {
+      "apps": { "garden": { "name": "garden", "relay": "rollo" }, "orchard": "orchard" },
+      "sync": { "identity": "nancy", "members": ["nancy.phone"], "siblings": ["nancy.phone"], "idb": true }
+    },
+    "nancy.phone": { "identity": "nancy", "device": "phone", "sync": { "identity": "nancy", "members": ["nancy.phone"], "siblings": ["nancy"], "idb": true } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "nancy", "do": "setRelayUse", "args": { "app": "garden", "use": "off" } },
+    { "peer": "nancy", "do": "setRelayUse", "args": { "app": "orchard", "use": "off" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "settings": { "relay_use": { "garden": "off", "orchard": "off" } } } },
+    { "restart": "nancy.phone" },
+    { "peer": "nancy.phone", "expect": { "settings": { "relay_use": { "garden": "off", "orchard": "off" } } } }
+  ]
+}

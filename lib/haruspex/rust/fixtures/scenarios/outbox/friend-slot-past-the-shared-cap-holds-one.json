@@ -1,0 +1,19 @@
+{
+  "name": "friend-slot-past-the-shared-cap-holds-one",
+  "cast": ["nancy", "sluggo", "irma"],
+  "use": ["nancy-and-irma-are-friends"],
+  "peers": { "nancy": { "limits": { "outboxPending": 1 } } },
+  "steps": [
+    { "offline": "sluggo" },
+    { "offline": "irma" },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "one", "to": "sluggo" } },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "two", "to": "irma" } },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "three", "to": "irma", "refused": {
+      "reason": "limit_reached", "limit": "outboxPending", "max": 1, "current": 2
+    } } },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "three", "to": "sluggo", "refused": {
+      "reason": "limit_reached", "limit": "outboxPending", "max": 1, "current": 2
+    } } },
+    { "peer": "nancy", "expect": { "outbox": { "pending": 2, "failed": 0 } } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "sluggo-has-a-phone",
+  "cast": ["sluggo", "sluggo.phone"],
+  "peers": {
+    "sluggo.phone": { "identity": "sluggo", "device": "phone" }
+  },
+  "steps": []
+}

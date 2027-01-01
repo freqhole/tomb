@@ -1,11 +1,12 @@
 @import "tailwindcss";
+@source "../../node_modules/@freqhole/haruspex/dist/solid";
 
 /* tailwind v4 only ships appearance:none as an OPT-IN utility class
    (.appearance-none), not a blanket <button> reset - modern browsers'
    own minimal default button chrome masks this gap, but Catalina's old
-   WebKit renders a real native Aqua button bezel unless -webkit-
+   WebKit renders a real Aqua button bezel unless -webkit-
    appearance:none is explicit, regardless of border/background overrides
-   (confirmed real 2026-10-07: every icon button showed a visible native
+   (confirmed real 2026-10-07: every icon button showed a visible Aqua
    border). apply it globally rather than require every button
    component to remember the utility class individually. */
 button,

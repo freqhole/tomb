@@ -1,0 +1,99 @@
+{
+  "access": { "appGrants": [], "consent": [], "joinedApps": [], "knocksIn": [], "knocksOut": [] },
+  "appVisibility": true,
+  "audience": "friends",
+  "avatars": {},
+  "chat": [],
+  "reactions": false,
+  "sealStatus": "unavailable",
+  "sealed": [],
+  "connection": "online",
+  "deviceKey": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+  "deviceLink": true,
+  "deviceOps": true,
+  "wipe": true,
+  "devices": {
+    "appearance": {
+      "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d": { "app": { "name": "net.freqhole.haruspex" } }
+    },
+    "currentKey": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "history": {
+      "frozen": false,
+      "ops": [
+        {
+          "id": "6ad86e8c51098d2b112e7a095e196b8e653c2020be7023ddd0c7190ab768de5c",
+          "signature": { "suite": "ed25519-v1", "value": "YSEqKe7s6zfICPVH_38tszJ3o-RPToPXuXp8-KtA2xO82CZwoYXCDHAfJxxWDOeu_mSBOAYTdajX6LrFoJWECA" },
+          "statement": {
+            "at": 0,
+            "by": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "deps": [],
+            "identity": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "kind": "genesis"
+          }
+        },
+        {
+          "accepted": { "suite": "ed25519-v1", "value": "5-3OA6oBV7ySK8tjUBAZFweDGoJ0Pu-FlKSUuTT4Pp4-nw0ipU3zIUU33oPJZdQ7zqpDET-E2uzN0N5Q3coxCQ" },
+          "id": "6fe576d6c2946744690991a53275e094467948c7b5be98ebda93c071c6ac3509",
+          "signature": { "suite": "ed25519-v1", "value": "PzPTtnGOmIKibm_lMZClwA0Qf5osrYnYueqN32Gc8oLFCrPcFcXjpd8G31Xy_A2Xa4QmxqZoUE7cBWYr0bFvCg" },
+          "statement": {
+            "at": 0,
+            "by": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "deps": ["6ad86e8c51098d2b112e7a095e196b8e653c2020be7023ddd0c7190ab768de5c"],
+            "identity": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "key": "ed25519-v1:63a3db5bd4b91654f9290114ebf2225bcc2c6984d98c4c2e3772d0f8620abd71",
+            "kind": "add_key"
+          }
+        }
+      ],
+      "rulesTooNew": false,
+      "set": {
+        "degraded": [],
+        "devices": [
+          {
+            "addedAt": 0, "addedBy": null, "conflict": false,
+            "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "removedAt": null, "removedBy": null, "status": "active"
+          },
+          {
+            "addedAt": 0,
+            "addedBy": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+            "conflict": false,
+            "key": "ed25519-v1:63a3db5bd4b91654f9290114ebf2225bcc2c6984d98c4c2e3772d0f8620abd71",
+            "removedAt": null, "removedBy": null, "status": "active"
+          }
+        ],
+        "heads": ["6fe576d6c2946744690991a53275e094467948c7b5be98ebda93c071c6ac3509"],
+        "identity": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+        "rejected": [],
+        "retired": false,
+        "rules": 1
+      }
+    },
+    "now": 1700000000000
+  },
+  "edges": [],
+  "findings": [],
+  "friendProfileExt": {},
+  "friendStatus": {},
+  "groups": { "invites": [], "memberOf": [], "owned": [] },
+  "inbox": { "actionable": 0, "byKind": {}, "unread": 0 },
+  "key": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+  "limits": {
+    "chatPending": 200, "chatText": 4000, "chatThreads": 1000, "friends": 1000,
+    "groupMembers": 256, "groups": 64, "ignoredIdentityRetentionDays": 365, "inboxItems": 500,
+    "notificationDisplay": 99, "outboxPending": 500, "outboxPerTarget": 50, "pendingInvites": 32, "receivedInvites": 32,
+    "pendingRequests": 100, "resolvedRequestRetentionDays": 90, "shares": 200, "tags": 64, "tagsPerFriend": 16
+  },
+  "name": "nancy",
+  "online": [],
+  "outboundRequests": [],
+  "outbox": { "failed": 0, "pending": 0 },
+  "pendingRequests": [],
+  "profile": { "accent": null, "avatar": null, "bio": "always has a plan and a spare snack to share.", "ext": {}, "name": "nancy", "status": null },
+  "reachability": "open",
+  "registeredApps": [],
+  "settings": { "knocks": "friends", "locks": {}, "presence": "friends", "reachability": "open", "relay_use": {}, "requests": "allowed" },
+  "shares": { "total": 0, "unread": 0 },
+  "versionNotices": {}
+}

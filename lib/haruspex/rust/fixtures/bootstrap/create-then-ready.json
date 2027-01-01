@@ -1,0 +1,8 @@
+{
+  "name": "create-then-ready",
+  "steps": [
+    { "do": "open", "result": "ok" },
+    { "do": "create", "input": { "name": "  sluggo ", "bio": " hi ", "settings": { "reachability": "nobody", "presenceAudience": "nobody" } }, "result": "ok" },
+    { "expect": { "phase": "ready", "generates": 1, "writes": 1, "starts": 1, "stored": true, "name": "sluggo", "bio": "hi", "reachability": "nobody", "presenceAudience": "nobody", "sameIdentity": true, "ops": ["genesis"] } }
+  ]
+}

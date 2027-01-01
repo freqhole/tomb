@@ -1,0 +1,8 @@
+{
+  "name": "routine strong operation before strong credential",
+  "strong_required": false,
+  "signer_class": "routine",
+  "bootstrap_approval": "other_device_explicit",
+  "operation": "add_key",
+  "expected": "accepted"
+}

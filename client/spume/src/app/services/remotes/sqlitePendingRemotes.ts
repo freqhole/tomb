@@ -53,6 +53,7 @@ type PendingRemoteCommand =
   | { kind: "get"; id: string }
   | { kind: "get_by_peer_addr"; peer_addr: string }
   | { kind: "create"; request: CreatePendingRemoteRequest }
+  | { kind: "create_with_id"; id: string; request: CreatePendingRemoteRequest }
   | { kind: "update"; id: string; request: UpdatePendingRemoteRequest }
   | { kind: "remove"; id: string }
   | { kind: "remove_by_peer_addr"; peer_addr: string };
@@ -94,6 +95,14 @@ export async function createPendingRemoteSqlite(
 ): Promise<PendingRemote> {
   ensureTauri("createPendingRemote");
   return dispatch({ kind: "create", request });
+}
+
+export async function createPendingRemoteWithIdSqlite(
+  id: string,
+  request: CreatePendingRemoteRequest
+): Promise<PendingRemote> {
+  ensureTauri("createPendingRemoteWithId");
+  return dispatch({ kind: "create_with_id", id, request });
 }
 
 /** update a pending remote. only supplied fields are changed. */

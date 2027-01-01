@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   FrameReader,
+  FrameTooLargeError,
   decodeFriendzMessage,
   decodeMessage,
   encodeFriendzMessageToJson,
@@ -120,5 +121,23 @@ describe("frameMessage / FrameReader", () => {
     const reader = new FrameReader();
     expect(reader.push(new Uint8Array([0, 0]))).toEqual([]);
     expect(reader.pendingByteLength()).toBe(2);
+  });
+
+  it("refuses an over-cap length prefix before buffering its payload", () => {
+    const reader = new FrameReader([], 128);
+    const prefix = new Uint8Array(4);
+    new DataView(prefix.buffer).setUint32(0, 0xffff_ffff, false);
+    expect(() => reader.push(prefix)).toThrow(FrameTooLargeError);
+    expect(reader.pendingByteLength()).toBe(0);
+    expect(reader.push(frameMessage(heartbeat))).toEqual([heartbeat]);
+  });
+
+  it("keeps fragmented over-cap chunks bounded", () => {
+    const reader = new FrameReader([], 128);
+    const frame = new Uint8Array(4 + 129);
+    new DataView(frame.buffer).setUint32(0, 129, false);
+    expect(() => reader.push(frame.subarray(0, 3))).not.toThrow();
+    expect(() => reader.push(frame.subarray(3, 20))).toThrow(FrameTooLargeError);
+    expect(reader.pendingByteLength()).toBe(0);
   });
 });

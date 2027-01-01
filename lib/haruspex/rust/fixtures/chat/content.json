@@ -1,0 +1,125 @@
+[
+  {
+    "name": "text",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 0, "text": "hi" },
+    "expect": { "kind": "text", "id": "7c190a4ce05ec275d0cb30efdeeff993" }
+  },
+  {
+    "name": "reply and known needs with app data",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 9007199254740991, "text": "hi", "reply": { "to": "e8c4cd782d77857d094f2a4b78e296b3", "quote": "there" }, "needs": ["ext"], "ext": { "example": { "v": 1 } }, "additive": ["ignored"] },
+    "expect": { "kind": "text", "id": "7c190a4ce05ec275d0cb30efdeeff993" }
+  },
+  {
+    "name": "react",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "react", "nonce": "00000000000000000000000000000001", "at": 0, "to": "e8c4cd782d77857d094f2a4b78e296b3", "key": "👍", "on": true },
+    "expect": { "kind": "react", "id": "7c190a4ce05ec275d0cb30efdeeff993" }
+  },
+  {
+    "name": "edit",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "edit", "nonce": "00000000000000000000000000000001", "at": 0, "of": "00000000000000000000000000000002", "rev": 10, "text": "changed" },
+    "expect": { "kind": "edit", "id": "7c190a4ce05ec275d0cb30efdeeff993" }
+  },
+  {
+    "name": "delete",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "delete", "nonce": "00000000000000000000000000000001", "at": 0, "of": "00000000000000000000000000000002" },
+    "expect": { "kind": "delete", "id": "7c190a4ce05ec275d0cb30efdeeff993" }
+  },
+  {
+    "name": "read",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "read", "nonce": "00000000000000000000000000000001", "at": 0, "to": "e8c4cd782d77857d094f2a4b78e296b3" },
+    "expect": { "kind": "read", "id": "7c190a4ce05ec275d0cb30efdeeff993" }
+  },
+  {
+    "name": "v1 deleted",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 1, "threadId": "thread", "messageId": "message", "sentAt": 0, "text": "hi" },
+    "expect": "dropped"
+  },
+  {
+    "name": "v3 is opaque",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 3, "notV2": true },
+    "expect": "unknown"
+  },
+  {
+    "name": "unknown kind",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "later", "nonce": "00000000000000000000000000000001", "at": 0 },
+    "expect": "unknown"
+  },
+  {
+    "name": "unknown needs",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 0, "text": "hi", "needs": ["future"] },
+    "expect": "unknown"
+  },
+  {
+    "name": "uppercase nonce",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "text", "nonce": "0000000000000000000000000000000A", "at": 0, "text": "hi" },
+    "expect": "dropped"
+  },
+  {
+    "name": "negative at",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": -1, "text": "hi" },
+    "expect": "dropped"
+  },
+  {
+    "name": "oversized body despite valid text",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 0, "text": "hi", "padding": "x" },
+    "repeat": { "path": "/padding", "count": 32768 },
+    "expect": "dropped"
+  },
+  {
+    "name": "quote is over 140 code points",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 0, "text": "hi", "reply": { "to": "e8c4cd782d77857d094f2a4b78e296b3", "quote": "a" } },
+    "repeat": { "path": "/reply/quote", "count": 141 },
+    "expect": "dropped"
+  },
+  {
+    "name": "empty reaction key",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "react", "nonce": "00000000000000000000000000000001", "at": 0, "to": "e8c4cd782d77857d094f2a4b78e296b3", "key": "", "on": true },
+    "expect": "dropped"
+  },
+  {
+    "name": "control character reaction key",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "react", "nonce": "00000000000000000000000000000001", "at": 0, "to": "e8c4cd782d77857d094f2a4b78e296b3", "key": "a\u0000b", "on": false },
+    "expect": "dropped"
+  },
+  {
+    "name": "65-byte reaction key",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "react", "nonce": "00000000000000000000000000000001", "at": 0, "to": "e8c4cd782d77857d094f2a4b78e296b3", "key": "👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍👍a", "on": true },
+    "expect": "dropped"
+  },
+  {
+    "name": "revision zero",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "edit", "nonce": "00000000000000000000000000000001", "at": 0, "of": "00000000000000000000000000000002", "rev": 0, "text": "changed" },
+    "expect": "dropped"
+  },
+  {
+    "name": "revision eleven",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "edit", "nonce": "00000000000000000000000000000001", "at": 0, "of": "00000000000000000000000000000002", "rev": 11, "text": "changed" },
+    "expect": "dropped"
+  },
+  {
+    "name": "ext over 2 KiB",
+    "sender": "ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d",
+    "body": { "v": 2, "kind": "text", "nonce": "00000000000000000000000000000001", "at": 0, "text": "hi", "ext": { "example": "x" } },
+    "repeat": { "path": "/ext/example", "count": 2048 },
+    "expect": "dropped"
+  }
+]

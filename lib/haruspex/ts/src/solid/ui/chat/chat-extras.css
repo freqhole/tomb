@@ -1,0 +1,28 @@
+.hx-friend-menu {
+  display: grid;
+  min-inline-size: 10rem;
+  padding: var(--hx-space-1);
+  border: var(--hx-border-thin) solid var(--hx-border);
+  border-radius: var(--hx-radius-md);
+  background: var(--hx-surface-raised);
+  color: var(--hx-text);
+  font: var(--hx-type-body)/1.5 var(--hx-font);
+}
+.hx-friend-menu__item {
+  padding: var(--hx-space-2) var(--hx-space-3);
+  border: 0;
+  border-radius: var(--hx-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.hx-friend-menu__item:is(:hover, :focus-visible) { background: var(--hx-surface); }
+.hx-friend-menu__item[data-action="block"], .hx-friend-menu__item[data-action="remove"] { color: var(--hx-danger); }
+.hx-friend-menu__item:disabled { color: var(--hx-text-muted); cursor: not-allowed; }
+
+:is(.hx-chat-reactions, .hx-chat-reaction-picker, .hx-friend-menu) :is(button, [tabindex]):focus-visible {
+  outline: var(--hx-border-focus) solid var(--hx-accent);
+  outline-offset: var(--hx-border-focus);
+}

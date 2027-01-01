@@ -1,0 +1,12 @@
+{
+  "name": "stale-deps-removal-only-freezes",
+  "cast": ["nancy", "nancy.phone", "nancy.tablet"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" }, "nancy.tablet": { "identity": "nancy", "device": "tablet", "linked": false } },
+  "steps": [
+    { "peer": "nancy", "do": "linkDevice", "args": { "device": "nancy.tablet" } },
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "peer": "nancy.phone", "do": "removeDevice", "args": { "device": "nancy", "stale": true } },
+    { "peer": "nancy", "do": "learnDeviceHistory", "args": { "from": "nancy.phone" } },
+    { "peer": "nancy", "expect": { "deviceSets": { "nancy": { "active": { "$length": 0 }, "suspended": ["nancy", "nancy.phone", "nancy.tablet"], "removed": { "$length": 0 } } } } }
+  ]
+}

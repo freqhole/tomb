@@ -1,0 +1,19 @@
+{
+  "name": "nancy-joins-orchard-on-irma",
+  "cast": ["nancy", "irma"],
+  "peers": {
+    "nancy": { "apps": { "orchard": { "name": "orchard", "relay": "irma" } } },
+    "irma": { "resourcePolicies": { "orchard": { "v": 1, "knock": "friends", "memberInvites": false } } }
+  },
+  "steps": [
+    { "peer": "irma", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "irma" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "knock", "args": { "to": "irma", "app": "orchard", "scope": { "kind": "resource", "resourceId": "orchard" } } },
+    { "settle": true },
+    { "peer": "irma", "do": "answerKnock", "args": { "app": "orchard", "from": "nancy", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "access": { "joinedApps": [{ "authority": "irma", "app": "orchard" }] } } }
+  ]
+}

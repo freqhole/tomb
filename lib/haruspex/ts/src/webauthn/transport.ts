@@ -19,6 +19,26 @@ export interface TransportSuccess<T> {
 export interface TransportFailure {
   success: false;
   error: string;
+  /** false for a definitive rejection; omitted for an uncertain outcome. */
+  retryable?: boolean;
+}
+
+export interface RegistrationRecovery {
+  registrationRecovery?: boolean;
+  retryRegistration?: () => Promise<{ success: boolean; error?: string } & RegistrationRecovery>;
+}
+
+/** carries recovery through consumers whose auth callback rejects on failure. */
+export class RegistrationAttemptError extends Error {
+  readonly recovery: RegistrationRecovery;
+  constructor(attempt: { error?: string } & RegistrationRecovery) {
+    super(attempt.error ?? "registration failed");
+    this.name = "RegistrationAttemptError";
+    this.recovery = {
+      registrationRecovery: attempt.registrationRecovery,
+      retryRegistration: attempt.retryRegistration,
+    };
+  }
 }
 
 export type TransportResult<T> = TransportSuccess<T> | TransportFailure;

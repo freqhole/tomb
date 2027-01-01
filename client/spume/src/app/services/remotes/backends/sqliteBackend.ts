@@ -18,6 +18,7 @@ import {
   isP2PRemote,
 } from "../../storage/types";
 import type { RemoteBackend } from "./types";
+import { peerAddressMatches } from "./peerAddressMatches";
 
 // sqlite returns nullable peer_addr/base_url; spume's discriminated union
 // uses transport as the tag. normalize a row coming back from sqlite.
@@ -107,19 +108,7 @@ async function getByPeerAddr(peerAddr: string): Promise<Remote | undefined> {
   const all = await list();
   for (const remote of all) {
     if (!isP2PRemote(remote)) continue;
-    if (remote.peer_addr === peerAddr) {
-      return remote;
-    }
-    if (
-      /^[a-f0-9]{64}$/i.test(peerAddr) &&
-      remote.peer_addr.includes(peerAddr)
-    ) {
-      return remote;
-    }
-    if (
-      /^[a-f0-9]{64}$/i.test(remote.peer_addr) &&
-      peerAddr.includes(remote.peer_addr)
-    ) {
+    if (peerAddressMatches(remote.peer_addr, peerAddr)) {
       return remote;
     }
   }

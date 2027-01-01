@@ -1,0 +1,10 @@
+{
+  "name": "fork",
+  "predecessor_rev": 1,
+  "branches": [
+    {"rev": 2, "payload": {"endpoint":{"kind":"iroh","address":"aaaa"}}, "signed_by": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"rev": 2, "payload": {"endpoint":{"kind":"https","address":"https://one.example"}}, "signed_by": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+  ],
+  "expected": "identity_fork",
+  "last_arrival_wins": false
+}

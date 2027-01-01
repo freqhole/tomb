@@ -6,12 +6,12 @@
 //! no derivation step is needed.
 
 use uuid::Uuid;
-use webauthn_rs::prelude::{
-    AuthenticationResult, CreationChallengeResponse, CredentialID, DiscoverableAuthentication,
-    Passkey, PasskeyAuthentication, PasskeyRegistration, PublicKeyCredential,
-    RegisterPublicKeyCredential, RequestChallengeResponse, Url,
-};
+use webauthn_rs::prelude::{Passkey, PublicKeyCredential, RegisterPublicKeyCredential, Url};
 use webauthn_rs::{Webauthn, WebauthnBuilder};
+
+use super::{PasskeyBackend, RegisteredPasskey, WebauthnError};
+use serde::Serialize;
+use serde_json::Value;
 
 /// a relying party wrapper scoped to one `(rp_id, rp_name)` pair. cheap to
 /// construct - build a fresh one per request.
@@ -27,7 +27,150 @@ impl PasskeyRp {
             rp_name: rp_name.into(),
         }
     }
+}
 
+fn serialize<T: Serialize>(value: &T, what: &str) -> Result<Value, WebauthnError> {
+    serde_json::to_value(value)
+        .map_err(|e| WebauthnError::Ceremony(format!("failed to serialize {what}: {e}")))
+}
+
+fn state_json<T: Serialize>(state: &T) -> Result<String, WebauthnError> {
+    serde_json::to_string(state)
+        .map_err(|e| WebauthnError::Ceremony(format!("failed to serialize challenge: {e}")))
+}
+
+fn read_state<T: serde::de::DeserializeOwned>(state: &str) -> Result<T, WebauthnError> {
+    serde_json::from_str(state)
+        .map_err(|e| WebauthnError::Ceremony(format!("failed to deserialize challenge: {e}")))
+}
+
+fn read_passkey(value: Value) -> Result<Passkey, WebauthnError> {
+    serde_json::from_value(value)
+        .map_err(|e| WebauthnError::Ceremony(format!("stored passkey is corrupt: {e}")))
+}
+
+fn read_assertion(value: Value) -> Result<PublicKeyCredential, WebauthnError> {
+    serde_json::from_value(value).map_err(|e| WebauthnError::InvalidCredential(e.to_string()))
+}
+
+impl PasskeyBackend for PasskeyRp {
+    fn start_registration(
+        &self,
+        origin: &str,
+        identity_id: Uuid,
+        username: &str,
+        excluded: &[Value],
+    ) -> Result<(Value, String), WebauthnError> {
+        let excluded = excluded
+            .iter()
+            .cloned()
+            .map(read_passkey)
+            .map(|r| r.map(|p| p.cred_id().clone()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let (challenge, state) = self
+            .build(origin)
+            .map_err(WebauthnError::Ceremony)?
+            .start_passkey_registration(identity_id, username, username, Some(excluded))
+            .map_err(|e| WebauthnError::Ceremony(format!("start_registration failed: {e}")))?;
+        Ok((serialize(&challenge, "challenge")?, state_json(&state)?))
+    }
+
+    fn finish_registration(
+        &self,
+        origin: &str,
+        credential: Value,
+        state: &str,
+    ) -> Result<RegisteredPasskey, WebauthnError> {
+        let state = read_state(state)?;
+        let credential: RegisterPublicKeyCredential = serde_json::from_value(credential)
+            .map_err(|e| WebauthnError::InvalidCredential(e.to_string()))?;
+        let passkey = self
+            .build(origin)
+            .map_err(WebauthnError::Ceremony)?
+            .finish_passkey_registration(&credential, &state)
+            .map_err(|e| WebauthnError::Ceremony(format!("finish_registration failed: {e}")))?;
+        Ok(RegisteredPasskey {
+            credential_id: passkey.cred_id().to_vec(),
+            credential_data: serialize(&passkey, "passkey")?,
+        })
+    }
+
+    fn start_authentication(
+        &self,
+        origin: &str,
+        credentials: &[Value],
+    ) -> Result<(Value, String), WebauthnError> {
+        let passkeys = credentials
+            .iter()
+            .cloned()
+            .map(read_passkey)
+            .collect::<Result<Vec<_>, _>>()?;
+        let (challenge, state) = self
+            .build(origin)
+            .map_err(WebauthnError::Ceremony)?
+            .start_passkey_authentication(&passkeys)
+            .map_err(|e| WebauthnError::Ceremony(format!("start_authentication failed: {e}")))?;
+        Ok((serialize(&challenge, "challenge")?, state_json(&state)?))
+    }
+
+    fn start_discoverable_authentication(
+        &self,
+        origin: &str,
+    ) -> Result<(Value, String), WebauthnError> {
+        let (challenge, state) = self
+            .build(origin)
+            .map_err(WebauthnError::Ceremony)?
+            .start_discoverable_authentication()
+            .map_err(|e| {
+                WebauthnError::Ceremony(format!("start_discoverable_authentication failed: {e}"))
+            })?;
+        Ok((serialize(&challenge, "challenge")?, state_json(&state)?))
+    }
+
+    fn credential_id(&self, credential: &Value) -> Result<Vec<u8>, WebauthnError> {
+        Ok(read_assertion(credential.clone())?
+            .get_credential_id()
+            .to_vec())
+    }
+
+    fn finish_authentication(
+        &self,
+        origin: &str,
+        credential: Value,
+        state: &str,
+    ) -> Result<Vec<u8>, WebauthnError> {
+        let credential = read_assertion(credential)?;
+        let state = read_state(state)?;
+        let result = self
+            .build(origin)
+            .map_err(WebauthnError::Ceremony)?
+            .finish_passkey_authentication(&credential, &state)
+            .map_err(|e| WebauthnError::Ceremony(format!("finish_authentication failed: {e}")))?;
+        Ok(result.cred_id().to_vec())
+    }
+
+    fn finish_discoverable_authentication(
+        &self,
+        origin: &str,
+        credential: Value,
+        state: &str,
+        stored_credential: Value,
+    ) -> Result<Vec<u8>, WebauthnError> {
+        let credential = read_assertion(credential)?;
+        let state = read_state(state)?;
+        let passkey = read_passkey(stored_credential)?;
+        let result = self
+            .build(origin)
+            .map_err(WebauthnError::Ceremony)?
+            .finish_discoverable_authentication_v2(&credential, state, &passkey)
+            .map_err(|e| {
+                WebauthnError::Ceremony(format!("finish_discoverable_authentication failed: {e}"))
+            })?;
+        Ok(result.cred_id().to_vec())
+    }
+}
+
+impl PasskeyRp {
     fn build(&self, origin: &str) -> Result<Webauthn, String> {
         let rp_origin = Url::parse(origin).map_err(|e| format!("invalid origin url: {e}"))?;
         WebauthnBuilder::new(&self.rp_id, &rp_origin)
@@ -35,86 +178,5 @@ impl PasskeyRp {
             .rp_name(&self.rp_name)
             .build()
             .map_err(|e| format!("failed to build webauthn: {e}"))
-    }
-
-    pub fn start_registration(
-        &self,
-        origin: &str,
-        identity_id: Uuid,
-        username: &str,
-        exclude_credentials: Vec<CredentialID>,
-    ) -> Result<(CreationChallengeResponse, PasskeyRegistration), String> {
-        let webauthn = self.build(origin)?;
-        webauthn
-            .start_passkey_registration(identity_id, username, username, Some(exclude_credentials))
-            .map_err(|e| format!("start_registration failed: {e}"))
-    }
-
-    pub fn finish_registration(
-        &self,
-        origin: &str,
-        reg: &RegisterPublicKeyCredential,
-        state: &PasskeyRegistration,
-    ) -> Result<Passkey, String> {
-        let webauthn = self.build(origin)?;
-        webauthn
-            .finish_passkey_registration(reg, state)
-            .map_err(|e| format!("finish_registration failed: {e}"))
-    }
-
-    pub fn start_authentication(
-        &self,
-        origin: &str,
-        credentials: &[Passkey],
-    ) -> Result<(RequestChallengeResponse, PasskeyAuthentication), String> {
-        let webauthn = self.build(origin)?;
-        webauthn
-            .start_passkey_authentication(credentials)
-            .map_err(|e| format!("start_authentication failed: {e}"))
-    }
-
-    pub fn finish_authentication(
-        &self,
-        origin: &str,
-        auth: &PublicKeyCredential,
-        state: &PasskeyAuthentication,
-    ) -> Result<AuthenticationResult, String> {
-        let webauthn = self.build(origin)?;
-        webauthn
-            .finish_passkey_authentication(auth, state)
-            .map_err(|e| format!("finish_authentication failed: {e}"))
-    }
-
-    /// starts a discoverable-credential authentication challenge (no
-    /// username/identity required up front) - the client sends an empty
-    /// `allowCredentials` list and the platform authenticator presents
-    /// whatever passkeys it holds for this rp.
-    pub fn start_discoverable_authentication(
-        &self,
-        origin: &str,
-    ) -> Result<(RequestChallengeResponse, DiscoverableAuthentication), String> {
-        let webauthn = self.build(origin)?;
-        webauthn
-            .start_discoverable_authentication()
-            .map_err(|e| format!("start_discoverable_authentication failed: {e}"))
-    }
-
-    /// completes a discoverable-credential authentication given the stored
-    /// challenge and the specific credentials belonging to the identity
-    /// already identified from the credential response's raw id (see
-    /// `ceremony::login_finish` - it looks the identity up via
-    /// `CredentialStore::get_credential` rather than trusting a user
-    /// handle).
-    pub fn finish_discoverable_authentication(
-        &self,
-        origin: &str,
-        reg: &PublicKeyCredential,
-        state: DiscoverableAuthentication,
-        cred: &Passkey,
-    ) -> Result<AuthenticationResult, String> {
-        let webauthn = self.build(origin)?;
-        webauthn
-            .finish_discoverable_authentication_v2(reg, state, cred)
-            .map_err(|e| format!("finish_discoverable_authentication failed: {e}"))
     }
 }

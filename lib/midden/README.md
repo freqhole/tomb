@@ -42,6 +42,8 @@ Makefile           build targets
 `pkg/` is checked into git: rebuild it whenever Rust source or dependencies change or
 consumers won't see the change. midden has its own `Cargo.lock`, separate from the root
 workspace; update both dependency graphs when upgrading shared crates such as iroh.
+`make bump-version` updates both Cargo lockfiles and the checked-in `pkg/` version
+metadata; rebuild `pkg/` when its wasm output needs to change.
 
 ## getting started
 
@@ -87,8 +89,9 @@ other surface: `import_blob`/`release_blob` (stage bytes for peers), `ImportSess
 cargo install wasm-pack
 brew install llvm          # macos: wasm toolchain needs it
 
-make build                 # dev build -> pkg/
-make build-release         # optimized
+make build                 # dev build -> target/pkg-dev/
+make build-release         # optimized release -> pkg/
+make check-wasm-size       # require less than 25 MiB for Cloudflare Pages
 cargo test                 # host tests (opfs_store core runs without a browser)
 ```
 

@@ -1,0 +1,13 @@
+{
+  "name": "friend-who-does-not-know-the-requester-gives-nothing",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "steps": [
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "open": [{ "from": "sluggo", "status": "pending", "mutualFriends": null }] } } }
+  ]
+}

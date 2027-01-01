@@ -1,0 +1,17 @@
+{
+  "name": "forged-device-claim-refused",
+  "cast": ["nancy.phone", "sluggo"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false },
+    "sluggo": { "reachability": "friends" }
+  },
+  "steps": [
+    { "peer": "nancy.phone", "do": "deviceStatement", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": {
+      "requests": { "incoming": { "$length": 0 } },
+      "deviceSets": { "sluggo": { "active": ["sluggo"] } },
+      "findings": ["reachability_dropped"]
+    } }
+  ]
+}

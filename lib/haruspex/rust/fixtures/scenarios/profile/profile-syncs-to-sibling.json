@@ -1,0 +1,14 @@
+{
+  "name": "profile-syncs-to-sibling",
+  "cast": ["nancy", "nancy.laptop"],
+  "peers": { "nancy.laptop": { "identity": "nancy", "device": "laptop" } },
+  "steps": [
+    { "settle": true },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "name": "nancy ritz", "bio": "draws comics", "accent": 3 } } },
+    { "settle": true },
+    { "peer": "nancy.laptop", "expect": { "profile": { "name": "nancy ritz", "bio": "draws comics", "accent": 3 } } },
+    { "peer": "nancy.laptop", "do": "setProfile", "args": { "patch": { "bio": null } } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "profile": { "name": "nancy ritz", "bio": null, "accent": 3 } } }
+  ]
+}

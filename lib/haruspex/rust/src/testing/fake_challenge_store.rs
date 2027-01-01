@@ -2,7 +2,7 @@
 //! tests that don't want to spin up a sqlite pool just to exercise a webauthn
 //! ceremony's challenge round trip.
 //!
-//! same semantics as `sqlite::SqliteChallengeStore` (single-use delete-on-
+//! same semantics as `challenge::sqlite::SqliteChallengeStore` (single-use delete-on-
 //! read, ttl-bounded, kind-checked) implemented over a plain in-memory map
 //! instead of a table - "no crypto, just a map with ttl" per
 //! PHASE_4_HARUSPEX_RUST.md's testing-exports spec.
@@ -13,9 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use async_trait::async_trait;
 use tokio::sync::Mutex;
 
+use crate::challenge::{Challenge, ChallengeKind, ChallengeStore, SaveChallengeArgs};
 use crate::error::StoreError;
-use crate::stores::challenge_store::{Challenge, ChallengeKind, SaveChallengeArgs};
-use crate::stores::ChallengeStore;
 
 pub struct FakeChallengeStore {
     challenges: Mutex<HashMap<String, (Challenge, i64)>>,

@@ -1,0 +1,321 @@
+{
+  "comment": "signed friend statements, read by rust and ts. keys use the rfc 8032 test 1 and 2 seeds (requester, resolver) and a seed of 0x07 bytes (stranger). a subject is the origin binding: immediate_sender is never signed, so a relayed copy verifies like a direct one. evidence_id is sha256 over the canonical json of the signature. value_repeat_a replaces the signature value with that many 'A' characters.",
+  "keys": {
+    "requester": {
+      "seed": "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+      "peer_key": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    },
+    "resolver": {
+      "seed": "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+      "peer_key": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+    },
+    "stranger": {
+      "seed": "0707070707070707070707070707070707070707070707070707070707070707",
+      "peer_key": "ed25519-v1:ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c"
+    }
+  },
+  "raw": [
+    {
+      "name": "rfc 8032 test 1, empty message",
+      "peer_key": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "message_hex": "",
+      "signature": { "suite": "ed25519-v1", "value": "5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc-bRr0lv18FlbviRlUUFDjnoQCw" },
+      "valid": true
+    },
+    {
+      "name": "rfc 8032 test 1 signature under the other key",
+      "peer_key": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+      "message_hex": "",
+      "signature": { "suite": "ed25519-v1", "value": "5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc-bRr0lv18FlbviRlUUFDjnoQCw" },
+      "valid": false
+    },
+    {
+      "name": "bad key text",
+      "peer_key": "ed25519-v1:d75a98",
+      "message_hex": "",
+      "signature": { "suite": "ed25519-v1", "value": "5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc-bRr0lv18FlbviRlUUFDjnoQCw" },
+      "valid": false
+    },
+    {
+      "name": "padded base64",
+      "peer_key": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+      "message_hex": "",
+      "signature": { "suite": "ed25519-v1", "value": "5VZDAMNgrHKQhuLMgG6CioSHfx645dl02HPgZSJJAVVfuIIVkKM7rMYeOXAc-bRr0lv18FlbviRlUUFDjnoQCw==" },
+      "valid": false
+    }
+  ],
+  "statements": [
+    {
+      "name": "request",
+      "signer": "requester",
+      "subject": {
+        "kind": "incoming_friend_request",
+        "immediate_sender": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "introduction": { "name": "nancy", "bio": "always has a plan", "avatar": "data:image/png;base64,AA", "accent": 16711680, "message": "hi, it is nancy", "via": null, "vouched_by": null },
+          "sent_at": 1767225600000,
+          "expires_at": 1772409600000,
+          "relayed_by": null,
+          "source": "direct"
+        }
+      },
+      "canonical_hex": "7b22646f6d61696e223a2268617275737065782f667269656e642d726571756573742f7631222c22657870697265735f6174223a313737323430393630303030302c2266726f6d223a22656432353531392d76313a64373561393830313832623130616237643534626665643363393634303733613065653137326633646161363233323561663032316136386637303735313161222c22696e74726f64756374696f6e223a7b22616363656e74223a31363731313638302c2262696f223a22616c7761797320686173206120706c616e222c226d657373616765223a2268692c206974206973206e616e6379222c226e616d65223a226e616e6379227d2c22726571756573745f6964223a227265712d31222c2273656e745f6174223a313736373232353630303030302c22746f223a22656432353531392d76313a33643430313763336538343338393561393262373061613734643162376562633963393832636366326563343936386363306364353566313261663436363063227d",
+      "signature": { "suite": "ed25519-v1", "value": "ApkgwuJWrjzHddyFYD8_4Ffjbk-Qc9Llhaj6kIKfdKGMnewvvwrwUrtPfKlfQr63AXbOixjOsjeo9Rp7YCtvCg" },
+      "evidence_id": "sha256:8a9998a5ab22cd901ab14953835ca375b08da07339e82477f81a10d2eefb90bc"
+    },
+    {
+      "name": "accepted outcome",
+      "signer": "resolver",
+      "subject": {
+        "kind": "friend_request_outcome",
+        "immediate_sender": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "target": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+          "resolved_by": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+          "outcome": "accepted",
+          "resolved_at": 1767229200000,
+          "request_deadline": 1772409600000,
+          "profile": { "name": "sluggo", "bio": null, "accent": 255 }
+        }
+      },
+      "canonical_hex": "7b22646f6d61696e223a2268617275737065782f667269656e642d6f7574636f6d652f7631222c2266726f6d223a22656432353531392d76313a33643430313763336538343338393561393262373061613734643162376562633963393832636366326563343936386363306364353566313261663436363063222c226f7574636f6d65223a226163636570746564222c2270726f66696c65223a7b22616363656e74223a3235352c2262696f223a6e756c6c2c226e616d65223a22736c7567676f227d2c22726571756573745f646561646c696e65223a313737323430393630303030302c22726571756573745f6964223a227265712d31222c227265736f6c7665645f6174223a313736373232393230303030302c22746f223a22656432353531392d76313a64373561393830313832623130616237643534626665643363393634303733613065653137326633646161363233323561663032316136386637303735313161227d",
+      "signature": { "suite": "ed25519-v1", "value": "KU0OMsv9zXg__wPfBmZQoNnG35o2_7ycn3co6PaIp1wL6BqUUIk9cDb8D1S7Io2-WNZuO7_ChPxYjMA5aYJxDw" },
+      "evidence_id": "sha256:a8d41c55c399645568c9c8cd4858afe531c4b399c0566cd24e38115d9568e2a6"
+    },
+    {
+      "name": "rejected outcome",
+      "signer": "resolver",
+      "subject": {
+        "kind": "friend_request_outcome",
+        "immediate_sender": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "target": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+          "resolved_by": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+          "outcome": "rejected",
+          "resolved_at": 1767229200000,
+          "request_deadline": 1772409600000
+        }
+      },
+      "canonical_hex": "7b22646f6d61696e223a2268617275737065782f667269656e642d6f7574636f6d652f7631222c2266726f6d223a22656432353531392d76313a33643430313763336538343338393561393262373061613734643162376562633963393832636366326563343936386363306364353566313261663436363063222c226f7574636f6d65223a2272656a6563746564222c2270726f66696c65223a6e756c6c2c22726571756573745f646561646c696e65223a313737323430393630303030302c22726571756573745f6964223a227265712d31222c227265736f6c7665645f6174223a313736373232393230303030302c22746f223a22656432353531392d76313a64373561393830313832623130616237643534626665643363393634303733613065653137326633646161363233323561663032316136386637303735313161227d",
+      "signature": { "suite": "ed25519-v1", "value": "uFCG-JeHNuQpfGvPWUbsPxHxRrrli5_ILGr2K_Ab-D9nf14O3341y9f7ZSSpP4iRqqKVn6xxBlSOqgTEORj-AQ" },
+      "evidence_id": "sha256:648a2f337ca84eda6a37d1ab397dd0cf654f053be6d9ffd6abebd2610c51e452"
+    }
+  ],
+  "verify": [
+    {
+      "name": "the request, relayed by a stranger",
+      "subject": {
+        "kind": "incoming_friend_request",
+        "immediate_sender": "ed25519-v1:ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "introduction": { "name": "nancy", "bio": "always has a plan", "avatar": null, "accent": 16711680, "message": "hi, it is nancy", "via": null, "vouched_by": null },
+          "sent_at": 1767225600000,
+          "expires_at": 1772409600000,
+          "relayed_by": "ed25519-v1:ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+          "source": "relayed"
+        }
+      },
+      "signature": { "suite": "ed25519-v1", "value": "ApkgwuJWrjzHddyFYD8_4Ffjbk-Qc9Llhaj6kIKfdKGMnewvvwrwUrtPfKlfQr63AXbOixjOsjeo9Rp7YCtvCg" },
+      "valid": true
+    },
+    {
+      "name": "wrong target",
+      "subject": {
+        "kind": "incoming_friend_request",
+        "immediate_sender": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "target": "ed25519-v1:ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "introduction": { "name": "nancy", "bio": "always has a plan", "avatar": null, "accent": 16711680, "message": "hi, it is nancy", "via": null, "vouched_by": null },
+          "sent_at": 1767225600000,
+          "expires_at": 1772409600000,
+          "relayed_by": null,
+          "source": "direct"
+        }
+      },
+      "signature": { "suite": "ed25519-v1", "value": "ApkgwuJWrjzHddyFYD8_4Ffjbk-Qc9Llhaj6kIKfdKGMnewvvwrwUrtPfKlfQr63AXbOixjOsjeo9Rp7YCtvCg" },
+      "valid": false
+    },
+    {
+      "name": "altered deadline",
+      "subject": {
+        "kind": "incoming_friend_request",
+        "immediate_sender": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "introduction": { "name": "nancy", "bio": "always has a plan", "avatar": null, "accent": 16711680, "message": "hi, it is nancy", "via": null, "vouched_by": null },
+          "sent_at": 1767225600000,
+          "expires_at": 1772496000000,
+          "relayed_by": null,
+          "source": "direct"
+        }
+      },
+      "signature": { "suite": "ed25519-v1", "value": "ApkgwuJWrjzHddyFYD8_4Ffjbk-Qc9Llhaj6kIKfdKGMnewvvwrwUrtPfKlfQr63AXbOixjOsjeo9Rp7YCtvCg" },
+      "valid": false
+    },
+    {
+      "name": "altered outcome deadline",
+      "subject": {
+        "kind": "friend_request_outcome",
+        "immediate_sender": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "target": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+          "resolved_by": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+          "outcome": "rejected",
+          "resolved_at": 1767229200000,
+          "request_deadline": 1772496000000
+        }
+      },
+      "signature": { "suite": "ed25519-v1", "value": "uFCG-JeHNuQpfGvPWUbsPxHxRrrli5_ILGr2K_Ab-D9nf14O3341y9f7ZSSpP4iRqqKVn6xxBlSOqgTEORj-AQ" },
+      "valid": false
+    },
+    {
+      "name": "wrong domain tag (the request bytes signed under the outcome tag)",
+      "subject": {
+        "kind": "incoming_friend_request",
+        "immediate_sender": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "introduction": { "name": "nancy", "bio": "always has a plan", "avatar": null, "accent": 16711680, "message": "hi, it is nancy", "via": null, "vouched_by": null },
+          "sent_at": 1767225600000,
+          "expires_at": 1772409600000,
+          "relayed_by": null,
+          "source": "direct"
+        }
+      },
+      "signature": { "suite": "ed25519-v1", "value": "niV542IK8vTOQJ3jyTYyg8Q3sr1fliQoYE2xAIXkGQg2cr33J40bJ1x2xKmCf16ipkWBqgSDkUyuR-be_n2AAg" },
+      "valid": false
+    },
+    {
+      "name": "wrong key (the stranger signed the request)",
+      "subject": {
+        "kind": "incoming_friend_request",
+        "immediate_sender": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "introduction": { "name": "nancy", "bio": "always has a plan", "avatar": null, "accent": 16711680, "message": "hi, it is nancy", "via": null, "vouched_by": null },
+          "sent_at": 1767225600000,
+          "expires_at": 1772409600000,
+          "relayed_by": null,
+          "source": "direct"
+        }
+      },
+      "signature": { "suite": "ed25519-v1", "value": "BuQxujnqJX4rwKkLHHxFzbgvlJGs9w8j2pr9hLtCk8wVFMF3npVofYRwdgFHa5GiBgPVH_ki5lvKrJDK7Q7vCw" },
+      "valid": false
+    },
+    {
+      "name": "truncated signature",
+      "subject": {
+        "kind": "incoming_friend_request",
+        "immediate_sender": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "introduction": { "name": "nancy", "bio": "always has a plan", "avatar": null, "accent": 16711680, "message": "hi, it is nancy", "via": null, "vouched_by": null },
+          "sent_at": 1767225600000,
+          "expires_at": 1772409600000,
+          "relayed_by": null,
+          "source": "direct"
+        }
+      },
+      "signature": { "suite": "ed25519-v1", "value": "ApkgwuJWrjzHddyFYD8_4Ffjbk-Qc9Llhaj6kIKfdKGMnewvvwrwUrtPfKlfQr63AXbOixjOsjeo9Rp7" },
+      "valid": false
+    },
+    {
+      "name": "unknown suite",
+      "subject": {
+        "kind": "incoming_friend_request",
+        "immediate_sender": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "introduction": { "name": "nancy", "bio": "always has a plan", "avatar": null, "accent": 16711680, "message": "hi, it is nancy", "via": null, "vouched_by": null },
+          "sent_at": 1767225600000,
+          "expires_at": 1772409600000,
+          "relayed_by": null,
+          "source": "direct"
+        }
+      },
+      "signature": { "suite": "ml-dsa-65-v1", "value": "ApkgwuJWrjzHddyFYD8_4Ffjbk-Qc9Llhaj6kIKfdKGMnewvvwrwUrtPfKlfQr63AXbOixjOsjeo9Rp7YCtvCg" },
+      "valid": false
+    },
+    {
+      "name": "a 20 KiB signature value is too large",
+      "subject": {
+        "kind": "incoming_friend_request",
+        "immediate_sender": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "introduction": { "name": "nancy", "bio": "always has a plan", "avatar": null, "accent": 16711680, "message": "hi, it is nancy", "via": null, "vouched_by": null },
+          "sent_at": 1767225600000,
+          "expires_at": 1772409600000,
+          "relayed_by": null,
+          "source": "direct"
+        }
+      },
+      "signature": { "suite": "ed25519-v1", "value": "" },
+      "value_repeat_a": 20480,
+      "valid": false
+    },
+    {
+      "name": "a valid signature over a different statement",
+      "subject": {
+        "kind": "incoming_friend_request",
+        "immediate_sender": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "target": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+          "introduction": { "name": "nancy", "bio": "always has a plan", "avatar": null, "accent": 16711680, "message": "hi, it is nancy", "via": null, "vouched_by": null },
+          "sent_at": 1767225600000,
+          "expires_at": 1772409600000,
+          "relayed_by": null,
+          "source": "direct"
+        }
+      },
+      "signature": { "suite": "ed25519-v1", "value": "YJIszKDGcKVUHBLQ0iNk5KuuyTRgOQOcRqZm7i8O6eJQkLHuxdcf-gSLcT1vnJItjRATEMlBXGG2nUbb-WFACg" },
+      "valid": false
+    },
+    {
+      "name": "an outcome whose origin is not its resolver",
+      "subject": {
+        "kind": "friend_request_outcome",
+        "immediate_sender": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+        "target": "ed25519-v1:d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+        "event": {
+          "request_id": "req-1",
+          "from": "ed25519-v1:3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+          "resolved_by": "ed25519-v1:ea4a6c63e29c520abef5507b132ec5f9954776aebebe7b92421eea691446d22c",
+          "outcome": "rejected",
+          "resolved_at": 1767229200000,
+          "request_deadline": 1772409600000
+        }
+      },
+      "signature": { "suite": "ed25519-v1", "value": "uFCG-JeHNuQpfGvPWUbsPxHxRrrli5_ILGr2K_Ab-D9nf14O3341y9f7ZSSpP4iRqqKVn6xxBlSOqgTEORj-AQ" },
+      "valid": false
+    }
+  ]
+}

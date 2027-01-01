@@ -1,0 +1,15 @@
+{
+  "name": "delivered-stops-retries",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "one", "to": "sluggo" } },
+    { "offline": "sluggo" },
+    { "advance": "1d" },
+    { "online": "sluggo" },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "outbox": {
+      "pending": 0, "failed": 0,
+      "items": [{ "id": "one", "status": "delivered", "attempts": 1, "nextInMs": null }]
+    } } }
+  ]
+}

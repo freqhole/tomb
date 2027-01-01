@@ -1,0 +1,25 @@
+{
+  "name": "chat-sibling-own-message",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" } },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }] } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "this came from my own identity" } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "nancy.phone", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy.phone", "expect": { "chat": {
+      "threads": [{ "id": "f329d1fc20ad25a4c352ada30c1ad751", "with": ["sluggo"], "unread": 0 }],
+      "page": { "items": [{ "from": "nancy", "text": "this came from my own identity" }] },
+      "alerts": { "sounds": 0, "notifications": 0 },
+      "wire": { "plaintext": false }
+    } } },
+    { "peer": "sluggo", "expect": { "chat": {
+      "threads": [{ "id": "f329d1fc20ad25a4c352ada30c1ad751", "with": ["nancy"], "unread": 1 }]
+    } } }
+  ]
+}

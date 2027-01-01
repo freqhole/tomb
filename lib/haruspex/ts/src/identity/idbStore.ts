@@ -1,4 +1,5 @@
 import type { IdentityStore, P2PIdentity } from "./types.js";
+import { openOrCreateDatabase } from "../storage/idb.js";
 
 /** record key used within an identity object store, unless overridden. */
 const DEFAULT_KEY = "p2p_identity";
@@ -167,44 +168,6 @@ export async function writeIdentityTo(
   } finally {
     db.close();
   }
-}
-
-async function openAtCurrentVersion(databaseName: string): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(databaseName);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-function openWithStoreCreated(
-  databaseName: string,
-  version: number,
-  storeName: string,
-): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(databaseName, version);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(storeName)) {
-        db.createObjectStore(storeName);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function openOrCreateDatabase(
-  databaseName: string,
-  storeName: string,
-): Promise<IDBDatabase> {
-  const db = await openAtCurrentVersion(databaseName);
-  if (db.objectStoreNames.contains(storeName)) return db;
-
-  const nextVersion = db.version + 1;
-  db.close();
-  return openWithStoreCreated(databaseName, nextVersion, storeName);
 }
 
 /**

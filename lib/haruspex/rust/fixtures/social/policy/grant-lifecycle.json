@@ -1,0 +1,25 @@
+{
+  "base": {
+    "id": "grant-1", "rev": 0, "updated_at": 0, "deleted_at": null, "v": 1,
+    "ext": {}, "extra": {}, "app": "calendar", "scopes": [],
+    "granted_at": 0, "expires_at": null
+  },
+  "steps": [
+    {"op":"check","name":"default prompts","verb":"read","now":100,"expected":"needs_prompt"},
+    {"op":"grant","rev":0,"verb":"read","expires_at":null},
+    {"op":"check","name":"persisted read grant","verb":"read","now":100,"expected":"allow"},
+    {"op":"check","name":"read does not grant write","verb":"write","now":100,"expected":"needs_prompt"},
+    {"op":"policy","rev":2,"unlisted":"deny"},
+    {"op":"check","name":"policy refresh denies write","verb":"write","now":100,"expected":"deny"},
+    {"op":"grant","rev":1,"verb":"write","expires_at":null},
+    {"op":"check","name":"replacement grant permits write","verb":"write","now":100,"expected":"allow"},
+    {"op":"check","name":"replacement revokes read","verb":"read","now":100,"expected":"deny"},
+    {"op":"revoke","rev":1,"deleted_at":101},
+    {"op":"check","name":"tombstone revokes write","verb":"write","now":101,"expected":"deny"},
+    {"op":"policy","rev":3,"unlisted":"prompt"},
+    {"op":"check","name":"policy refresh restores prompt","verb":"write","now":102,"expected":"needs_prompt"},
+    {"op":"grant","rev":3,"verb":"write","expires_at":120},
+    {"op":"check","name":"new grant is usable","verb":"write","now":119,"expected":"allow"},
+    {"op":"check","name":"expiration is refreshed","verb":"write","now":120,"expected":"deny"}
+  ]
+}

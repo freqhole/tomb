@@ -1,0 +1,30 @@
+{
+  "name": "send-bounds",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "peers": { "nancy": { "limits": { "chatPending": 1, "chatText": 12 } } },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "openChat", "args": { "with": "fritzi", "refused": { "reason": "not_a_friend" } } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "   ", "refused": { "reason": "invalid_text" } } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "far too long a message", "refused": { "reason": "limit_reached", "limit": "chatText", "max": 12, "current": 22 } } },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "first" } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "second", "refused": { "reason": "limit_reached", "limit": "chatPending", "max": 1, "current": 1 } } },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "chat": { "page": { "texts": "first" }, "wire": { "items": 0 } } } },
+    { "advance": "31d" },
+    { "settle": true },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": {
+      "outbox": { "pending": 0, "failed": 1 },
+      "chat": {
+        "page": { "items": [{ "text": "first", "status": "failed" }] },
+        "events": [{ "type": "chat.status", "status": "failed" }]
+      }
+    } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "third" } }
+  ]
+}

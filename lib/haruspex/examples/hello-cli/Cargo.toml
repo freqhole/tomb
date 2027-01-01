@@ -1,0 +1,13 @@
+[package]
+name = "hello-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clap = { workspace = true }
+getrandom = { workspace = true }
+haruspex = { path = "../../rust", features = ["iroh", "seal"] }
+iroh = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+tokio = { workspace = true }

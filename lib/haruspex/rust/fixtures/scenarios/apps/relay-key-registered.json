@@ -1,0 +1,20 @@
+{
+  "name": "relay-key-registered",
+  "cast": ["nancy"],
+  "steps": [
+    { "peer": "nancy", "do": "registerApp", "args": { "app": {
+      "id": "garden", "name": "garden", "relay": {
+        "key": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d",
+        "provides": true, "checkedAt": 100
+      }
+    } } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "do": "registerApp", "args": { "app": { "id": "garden", "name": "replacement" } } },
+    { "peer": "nancy", "expect": { "apps": [{
+      "id": "garden", "name": "garden", "relay": {
+        "key": "ed25519-v1:f2de2ad396bb585c87c1584ac40776668a9ef65f309df76b7046c89a0399915d",
+        "provides": false
+      }
+    }] } }
+  ]
+}

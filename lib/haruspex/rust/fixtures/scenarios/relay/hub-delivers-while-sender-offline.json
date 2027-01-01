@@ -1,0 +1,27 @@
+{
+  "name": "hub-delivers-while-sender-offline",
+  "cast": ["nancy", "irma", "rollo"],
+  "use": ["nancy-joins-orchard-on-irma"],
+  "steps": [
+    { "offline": "rollo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "orchard", "target": "rollo" }], "requests": { "outgoing": [{ "to": "rollo", "status": "pending", "delivery": "held" }] } } },
+    { "offline": "nancy" },
+    { "online": "rollo" },
+    { "advance": "2m" },
+    { "peer": "rollo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending", "relayed": true }] } } },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "offline": "rollo" },
+    { "online": "nancy" },
+    { "advance": "2m" },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "rollo", "status": "accepted" }], "requests": { "outgoing": [{ "to": "rollo", "status": "accepted" }] } } },
+    { "online": "rollo" },
+    { "advance": "1h" },
+    { "peer": "rollo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }], "requests": { "incoming": { "$length": 1 } } } },
+    { "peer": "irma", "expect": { "dials": { "rollo": 2 } } },
+    { "advance": "2d" },
+    { "peer": "irma", "expect": { "dials": { "rollo": 2 } } }
+  ]
+}

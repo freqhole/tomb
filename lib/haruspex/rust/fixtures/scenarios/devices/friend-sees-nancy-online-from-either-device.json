@@ -1,0 +1,18 @@
+{
+  "name": "friend-sees-nancy-online-from-either-device",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" } },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "offline": "nancy.phone" },
+    { "advance": "100s" },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "presence": "online" }] } },
+    { "online": "nancy.phone" },
+    { "offline": "nancy" },
+    { "advance": "100s" },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "nancy", "presence": "online" }] } }
+  ]
+}

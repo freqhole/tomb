@@ -1,0 +1,17 @@
+{
+  "name": "nobody-still-syncs-with-siblings",
+  "cast": ["nancy", "nancy.laptop"],
+  "peers": {
+    "nancy": { "reachability": "default" },
+    "nancy.laptop": { "identity": "nancy", "device": "laptop", "reachability": "nobody" }
+  },
+  "steps": [
+    { "settle": true },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "presence": "everyone" } } },
+    { "settle": true },
+    { "peer": "nancy.laptop", "expect": { "reachability": "nobody", "settings": { "presence": "everyone" } } },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "requests": "not_allowed" } } },
+    { "settle": true },
+    { "peer": "nancy.laptop", "expect": { "reachability": "nobody", "settings": { "presence": "everyone", "requests": "not_allowed" } } }
+  ]
+}

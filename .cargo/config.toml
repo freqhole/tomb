@@ -39,6 +39,8 @@
 # does a real dlsym check before anything touches the weakly-bound
 # symbols.
 rustflags = ["-L", "/opt/homebrew/lib", "-L", "/usr/local/lib", "-L", "/Users/Shared/freqhole-mpv-arm64/lib", "-C", "link-arg=-Wl,-weak-lmpv"]
+# doctests link through rustdoc, which does not read `rustflags`.
+rustdocflags = ["-L", "/opt/homebrew/lib", "-L", "/usr/local/lib", "-L", "/Users/Shared/freqhole-mpv-arm64/lib", "-C", "link-arg=-Wl,-weak-lmpv"]
 
 [target.x86_64-apple-darwin]
 # homebrew dropped Intel macOS bottle support entirely (~September 2026)

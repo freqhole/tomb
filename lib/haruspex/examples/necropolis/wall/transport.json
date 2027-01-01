@@ -1,0 +1,33 @@
+{
+  "blackColors": { "character": "A", "count": 16384 },
+  "requests": [
+    { "op": "view", "id": "view-1", "username": "nancy" },
+    { "op": "paint", "id": "paint-1", "generation": 0, "cells": [{ "x": 1, "y": 2, "color": "#123456" }] },
+    { "op": "reset", "id": "reset-1", "generation": 0, "image": "black" },
+    { "op": "rename", "id": "rename-1", "name": "new wall" }
+  ],
+  "snapshot": {
+    "kind": "snapshot",
+    "board": { "generation": 0, "seed": 0, "seq": 0, "colors": "$blackColors" },
+    "name": "nancy's wall",
+    "revision": 0,
+    "canPaint": true,
+    "canReset": true,
+    "canShare": true,
+    "notice": null,
+    "results": [{ "id": "view-1", "error": null }]
+  },
+  "delta": {
+    "kind": "delta",
+    "base": 0,
+    "revision": 1,
+    "generation": 0,
+    "cells": [{ "x": 1, "y": 2, "color": "#123456", "seq": 1 }],
+    "name": "nancy's wall",
+    "canPaint": true,
+    "canReset": true,
+    "canShare": true,
+    "notice": null,
+    "results": [{ "id": "paint-1", "error": null }]
+  }
+}

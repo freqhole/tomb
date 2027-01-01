@@ -1,0 +1,5 @@
+[
+  { "stored": "pending", "requester": "pending" },
+  { "stored": "accepted", "requester": "accepted" },
+  { "stored": "denied", "requester": "declined" }
+]

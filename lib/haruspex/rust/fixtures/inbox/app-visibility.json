@@ -1,0 +1,13 @@
+{
+  "registration": { "id": "private", "name": "private garden", "visibility": "invite_only" },
+  "cases": [
+    { "name": "shared apps always visible", "visibility": "invite_only", "ownerRole": "root", "viewerRole": "viewer", "shared": true, "canRequestAccess": false },
+    { "name": "public app discoverable to friend", "visibility": "public", "ownerRole": "member", "viewerRole": null, "shared": false, "canRequestAccess": true },
+    { "name": "omitted visibility is public", "ownerRole": "member", "viewerRole": null, "shared": false, "canRequestAccess": true },
+    { "name": "invite-only hidden from non-members", "visibility": "invite_only", "ownerRole": "member", "viewerRole": null },
+    { "name": "visible after current access is granted", "visibility": "invite_only", "ownerRole": "member", "viewerRole": "member", "shared": true, "canRequestAccess": false },
+    { "name": "hidden after current access is revoked", "visibility": "invite_only", "ownerRole": "member", "viewerRole": null },
+    { "name": "pending is not access", "visibility": "invite_only", "ownerRole": "admin", "viewerRole": "pending" },
+    { "name": "registration alone is not current access", "visibility": "public", "ownerRole": null, "viewerRole": "admin" }
+  ]
+}

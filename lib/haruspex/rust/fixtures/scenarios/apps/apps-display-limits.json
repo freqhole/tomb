@@ -1,0 +1,19 @@
+{
+  "name": "apps-display-limits",
+  "cast": ["nancy"],
+  "steps": [
+    { "peer": "nancy", "do": "registerApp", "args": { "app": { "id": "", "name": "garden club" }, "refused": { "reason": "invalid_app", "error": "invalid-entry" } } },
+    { "peer": "nancy", "do": "registerApp", "args": {
+      "app": { "id": "garden", "name": "garden club", "description": "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890" },
+      "refused": { "reason": "invalid_app", "error": "description-too-long" }
+    } },
+    { "peer": "nancy", "expect": { "apps": [] } },
+    { "peer": "nancy", "do": "registerApp", "args": { "app": { "id": "garden", "name": "garden club", "description": "seed exchange" } } },
+    { "peer": "nancy", "do": "updateApp", "args": {
+      "id": "garden",
+      "patch": { "description": "changed", "icon": "data:image/svg+xml;base64,PHN2Zy8+" },
+      "refused": { "reason": "invalid_app", "error": "icon-mime-not-allowed" }
+    } },
+    { "peer": "nancy", "expect": { "apps": [{ "id": "garden", "name": "garden club", "description": "seed exchange" }] } }
+  ]
+}

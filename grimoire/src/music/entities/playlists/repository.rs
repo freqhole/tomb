@@ -105,11 +105,7 @@ pub async fn create_playlist(req: CreatePlaylistRequest) -> GrimoireResponse<Pla
 
     // create feed event
     if let Some(ref user_id) = req.created_by_id {
-        if let Ok(Some(username)) =
-            sqlx::query_scalar!("SELECT username FROM user_accountz WHERE id = ?", user_id)
-                .fetch_optional(&pool)
-                .await
-        {
+        if let Ok(Some(username)) = crate::users::directory::username_for(user_id).await {
             let _ = upsert_playlist_feed_event(&playlist.id, user_id, &username).await;
         }
     }
@@ -216,8 +212,7 @@ pub async fn get_playlist(id: &str) -> GrimoireResponse<Playlist> {
     match playlist_opt {
         Some(mut playlist) => {
             if let Err(e) =
-                crate::music::crud::usernames::enrich_playlist_usernames(&pool, vec![&mut playlist])
-                    .await
+                crate::music::crud::usernames::enrich_playlist_usernames(vec![&mut playlist]).await
             {
                 tracing::warn!("failed to resolve playlist creator username: {}", e);
             }
@@ -400,11 +395,7 @@ pub async fn update_playlist(id: &str, req: UpdatePlaylistRequest) -> GrimoireRe
 
     // update feed event
     if let Some(ref user_id) = req.updated_by {
-        if let Ok(Some(username)) =
-            sqlx::query_scalar!("SELECT username FROM user_accountz WHERE id = ?", user_id)
-                .fetch_optional(&pool)
-                .await
-        {
+        if let Ok(Some(username)) = crate::users::directory::username_for(user_id).await {
             let _ = upsert_playlist_feed_event(id, user_id, &username).await;
         }
     }

@@ -1,0 +1,6 @@
+[
+  {"name":"accent survives presentation bound","user":"accent","stored":"ext:presentation","external":"accent","allowed":true},
+  {"name":"presentation survives accent bound","user":"ext:presentation","stored":"accent","external":"ext:presentation","allowed":true},
+  {"name":"same arbitrary extension survives","user":"ext:music","stored":"ext:music","external":"ext:music","allowed":true},
+  {"name":"different extensions do not match","user":"ext:music","stored":"ext:music","external":"ext:photos","allowed":false}
+]

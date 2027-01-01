@@ -5,13 +5,12 @@
 //! Used for generating memorable invite codes and managing word collections.
 
 pub mod management;
-pub mod service;
+pub use haruspex::wordlist::service;
 
 // Re-export commonly used types
 pub use management::{
-    generate_numeric_code, generate_word_code, initialize_wordlist, is_initialized,
-    validate_wordlist, WordlistConfig as ManagementWordlistConfig,
-    WordlistError as ManagementWordlistError, WordlistStats as ManagementWordlistStats,
+    generate_codes, generate_word_code, initialize_wordlist, is_initialized,
+    WordlistConfig as ManagementWordlistConfig, WordlistError as ManagementWordlistError,
 };
 pub use service::{
     WordlistConfig, WordlistError, WordlistGenerationResult, WordlistService, WordlistStats,

@@ -1,0 +1,33 @@
+{
+  "entry": {
+    "knockId": "550e8400-e29b-41d4-a716-446655440000",
+    "nodeId": "requester",
+    "username": "alice",
+    "message": "please",
+    "scope": { "kind": "resource", "resourceId": "doc-1", "requestedRole": "viewer" },
+    "knockedAt": "1970-01-01T00:00:01.123Z"
+  },
+  "cases": [
+    { "name": "member", "result": "inserted", "createdAt": 1123 },
+    {
+      "name": "admin and UUID alias",
+      "knockId": "URN:UUID:550E8400-E29B-41D4-A716-446655440000",
+      "role": "admin",
+      "result": "inserted",
+      "createdAt": 1123
+    },
+    {
+      "name": "leap second",
+      "knockedAt": "2017-01-01T00:59:60.123+01:00",
+      "result": "inserted",
+      "createdAt": 1483228799999
+    },
+    { "name": "viewer", "role": "viewer", "result": "ignored" },
+    { "name": "wrong resource", "resourceId": "doc-2", "result": "ignored" },
+    { "name": "not a friend", "isFriend": false, "result": "ignored" },
+    { "name": "requester as sender", "receivedFrom": "requester", "result": "ignored" },
+    { "name": "invalid UUID", "knockId": "invalid", "result": "error" },
+    { "name": "invalid timestamp", "knockedAt": "2026-02-29T00:00:00Z", "result": "error" },
+    { "name": "pre-epoch", "knockedAt": "1969-12-31T23:59:59.999Z", "result": "error" }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+    "base": {
+        "id": "edge-1",
+        "rev": 3,
+        "updated_at": 1700000000000,
+        "deleted_at": null,
+        "v": 1,
+        "node_id": "node-abc",
+        "status": "accepted",
+        "direction": "outbound",
+        "alias": "bestie",
+        "note": null,
+        "created_at": 1690000000000,
+        "ext": {
+            "skein": {"v": 1, "color": 255},
+            "other": {"v": 2, "x": [1, 2]}
+        }
+    },
+    "cases": [
+        {"name": "extra-bytes-kept", "target": "extra", "kind": "bytes", "padding": 65526, "dropped": false},
+        {"name": "extra-bytes-dropped", "target": "extra", "kind": "bytes", "padding": 65527, "dropped": true},
+        {"name": "extra-depth-kept", "target": "extra", "kind": "depth", "layers": 7, "dropped": false},
+        {"name": "extra-depth-dropped", "target": "extra", "kind": "depth", "layers": 8, "dropped": true},
+        {"name": "ext-bytes-kept", "target": "ext", "kind": "bytes", "padding": 65526, "dropped": false},
+        {"name": "ext-bytes-dropped", "target": "ext", "kind": "bytes", "padding": 65527, "dropped": true},
+        {"name": "ext-depth-kept", "target": "ext", "kind": "depth", "layers": 7, "dropped": false},
+        {"name": "ext-depth-dropped", "target": "ext", "kind": "depth", "layers": 8, "dropped": true}
+    ]
+}

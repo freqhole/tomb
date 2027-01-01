@@ -1,0 +1,9 @@
+{
+  "name": "returning-user-opens-existing",
+  "setup": { "stored": true },
+  "steps": [
+    { "do": "open", "result": "ok" },
+    { "do": "open", "result": "ok" },
+    { "expect": { "phase": "ready", "finds": 1, "generates": 0, "writes": 0, "starts": 1, "stored": true, "unchanged": true, "name": "nancy", "sameIdentity": true } }
+  ]
+}

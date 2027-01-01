@@ -1,0 +1,70 @@
+{
+  "name": "legacy-core-relay-missing-request-id",
+  "intent": "fix",
+  "decision_id": "W29",
+  "policy": {},
+  "snapshot": {
+    "local_peer": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "policy": {},
+    "edges": [],
+    "pending_requests": [],
+    "outbound_requests": [],
+    "relayed_requests": [],
+    "relayed_outcomes": [],
+    "rate_windows": [],
+    "relay_items": [],
+    "group_memberships": null
+  },
+  "event": {
+    "type": "legacy_core_relay",
+    "item": {
+      "kind": "friend-request",
+      "namespace": null,
+      "deadline": 1772507045000,
+      "size_bytes": 333,
+      "payload": [
+        123, 34, 101, 120, 112, 105, 114, 101, 115, 65, 116, 34, 58, 34, 50, 48, 50, 54, 45, 48, 51, 45, 48, 51, 84, 48, 51, 58, 48, 52, 58, 48, 53, 46, 48, 48,
+        48, 90, 34, 44, 34, 102, 114, 111, 109, 65, 118, 97, 116, 97, 114, 68, 97, 116, 97, 85, 114, 108, 34, 58, 34, 34, 44, 34, 102, 114, 111, 109, 66, 105, 111, 34,
+        58, 34, 114, 101, 113, 117, 101, 115, 116, 101, 114, 32, 98, 105, 111, 34, 44, 34, 102, 114, 111, 109, 78, 111, 100, 101, 73, 100, 34, 58, 34, 101, 100, 50, 53, 53,
+        49, 57, 45, 118, 49, 58, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+        99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 34, 44,
+        34, 102, 114, 111, 109, 85, 115, 101, 114, 110, 97, 109, 101, 34, 58, 34, 97, 108, 105, 99, 101, 34, 44, 34, 114, 101, 113, 117, 101, 115, 116, 101, 100, 65, 116, 34,
+        58, 34, 50, 48, 50, 54, 45, 48, 49, 45, 48, 50, 84, 48, 51, 58, 48, 52, 58, 48, 53, 46, 48, 48, 48, 90, 34, 44, 34, 116, 111, 78, 111, 100, 101, 73,
+        100, 34, 58, 34, 101, 100, 50, 53, 53, 49, 57, 45, 118, 49, 58, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100,
+        100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100,
+        100, 100, 100, 100, 100, 100, 100, 34, 125
+      ]
+    }
+  },
+  "facts": {
+    "is_friend": false,
+    "has_outbound_request": false,
+    "friend_status": null,
+    "known_identity": false,
+    "vouched_sources": [],
+    "access": [],
+    "relayed_by": null,
+    "valid_invite_code": false
+  },
+  "ids": {
+    "event_key": "fixture:legacy-core-relay-missing-request-id",
+    "values": {}
+  },
+  "now": 1767323045000,
+  "expect": {
+    "delta": {
+      "operations": [],
+      "claim": null,
+      "rate_windows": [],
+      "policy_trace": []
+    },
+    "effects": [],
+    "legacy_core_relay": {
+      "parse": "known_without_request_id",
+      "request_id": null,
+      "queued": false,
+      "relayed": false,
+      "drop_reason": "missing_request_id"
+    }
+  }
+}

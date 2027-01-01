@@ -1,0 +1,19 @@
+{
+  "name": "nancy-joins-garden-on-rollo",
+  "cast": ["nancy", "rollo"],
+  "peers": {
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "rollo": { "resourcePolicies": { "garden": { "v": 1, "knock": "friends", "memberInvites": false } } }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "knock", "args": { "to": "rollo", "app": "garden", "scope": { "kind": "resource", "resourceId": "garden" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "from": "nancy", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "access": { "joinedApps": [{ "authority": "rollo", "app": "garden" }] } } }
+  ]
+}

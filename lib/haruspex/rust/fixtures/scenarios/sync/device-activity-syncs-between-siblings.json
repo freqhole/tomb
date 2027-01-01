@@ -1,0 +1,26 @@
+{
+  "name": "device-activity-syncs-between-siblings",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": {
+      "agent": { "name": "spume", "version": "1.4.0" },
+      "sync": { "identity": "nancy", "members": ["sluggo"], "siblings": ["sluggo"], "platform": "web" }
+    },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo"], "platform": "android" } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "sync": { "activity": [
+      { "device": "nancy", "lastActiveAt": 1700000000000, "app": { "name": "spume", "version": "1.4.0" }, "platform": "web" },
+      { "device": "sluggo", "lastActiveAt": 1700000000000, "app": null, "platform": "android" }
+    ] } } },
+    { "peer": "nancy", "expect": { "sync": { "activity": [
+      { "device": "sluggo", "lastActiveAt": 1700000000000, "app": null, "platform": "android" }
+    ] } } },
+    { "advance": "10m" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "sync": { "activity": [{ "device": "nancy", "lastActiveAt": 1700000600000 }] } } },
+    { "peer": "nancy", "expect": { "sync": { "activity": [{ "device": "sluggo", "lastActiveAt": 1700000600000 }] } } }
+  ]
+}

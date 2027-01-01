@@ -1,0 +1,14 @@
+.hx-chat-inline__badge [data-hxp="badge-count"] > [data-count] {
+  position: static;
+}
+
+.hx-chat-inline {
+  --hx-chat-thread-height: min(calc(var(--hx-space-8) * 9), 50dvh);
+}
+.hx-chat-inline [data-screen-body] {
+  padding: 0;
+}
+.hx-chat-inline--direct [data-screen-header] {
+  padding: 0 var(--hx-inset-sm);
+  border-block-end: 0;
+}

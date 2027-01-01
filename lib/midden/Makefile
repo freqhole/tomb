@@ -12,33 +12,50 @@ ifneq (,$(wildcard /opt/homebrew/opt/llvm/bin/llvm-ar))
 LLVM_AR := /opt/homebrew/opt/llvm/bin/llvm-ar
 endif
 
-# Build WASM (dev mode)
+# keep dev builds out of the checked-in pkg/ consumed by Vite and Pages.
 .PHONY: build
 build:
-	CC=$(LLVM_CC) AR=$(LLVM_AR) wasm-pack build --dev --weak-refs --reference-types -t bundler
-	rm -f pkg/.gitignore
+	CC=$(LLVM_CC) AR=$(LLVM_AR) wasm-pack build --dev --weak-refs --reference-types -t bundler --out-dir target/pkg-dev . --locked
 
-# Build WASM (release mode, optimized)
-.PHONY: build-release
-build-release:
-	CC=$(LLVM_CC) AR=$(LLVM_AR) wasm-pack build --release --weak-refs --reference-types -t bundler
-	rm -f pkg/.gitignore
+# stage the generated files together and check the raw asset before updating pkg/.
+# preserve the bundler entry point's __wasm export without enabling debug glue.
+.PHONY: build-release build-release-npm
+build-release-npm: WASM_SCOPE := --scope freqhole
+build-release build-release-npm:
+	set -eu; \
+	stage=target/pkg-release-$$$$; \
+	mkdir -p target; mkdir "$$stage"; \
+	trap 'rm -rf "$$stage"' EXIT; \
+	CC=$(LLVM_CC) AR=$(LLVM_AR) wasm-pack build --release --weak-refs --reference-types -t bundler --out-dir "$$stage" $(WASM_SCOPE) . --locked; \
+	$(call check_wasm_size,$$stage/midden_bg.wasm); \
+	if ! grep -qw __wasm "$$stage/midden.js"; then \
+		printf '%s\n' 'export { wasm as __wasm }' >> "$$stage/midden.js"; \
+	fi; \
+	rm -f "$$stage/.gitignore"; \
+	mkdir -p pkg; \
+	cp -R "$$stage/." pkg/
 
-# Build WASM package for npm publish under @freqhole scope
-.PHONY: build-release-npm
-build-release-npm:
-	CC=$(LLVM_CC) AR=$(LLVM_AR) wasm-pack build --release --weak-refs --reference-types -t bundler --scope freqhole
-	rm -f pkg/.gitignore
+# Cloudflare Pages limits individual assets; check uncompressed bytes, not gzip.
+define check_wasm_size
+bytes=$$(wc -c < "$(1)"); \
+cap=$$((25 * 1024 * 1024)); \
+printf '%s: %d bytes (must be < %d)\n' "$(1)" "$$bytes" "$$cap"; \
+test "$$bytes" -lt "$$cap"
+endef
+
+WASM_PATH ?= pkg/midden_bg.wasm
+.PHONY: check-wasm-size
+check-wasm-size:
+	@set -eu; $(call check_wasm_size,$(WASM_PATH))
 
 # Clean build artifacts
 .PHONY: clean
 clean:
 	rm -rf pkg target
 
-# Fast check against the wasm32 target (no wasm-pack/wasm-bindgen involved,
-# just `cargo check`) - useful in CI to catch wasm-only compile errors without
-# paying for a full wasm-pack build. needs the homebrew LLVM clang/llvm-ar on
+# fast CI check of the checked-in asset and wasm32 compilation, without running
+# wasm-pack or wasm-bindgen. needs the homebrew LLVM clang/llvm-ar on
 # macOS for crates with a C build script (e.g. ring, via iroh's tls stack).
 .PHONY: check-wasm
-check-wasm:
+check-wasm: check-wasm-size
 	CC=$(LLVM_CC) AR=$(LLVM_AR) cargo check --target wasm32-unknown-unknown

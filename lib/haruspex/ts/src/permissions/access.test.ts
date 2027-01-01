@@ -58,6 +58,16 @@ describe("canAccess", () => {
     ownerId,
   });
 
+  it("denies unknown rule types even for root owners", () => {
+    expect(
+      canAccess(
+        FREQHOLE_ROLE_HIERARCHY,
+        { type: "future" } as never,
+        { userRole: "root", userId: "u1", ownerId: "u1" },
+      ),
+    ).toBe(false);
+  });
+
   it("public always passes", () => {
     expect(canAccess(FREQHOLE_ROLE_HIERARCHY, { type: "public" }, ctx(null, null, null))).toBe(
       true,

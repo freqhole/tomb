@@ -50,8 +50,20 @@ fn profile_response_fixture_round_trips() {
 }
 
 #[test]
+fn profile_response_ext_fixture_round_trips() {
+    assert_round_trips("profile-response-ext.json");
+}
+
+#[test]
 fn friend_request_fixture_round_trips() {
     assert_round_trips("friend-request.json");
+}
+
+#[test]
+fn routed_friend_fixtures_round_trip() {
+    assert_round_trips("friend-request-routed.json");
+    assert_round_trips("friend-accept-routed.json");
+    assert_round_trips("friend-reject-routed.json");
 }
 
 #[test]
@@ -70,6 +82,11 @@ fn friend_reject_fixture_round_trips() {
 }
 
 #[test]
+fn friend_remove_fixture_round_trips() {
+    assert_round_trips("friend-remove.json");
+}
+
+#[test]
 fn heartbeat_fixture_round_trips() {
     assert_round_trips("heartbeat.json");
 }
@@ -82,6 +99,17 @@ fn offline_announcement_fixture_round_trips() {
 #[test]
 fn hello_fixture_round_trips() {
     assert_round_trips("hello.json");
+}
+
+#[test]
+fn hello_features_fixture_round_trips() {
+    assert_round_trips("hello-features.json");
+}
+
+#[test]
+fn hello_agent_fixtures_round_trip() {
+    assert_round_trips("hello-agent.json");
+    assert_round_trips("hello-ok-agent.json");
 }
 
 #[test]
@@ -107,6 +135,11 @@ fn knock_outcome_fixture_round_trips() {
 #[test]
 fn identity_update_fixture_round_trips() {
     assert_round_trips("identity-update.json");
+}
+
+#[test]
+fn identity_update_ext_fixture_round_trips() {
+    assert_round_trips("identity-update-ext.json");
 }
 
 #[test]
@@ -158,18 +191,27 @@ fn every_fixture_file_is_covered_by_a_named_test() {
     let covered = [
         "profile-request.json",
         "profile-response.json",
+        "profile-response-ext.json",
         "friend-request.json",
         "friend-accept.json",
         "friend-accept-ack.json",
         "friend-reject.json",
+        "friend-remove.json",
+        "friend-request-routed.json",
+        "friend-accept-routed.json",
+        "friend-reject-routed.json",
         "heartbeat.json",
         "offline-announcement.json",
         "hello.json",
+        "hello-features.json",
+        "hello-agent.json",
+        "hello-ok-agent.json",
         "hello-ok.json",
         "knock-request.json",
         "knock-ack.json",
         "knock-outcome.json",
         "identity-update.json",
+        "identity-update-ext.json",
         "acl-change.json",
         "gossip-digest.json",
         "blob-seek.json",

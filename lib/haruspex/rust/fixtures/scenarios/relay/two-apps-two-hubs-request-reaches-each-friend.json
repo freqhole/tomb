@@ -1,0 +1,31 @@
+{
+  "name": "two-apps-two-hubs-request-reaches-each-friend",
+  "cast": ["nancy", "rollo", "irma", "fritzi", "oona"],
+  "use": ["nancy-joins-garden-on-rollo", "nancy-joins-orchard-on-irma"],
+  "peers": {
+    "nancy": { "disclosedApps": ["garden", "orchard"] },
+    "fritzi": { "disclosedApps": ["orchard"], "apps": { "orchard": { "name": "orchard", "relay": "irma" } } },
+    "oona": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "oona" } },
+    { "peer": "irma", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "settle": true },
+    { "peer": "oona", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "peer": "fritzi", "do": "acceptRequest", "args": { "from": "irma" } },
+    { "settle": true },
+    { "offline": "fritzi" },
+    { "offline": "oona" },
+    { "advance": "1m" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "oona" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "garden", "target": "fritzi" }, { "app": "orchard", "target": "fritzi" }, { "app": "garden", "target": "oona" }, { "app": "orchard", "target": "oona" }] } },
+    { "offline": "nancy" },
+    { "online": "fritzi" },
+    { "online": "oona" },
+    { "advance": "2m" },
+    { "peer": "fritzi", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "oona", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } }
+  ]
+}

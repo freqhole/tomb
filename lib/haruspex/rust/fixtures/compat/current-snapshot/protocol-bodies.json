@@ -1,0 +1,90 @@
+[
+  {
+    "name": "profile-response-default-version-and-null-ext",
+    "category": "wire",
+    "input": {"type": "profile-response", "username": "alice", "bio": "", "avatarDataUrl": "", "ext": null},
+    "expect": {
+      "kind": "core",
+      "sameWire": true,
+      "rust": {"type": "profile-response", "v": 1, "username": "alice", "bio": "", "avatarDataUrl": ""},
+      "ts": {"type": "profile-response", "v": 1, "username": "alice", "bio": "", "avatarDataUrl": ""}
+    }
+  },
+  {
+    "name": "friend-request-future-ext",
+    "category": "wire",
+    "input": {"type": "friend-request", "fromNodeId": "alice", "fromUsername": "alice", "ext": {"future": {"v": 5, "fields": []}}},
+    "expect": {
+      "kind": "core",
+      "sameWire": true,
+      "rust": {"type": "friend-request", "v": 1, "fromNodeId": "alice", "fromUsername": "alice", "ext": {"future": {"v": 5, "fields": []}}},
+      "ts": {"type": "friend-request", "v": 1, "fromNodeId": "alice", "fromUsername": "alice", "ext": {"future": {"v": 5, "fields": []}}}
+    }
+  },
+  {
+    "name": "friend-accept-preserves-false",
+    "category": "wire",
+    "input": {"type": "friend-accept", "fromNodeId": "alice", "fromUsername": "alice", "isHub": false},
+    "expect": {
+      "kind": "core",
+      "sameWire": true,
+      "rust": {"type": "friend-accept", "v": 1, "fromNodeId": "alice", "fromUsername": "alice", "isHub": false},
+      "ts": {"type": "friend-accept", "v": 1, "fromNodeId": "alice", "fromUsername": "alice", "isHub": false}
+    }
+  },
+  {
+    "name": "hello-tolerates-future-browse-and-invalid-features",
+    "category": "wire",
+    "input": {"type": "hello", "nodeId": "alice", "capabilities": {"browse": "future", "features": {"relay": 1, "zero": 0, "bad": "x"}}},
+    "expect": {
+      "kind": "core",
+      "sameWire": true,
+      "rust": {"type": "hello", "v": 1, "nodeId": "alice", "capabilities": {"browse": "knock", "features": {"relay": 1}}},
+      "ts": {"type": "hello", "v": 1, "nodeId": "alice", "capabilities": {"browse": "knock", "features": {"relay": 1}}}
+    }
+  },
+  {
+    "name": "hello-ok-defaults",
+    "category": "wire",
+    "input": {"type": "hello-ok", "nodeId": "alice", "capabilities": {"browse": "public"}},
+    "expect": {
+      "kind": "core",
+      "sameWire": true,
+      "rust": {"type": "hello-ok", "v": 1, "nodeId": "alice", "capabilities": {"browse": "public"}},
+      "ts": {"type": "hello-ok", "v": 1, "nodeId": "alice", "capabilities": {"browse": "public"}}
+    }
+  },
+  {
+    "name": "knock-request-scope-and-ext",
+    "category": "wire",
+    "input": {"type": "knock-request", "knockId": "k", "nodeId": "alice", "message": "", "scope": {"kind": "resource", "resourceId": "r", "requestedRole": "member"}, "ext": {"future": {"v": 2}}},
+    "expect": {
+      "kind": "core",
+      "sameWire": true,
+      "rust": {"type": "knock-request", "v": 1, "knockId": "k", "nodeId": "alice", "message": "", "scope": {"kind": "resource", "resourceId": "r", "requestedRole": "member"}, "ext": {"future": {"v": 2}}},
+      "ts": {"type": "knock-request", "v": 1, "knockId": "k", "nodeId": "alice", "message": "", "scope": {"kind": "resource", "resourceId": "r", "requestedRole": "member"}, "ext": {"future": {"v": 2}}}
+    }
+  },
+  {
+    "name": "gossip-default-arrays-and-opaque-app-payload",
+    "category": "wire",
+    "input": {"type": "gossip-digest", "appPayload": {"future": {"fields": []}}},
+    "expect": {
+      "kind": "core",
+      "rust": {"type": "gossip-digest", "v": 1, "appPayload": {"future": {"fields": []}}},
+      "ts": {"type": "gossip-digest", "v": 1, "pendingKnocks": [], "profiles": [], "appPayload": {"future": {"fields": []}}}
+    }
+  },
+  {
+    "name": "profile-ext-rejects-array",
+    "category": "wire",
+    "input": {"type": "profile-response", "username": "alice", "bio": "", "avatarDataUrl": "", "ext": []},
+    "expect": {"kind": "error"}
+  },
+  {
+    "name": "friend-accept-future-version",
+    "category": "wire",
+    "input": {"type": "friend-accept", "v": 2, "fromNodeId": "alice", "fromUsername": "alice"},
+    "expect": {"kind": "unsupported", "messageType": "friend-accept", "reason": "version", "v": 2, "reply": "none"}
+  }
+]

@@ -24,6 +24,7 @@ console_error_panic_hook = "0.1.7"
 getrandom = { version = "0.4", features = ["wasm_js"] }
 iroh = { version = "1.7.0", default-features = false, features = ["tls-ring"] }
 iroh-blobs = { version = "0.105.0", default-features = false }
+iroh-util = "=0.7.0"
 js-sys = "0.3"
 n0-future = "0.3"
 range-collections = "0.4"
@@ -57,12 +58,18 @@ web-sys = { version = "0.3", features = [
     "FileSystemGetFileOptions",
     "FileSystemReadWriteOptions",
     "FileSystemSyncAccessHandle",
+    "Location",
     "Navigator",
     "StorageManager",
+    "Storage",
+    "UrlSearchParams",
     "Window",
     "WorkerGlobalScope",
     "WorkerNavigator",
 ] }
 
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time"] }
+
 [package.metadata.wasm-pack.profile.release]
-wasm-opt = ["--enable-nontrapping-float-to-int", "--enable-bulk-memory"]
+wasm-opt = ["-Oz", "--enable-nontrapping-float-to-int", "--enable-bulk-memory"]

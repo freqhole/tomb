@@ -1,0 +1,12 @@
+{
+  "name": "link-refused-under-nobody-without-an-offer",
+  "cast": ["nancy", "nancy.phone", "fritzi"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false, "reachability": "nobody" }
+  },
+  "steps": [
+    { "peer": "fritzi", "do": "probe", "args": { "to": "nancy.phone", "message": "device-link" } },
+    { "peer": "fritzi", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "nancy.phone", "expect": { "findings": ["reachability_dropped"], "deviceSets": { "nancy": { "active": ["nancy"] } } } }
+  ]
+}

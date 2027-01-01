@@ -54,8 +54,11 @@ pub async fn subscribe(local_node_id: EndpointId) -> BoxStream<DiscoveredPeer> {
         .build(local_node_id)
     {
         Ok(lookup) => lookup,
-        Err(err) => {
-            tracing::warn!("augur: failed to start desktop mdns browse session: {err}");
+        Err(_err) => {
+            tracing::warn!(
+                code = "augur.desktop_browse_failed",
+                "failed to start desktop mdns browse session"
+            );
             return Box::pin(n0_future::stream::empty());
         }
     };

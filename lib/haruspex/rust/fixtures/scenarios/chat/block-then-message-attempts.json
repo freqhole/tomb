@@ -1,0 +1,30 @@
+{
+  "name": "block-then-message-attempts",
+  "use": ["nancy-and-butch-are-friends", "nancy-and-irma-are-friends"],
+  "steps": [
+    { "peer": "nancy", "do": "seedChat", "args": { "thread": "b", "with": ["butch"], "messages": [
+      { "from": "butch", "text": "hey", "at": 1000 }
+    ] } },
+    { "peer": "butch", "do": "seedChat", "args": { "thread": "b", "with": ["nancy"], "messages": [
+      { "from": "butch", "text": "hey", "at": 1000 }
+    ] } },
+    { "peer": "nancy", "do": "block", "args": { "peer": "butch" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "butch", "status": "blocked" }, { "peer": "irma", "status": "accepted" }] } },
+    { "peer": "butch", "expect": { "friends": { "$length": 0 } } },
+    { "peer": "butch", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "butch", "expect": { "chat": { "page": { "texts": "ended,hey" } } } },
+    { "peer": "butch", "do": "openChat", "args": { "with": "nancy", "refused": { "reason": "not_a_friend" } } },
+    { "peer": "butch", "do": "sendMessage", "args": { "with": "nancy", "text": "why?", "refused": { "reason": "not_a_friend" } } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "butch", "text": "bye", "refused": { "reason": "blocked" } } },
+    { "peer": "butch", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "butch", "do": "probeGroup", "args": { "to": "nancy", "message": "invite" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "incoming": { "$length": 0 } }, "groups": { "invites": { "$length": 0 } } } },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "butch", "status": "blocked" }, { "peer": "irma", "status": "accepted" }] } },
+    { "peer": "butch", "expect": { "requests": { "outgoing": [{ "to": "nancy", "status": "pending" }] }, "friends": { "$length": 0 } } },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "butch" } },
+    { "peer": "nancy", "expect": { "chat": { "page": { "texts": "ended,hey" } } } },
+    { "peer": "irma", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }] } }
+  ]
+}

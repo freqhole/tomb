@@ -1,0 +1,7 @@
+.hx-share-row { min-inline-size: 0; }
+.hx-share-row__title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.hx-share-row [data-row-text] [data-hxp="text"] { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hx-share-row__meta { display: grid; justify-items: end; gap: var(--hx-space-1); color: var(--hx-text-muted); font-size: var(--hx-type-small); white-space: nowrap; }
+.hx-share-row__app { padding: 0 var(--hx-space-2); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-full); white-space: nowrap; }
+.hx-share-list__toast { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-2); }
+.hx-share-list__toast:empty { display: none; }

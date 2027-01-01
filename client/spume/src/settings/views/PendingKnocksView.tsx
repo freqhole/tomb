@@ -10,7 +10,8 @@ import { getAuthInfo } from "../../app/services/remotes/authStatusStore";
 import { whoamiForRemote } from "../../app/services/remotes/authService";
 import { adminClientFor, getLocalAdminClient } from "../../app/api/adminClient";
 import { isP2PRemote, type Remote } from "../../app/services/storage/schemas/remote";
-import { AdminClient } from "@freqhole/api-client";
+import { adminRemotesOf } from "@freqhole/haruspex/solid";
+import type { AdminClient } from "@freqhole/api-client";
 import { KnocksSection } from "./knocks/KnocksSection";
 
 interface AdminRemote {
@@ -20,39 +21,35 @@ interface AdminRemote {
 
 async function loadAdminRemotes(): Promise<AdminRemote[]> {
   const all = await getAllRemotes();
-  // narrow to p2p remotes that are online; tauri charnel owner remotes are
-  // also `is_charnel_managed` and skip the p2p transport, so include them.
   const candidates = all.filter(
     (r) => r.is_offline !== true && (r.is_charnel_managed || isP2PRemote(r))
   );
 
-  const out: AdminRemote[] = [];
-  await Promise.all(
-    candidates.map(async (remote) => {
+  const admins = await adminRemotesOf(candidates, async (remote) => {
+    try {
+      let role = getAuthInfo(remote.remote_id)?.role;
+      if (!role) {
+        const me = await whoamiForRemote(remote);
+        role = me.success ? me.role : undefined;
+      }
+      return role === "admin";
+    } catch {
+      return false;
+    }
+  });
+  const entries = await Promise.all(
+    admins.map(async (remote) => {
       try {
-        // prefer cached role; fall back to a fresh whoami so the view works
-        // even before the auth store has populated.
-        let role = getAuthInfo(remote.remote_id)?.role;
-        if (!role) {
-          const me = await whoamiForRemote(remote);
-          role = me.success ? me.role : undefined;
-        }
-        if (role !== "admin") return;
-        // charnel-managed self uses the in-process admin transport — p2p
-        // self-dispatch via `admin_dispatch_remote` doesn't reliably work
-        // for the local node, so prefer the local client.
         const client = remote.is_charnel_managed
           ? getLocalAdminClient()
           : await adminClientFor(remote);
-        if (!client) return;
-        out.push({ remote, client });
+        return client ? { remote, client } : null;
       } catch {
-        // remote unreachable / no admin client — skip.
+        return null;
       }
-    })
+    }),
   );
-  // stable order by name
-  return out.sort((a, b) => (a.remote.name ?? "").localeCompare(b.remote.name ?? ""));
+  return entries.filter((entry): entry is AdminRemote => entry !== null);
 }
 
 export function PendingKnocksView() {

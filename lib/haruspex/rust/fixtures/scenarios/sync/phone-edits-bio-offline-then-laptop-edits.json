@@ -1,0 +1,25 @@
+{
+  "name": "phone-edits-bio-offline-then-laptop-edits",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo"], "siblings": ["sluggo"] } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo"], "idb": true } }
+  },
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "sluggo", "do": "setSyncProfile", "args": { "bio": "phone draft" } },
+    { "advance": "1s" },
+    { "peer": "nancy", "do": "setSyncProfile", "args": { "bio": "laptop draft" } },
+    { "online": "sluggo" },
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "sync": { "profile": { "bio": "laptop draft" } } } },
+    { "restart": "sluggo" },
+    { "peer": "sluggo", "expect": { "sync": { "profile": { "bio": "laptop draft" }, "notices": [{ "field": "bio", "previous": "phone draft", "next": "laptop draft", "origin": "nancy" }] } } },
+    { "peer": "nancy", "do": "sync" },
+    { "peer": "sluggo", "do": "undoSyncNotice", "args": { "field": "bio" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "sync": { "profile": { "bio": "phone draft" } } } },
+    { "peer": "sluggo", "expect": { "sync": { "profile": { "bio": "phone draft" } } } }
+  ]
+}

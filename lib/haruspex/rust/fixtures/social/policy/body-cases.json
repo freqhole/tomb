@@ -1,0 +1,18 @@
+[
+  {"name":"relay carries arbitrary extension","path":["relay","carries"],"value":["ext:music"],"accepted":true},
+  {"name":"accept condition uses canonical role wire field","path":["accept","rules"],"value":[{"when":{"type":"has_access_elsewhere","service":"music","min_role":"member"},"then":"accept"}],"accepted":true},
+  {"name":"bound permits arbitrary extension","path":["app_bounds","allowed_profile_fields"],"value":["ext:music"],"accepted":true},
+  {"name":"policy denies unlisted apps","path":["apps","unlisted"],"value":"deny","accepted":true},
+  {"name":"policy lists family apps","path":["apps","family_apps"],"value":["family"],"accepted":true},
+  {"name":"unknown unlisted policy is rejected","path":["apps","unlisted"],"value":"allow","accepted":false},
+  {"name":"null unlisted policy is rejected","path":["apps","unlisted"],"value":null,"accepted":false},
+  {"name":"empty family app is rejected","path":["apps","family_apps"],"value":[""],"accepted":false},
+  {"name":"unknown apps field is rejected","path":["apps","unknown"],"value":true,"accepted":false},
+  {"name":"empty extension namespace is rejected","path":["relay","carries"],"value":["ext:"],"accepted":false},
+  {"name":"duplicate relay fields are rejected","path":["relay","carries"],"value":["name","name"],"accepted":false},
+  {"name":"zero byte bound is rejected","path":["app_bounds","max_item_bytes"],"value":0,"accepted":false},
+  {"name":"zero tombstone bound is rejected","path":["app_bounds","min_tombstone_retain_days"],"value":0,"accepted":false},
+  {"name":"duplicate allowed fields are rejected","path":["app_bounds","allowed_profile_fields"],"value":["name","name"],"accepted":false},
+  {"name":"duplicate relay groups are rejected","path":["relay","scope"],"value":{"groups":["home","home"]},"accepted":false},
+  {"name":"unknown accept field is rejected","path":["accept","future"],"value":true,"accepted":false}
+]

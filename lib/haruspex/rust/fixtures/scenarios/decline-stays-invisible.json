@@ -1,0 +1,14 @@
+{
+  "name": "decline-stays-invisible",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "declineRequest", "args": { "from": "nancy" } },
+    { "peer": "sluggo", "do": "ignoreRequest", "args": { "from": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": { "$length": 0 }, "requests": { "outgoing": [{ "to": "sluggo", "status": "pending", "delivery": "waiting" }] } } },
+    { "peer": "rollo", "expect": { "friends": { "$length": 0 }, "requests": { "outgoing": [{ "to": "sluggo", "status": "pending", "delivery": "waiting" }] } } }
+  ]
+}

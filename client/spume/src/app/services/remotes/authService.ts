@@ -1,17 +1,16 @@
 // auth service - abstracts webauthn authentication flows
 // handles login and registration with the freqhole server
 //
-// the actual passkey ceremony logic (credential construction, response
-// handling, error paths) lives in @freqhole/haruspex's webauthn subpath;
-// this file wires that ceremony logic to spume's api client via
-// createWebauthnTransport and layers spume-specific app logic on top (the
-// invite-code fallback for plain-http registration when passkeys aren't
-// available).
+// the passkey ceremony and auth-fallback policy live in haruspex; this file
+// binds them to spume's api client and remote transports.
 
 import {
+  createAuthFacade,
   registerWithPasskey,
   loginWithPasskey,
   whoami as webauthnWhoami,
+  type RegistrationRecovery,
+  isWebAuthnAvailable,
 } from "@freqhole/haruspex/webauthn";
 import { getClientForRemote, httpRemote, isCharnelAvailable } from "../../api/client";
 import { createWebauthnTransport } from "./webauthnTransport";
@@ -21,7 +20,7 @@ import { debug } from "../../../utils/logger";
 // p2p webauthn flows
 // ============================================================================
 
-export interface P2PAuthResult {
+export interface P2PAuthResult extends RegistrationRecovery {
   success: boolean;
   userId?: string;
   username?: string;
@@ -52,7 +51,7 @@ export async function registerWithWebauthnP2P(
   });
   if (!result.success) {
     debug("webauthn-p2p", "p2p registration error:", result.error);
-    return { success: false, error: result.error };
+    return result;
   }
   debug("webauthn-p2p", "p2p registration complete:", result);
   return { success: true, userId: result.userId, username: result.username };
@@ -74,7 +73,7 @@ export async function loginWithWebauthnP2P(
   const result = await loginWithPasskey(createWebauthnTransport(p2pRemoteFor(peerAddr)), { username });
   if (!result.success) {
     debug("webauthn-p2p", "p2p login failed:", result.error);
-    return { success: false, error: result.error };
+    return result;
   }
   debug("webauthn-p2p", "p2p login complete:", result);
   return { success: true, userId: result.userId, username: result.username };
@@ -103,13 +102,13 @@ export async function addPasskeyWithNodeAuth(
   });
   if (!result.success) {
     debug("webauthn-p2p-nodeauth", "registration failed:", result.error);
-    return { success: false, error: result.error };
+    return result;
   }
   debug("webauthn-p2p-nodeauth", "first passkey registered:", result);
   return { success: true, userId: result.userId, username: result.username };
 }
 
-export interface AuthResult {
+export interface AuthResult extends RegistrationRecovery {
   success: boolean;
   error?: string;
 }
@@ -121,20 +120,37 @@ export interface WhoamiResult {
   role?: string;
 }
 
-function toWhoamiResult(outcome: {
-  authenticated: boolean;
-  userId?: string;
-  username?: string;
-  role?: string;
-}): WhoamiResult {
-  if (!outcome.authenticated) return { success: false };
-  return { success: true, userId: outcome.userId, username: outcome.username, role: outcome.role };
+function authFacadeFor(remote: Parameters<typeof createWebauthnTransport>[0]) {
+  const transport = createWebauthnTransport(remote);
+  return createAuthFacade({
+    webauthnRegister: (username, inviteCode) =>
+      registerWithPasskey(transport, { username, inviteCode }),
+    webauthnLogin: (username) => loginWithPasskey(transport, { username }),
+    redeemInvite: async (username, inviteCode) => {
+      try {
+        const client = await getClientForRemote(remote);
+        const result = await client.auth.redeemInvite({
+          invite_code: inviteCode,
+          username,
+          node_id: null,
+        });
+        if (result.success) return { success: true };
+        console.error("invite redemption fallback failed:", result);
+        return { success: false, error: "failed to redeem invite code" };
+      } catch (error) {
+        console.error("invite redemption fallback error:", error);
+        throw error;
+      }
+    },
+    whoami: () => webauthnWhoami(transport),
+    isWebAuthnAvailable,
+  });
 }
 
 // check if user is authenticated on a remote
 export async function whoami(baseUrl: string): Promise<WhoamiResult> {
   try {
-    return toWhoamiResult(await webauthnWhoami(createWebauthnTransport(httpRemote(baseUrl))));
+    return await authFacadeFor(httpRemote(baseUrl)).whoami();
   } catch {
     return { success: false };
   }
@@ -152,7 +168,7 @@ export async function whoami(baseUrl: string): Promise<WhoamiResult> {
 export async function whoamiForRemote(
   remote: import("../storage/schemas/remote").Remote,
 ): Promise<WhoamiResult> {
-  return toWhoamiResult(await webauthnWhoami(createWebauthnTransport(remote)));
+  return authFacadeFor(remote).whoami();
 }
 
 // get server info (public endpoint)
@@ -166,101 +182,19 @@ export async function loginWithWebauthn(
   baseUrl: string,
   username?: string,
 ): Promise<AuthResult> {
-  debug("webauthn", "starting login for username:", username ?? "(discoverable)");
-  const result = await loginWithPasskey(createWebauthnTransport(httpRemote(baseUrl)), { username });
-  if (!result.success) {
-    console.error("webauthn login failed:", result.error);
-    return { success: false, error: result.error };
-  }
-  debug("webauthn", "login complete!");
-  return { success: true };
+  return authFacadeFor(httpRemote(baseUrl)).loginWithWebauthn(username);
 }
 
 // check if webauthn is supported and available in current context
-export function isWebAuthnAvailable(): boolean {
-  return (
-    typeof navigator !== "undefined" &&
-    typeof navigator.credentials !== "undefined" &&
-    typeof navigator.credentials.create === "function"
-  );
-}
+export { isWebAuthnAvailable } from "@freqhole/haruspex/webauthn";
 
-// check if a ceremony failure indicates passkey is not available (vs other errors)
-//
-// NotAllowedError: user denied or browser/platform blocked the request
-// NotSupportedError: webauthn not supported in this context
-// SecurityError: secure context required or other security issue
-// AbortError: request was aborted
-function isPasskeyUnavailableError(failureName: string | undefined): boolean {
-  if (!failureName) return false;
-
-  const unavailableErrorNames = ["NotAllowedError", "NotSupportedError", "SecurityError", "AbortError"];
-
-  return unavailableErrorNames.includes(failureName);
-}
-
-// fallback to simple invite redemption (no passkey, session-only auth)
-async function fallbackToInviteRedemption(
-  baseUrl: string,
-  username: string,
-  inviteCode: string,
-): Promise<AuthResult> {
-  debug("webauthn", "falling back to invite code redemption (no passkey)...");
-  try {
-    const client = await getClientForRemote(httpRemote(baseUrl));
-    const redeemResult = await client.auth.redeemInvite({
-      invite_code: inviteCode,
-      username,
-      node_id: null,
-    });
-
-    if (redeemResult.success) {
-      debug("webauthn", "invite code redemption successful (session-only auth)");
-      return { success: true };
-    } else {
-      console.error("invite redemption fallback failed:", redeemResult);
-      return { success: false, error: "failed to redeem invite code" };
-    }
-  } catch (err) {
-    console.error("invite redemption fallback error:", err);
-    return {
-      success: false,
-      error: err instanceof Error ? err.message : "failed to redeem invite code",
-    };
-  }
-}
-
-// register with webauthn, with fallback to invite redemption if passkey unavailable
+// register with webauthn through the shared auth facade
 export async function registerWithWebauthn(
   baseUrl: string,
   username: string,
   inviteCode: string,
 ): Promise<AuthResult> {
-  // early check: if webauthn isn't available at all, go straight to fallback
-  if (!isWebAuthnAvailable()) {
-    debug("webauthn", "webauthn not available, using invite code fallback");
-    return fallbackToInviteRedemption(baseUrl, username, inviteCode);
-  }
-
-  debug("webauthn", "starting registration for username:", username);
-
-  const result = await registerWithPasskey(createWebauthnTransport(httpRemote(baseUrl)), {
-    username,
-    inviteCode,
-  });
-
-  if (!result.success) {
-    const noCredential = result.error === "browser did not return a credential";
-    if (isPasskeyUnavailableError(result.name) || noCredential) {
-      debug("webauthn", "passkey creation unavailable, falling back to invite redemption");
-      return fallbackToInviteRedemption(baseUrl, username, inviteCode);
-    }
-    console.error("webauthn registration failed:", result.error);
-    return { success: false, error: result.error };
-  }
-
-  debug("webauthn", "registration complete!");
-  return { success: true };
+  return authFacadeFor(httpRemote(baseUrl)).registerWithWebauthn(username, inviteCode);
 }
 
 // perform auth (login or register) - unified helper
@@ -272,13 +206,7 @@ export async function authenticate(
     mode: "login" | "register";
   },
 ): Promise<AuthResult> {
-  if (data.mode === "register") {
-    if (!data.inviteCode) {
-      return { success: false, error: "invite code required for registration" };
-    }
-    return registerWithWebauthn(baseUrl, data.username, data.inviteCode);
-  }
-  return loginWithWebauthn(baseUrl, data.username);
+  return authFacadeFor(httpRemote(baseUrl)).authenticate(data);
 }
 
 // logout from a remote server

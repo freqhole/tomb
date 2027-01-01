@@ -1,0 +1,8 @@
+{
+  "name": "invalid-name-generates-nothing",
+  "steps": [
+    { "do": "open", "result": "ok" },
+    { "do": "create", "input": { "name": " " }, "result": "invalid_profile", "field": "name" },
+    { "expect": { "phase": "empty", "generates": 0, "writes": 0, "starts": 0, "stored": false } }
+  ]
+}

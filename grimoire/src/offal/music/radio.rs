@@ -262,14 +262,12 @@ pub async fn submit_request(caller: &Caller, body: JsonValue) -> GrimoireRespons
     // subscriber watching this station's queue can append a fully-
     // rendered row the moment this event arrives, no follow-up fetch.
     let mut username_cache = std::collections::HashMap::new();
-    let user_repo = crate::users::repository::UserRepository::new();
     let mut info = resolve_request_info(
         String::new(),
         kind,
         req.item_id.clone(),
         caller.user_id.clone(),
         &mut username_cache,
-        &user_repo,
     )
     .await;
     let submitted = crate::radio::requests::submit(
@@ -312,16 +310,15 @@ pub async fn submit_request(caller: &Caller, body: JsonValue) -> GrimoireRespons
 /// (building the whole list) and `submit_request` (building a single
 /// `RadioQueueEvent::Submitted` payload for the just-added request), so
 /// both stay byte-for-byte consistent and neither duplicates the other's
-/// resolution logic. `username_cache`/`user_repo` are threaded in by the
-/// caller so a `list_requests` call resolving several rows from the same
-/// requester only looks that user up once (see its own call site).
+/// resolution logic. `username_cache` is threaded in by the caller so a
+/// `list_requests` call resolving several rows from the same requester only
+/// looks that user up once (see its own call site).
 async fn resolve_request_info(
     id: String,
     kind: RadioItemKind,
     item_id: String,
     requested_by: String,
     username_cache: &mut std::collections::HashMap<String, Option<String>>,
-    user_repo: &crate::users::repository::UserRepository,
 ) -> RadioQueuedRequestInfo {
     // best-effort metadata resolution: an item that's since become
     // unfetchable (deleted, etc.) still needs to be listed so it can be
@@ -340,8 +337,7 @@ async fn resolve_request_info(
     let requested_by_username = match username_cache.get(&requested_by) {
         Some(cached) => cached.clone(),
         None => {
-            let resolved = user_repo
-                .find_user_by_id(&requested_by)
+            let resolved = crate::users::lookup::find_user_by_id(&requested_by)
                 .await
                 .ok()
                 .flatten()
@@ -375,18 +371,10 @@ pub(crate) async fn snapshot_for_station(station_id: &str) -> Vec<RadioQueuedReq
     let mut requests = Vec::with_capacity(queued.len());
     let mut username_cache: std::collections::HashMap<String, Option<String>> =
         std::collections::HashMap::new();
-    let user_repo = crate::users::repository::UserRepository::new();
     for r in queued {
         requests.push(
-            resolve_request_info(
-                r.id,
-                r.kind,
-                r.item_id,
-                r.requested_by,
-                &mut username_cache,
-                &user_repo,
-            )
-            .await,
+            resolve_request_info(r.id, r.kind, r.item_id, r.requested_by, &mut username_cache)
+                .await,
         );
     }
     requests

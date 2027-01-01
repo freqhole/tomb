@@ -1,0 +1,10 @@
+{
+  "name": "connect-cancel-leaves-nothing",
+  "steps": [
+    { "do": "open", "result": "ok" },
+    { "do": "connect", "result": "ok" },
+    { "expect": { "phase": "linking", "offer": true, "generates": 1, "temporaryDevice": true, "writes": 0, "starts": 0, "stored": false } },
+    { "do": "cancel", "result": "ok" },
+    { "expect": { "phase": "empty", "offer": false, "generates": 1, "temporaryDevice": false, "writes": 0, "starts": 0, "stored": false } }
+  ]
+}

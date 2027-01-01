@@ -8,22 +8,13 @@
 // `UserSelection` describing whether it's an existing user (with id and
 // current role) or a new one (with the chosen default role).
 
-import { createSignal, createMemo, createEffect, onMount, onCleanup, For, Show } from "solid-js";
+import { createEffect, onCleanup, For, Show } from "solid-js";
+import { adminUserOps, type AdminDispatch } from "@freqhole/haruspex/admin";
+import { createUserAutocomplete, type UserSelection } from "@freqhole/haruspex/solid";
 import { adminRawDispatch } from "../../app/api/adminClient";
 import type { Remote } from "../../app/services/storage/schemas/remote";
 
-interface UserInfo {
-  id: string;
-  username: string;
-  role: string;
-}
-
-export interface UserSelection {
-  id?: string;
-  username: string;
-  role: string;
-  isExisting: boolean;
-}
+export type { UserSelection };
 
 interface UserAutocompleteProps {
   remote: Remote;
@@ -38,126 +29,28 @@ interface UserAutocompleteProps {
 }
 
 export function UserAutocomplete(props: UserAutocompleteProps) {
-  const [inputValue, setInputValue] = createSignal(props.initialValue ?? "");
-  const [users, setUsers] = createSignal<UserInfo[]>([]);
-  const [isOpen, setIsOpen] = createSignal(false);
-  const [selectedUser, setSelectedUser] = createSignal<UserInfo | null>(null);
-  const [loading, setLoading] = createSignal(false);
-  const [loadError, setLoadError] = createSignal<string | null>(null);
+  const dispatch: AdminDispatch = {
+    dispatchOrThrow: (command, args) => adminRawDispatch(props.remote, command, args),
+  };
+  const {
+    inputValue,
+    filtered: filteredUsers,
+    isOpen,
+    setIsOpen,
+    selected: selectedUser,
+    loading,
+    loadError,
+    showCreateNew,
+    onInput: handleInputChange,
+    selectUser: handleSelectUser,
+    selectCreateNew: handleSelectCreateNew,
+  } = createUserAutocomplete({
+    loadUsers: () => adminUserOps(dispatch).listUsers(),
+    initialValue: props.initialValue,
+    defaultRole: () => props.defaultRole,
+    onSelect: (selection) => props.onSelect(selection),
+  });
   let containerRef: HTMLDivElement | undefined;
-
-  const loadUsers = async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const result = await adminRawDispatch<UserInfo[]>(props.remote, "users_list", {
-        include_deleted: false,
-      });
-      setUsers(Array.isArray(result) ? result : []);
-    } catch (e) {
-      console.error("[user-autocomplete] users_list failed", e);
-      setLoadError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // load once on mount. the `remote` prop is expected to be stable for the
-  // lifetime of this component; if it changes, remount by keying the parent.
-  onMount(() => {
-    void loadUsers();
-  });
-
-  // when users finish loading, try to match the initial value to an existing
-  // user and emit the selection. runs only when `users` changes (which is
-  // effectively a single "loaded" transition).
-  let matchedInitial = false;
-  createEffect(() => {
-    const list = users();
-    if (matchedInitial) return;
-    if (list.length === 0) return;
-    matchedInitial = true;
-    const initial = props.initialValue;
-    if (!initial) return;
-    const match = list.find((u) => u.username.toLowerCase() === initial.toLowerCase());
-    if (match) {
-      setSelectedUser(match);
-      props.onSelect({
-        id: match.id,
-        username: match.username,
-        role: match.role,
-        isExisting: true,
-      });
-    }
-  });
-
-  const filteredUsers = createMemo(() => {
-    const search = inputValue().toLowerCase().trim();
-    if (!search) return users();
-    return users().filter((u) => u.username.toLowerCase().includes(search));
-  });
-
-  const exactMatch = createMemo(() => {
-    const search = inputValue().toLowerCase().trim();
-    if (!search) return null;
-    return users().find((u) => u.username.toLowerCase() === search) ?? null;
-  });
-
-  const showCreateNew = createMemo(() => {
-    const val = inputValue().trim();
-    if (!val) return false;
-    return !exactMatch();
-  });
-
-  const handleInputChange = (value: string) => {
-    setInputValue(value);
-    setIsOpen(true);
-    const trimmed = value.trim();
-    const match = users().find((u) => u.username.toLowerCase() === trimmed.toLowerCase());
-    if (match) {
-      setSelectedUser(match);
-      props.onSelect({
-        id: match.id,
-        username: match.username,
-        role: match.role,
-        isExisting: true,
-      });
-    } else {
-      setSelectedUser(null);
-      if (trimmed) {
-        props.onSelect({
-          username: trimmed,
-          role: props.defaultRole ?? "viewer",
-          isExisting: false,
-        });
-      } else {
-        props.onSelect(null);
-      }
-    }
-  };
-
-  const handleSelectUser = (user: UserInfo) => {
-    setInputValue(user.username);
-    setSelectedUser(user);
-    setIsOpen(false);
-    props.onSelect({
-      id: user.id,
-      username: user.username,
-      role: user.role,
-      isExisting: true,
-    });
-  };
-
-  const handleSelectCreateNew = () => {
-    const username = inputValue().trim();
-    setSelectedUser(null);
-    setIsOpen(false);
-    props.onSelect({
-      username,
-      role: props.defaultRole ?? "viewer",
-      isExisting: false,
-    });
-  };
 
   const handleClickOutside = (e: MouseEvent) => {
     if (containerRef && !containerRef.contains(e.target as Node)) {

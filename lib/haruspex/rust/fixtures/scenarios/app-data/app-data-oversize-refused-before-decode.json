@@ -1,0 +1,17 @@
+{
+  "name": "app-data-oversize-refused-before-decode",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "subscribeAppData", "args": { "app": "wall" } },
+    { "peer": "nancy", "do": "probeAppData", "args": { "app": "wall", "to": "sluggo", "body": "big", "bytes": 65537 } },
+    { "peer": "nancy", "do": "probeAppData", "args": { "app": "wall", "to": "sluggo", "body": "huge", "bytes": 16777217 } },
+    { "peer": "nancy", "do": "probeAppData", "args": { "app": "wall", "to": "sluggo", "body": "fits", "bytes": 65536 } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "appData": { "received": { "$length": 1 }, "dropped": { "app_data_oversize": 1, "frame_oversize": 1 } } } },
+    { "peer": "sluggo", "expect": { "appData": { "received": [{ "from": "nancy", "body": "fits" }] } } }
+  ]
+}

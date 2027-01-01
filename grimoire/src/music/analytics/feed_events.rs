@@ -103,6 +103,14 @@ impl TryFrom<&str> for FeedEventType {
     }
 }
 
+impl std::str::FromStr for FeedEventType {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Self::try_from(value)
+    }
+}
+
 /// genre with id and name for JSON serialization
 #[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
 pub struct GenreRef {
@@ -337,17 +345,7 @@ pub async fn should_skip_feed_event(user_id: &str) -> bool {
         return true;
     }
 
-    let pool = match database::connect().await {
-        Ok(p) => p,
-        Err(_) => return true, // skip on connection error to avoid FK failures
-    };
-
-    let result = sqlx::query_scalar!(
-        r#"SELECT username FROM user_accountz WHERE id = ?"#,
-        user_id
-    )
-    .fetch_optional(&pool)
-    .await;
+    let result = crate::users::directory::username_for(user_id).await;
 
     match result {
         Ok(Some(username)) => username == FREQROOT_USERNAME, // skip freqroot
@@ -640,7 +638,6 @@ pub async fn upsert_playlist_feed_event(
             p.title,
             p.description,
             p.created_by_id as original_creator_id,
-            (SELECT u.username FROM user_accountz u WHERE u.id = p.created_by_id) as "original_creator_username?: String",
             (SELECT COUNT(*) FROM playlist_itemz ps WHERE ps.playlist_id = p.id AND ps.entity_type = 'song') as "song_count!: i64",
             (SELECT COALESCE(SUM(s.duration), 0) FROM playlist_itemz ps JOIN songz s ON s.id = ps.entity_id WHERE ps.playlist_id = p.id AND ps.entity_type = 'song') as "total_duration_ms!: i64",
             COALESCE((SELECT json_group_array(json_object('blob_id', pi.media_blob_id, 'is_primary', pi.is_primary, 'blob_type', mb.blob_type))
@@ -680,8 +677,10 @@ pub async fn upsert_playlist_feed_event(
     let original_creator_id = playlist
         .original_creator_id
         .unwrap_or_else(|| user_id.to_string());
-    let original_creator_username = playlist
-        .original_creator_username
+    let original_creator_username = crate::users::directory::username_for(&original_creator_id)
+        .await
+        .ok()
+        .flatten()
         .unwrap_or_else(|| username.to_string());
 
     let result = sqlx::query_scalar!(
@@ -765,93 +764,6 @@ async fn radio_session_subtitle(
     Ok((!titles.is_empty()).then(|| titles.join(", ")))
 }
 
-#[cfg(test)]
-mod radio_session_tests {
-    use super::{radio_session_subtitle, video_watch_session_matches};
-
-    #[tokio::test]
-    async fn video_watch_grouping_requires_own_named_session_and_matching_video() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::raw_sql(
-            r#"CREATE TABLE playback_sessionz (
-                id TEXT, user_id TEXT, session_type TEXT, items TEXT
-            );
-            INSERT INTO playback_sessionz VALUES
-                ('season', 'viewer', 'video_season', '[{"entity_type":"video","entity_id":"episode"}]'),
-                ('series', 'viewer', 'video_series', '[{"entity_type":"video","entity_id":"episode"}]'),
-                ('single', 'viewer', 'video', '[{"entity_type":"video","entity_id":"episode"}]'),
-                ('radio', 'viewer', 'radio', '[{"entity_type":"video","entity_id":"episode"}]'),
-                ('song', 'viewer', 'video_series', '[{"entity_type":"song","entity_id":"episode"}]');"#,
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        for session in ["season", "series", "radio"] {
-            assert!(
-                video_watch_session_matches(&pool, session, "viewer", "episode")
-                    .await
-                    .unwrap()
-            );
-        }
-        for (session, viewer, video) in [
-            ("season", "another-user", "episode"),
-            ("season", "viewer", "another-video"),
-            ("single", "viewer", "episode"),
-            ("song", "viewer", "episode"),
-            ("missing", "viewer", "episode"),
-        ] {
-            assert!(!video_watch_session_matches(&pool, session, viewer, video)
-                .await
-                .unwrap());
-        }
-    }
-
-    #[tokio::test]
-    async fn radio_session_subtitle_resolves_only_heard_media() {
-        let pool = sqlx::sqlite::SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        sqlx::raw_sql(
-            r#"
-            CREATE TABLE songz (id TEXT, title TEXT);
-            CREATE TABLE albumz (id TEXT, title TEXT);
-            CREATE TABLE album_songz (song_id TEXT, album_id TEXT);
-            CREATE TABLE videoz (id TEXT, title TEXT, series_id TEXT);
-            CREATE TABLE video_seriez (id TEXT, title TEXT);
-            INSERT INTO songz VALUES ('song', 'heard song'), ('next', 'unplayed song');
-            INSERT INTO albumz VALUES ('album', 'heard album');
-            INSERT INTO album_songz VALUES ('song', 'album');
-            INSERT INTO video_seriez VALUES ('series', 'heard series');
-            INSERT INTO videoz VALUES ('video', 'heard episode', 'series'),
-                ('clip', 'standalone clip', NULL);
-            "#,
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-
-        let items = r#"[
-            {"entity_type":"song","entity_id":"song"},
-            {"entity_type":"video","entity_id":"video"},
-            {"entity_type":"video","entity_id":"clip"},
-            {"entity_type":"song","entity_id":"song"},
-            {"entity_type":"song","entity_id":"missing"}
-        ]"#;
-        assert_eq!(
-            radio_session_subtitle(&pool, items).await.unwrap().as_deref(),
-            Some("song: heard song (album: heard album), video: heard episode (series: heard series), video: standalone clip")
-        );
-        assert_eq!(radio_session_subtitle(&pool, "[]").await.unwrap(), None);
-        assert!(radio_session_subtitle(&pool, "invalid json").await.is_err());
-    }
-}
-
 /// create or update a session feed event
 pub async fn upsert_session_feed_event(session_id: &str) -> GrimoireResponse<FeedEventResult> {
     let pool = match database::connect().await {
@@ -865,7 +777,6 @@ pub async fn upsert_session_feed_event(session_id: &str) -> GrimoireResponse<Fee
         r#"
         SELECT 
             ls.user_id,
-            (SELECT u.username FROM user_accountz u WHERE u.id = ls.user_id) as "username?: String",
             ls.session_type,
             ls.entity_id,
             ls.label,
@@ -992,7 +903,11 @@ pub async fn upsert_session_feed_event(session_id: &str) -> GrimoireResponse<Fee
     }
 
     let feed_type = FeedEventType::Session.to_string();
-    let username = session.username.unwrap_or_else(|| "unknown".to_string());
+    let username = crate::users::directory::username_for(&user_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "unknown".to_string());
     let title = match session.session_type.as_str() {
         "video_series" | "video_season" => session.entity_title.clone().unwrap_or(session.label),
         _ => session.label,
@@ -1513,22 +1428,16 @@ pub async fn create_video_watch_feed_event(
     // isn't the freqroot service account) - only reachable here on a
     // genuine race (user deleted between the two queries) or a query
     // error, same as any other best-effort lookup in this file.
-    let username =
-        match sqlx::query_scalar!("SELECT username FROM user_accountz WHERE id = ?", user_id)
-            .fetch_optional(&pool)
-            .await
-        {
-            Ok(Some(u)) => u,
-            Ok(None) => {
-                return GrimoireResponse::success(
-                    "skipped feed event - user not found",
-                    FeedEventResult::Skipped,
-                )
-            }
-            Err(e) => {
-                return GrimoireResponse::failure("failed to resolve username", vec![e.into()])
-            }
-        };
+    let username = match crate::users::directory::username_for(user_id).await {
+        Ok(Some(u)) => u,
+        Ok(None) => {
+            return GrimoireResponse::success(
+                "skipped feed event - user not found",
+                FeedEventResult::Skipped,
+            )
+        }
+        Err(e) => return GrimoireResponse::failure("failed to resolve username", vec![e.into()]),
+    };
 
     let row = sqlx::query!(
         r#"
@@ -2636,5 +2545,92 @@ pub async fn get_feed_event_owner(id: &str) -> GrimoireResponse<String> {
             )],
         ),
         Err(e) => GrimoireResponse::failure("failed to look up feed event", vec![e.into()]),
+    }
+}
+
+#[cfg(test)]
+mod radio_session_tests {
+    use super::{radio_session_subtitle, video_watch_session_matches};
+
+    #[tokio::test]
+    async fn video_watch_grouping_requires_own_named_session_and_matching_video() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            r#"CREATE TABLE playback_sessionz (
+                id TEXT, user_id TEXT, session_type TEXT, items TEXT
+            );
+            INSERT INTO playback_sessionz VALUES
+                ('season', 'viewer', 'video_season', '[{"entity_type":"video","entity_id":"episode"}]'),
+                ('series', 'viewer', 'video_series', '[{"entity_type":"video","entity_id":"episode"}]'),
+                ('single', 'viewer', 'video', '[{"entity_type":"video","entity_id":"episode"}]'),
+                ('radio', 'viewer', 'radio', '[{"entity_type":"video","entity_id":"episode"}]'),
+                ('song', 'viewer', 'video_series', '[{"entity_type":"song","entity_id":"episode"}]');"#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for session in ["season", "series", "radio"] {
+            assert!(
+                video_watch_session_matches(&pool, session, "viewer", "episode")
+                    .await
+                    .unwrap()
+            );
+        }
+        for (session, viewer, video) in [
+            ("season", "another-user", "episode"),
+            ("season", "viewer", "another-video"),
+            ("single", "viewer", "episode"),
+            ("song", "viewer", "episode"),
+            ("missing", "viewer", "episode"),
+        ] {
+            assert!(!video_watch_session_matches(&pool, session, viewer, video)
+                .await
+                .unwrap());
+        }
+    }
+
+    #[tokio::test]
+    async fn radio_session_subtitle_resolves_only_heard_media() {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            r#"
+            CREATE TABLE songz (id TEXT, title TEXT);
+            CREATE TABLE albumz (id TEXT, title TEXT);
+            CREATE TABLE album_songz (song_id TEXT, album_id TEXT);
+            CREATE TABLE videoz (id TEXT, title TEXT, series_id TEXT);
+            CREATE TABLE video_seriez (id TEXT, title TEXT);
+            INSERT INTO songz VALUES ('song', 'heard song'), ('next', 'unplayed song');
+            INSERT INTO albumz VALUES ('album', 'heard album');
+            INSERT INTO album_songz VALUES ('song', 'album');
+            INSERT INTO video_seriez VALUES ('series', 'heard series');
+            INSERT INTO videoz VALUES ('video', 'heard episode', 'series'),
+                ('clip', 'standalone clip', NULL);
+            "#,
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let items = r#"[
+            {"entity_type":"song","entity_id":"song"},
+            {"entity_type":"video","entity_id":"video"},
+            {"entity_type":"video","entity_id":"clip"},
+            {"entity_type":"song","entity_id":"song"},
+            {"entity_type":"song","entity_id":"missing"}
+        ]"#;
+        assert_eq!(
+            radio_session_subtitle(&pool, items).await.unwrap().as_deref(),
+            Some("song: heard song (album: heard album), video: heard episode (series: heard series), video: standalone clip")
+        );
+        assert_eq!(radio_session_subtitle(&pool, "[]").await.unwrap(), None);
+        assert!(radio_session_subtitle(&pool, "invalid json").await.is_err());
     }
 }

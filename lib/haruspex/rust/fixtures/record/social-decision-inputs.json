@@ -1,0 +1,100 @@
+[
+  {
+    "name": "ids preserve opaque strings and unused entries",
+    "type": "ids",
+    "valid": true,
+    "value": {"event_key": "事件", "values": {"unused": ""}}
+  },
+  {
+    "name": "event key required",
+    "type": "ids",
+    "valid": false,
+    "value": {"event_key": "", "values": {}}
+  },
+  {
+    "name": "ids reject non-string values",
+    "type": "ids",
+    "valid": false,
+    "value": {"event_key": "event", "values": {"pending": 7}}
+  },
+  {
+    "name": "claim preserves safe boundary",
+    "type": "claim",
+    "valid": true,
+    "value": {"id": "claim", "target": "social/request/hash", "decision": "accept", "decided_at": 9007199254740991}
+  },
+  {
+    "name": "claim rejects empty id",
+    "type": "claim",
+    "valid": false,
+    "value": {"id": "", "target": "social/request/hash", "decision": "accept", "decided_at": 0}
+  },
+  {
+    "name": "claim rejects fractional time",
+    "type": "claim",
+    "valid": false,
+    "value": {"id": "claim", "target": "target", "decision": "accept", "decided_at": 0.5}
+  },
+  {
+    "name": "rate window preserves future times",
+    "type": "rate",
+    "valid": true,
+    "value": {"peer": "future-v1:abcd", "attempts": [0, 100, 9007199254740991]}
+  },
+  {
+    "name": "rate rejects unsafe time",
+    "type": "rate",
+    "valid": false,
+    "value": {"peer": "future-v1:abcd", "attempts": [9007199254740992]}
+  },
+  {
+    "name": "incoming preserves unknown source and introduction",
+    "type": "incoming",
+    "valid": true,
+    "value": {
+      "request_id": "request-1",
+      "from": "future-v1:abcd",
+      "introduction": {"name": "雪", "bio": null, "avatar": null, "accent": 123, "message": "hi", "via": null, "vouched_by": ["future-v1:1234"]},
+      "sent_at": 0,
+      "expires_at": 1234,
+      "relayed_by": null,
+      "source": "future-source"
+    }
+  },
+  {
+    "name": "incoming rejects invalid peer",
+    "type": "incoming",
+    "valid": false,
+    "value": {"request_id": "request", "from": "transport-id", "introduction": {"name": "a"}, "source": "direct"}
+  },
+  {
+    "name": "incoming rejects invalid vouch key",
+    "type": "incoming",
+    "valid": false,
+    "value": {"request_id": "request", "from": "future-v1:abcd", "introduction": {"name": "a", "vouched_by": ["bad"]}, "source": "direct"}
+  },
+  {
+    "name": "incoming rejects fractional accent",
+    "type": "incoming",
+    "valid": false,
+    "value": {"request_id": "request", "from": "future-v1:abcd", "introduction": {"name": "a", "accent": 1.5}, "source": "direct"}
+  },
+  {
+    "name": "outcome retains unknown informational value",
+    "type": "outcome",
+    "valid": true,
+    "value": {"request_id": "r", "from": "future-v1:abcd", "resolved_by": "future-v1:1234", "outcome": "future-outcome", "resolved_at": 7, "request_deadline": null}
+  },
+  {
+    "name": "outcome rejects invalid request id",
+    "type": "outcome",
+    "valid": false,
+    "value": {"request_id": 7, "from": "future-v1:abcd", "resolved_by": "future-v1:1234", "outcome": "accepted", "resolved_at": 7}
+  },
+  {
+    "name": "unknown record kind preserved",
+    "type": "kind",
+    "valid": true,
+    "value": "future_record"
+  }
+]

@@ -1,0 +1,13 @@
+.hx-copy { display: inline-grid; justify-items: center; }
+.hx-copy > span { grid-area: 1 / 1; }
+.hx-copy > span:last-child, .hx-copy[data-copied] > span:first-child { visibility: hidden; }
+.hx-copy[data-copied] > span:last-child { visibility: visible; }
+.hx-copy__status:not([data-failed]) {
+  position: absolute;
+  inline-size: var(--hx-border-thin);
+  block-size: var(--hx-border-thin);
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.hx-copy__status[data-failed] { flex-basis: 100%; grid-column: 1 / -1; }

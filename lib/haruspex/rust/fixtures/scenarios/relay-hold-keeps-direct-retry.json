@@ -1,0 +1,29 @@
+{
+  "name": "relay-hold-keeps-direct-retry",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "peers": {
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "sluggo": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "rollo": { "resourcePolicies": { "garden": { "v": 1, "knock": "friends", "memberInvites": false } } }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "knock", "args": { "to": "rollo", "app": "garden", "scope": { "kind": "resource", "resourceId": "garden" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "dials": { "sluggo": 1 }, "relayPuts": [{ "app": "garden", "target": "sluggo" }] } },
+    { "advance": "30s" },
+    { "peer": "nancy", "expect": { "dials": { "sluggo": 2 }, "requests": { "outgoing": [{ "to": "sluggo", "status": "pending", "delivery": "held" }] } } },
+    { "online": "sluggo" },
+    { "advance": "1m" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "nancy", "expect": { "dials": { "sluggo": 3 } } }
+  ]
+}

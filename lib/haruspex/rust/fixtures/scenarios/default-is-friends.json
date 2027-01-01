@@ -1,0 +1,10 @@
+{
+  "name": "default-is-friends",
+  "cast": ["nancy", "sluggo"],
+  "peers": { "sluggo": { "reachability": "default" } },
+  "steps": [
+    { "peer": "sluggo", "expect": { "reachability": "friends" } },
+    { "peer": "nancy", "do": "probe", "args": { "to": "sluggo", "message": "hello" } },
+    { "peer": "nancy", "expect": { "probe": { "replies": 0, "closed": 1 } } }
+  ]
+}

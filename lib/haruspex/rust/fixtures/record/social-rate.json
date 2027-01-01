@@ -1,0 +1,58 @@
+[
+  {
+    "name": "first attempt at the epoch",
+    "attempts": [],
+    "now": 0,
+    "limit": 1,
+    "allowed": true,
+    "result": [0]
+  },
+  {
+    "name": "fifth attempt is allowed",
+    "attempts": [1, 2, 3, 4],
+    "now": 5,
+    "limit": 5,
+    "allowed": true,
+    "result": [1, 2, 3, 4, 5]
+  },
+  {
+    "name": "sixth attempt is denied but counted",
+    "attempts": [1, 2, 3, 4, 5],
+    "now": 6,
+    "limit": 5,
+    "allowed": false,
+    "result": [2, 3, 4, 5, 6]
+  },
+  {
+    "name": "one-hour boundary is excluded",
+    "attempts": [0, 1, 2],
+    "now": 3600001,
+    "limit": 2,
+    "allowed": true,
+    "result": [2, 3600001]
+  },
+  {
+    "name": "retained future attempts count after clock rollback",
+    "attempts": [0, 101],
+    "now": 100,
+    "limit": 2,
+    "allowed": false,
+    "result": [0, 100, 101]
+  },
+  {
+    "name": "future attempts take precedence after clock rollback",
+    "attempts": [101, 102, 103, 104, 105],
+    "now": 100,
+    "limit": 5,
+    "allowed": false,
+    "result": [101, 102, 103, 104, 105]
+  },
+  {
+    "name": "safe-integer endpoint",
+    "attempts": [9007199251140991, 9007199251140992],
+    "now": 9007199254740991,
+    "limit": 2,
+    "allowed": true,
+    "result": [9007199251140992, 9007199254740991]
+  }
+]

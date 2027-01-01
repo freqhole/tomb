@@ -1,0 +1,31 @@
+{
+  "name": "four-friends-vouch-for-one-of-two-askers",
+  "use": [
+    "nancy-and-fritzi-are-friends", "nancy-and-rollo-are-friends", "nancy-and-irma-are-friends", "nancy-and-oona-are-friends",
+    "sluggo-and-fritzi-are-friends", "sluggo-and-rollo-are-friends", "sluggo-and-irma-are-friends"
+  ],
+  "cast": ["nancy", "sluggo", "phil", "butch"],
+  "steps": [
+    { "peer": "oona", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "phil", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "oona" } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "phil" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setAlias", "args": { "peer": "irma", "alias": "club irma" } },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "butch", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "open": [
+      { "from": "butch", "status": "pending", "mutualFriends": null },
+      { "from": "sluggo", "status": "pending", "mutualFriends": ["club irma", "fritzi", "oona goosepimple", "rollo"] }
+    ] } } },
+    { "peer": "nancy", "expect": { "requests": { "open": [{ "from": "sluggo", "mutualFriends": { "$length": 4 } }] } } },
+    { "peer": "nancy", "expect": { "friends": { "$length": 5 } } },
+    { "peer": "fritzi", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }, { "peer": "sluggo", "status": "accepted" }], "requests": { "open": { "$length": 0 } } } },
+    { "peer": "oona", "expect": { "friends": { "$length": 2 }, "requests": { "open": { "$length": 0 } } } },
+    { "peer": "phil", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }], "requests": { "open": { "$length": 0 } } } },
+    { "peer": "phil", "expect": { "friends": { "$length": 1 } } },
+    { "peer": "butch", "expect": { "friends": { "$length": 0 }, "requests": { "outgoing": [{ "to": "nancy", "status": "pending" }] } } }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "name": "knock-setting-syncs",
+  "cast": ["nancy", "nancy.laptop"],
+  "peers": {
+    "nancy": { "reachability": "default" },
+    "nancy.laptop": { "identity": "nancy", "device": "laptop", "reachability": "default" }
+  },
+  "steps": [
+    {"peer":"nancy.laptop","expect":{"settings":{"knocks":"friends"}}},
+    {"peer":"nancy","do":"updateSettings","args":{"patch":{"knocks":"off","presence":"everyone"}}},
+    {"settle":true},
+    {"peer":"nancy.laptop","expect":{"settings":{"knocks":"off","presence":"everyone"}}},
+    {"restart":"nancy.laptop"},
+    {"peer":"nancy.laptop","expect":{"settings":{"knocks":"off"}}}
+  ]
+}

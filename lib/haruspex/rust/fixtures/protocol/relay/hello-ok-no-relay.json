@@ -1,0 +1,23 @@
+{
+    "description": "hello-ok without relay capabilities negotiates no relay feature",
+    "input": {
+        "v": 1,
+        "type": "hello-ok",
+        "nodeId": "node-abc",
+        "capabilities": {
+            "browse": "public"
+        }
+    },
+    "expect": {
+        "kind": "core",
+        "message": {
+            "v": 1,
+            "type": "hello-ok",
+            "nodeId": "node-abc",
+            "capabilities": {
+                "browse": "public"
+            }
+        },
+        "agreedRelay": null
+    }
+}

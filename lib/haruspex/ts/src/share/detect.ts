@@ -4,6 +4,7 @@
 import { decodeShareToken, extractShareToken } from "./codec.js";
 import type { ShareTokenPayload } from "./codec.js";
 import { extractNodeIdStrict } from "./peer-addr.js";
+import { parsePeerKey } from "../identity/foundation/peer-key.js";
 
 /**
  * classification of a raw string: a bare node id, a share token
@@ -25,9 +26,12 @@ export function detectShareInput(input: string): ShareInputDetection {
   const trimmed = input.trim();
   if (!trimmed) return { kind: "invalid" };
 
+  const key = parsePeerKey(trimmed);
+  if (key.ok) return { kind: "node_id", nodeId: key.peer_key };
   const nodeId = extractNodeIdStrict(trimmed);
   if (nodeId) {
-    return { kind: "node_id", nodeId };
+    const extracted = parsePeerKey(nodeId);
+    if (extracted.ok) return { kind: "node_id", nodeId: extracted.peer_key };
   }
 
   const token = extractShareToken(trimmed);

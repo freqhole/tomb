@@ -1,0 +1,45 @@
+{
+  "name": "device-removal-reaches-three-friends-and-a-host",
+  "cast": ["nancy", "nancy.phone", "sluggo", "fritzi", "butch", "irma"],
+  "peers": {
+    "irma": {
+      "knows": ["nancy"],
+      "reachability": "friends",
+      "resourcePolicies": {"wall": {"v": 1, "knock": "anyone", "memberInvites": false}}
+    }
+  },
+  "use": [
+    "nancy-has-a-phone",
+    "nancy-and-sluggo-are-friends",
+    "nancy-and-fritzi-are-friends",
+    "nancy-and-butch-are-friends"
+  ],
+  "steps": [
+    {"peer":"irma","do":"subscribeAppData","args":{"app":"wall"}},
+    {"peer":"nancy","do":"knock","args":{"to":"irma","app":"wall","scope":{"kind":"resource","resourceId":"wall"}}},
+    {"settle":true},
+    {"peer":"irma","do":"answerKnock","args":{"app":"wall","decision":"accept","role":"member"}},
+    {"settle":true},
+    {"peer":"sluggo","expect":{"deviceSets":{"nancy":{"active":["nancy","nancy.phone"],"removed":{"$length":0}}}}},
+    {"peer":"fritzi","expect":{"deviceSets":{"nancy":{"active":["nancy","nancy.phone"],"removed":{"$length":0}}}}},
+    {"peer":"butch","expect":{"deviceSets":{"nancy":{"active":["nancy","nancy.phone"],"removed":{"$length":0}}}}},
+    {"peer":"nancy.phone","do":"probeAppData","args":{"to":"irma","app":"wall","body":"from the phone"}},
+    {"settle":true},
+    {"peer":"irma","expect":{"friends":{"$length":0},"appData":{"received":[{"app":"wall","from":"nancy","body":"from the phone"}]}}},
+    {"peer":"nancy","do":"removeDevice","args":{"device":"nancy.phone"}},
+    {"settle":true},
+    {"peer":"sluggo","expect":{"deviceSets":{"nancy":{"active":["nancy"],"removed":["nancy.phone"]}}}},
+    {"peer":"fritzi","expect":{"deviceSets":{"nancy":{"active":["nancy"],"removed":["nancy.phone"]}}}},
+    {"peer":"butch","expect":{"deviceSets":{"nancy":{"active":["nancy"],"removed":["nancy.phone"]}}}},
+    {"peer":"irma","expect":{"deviceSets":{"nancy":{"removed":["nancy.phone"]}}}},
+    {"peer":"nancy.phone","do":"probe","args":{"to":"sluggo","message":"hello"}},
+    {"peer":"nancy.phone","expect":{"probe":{"replies":0}}},
+    {"peer":"nancy.phone","do":"probeAppData","args":{"to":"irma","app":"wall","body":"removed phone"}},
+    {"peer":"nancy","do":"sendAppData","args":{"to":"irma","app":"wall","body":"from the laptop","result":"delivered"}},
+    {"settle":true},
+    {"peer":"irma","expect":{"appData":{"received":[{"app":"wall","from":"nancy","body":"from the phone"},{"app":"wall","from":"nancy","body":"from the laptop"}]}}},
+    {"peer":"irma","expect":{"appData":{"received":{"$length":2}}}},
+    {"peer":"nancy","expect":{"friends":[{"peer":"sluggo","status":"accepted"},{"peer":"fritzi","status":"accepted"},{"peer":"butch","status":"accepted"}]}},
+    {"peer":"nancy","expect":{"friends":{"$length":3}}}
+  ]
+}

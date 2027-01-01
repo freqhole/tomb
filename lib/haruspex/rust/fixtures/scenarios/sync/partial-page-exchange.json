@@ -1,0 +1,13 @@
+{
+  "name": "partial-page-exchange",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo"], "siblings": ["sluggo"], "edges": 501 } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo"] } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "friends": [{ "lastSeen": null }], "sync": { "edges": 501, "summaryPages": 3, "recordBatches": 4 } } }
+  ]
+}

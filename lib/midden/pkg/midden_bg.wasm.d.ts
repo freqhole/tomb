@@ -14,6 +14,7 @@ export const __wbg_middennodeoptions_free: (a: number, b: number) => void;
 export const __wbg_radiohandle_free: (a: number, b: number) => void;
 export const bistream_alpn: (a: number) => [number, number];
 export const bistream_close: (a: number) => void;
+export const bistream_close_stale: (a: number) => void;
 export const bistream_peer_node_id: (a: number) => [number, number];
 export const bistream_read_line: (a: number) => any;
 export const bistream_read_message: (a: number) => any;
@@ -79,6 +80,7 @@ export const middennode_proxy_admin: (a: number, b: number, c: number, d: number
 export const middennode_release_blob: (a: number, b: number, c: number) => [number, number];
 export const middennode_restrict_blob_to_peers: (a: number, b: number, c: number, d: any) => [number, number];
 export const middennode_secret_key: (a: number) => any;
+export const middennode_shutdown: (a: number) => any;
 export const middennode_start_blob_server: (a: number) => void;
 export const middennode_start_import: (a: number) => number;
 export const middennode_tune_radio: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: any, i: any, j: any) => any;

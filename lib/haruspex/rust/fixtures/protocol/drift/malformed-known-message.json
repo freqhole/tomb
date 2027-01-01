@@ -1,0 +1,10 @@
+{
+  "description": "malformed known core messages remain errors",
+  "input": {
+    "type": "friend-reject",
+    "v": 1
+  },
+  "expect": {
+    "kind": "error"
+  }
+}

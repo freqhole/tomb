@@ -1,0 +1,16 @@
+{
+  "name": "third-device-learns-a-device-op",
+  "cast": ["nancy", "sluggo", "irma"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"], "siblings": ["irma"] } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"] } },
+    "irma": { "sync": { "identity": "nancy", "members": ["sluggo", "irma"] } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "addDevice", "args": { "peer": "phil" } },
+    { "peer": "nancy", "do": "addDevice", "args": { "peer": "oona", "forged": true } },
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "irma", "expect": { "sync": { "activeDevices": ["nancy", "sluggo", "irma", "phil"], "storedOps": 4 } } }
+  ]
+}

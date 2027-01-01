@@ -1,13 +1,11 @@
-//! User management CLI commands
+//! User management CLI commands: the admin commands, run as the first root
+//! user, plus account creation and api keys.
 
 use crate::plumbing::utils::CommandOutput;
 use clap::Subcommand;
-use grimoire::users::{
-    CreateInviteCodeRequest, CreateUserRequest, InviteCodeInfoResponse, InviteCodeType,
-    InviteCodesGeneratedResponse, UpdateUserRequest, User, UserCreatedResponse, UserInfoResponse,
-    UserListResponse, UserQueryParams, UserRole, UserService,
-};
-use grimoire::wordlist::{initialize_wordlist, is_initialized, ManagementWordlistConfig};
+use grimoire::offal::Caller;
+use grimoire::users::{CreateUserRequest, UserCreatedResponse, UserRole};
+use serde_json::{json, Value};
 
 #[derive(Subcommand)]
 pub enum UserAction {
@@ -80,7 +78,7 @@ pub enum UserAction {
         /// Number of words per code
         #[arg(long, default_value = "3")]
         word_count: usize,
-        /// Code type (wordlist, random, etc)
+        /// Code type (invite or account-link); prompts when omitted
         #[arg(long)]
         code_type: Option<String>,
         /// Expiration time in hours
@@ -122,12 +120,13 @@ pub enum ApiKeyAction {
     },
 }
 
-/// Get the first root user for CLI authorization.
-/// Returns an error if no root user exists (setup not complete).
-async fn get_root_user(service: &UserService) -> Result<User, CommandOutput<serde_json::Value>> {
-    let response = service.get_first_root_user().await;
+type Output = CommandOutput<Value>;
+
+/// the first root user, who runs every admin command from the cli.
+async fn root_caller() -> Result<Caller, Output> {
+    let response = grimoire::users::lookup::get_first_root_user().await;
     match response.data {
-        Some(user) => Ok(user),
+        Some(user) => Ok(Caller::new(user.id, user.username, user.role)),
         None => Err(CommandOutput::failure(
             "No root user found - run setup first",
             response.errors,
@@ -136,20 +135,98 @@ async fn get_root_user(service: &UserService) -> Result<User, CommandOutput<serd
     }
 }
 
-/// Parse role string to UserRole
-fn parse_role(role_str: &str) -> UserRole {
-    match role_str.to_lowercase().as_str() {
-        "admin" => UserRole::Admin,
-        "member" => UserRole::Member,
-        _ => UserRole::Viewer,
+/// run one admin command as the first root user: its data, or the failure
+/// to print.
+async fn admin(command: &str, args: Value) -> Result<(String, Value), Output> {
+    let caller = root_caller().await?;
+    let response = grimoire::admin_dispatch::handle(command, args, &caller).await;
+    if response.success {
+        Ok((response.message, response.data.unwrap_or(Value::Null)))
+    } else {
+        Err(CommandOutput::failure(
+            response.message,
+            response.errors,
+            (),
+        ))
     }
 }
 
-/// Handle user commands
-pub async fn handle_command(action: UserAction) -> CommandOutput<serde_json::Value> {
-    let service = UserService::new();
+fn plural(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+}
 
-    match action {
+/// ask which kind of code to make.
+fn prompt_account_link() -> bool {
+    use dialoguer::Select;
+    let types = [
+        "invite (new user registration)",
+        "account-link (add passkey to existing user)",
+    ];
+    Select::new()
+        .with_prompt("code type")
+        .items(types)
+        .default(0)
+        .interact()
+        .unwrap_or(0)
+        == 1
+}
+
+/// ask which account a link code is for.
+async fn prompt_link_target() -> Result<String, Output> {
+    let (_, users) = admin("users_list", Value::Null).await?;
+    let users = users.as_array().cloned().unwrap_or_default();
+    if users.is_empty() {
+        return Err(CommandOutput::failure(
+            "No users found to link to",
+            vec![],
+            (),
+        ));
+    }
+    let items: Vec<String> = users
+        .iter()
+        .map(|u| {
+            format!(
+                "{} ({})",
+                u["username"].as_str().unwrap_or(""),
+                u["role"].as_str().unwrap_or("")
+            )
+        })
+        .collect();
+    use dialoguer::Select;
+    let selection = Select::new()
+        .with_prompt("select user to generate account-link code for")
+        .items(&items)
+        .default(0)
+        .interact()
+        .unwrap_or(0);
+    Ok(users[selection]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string())
+}
+
+/// ask which role a new invite grants.
+fn prompt_role() -> String {
+    use dialoguer::Select;
+    let roles = ["viewer", "member", "admin"];
+    let selection = Select::new()
+        .with_prompt("role to grant")
+        .items(roles)
+        .default(0)
+        .interact()
+        .unwrap_or(0);
+    roles[selection].to_string()
+}
+
+/// Handle user commands
+pub async fn handle_command(action: UserAction) -> Output {
+    match run(action).await {
+        Ok(output) | Err(output) => output,
+    }
+}
+
+async fn run(action: UserAction) -> Result<Output, Output> {
+    Ok(match action {
         UserAction::Create {
             mut request,
             bootstrap,
@@ -157,34 +234,32 @@ pub async fn handle_command(action: UserAction) -> CommandOutput<serde_json::Val
             // Bootstrap mode: clear invite_code and ensure admin role
             if bootstrap {
                 if request.role != Some(UserRole::Admin) {
-                    return CommandOutput::failure(
+                    return Err(CommandOutput::failure(
                         "bootstrap flag can only be used with --role admin",
                         vec![],
                         (),
-                    );
+                    ));
                 }
                 request.invite_code = None;
             }
-
-            let response = service.register_user(&request).await;
-            if !response.success {
-                return CommandOutput::failure(response.message, response.errors, ());
-            }
-
-            let Some(user) = response.data else {
-                return CommandOutput::failure("No user data returned", vec![], ());
+            let response = grimoire::users::provision::register_user(&request).await;
+            let Some(user) = response.data.filter(|_| response.success) else {
+                return Err(CommandOutput::failure(
+                    response.message,
+                    response.errors,
+                    (),
+                ));
             };
-
-            let username = user.username.clone();
-            let data = UserCreatedResponse {
-                id: user.id,
-                username: user.username,
-                role: format!("{}", user.role),
-                created_at: user.created_at,
-            };
-
-            let message = format!("User created: {}", username);
-            CommandOutput::success(message, data)
+            let message = format!("User created: {}", user.username);
+            CommandOutput::success(
+                message,
+                UserCreatedResponse {
+                    id: user.id,
+                    username: user.username,
+                    role: user.role.to_string(),
+                    created_at: user.created_at,
+                },
+            )
         }
         UserAction::List {
             role,
@@ -192,115 +267,57 @@ pub async fn handle_command(action: UserAction) -> CommandOutput<serde_json::Val
             limit,
             offset,
         } => {
-            let user_role = role.as_deref().map(parse_role);
-
-            let params = UserQueryParams {
-                username: None,
-                role: user_role,
-                include_deleted: Some(include_deleted),
-                limit: Some(limit as u32),
-                offset: Some(offset as u32),
-            };
-
-            let admin_user = match get_root_user(&service).await {
-                Ok(user) => user,
-                Err(e) => return e,
-            };
-
-            let response = service.list_users(&params, &admin_user).await;
-            if !response.success {
-                return CommandOutput::failure(response.message, response.errors, ());
-            }
-
-            let Some(users) = response.data else {
-                return CommandOutput::failure("No users data returned", vec![], ());
-            };
-
-            let user_infos: Vec<UserInfoResponse> = users
-                .iter()
-                .map(|u| UserInfoResponse {
-                    id: u.id.clone(),
-                    username: u.username.clone(),
-                    role: format!("{}", u.role),
-                    deleted: u.is_deleted(),
+            let args = json!({
+                "role": role,
+                "include_deleted": include_deleted,
+                "limit": limit,
+                "offset": offset,
+            });
+            let (_, users) = admin("users_list", args).await?;
+            let users: Vec<Value> = users
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|u| {
+                    json!({
+                        "id": u["id"],
+                        "username": u["username"],
+                        "role": u["role"],
+                        "deleted": !u["deleted_at"].is_null(),
+                    })
                 })
                 .collect();
-
-            let data = UserListResponse {
-                total: user_infos.len(),
-                users: user_infos,
-            };
-
-            let message = format!(
-                "Found {} user{}",
-                data.total,
-                if data.total == 1 { "" } else { "s" }
-            );
-            CommandOutput::success(message, data)
+            let total = users.len();
+            CommandOutput::success(
+                format!("Found {}", plural(total, "user")),
+                json!({ "users": users, "total": total }),
+            )
         }
         UserAction::Update { user_id, role } => {
-            let user_role = role.as_deref().map(parse_role);
-
-            let request = UpdateUserRequest { role: user_role };
-
-            let admin_user = match get_root_user(&service).await {
-                Ok(user) => user,
-                Err(e) => return e,
-            };
-
-            let response = service.update_user(&user_id, &request, &admin_user).await;
-            if !response.success {
-                return CommandOutput::failure(response.message, response.errors, ());
+            if let Some(role) = role {
+                let args = json!({ "user_id": user_id, "role": role });
+                admin("users_update_role", args).await?;
             }
-
-            let Some(user) = response.data else {
-                return CommandOutput::failure("No user data returned", vec![], ());
-            };
-
-            let username = user.username.clone();
-            let data = UserCreatedResponse {
-                id: user.id,
-                username: user.username,
-                role: format!("{}", user.role),
-                created_at: user.updated_at,
-            };
-
-            let message = format!("User updated: {}", username);
-            CommandOutput::success(message, data)
+            let (_, user) = admin("users_get", json!({ "user_id": user_id })).await?;
+            let message = format!("User updated: {}", user["username"].as_str().unwrap_or(""));
+            CommandOutput::success(message, user)
         }
         UserAction::Delete { user_id } => {
-            let admin_user = match get_root_user(&service).await {
-                Ok(user) => user,
-                Err(e) => return e,
-            };
-
-            let response = service.delete_user(&user_id, &admin_user).await;
-            if !response.success {
-                return CommandOutput::failure(response.message, response.errors, ());
-            }
-
-            let message = format!("User deleted: {}", user_id);
-            CommandOutput::success(message, ())
+            admin("users_delete", json!({ "user_id": user_id })).await?;
+            CommandOutput::success(format!("User deleted: {user_id}"), Value::Null)
         }
         UserAction::HardDelete { user_id } => {
-            let admin_user = match get_root_user(&service).await {
-                Ok(user) => user,
-                Err(e) => return e,
-            };
-            let response = service.hard_delete_user(&user_id, &admin_user).await;
-            if !response.success {
-                return CommandOutput::failure(response.message, response.errors, ());
-            }
-            let message = format!("user permanently deleted: {}", user_id);
-            CommandOutput::success(message, ())
+            admin("users_hard_delete", json!({ "user_id": user_id })).await?;
+            CommandOutput::success(format!("user permanently deleted: {user_id}"), Value::Null)
         }
         UserAction::HardDeletePeerNode { user_id, node_id } => {
-            let response = service.hard_delete_peer_node(&user_id, &node_id).await;
-            if !response.success {
-                return CommandOutput::failure(response.message, response.errors, ());
-            }
-            let message = format!("peer node hard-deleted: user={} node={}", user_id, node_id);
-            CommandOutput::success(message, ())
+            let args = json!({ "user_id": user_id, "node_id": node_id });
+            admin("users_hard_delete_peer_node", args).await?;
+            CommandOutput::success(
+                format!("peer node hard-deleted: user={user_id} node={node_id}"),
+                Value::Null,
+            )
         }
         UserAction::GenerateInvites {
             count,
@@ -309,299 +326,119 @@ pub async fn handle_command(action: UserAction) -> CommandOutput<serde_json::Val
             expires_hours,
             role,
         } => {
-            // If wordlist not initialized, initialize with default config (uses grimoire config path)
-            if !is_initialized() {
-                let config = ManagementWordlistConfig::default();
-                let response = initialize_wordlist(&config);
-                if !response.success {
-                    return CommandOutput::failure(response.message, response.errors, ());
-                }
-            }
-
-            // determine code type - prompt if not specified
-            let invite_type = if let Some(ct) = code_type {
-                match ct.to_lowercase().as_str() {
-                    "account-link" => InviteCodeType::AccountLink,
-                    _ => InviteCodeType::Invite,
-                }
+            let account_link = match code_type.as_deref() {
+                Some(kind) => kind.eq_ignore_ascii_case("account-link"),
+                None => prompt_account_link(),
+            };
+            let codes: Vec<Value> = if account_link {
+                let user_id = prompt_link_target().await?;
+                let args = json!({ "user_id": user_id });
+                let (_, link) = admin("users_generate_account_link", args).await?;
+                vec![link]
             } else {
-                // interactive prompt for code type
-                use dialoguer::Select;
-                let types = [
-                    "invite (new user registration)",
-                    "account-link (add passkey to existing user)",
-                ];
-                let selection = Select::new()
-                    .with_prompt("code type")
-                    .items(types)
-                    .default(0)
-                    .interact()
-                    .unwrap_or(0);
-                match selection {
-                    1 => InviteCodeType::AccountLink,
-                    _ => InviteCodeType::Invite,
-                }
+                let role = role.unwrap_or_else(prompt_role);
+                let args = json!({
+                    "count": count,
+                    "word_count": word_count,
+                    "role": role,
+                    "expires_hours": expires_hours,
+                });
+                let (_, generated) = admin("invites_generate", args).await?;
+                generated["codes"].as_array().cloned().unwrap_or_default()
             };
-
-            // for account-link codes, we need to select a target user
-            let link_for_user_id = if invite_type == InviteCodeType::AccountLink {
-                // fetch users list
-                let admin_user = match get_root_user(&service).await {
-                    Ok(user) => user,
-                    Err(e) => return e,
-                };
-
-                let users_response = service
-                    .list_users(&UserQueryParams::default(), &admin_user)
-                    .await;
-                if !users_response.success {
-                    return CommandOutput::failure(
-                        users_response.message,
-                        users_response.errors,
-                        (),
-                    );
-                }
-
-                let users = users_response.data.unwrap_or_default();
-                if users.is_empty() {
-                    return CommandOutput::failure("No users found to link to", vec![], ());
-                }
-
-                // build display list: username (role)
-                let user_items: Vec<String> = users
-                    .iter()
-                    .map(|u| format!("{} ({})", u.username, u.role))
-                    .collect();
-
-                use dialoguer::Select;
-                let selection = Select::new()
-                    .with_prompt("select user to generate account-link code for")
-                    .items(&user_items)
-                    .default(0)
-                    .interact()
-                    .unwrap_or(0);
-
-                Some(users[selection].id.clone())
-            } else {
-                None
-            };
-
-            // for regular invite codes, prompt for role to grant
-            let grants_role = if invite_type == InviteCodeType::Invite {
-                match role.as_deref().map(|r| r.to_lowercase()).as_deref() {
-                    Some("root") => {
-                        return CommandOutput::failure(
-                            "cannot create invite codes that grant root role",
-                            vec![],
-                            (),
-                        );
-                    }
-                    Some("admin") => UserRole::Admin,
-                    Some("member") => UserRole::Member,
-                    Some("viewer") => UserRole::Viewer,
-                    Some(_) => UserRole::Member,
-                    None => {
-                        // interactive prompt for role
-                        use dialoguer::Select;
-                        let roles = ["member", "admin", "viewer"];
-                        let selection = Select::new()
-                            .with_prompt("role to grant")
-                            .items(roles)
-                            .default(0)
-                            .interact()
-                            .unwrap_or(0);
-                        match roles[selection] {
-                            "admin" => UserRole::Admin,
-                            "viewer" => UserRole::Viewer,
-                            _ => UserRole::Member,
-                        }
-                    }
-                }
-            } else {
-                // account-link codes don't grant a role (user already has one)
-                UserRole::Member // placeholder, won't be used
-            };
-
-            let request = CreateInviteCodeRequest {
-                code_type: Some(invite_type),
-                link_for_user_id,
-                expires_hours: expires_hours.map(|h| h as u32),
-                grants_role: Some(grants_role),
-                max_uses: None,
-            };
-
-            let admin_user = match get_root_user(&service).await {
-                Ok(user) => user,
-                Err(e) => return e,
-            };
-
-            let response = service
-                .generate_invite_codes(&request, count as u32, word_count, &admin_user)
-                .await;
-            if !response.success {
-                return CommandOutput::failure(response.message, response.errors, ());
-            }
-
-            let Some(codes) = response.data else {
-                return CommandOutput::failure("No invite codes data returned", vec![], ());
-            };
-
-            let code_infos: Vec<InviteCodeInfoResponse> = codes
-                .iter()
-                .map(|c| InviteCodeInfoResponse {
-                    code: c.code.clone(),
-                    expires_at: c.link_expires_at,
-                })
+            let codes: Vec<Value> = codes
+                .into_iter()
+                .map(|c| json!({ "code": c["code"], "expires_at": c["expires_at"] }))
                 .collect();
-
-            let data = InviteCodesGeneratedResponse {
-                count: code_infos.len(),
-                codes: code_infos,
-            };
-
-            let message = format!(
-                "Generated {} invite code{}",
-                data.count,
-                if data.count == 1 { "" } else { "s" }
-            );
-            CommandOutput::success(message, data)
+            let count = codes.len();
+            CommandOutput::success(
+                format!("Generated {}", plural(count, "invite code")),
+                json!({ "codes": codes, "count": count }),
+            )
         }
         UserAction::ListInvites { active_only } => {
-            let admin_user = match get_root_user(&service).await {
-                Ok(user) => user,
-                Err(e) => return e,
-            };
-
-            let response = service.list_invite_codes(active_only, &admin_user).await;
-            if !response.success {
-                return CommandOutput::failure(response.message, response.errors, ());
-            }
-
-            let Some(codes) = response.data else {
-                return CommandOutput::failure("No invite codes data returned", vec![], ());
-            };
-
-            let message = format!(
-                "Found {} invite code{}",
-                codes.len(),
-                if codes.len() == 1 { "" } else { "s" }
-            );
-            CommandOutput::success(message, codes)
+            let args = json!({ "active_only": active_only });
+            let (_, codes) = admin("invites_list", args).await?;
+            let count = codes.as_array().map(Vec::len).unwrap_or(0);
+            CommandOutput::success(format!("Found {}", plural(count, "invite code")), codes)
         }
         UserAction::DeactivateInvite { code } => {
-            let admin_user = match get_root_user(&service).await {
-                Ok(user) => user,
-                Err(e) => return e,
-            };
-
-            let response = service.deactivate_invite_code(&code, &admin_user).await;
-            if !response.success {
-                return CommandOutput::failure(response.message, response.errors, ());
-            }
-
-            let message = format!("Invite code deactivated: {}", code);
-            CommandOutput::success(message, ())
+            admin("invites_revoke", json!({ "code": code })).await?;
+            CommandOutput::success(format!("Invite code deactivated: {code}"), Value::Null)
         }
-        UserAction::ApiKey { action } => match action {
-            ApiKeyAction::Generate { username } => {
-                // Find user by username
-                let user_response = service.get_user_by_username(&username).await;
-                if !user_response.success {
-                    return CommandOutput::failure(user_response.message, user_response.errors, ());
-                }
+        UserAction::ApiKey { action } => api_key(action).await?,
+    })
+}
 
-                let Some(user) = user_response.data else {
-                    return CommandOutput::failure("User not found", vec![], ());
-                };
-
-                // Generate API key
-                let api_key_response = service.generate_api_key(&user.id).await;
-                if !api_key_response.success {
-                    return CommandOutput::failure(
-                        api_key_response.message,
-                        api_key_response.errors,
+async fn api_key(action: ApiKeyAction) -> Result<Output, Output> {
+    let username = match &action {
+        ApiKeyAction::Generate { username }
+        | ApiKeyAction::Revoke { username }
+        | ApiKeyAction::ShowStatus { username } => username.clone(),
+    };
+    let found = grimoire::users::lookup::get_user_by_username(&username).await;
+    let Some(user) = found.data.filter(|_| found.success) else {
+        return Err(CommandOutput::failure(found.message, found.errors, ()));
+    };
+    match action {
+        ApiKeyAction::Generate { .. } => {
+            let issued = grimoire::users::api_keys::generate_api_key(&user.id).await;
+            let Some(api_key) = issued
+                .data
+                .and_then(|user| user.api_key)
+                .filter(|_| issued.success)
+            else {
+                return Err(CommandOutput::failure(issued.message, issued.errors, ()));
+            };
+            let message = format!(
+                "API key generated for user: {username}\n\nIMPORTANT: Save this key securely!\n\nTest with:\ncurl -H 'Authorization: Bearer {api_key}' http://localhost:8080/auth/whoami"
+            );
+            Ok(CommandOutput::success(
+                message,
+                json!({ "user_id": user.id, "username": user.username, "api_key": api_key }),
+            ))
+        }
+        ApiKeyAction::Revoke { .. } => {
+            let status = grimoire::users::api_keys::api_key_status(&user.id).await;
+            match status.data.filter(|_| status.success) {
+                Some(status) if status.has_api_key => {}
+                Some(_) => {
+                    return Err(CommandOutput::failure(
+                        "User does not have an API key",
+                        vec![],
                         (),
-                    );
+                    ))
                 }
-
-                let Some(updated_user) = api_key_response.data else {
-                    return CommandOutput::failure("No user data returned", vec![], ());
-                };
-
-                let Some(api_key) = &updated_user.api_key else {
-                    return CommandOutput::failure("API key not generated", vec![], ());
-                };
-
-                let data = serde_json::json!({
-                    "user_id": updated_user.id,
-                    "username": updated_user.username,
-                    "api_key": api_key,
-                });
-
-                let message = format!(
-                    "API key generated for user: {}\n\nIMPORTANT: Save this key securely!\n\nTest with:\ncurl -H 'Authorization: Bearer {}' http://localhost:8080/auth/whoami",
-                    username, api_key
-                );
-                CommandOutput::success(message, data)
+                None => return Err(CommandOutput::failure(status.message, status.errors, ())),
             }
-            ApiKeyAction::Revoke { username } => {
-                // Find user by username
-                let user_response = service.get_user_by_username(&username).await;
-                if !user_response.success {
-                    return CommandOutput::failure(user_response.message, user_response.errors, ());
-                }
-
-                let Some(user) = user_response.data else {
-                    return CommandOutput::failure("User not found", vec![], ());
-                };
-
-                if user.api_key.is_none() {
-                    return CommandOutput::failure("User does not have an API key", vec![], ());
-                }
-
-                // Revoke API key using service method
-                let revoke_response = service.revoke_api_key(&user.id).await;
-                if !revoke_response.success {
-                    return CommandOutput::failure(
-                        revoke_response.message,
-                        revoke_response.errors,
-                        (),
-                    );
-                }
-
-                let message = format!("API key revoked for user: {}", username);
-                CommandOutput::success(message, ())
+            let revoked = grimoire::users::api_keys::revoke_api_key(&user.id).await;
+            if !revoked.success {
+                return Err(CommandOutput::failure(revoked.message, revoked.errors, ()));
             }
-            ApiKeyAction::ShowStatus { username } => {
-                // Find user by username
-                let user_response = service.get_user_by_username(&username).await;
-                if !user_response.success {
-                    return CommandOutput::failure(user_response.message, user_response.errors, ());
-                }
-
-                let Some(user) = user_response.data else {
-                    return CommandOutput::failure("User not found", vec![], ());
-                };
-
-                let has_key = user.api_key.is_some() && !user.api_key.as_ref().unwrap().is_empty();
-                let data = serde_json::json!({
+            Ok(CommandOutput::success(
+                format!("API key revoked for user: {username}"),
+                Value::Null,
+            ))
+        }
+        ApiKeyAction::ShowStatus { .. } => {
+            let status = grimoire::users::api_keys::api_key_status(&user.id).await;
+            let Some(status) = status.data.filter(|_| status.success) else {
+                return Err(CommandOutput::failure(status.message, status.errors, ()));
+            };
+            let message = if status.has_api_key {
+                format!("User {username} has an active API key")
+            } else {
+                format!("User {username} does not have an API key")
+            };
+            Ok(CommandOutput::success(
+                message,
+                json!({
                     "user_id": user.id,
                     "username": user.username,
-                    "has_api_key": has_key,
-                    "api_key_preview": if has_key {
-                        user.api_key.as_ref().map(|k| format!("{}...{}", &k[..8], &k[k.len()-8..]))
-                    } else {
-                        None
-                    }
-                });
-
-                let message = if has_key {
-                    format!("User {} has an active API key", username)
-                } else {
-                    format!("User {} does not have an API key", username)
-                };
-                CommandOutput::success(message, data)
-            }
-        },
+                    "has_api_key": status.has_api_key,
+                    "api_key_preview": status.api_key_preview,
+                }),
+            ))
+        }
     }
 }

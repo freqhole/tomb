@@ -1,0 +1,16 @@
+{
+  "description": "unknown granted roles are denied",
+  "input": {
+    "type": "knock-outcome",
+    "v": 1,
+    "status": "accepted",
+    "grantedRole": "owner"
+  },
+  "expect": {
+    "kind": "unsupported",
+    "messageType": "knock-outcome",
+    "reason": "authorizing-value",
+    "field": "grantedRole",
+    "reply": "none"
+  }
+}

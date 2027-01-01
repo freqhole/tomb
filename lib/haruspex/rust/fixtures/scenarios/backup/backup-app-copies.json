@@ -1,0 +1,40 @@
+{
+  "name": "backup-app-copies",
+  "cast": ["nancy", "nancy.phone", "rollo", "fritzi"],
+  "peers": {
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "nancy.phone": { "identity": "nancy", "device": "phone" },
+    "fritzi": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "rollo": { "resourcePolicies": { "garden": { "v": 1, "knock": "friends", "memberInvites": false } } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "knock", "args": { "to": "rollo", "app": "garden", "scope": { "kind": "resource", "resourceId": "garden" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "backup": { "codeStale": false, "copies": [{ "app": "garden", "hub": "rollo", "state": "off" }] } } },
+    { "advance": "1m" },
+    { "peer": "nancy", "do": "setBackupCopy", "args": { "app": "garden", "on": true } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "backup": { "codeStale": false, "copies": [{ "app": "garden", "hub": "rollo", "state": "saved", "savedAt": 1700000060000 }] } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "name": "nancy updated" } } },
+    { "advance": "1h" },
+    { "peer": "nancy", "do": "refreshBackupCopies" },
+    { "peer": "nancy", "expect": { "backup": { "copies": [{ "app": "garden", "hub": "rollo", "state": "saved", "savedAt": 1700003660000 }] } } },
+    { "advance": "7d" },
+    { "peer": "nancy", "do": "refreshBackupCopies" },
+    { "peer": "nancy", "expect": { "backup": { "copies": [{ "app": "garden", "hub": "rollo", "state": "saved", "savedAt": 1700608460000 }] } } },
+    { "peer": "fritzi", "do": "findBackupCopy", "args": { "code": "nope", "refused": { "reason": "recovery_code_invalid" } } },
+    { "peer": "fritzi", "do": "findBackupCopy", "args": { "codeFrom": "nancy" } },
+    { "peer": "fritzi", "expect": { "backup": { "found": { "hub": "rollo", "identity": "nancy" } } } },
+    { "advance": "1m" },
+    { "peer": "nancy", "do": "setBackupCopy", "args": { "app": "garden", "on": false } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "backup": { "copies": [{ "app": "garden", "hub": "rollo", "state": "off" }] } } },
+    { "peer": "fritzi", "do": "findBackupCopy", "args": { "codeFrom": "nancy", "refused": { "reason": "backup_not_found" } } }
+  ]
+}

@@ -15,11 +15,13 @@ pub(crate) mod acl_bridge;
 pub mod admin_dispatch;
 pub mod analytics;
 pub mod api_registry;
+pub mod backup;
 pub mod blob_data;
 pub mod blobz;
 pub mod cenotaph;
 pub mod config;
 pub mod control_socket;
+pub mod cutover;
 pub mod database;
 pub mod dbinfo;
 pub mod entities;
@@ -35,6 +37,7 @@ pub mod maintenance;
 pub mod media_blobz;
 pub mod media_domain;
 pub mod metadata;
+pub mod migration_state;
 pub mod music;
 pub mod offal;
 pub mod paths;
@@ -87,9 +90,8 @@ pub use updates::{
 pub use users::models::AuthResult;
 pub use users::{
     AuthError, CreateInviteCodeRequest, CreateUserRequest, FavoriteTarget, FavoritesService,
-    InviteCode, RatingTarget, RatingsService, SetFavoriteRequest, SetRatingRequest,
-    UpdateUserRequest, User, UserFavorite, UserQueryParams, UserRating, UserRole, UserService,
-    UserSession, WebAuthnCredential,
+    InviteCode, RatingTarget, RatingsService, SetFavoriteRequest, SetRatingRequest, User,
+    UserFavorite, UserRating, UserRole,
 };
 pub use wordlist::{
     generate_word_code, initialize_wordlist, is_initialized, WordlistConfig,

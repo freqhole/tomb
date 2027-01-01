@@ -1,0 +1,23 @@
+{
+  "name": "erase-device-reports-unreachable-friend",
+  "cast": ["nancy", "nancy.phone", "sluggo", "fritzi"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" } },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "settle": true },
+    { "offline": "fritzi" },
+    { "peer": "nancy", "do": "eraseDevice", "args": { "report": {
+      "notified": {
+        "nancy.phone": ["device", "sent"], "sluggo": ["friend", "sent"], "fritzi": ["friend", "unreachable"]
+      },
+      "backup": {}, "progress": 3, "wiped": true
+    } } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "deviceSets": { "nancy": { "active": ["nancy.phone"], "removed": ["nancy"] } } } },
+    { "peer": "fritzi", "expect": { "deviceSets": { "nancy": { "active": ["nancy", "nancy.phone"], "removed": { "$length": 0 } } } } }
+  ]
+}

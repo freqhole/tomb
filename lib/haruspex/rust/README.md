@@ -27,3 +27,18 @@ cargo sqlx migrate run --source rust/migrations
 ```
 
 migrations live under `rust/migrations/`.
+
+## local resource administration
+
+`PeerCore::admin` requires a host-provided `PeerOptions::admin_authority`; it does not use
+app registration metadata or the legacy lychgate dispatcher's caller role as authority.
+bind the resource to its own stores and return an authenticated session that holds the
+host's ACL/admin lock until the operation finishes. each operation obtains a fresh
+session and checks the peer's live role. unauthenticated, unowned, and demoted callers
+cannot use a retained handle.
+
+the facade reuses managed accounts, inbound account knocks, and the invite store.
+it does not expose account-link codes or device operations. privileged changes also
+require the host's operation-bound strong authorizer; when absent, they fail closed.
+there is no admin bridge or network binding. persistent knock ignore, expiring
+knock grants, activity records, and resource policy are not provided by this facade.

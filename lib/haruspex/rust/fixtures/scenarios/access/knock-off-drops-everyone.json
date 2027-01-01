@@ -1,0 +1,14 @@
+{
+  "name": "knock-off-drops-everyone",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+    {"peer":"sluggo","do":"acceptRequest","args":{"from":"nancy"}},
+    {"peer":"sluggo","do":"updateSettings","args":{"patch":{"knocks":"off"}}},
+    {"restart":"sluggo"},
+    {"peer":"sluggo","expect":{"settings":{"knocks":"off"}}},
+    {"peer":"nancy","do":"probeKnock","args":{"to":"sluggo"}},
+    {"peer":"nancy","expect":{"probe":{"replies":0}}},
+    {"peer":"sluggo","expect":{"access":{"knocksIn":[]}}}
+  ]
+}

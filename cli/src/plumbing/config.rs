@@ -318,8 +318,6 @@ pub async fn handle_command(
                             "new_version": outcome.config.new_version,
                             "backup_path": outcome.config.backup_path.display().to_string(),
                             "config_path": path.display().to_string(),
-                            "haruspex_migration": serde_json::to_value(&outcome.haruspex)
-                                .unwrap_or(serde_json::Value::Null),
                             "reliquary_migration": serde_json::to_value(&outcome.reliquary)
                                 .unwrap_or(serde_json::Value::Null),
                             "radio_encode_args_migration": serde_json::to_value(&outcome.radio_encode_args)

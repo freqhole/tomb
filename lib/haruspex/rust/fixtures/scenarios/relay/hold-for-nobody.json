@@ -1,0 +1,19 @@
+{
+  "name": "hold-for-nobody",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "peers": {
+    "rollo": {
+      "hostedRelayApps": ["garden"],
+      "resourcePolicies": {
+        "garden": {"v": 1, "knock": "anyone", "memberInvites": false, "relay": {"holdFor": "nobody"}}
+      },
+      "blockedResources": {"garden": ["sluggo"]}
+    }
+  },
+  "steps": [
+    {"peer":"nancy","do":"probeRelay","args":{"to":"rollo","target":"sluggo","message":{"type":"haruspex:relay-put","v":2,"kind":"haruspex:mls","suite":"mls-1","payload":"YQ","app":"garden"}}},
+    {"peer":"nancy","expect":{"relayReply":{"result":"refused","reason":"policy_off"}}},
+    {"peer":"sluggo","do":"probeRelay","args":{"to":"rollo","target":"nancy","message":{"type":"haruspex:relay-put","v":2,"kind":"haruspex:mls","suite":"mls-1","payload":"YQ","app":"garden"}}},
+    {"peer":"sluggo","expect":{"relayReply":{"result":"refused","reason":"policy_off"}}}
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "name": "friend-hub-dropped-when-entry-goes-away",
+  "cast": ["nancy", "sluggo", "rollo", "butch"],
+  "use": ["nancy-joins-garden-on-rollo", "nancy-and-sluggo-are-friends"],
+  "peers": {
+    "nancy": { "disclosedApps": ["garden"] },
+    "sluggo": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "butch" } } }
+  },
+  "steps": [
+    { "advance": "2m" },
+    { "peer": "nancy", "do": "setRelayUse", "args": { "app": "garden", "use": "off" } },
+    { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "profileReply": { "ext": "garden:1,haruspex.mutuals-key:1" } } },
+    { "peer": "nancy", "do": "setRelayUse", "args": { "app": "garden", "use": "use" } },
+    { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "profileReply": { "ext": "garden:1,haruspex.mutuals-key:1,haruspex.relay-hubs:1" } } },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "ext": { "garden": null } } } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "profileReply": { "ext": "haruspex.mutuals-key:1" } } },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "stays at my hub" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "garden", "target": "sluggo" }] } },
+    { "offline": "nancy" },
+    { "online": "sluggo" },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "chat": { "threads": { "$length": 0 } } } }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "settings-sync-to-sibling",
+  "cast": ["nancy", "nancy.laptop"],
+  "peers": {
+    "nancy": { "reachability": "default" },
+    "nancy.laptop": { "identity": "nancy", "device": "laptop", "reachability": "default" }
+  },
+  "steps": [
+    { "settle": true },
+    { "peer": "nancy", "do": "updateSettings", "args": { "patch": { "presence": "everyone", "requests": "not_allowed" } } },
+    { "settle": true },
+    { "peer": "nancy.laptop", "expect": { "settings": { "presence": "everyone", "requests": "not_allowed" }, "audience": "everyone" } },
+    { "peer": "nancy.laptop", "do": "updateSettings", "args": { "patch": { "requests": "allowed" } } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "settings": { "presence": "everyone", "requests": "allowed" } } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "settings": { "presence": "everyone", "requests": "allowed" } } }
+  ]
+}

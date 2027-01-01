@@ -1,0 +1,21 @@
+{
+  "description": "unknown knock scopes receive an unsupported error",
+  "input": {
+    "type": "knock-request",
+    "v": 1,
+    "knockId": "k1",
+    "nodeId": "n1",
+    "message": "hi",
+    "scope": {
+      "kind": "teleport"
+    }
+  },
+  "expect": {
+    "kind": "unsupported",
+    "messageType": "knock-request",
+    "reason": "authorizing-value",
+    "field": "scope.kind",
+    "reply": "error",
+    "replyText": "unsupported value in \"scope.kind\" of friendz message type \"knock-request\""
+  }
+}

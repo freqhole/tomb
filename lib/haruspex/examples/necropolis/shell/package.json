@@ -1,0 +1,12 @@
+{
+  "name": "@freqhole/necropolis-shell",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm --prefix ../web run dev -- --config ../shell/vite.config.ts",
+    "build": "npm --prefix ../web run build -- --config ../shell/vite.config.ts"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0"
+  }
+}

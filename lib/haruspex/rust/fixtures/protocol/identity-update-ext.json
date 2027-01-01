@@ -1,0 +1,9 @@
+{
+    "v": 1,
+    "type": "identity-update",
+    "nodeId": "node-abc123",
+    "ext": {
+        "skein": { "v": 1, "theme": "light" },
+        "other": { "v": 2, "settings": { "enabled": false } }
+    }
+}

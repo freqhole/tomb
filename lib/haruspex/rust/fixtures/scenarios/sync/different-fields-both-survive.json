@@ -1,0 +1,18 @@
+{
+  "name": "different-fields-both-survive",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo"], "siblings": ["sluggo"] } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo"] } }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "setSyncProfile", "args": { "bio": "phone bio" } },
+    { "advance": "1s" },
+    { "peer": "nancy", "do": "setSyncProfile", "args": { "name": "laptop name" } },
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "sync": { "profile": { "name": "laptop name", "bio": "phone bio" },
+      "notices": [{ "field": "bio", "previous": "baseline", "next": "phone bio", "origin": "sluggo" }] } } },
+    { "peer": "sluggo", "expect": { "sync": { "profile": { "name": "laptop name", "bio": "phone bio" } } } }
+  ]
+}

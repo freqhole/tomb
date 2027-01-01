@@ -1,0 +1,32 @@
+{
+  "name": "chat-forged-target",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "seedChat", "args": { "thread": "forged-test", "with": ["nancy"], "messages": [
+      { "from": "sluggo", "nonce": "00000000000000000000000000000001", "at": 1, "text": "original text" }
+    ] } },
+    { "peer": "nancy", "do": "sendSealed", "args": { "to": "sluggo", "body": {
+      "v": 2, "kind": "edit", "nonce": "00000000000000000000000000000002", "at": 2,
+      "of": "00000000000000000000000000000001", "to": "e8c4cd782d77857d094f2a4b78e296b3", "sender": "sluggo", "rev": 1, "text": "forged edit"
+    } } },
+    { "peer": "nancy", "do": "sendSealed", "args": { "to": "sluggo", "body": {
+      "v": 2, "kind": "delete", "nonce": "00000000000000000000000000000003", "at": 3,
+      "of": "00000000000000000000000000000001", "to": "e8c4cd782d77857d094f2a4b78e296b3", "sender": "sluggo"
+    } } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "sluggo", "expect": { "chat": {
+      "waitingTargets": { "7c190a4ce05ec275d0cb30efdeeff993": 2 },
+      "waiting": 2,
+      "page": { "items": [{ "id": "e8c4cd782d77857d094f2a4b78e296b3", "text": "original text" }] },
+      "events": { "$length": 0 }
+    } } },
+    { "advance": "60d" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "chat": { "waiting": 0, "unknown": 0 } } }
+  ]
+}

@@ -166,6 +166,7 @@ describe("registerWithPasskey", () => {
         async (): Promise<TransportResult<AuthOutcome>> => ({
           success: false,
           error: "invalid credential",
+          retryable: false,
         }),
       ),
     });
@@ -176,7 +177,47 @@ describe("registerWithPasskey", () => {
       { origin: deps.origin, createCredential: vi.fn(async () => FAKE_CREDENTIAL) },
     );
 
-    expect(result).toEqual({ success: false, error: "invalid credential" });
+    expect(result).toMatchObject({
+      success: false, error: "invalid credential", registrationRecovery: true,
+    });
+    if (result.success) throw new Error("expected failure");
+    expect(result.retryRegistration).toBeUndefined();
+  });
+
+  it("retries the same completion without another challenge or browser credential", async () => {
+    const registerFinish = vi.fn<WebauthnTransport["registerFinish"]>()
+      .mockRejectedValueOnce(new Error("response lost"))
+      .mockResolvedValueOnce({ success: false, error: "account write failed" })
+      .mockResolvedValueOnce({ success: true, data: { username: "alice" } });
+    const transport = fakeTransport({ registerFinish });
+    const createCredential = vi.fn(async () => FAKE_CREDENTIAL);
+    const first = await registerWithPasskey(transport, { username: "alice" }, {
+      origin: deps.origin, createCredential,
+    });
+    if (first.success || !first.retryRegistration) throw new Error("expected retry");
+    const second = await first.retryRegistration();
+    if (second.success || !second.retryRegistration) throw new Error("expected retry");
+    expect(await second.retryRegistration()).toMatchObject({ success: true, username: "alice" });
+    expect(transport.registerStart).toHaveBeenCalledOnce();
+    expect(createCredential).toHaveBeenCalledOnce();
+    expect(registerFinish.mock.calls[1][0]).toEqual(registerFinish.mock.calls[0][0]);
+    expect(registerFinish.mock.calls[2][0]).toEqual(registerFinish.mock.calls[0][0]);
+  });
+
+  it("stops offering retry after the server's original deadline or consumed completion", async () => {
+    const transport = fakeTransport({
+      registerFinish: vi.fn<WebauthnTransport["registerFinish"]>()
+        .mockRejectedValueOnce(new Error("response lost"))
+        .mockResolvedValueOnce({
+          success: false, error: "invalid or expired completion", retryable: false,
+        }),
+    });
+    const first = await registerWithPasskey(transport, { username: "alice" }, deps);
+    if (first.success || !first.retryRegistration) throw new Error("expected retry");
+    const expired = await first.retryRegistration();
+    expect(expired).toMatchObject({ success: false, registrationRecovery: true });
+    expect(expired.retryRegistration).toBeUndefined();
+    expect(transport.registerStart).toHaveBeenCalledOnce();
   });
 
   it("turns a thrown DOMException into a failure result carrying its name and itself as cause", async () => {
@@ -224,7 +265,6 @@ describe("registerWithPasskey", () => {
   it("falls back to a generic message and no name for a non-error thrown value", async () => {
     const transport = fakeTransport();
     const createCredential = vi.fn(async () => {
-      // eslint-disable-next-line @typescript-eslint/only-throw-error
       throw "nope";
     });
 

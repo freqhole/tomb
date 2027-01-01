@@ -1,0 +1,140 @@
+[
+  {
+    "name": "safe-positive-accent-boundary",
+    "input": {"type":"identity-update","nodeId":"a","accentColor":9007199254740991},
+    "rust": {"type":"identity-update","v":1,"nodeId":"a","accentColor":9007199254740991},
+    "ts": {"type":"identity-update","v":1,"nodeId":"a","accentColor":9007199254740991}
+  },
+  {
+    "name": "safe-negative-accent-boundary",
+    "input": {"type":"friend-request","fromNodeId":"a","fromUsername":"a","accentColor":-9007199254740991},
+    "rust": {"type":"friend-request","v":1,"fromNodeId":"a","fromUsername":"a","accentColor":-9007199254740991},
+    "ts": {"type":"friend-request","v":1,"fromNodeId":"a","fromUsername":"a","accentColor":-9007199254740991}
+  },
+  {
+    "name": "fractional-accent-rejected",
+    "input": {"type":"friend-accept","fromNodeId":"a","fromUsername":"a","accentColor":1.5},
+    "rust": null,
+    "ts": null
+  },
+  {
+    "name": "decimal-integer-lexeme",
+    "input": {"type":"identity-update","nodeId":"a","accentColor":1.0},
+    "rust": null,
+    "ts": {"type":"identity-update","v":1,"nodeId":"a","accentColor":1}
+  },
+  {
+    "name": "rust-valid-unsafe-integer",
+    "input": {"type":"profile-response","username":"a","bio":"","avatarDataUrl":"","accentColor":9007199254740992},
+    "rust": {"type":"profile-response","v":1,"username":"a","bio":"","avatarDataUrl":"","accentColor":9007199254740992},
+    "ts": null
+  },
+  {
+    "name": "rust-valid-positive-i64-boundary",
+    "input": {"type":"identity-update","nodeId":"a","accentColor":9223372036854775807},
+    "rust": {"type":"identity-update","v":1,"nodeId":"a","accentColor":9223372036854775807},
+    "ts": null
+  },
+  {
+    "name": "rust-valid-negative-i64-boundary",
+    "input": {"type":"identity-update","nodeId":"a","accentColor":-9223372036854775808},
+    "rust": {"type":"identity-update","v":1,"nodeId":"a","accentColor":-9223372036854775808},
+    "ts": null
+  },
+  {
+    "name": "positive-i64-overflow-rejected",
+    "input": {"type":"identity-update","nodeId":"a","accentColor":9223372036854775808},
+    "rust": null,
+    "ts": null
+  },
+  {
+    "name": "negative-i64-overflow-rejected",
+    "input": {"type":"identity-update","nodeId":"a","accentColor":-9223372036854775809},
+    "rust": null,
+    "ts": null
+  },
+  {
+    "name": "null-profile-options",
+    "input": {"type":"profile-response","username":"a","bio":"","avatarDataUrl":"","accentColor":null,"profileDocId":null,"profileUpdatedAt":null,"isHub":null,"ext":null},
+    "rust": {"type":"profile-response","v":1,"username":"a","bio":"","avatarDataUrl":""},
+    "ts": {"type":"profile-response","v":1,"username":"a","bio":"","avatarDataUrl":""}
+  },
+  {
+    "name": "null-knock-options-and-default-array",
+    "input": {"type":"knock-outcome","status":"accepted","knockId":null,"grantedRole":null,"byNodeId":null},
+    "rust": {"type":"knock-outcome","v":1,"status":"accepted"},
+    "ts": {"type":"knock-outcome","v":1,"status":"accepted","grantedResourceIds":[]}
+  },
+  {
+    "name": "null-resource-role",
+    "input": {"type":"knock-request","knockId":"k","nodeId":"a","username":null,"message":"","scope":{"kind":"resource","resourceId":"r","requestedRole":null}},
+    "rust": {"type":"knock-request","v":1,"knockId":"k","nodeId":"a","message":"","scope":{"kind":"resource","resourceId":"r"}},
+    "ts": {"type":"knock-request","v":1,"knockId":"k","nodeId":"a","message":"","scope":{"kind":"resource","resourceId":"r"}}
+  },
+  {
+    "name": "null-account-username",
+    "input": {"type":"knock-request","knockId":"k","nodeId":"a","message":"","scope":{"kind":"account","requestedUsername":null}},
+    "rust": {"type":"knock-request","v":1,"knockId":"k","nodeId":"a","message":"","scope":{"kind":"account"}},
+    "ts": {"type":"knock-request","v":1,"knockId":"k","nodeId":"a","message":"","scope":{"kind":"account"}}
+  },
+  {
+    "name": "null-opaque-payload",
+    "input": {"type":"heartbeat","nodeId":"a","username":"a","appPayload":null},
+    "rust": {"type":"heartbeat","v":1,"nodeId":"a","username":"a"},
+    "ts": {"type":"heartbeat","v":1,"nodeId":"a","username":"a"}
+  },
+  {
+    "name": "invalid-optional-boolean",
+    "input": {"type":"friend-request","fromNodeId":"a","fromUsername":"a","isHub":"yes"},
+    "rust": null,
+    "ts": null
+  },
+  {
+    "name": "invalid-optional-role",
+    "input": {"type":"knock-outcome","status":"accepted","grantedRole":4},
+    "rust": null,
+    "ts": null
+  },
+  {
+    "name": "null-array-rejected",
+    "input": {"type":"blob-seek","needed":null},
+    "rust": null,
+    "ts": null
+  },
+  {
+    "name": "omitted-blob-array",
+    "input": {"type":"blob-seek"},
+    "rust": {"type":"blob-seek","v":1},
+    "ts": {"type":"blob-seek","v":1,"needed":[]}
+  },
+  {
+    "name": "explicit-empty-gossip-arrays",
+    "input": {"type":"gossip-digest","pendingKnocks":[],"profiles":[],"pendingFriendRequests":[],"friendRequestOutcomes":[],"appPayload":null},
+    "rust": {"type":"gossip-digest","v":1},
+    "ts": {"type":"gossip-digest","v":1,"pendingKnocks":[],"profiles":[],"pendingFriendRequests":[],"friendRequestOutcomes":[]}
+  },
+  {
+    "name": "nested-null-options-with-unknown-sidecar",
+    "input": {"type":"gossip-digest","future":{"v":2},"pendingKnocks":[{"knockId":"k","nodeId":"a","username":null,"message":"","scope":{"kind":"resource","resourceId":"r","requestedRole":null,"futureScope":true},"knockedAt":"now","futureKnock":true}],"pendingFriendRequests":[{"fromNodeId":"a","fromUsername":"a","fromBio":null,"fromAvatarDataUrl":null,"fromAccentColor":null,"toNodeId":"b","toUsername":null,"toBio":null,"toAvatarDataUrl":null,"toAccentColor":null,"requestedAt":"now","expiresAt":"later","futureRequest":true}],"friendRequestOutcomes":[{"fromNodeId":"a","resolverNodeId":"b","outcome":"accepted","resolverUsername":null,"resolverBio":null,"resolverAvatarDataUrl":null,"resolverAccentColor":null,"resolvedAt":"now","expiresAt":"later","futureOutcome":true}]},
+    "rust": {"type":"gossip-digest","v":1,"pendingKnocks":[{"knockId":"k","nodeId":"a","message":"","scope":{"kind":"resource","resourceId":"r"},"knockedAt":"now"}],"pendingFriendRequests":[{"fromNodeId":"a","fromUsername":"a","toNodeId":"b","requestedAt":"now","expiresAt":"later"}],"friendRequestOutcomes":[{"fromNodeId":"a","resolverNodeId":"b","outcome":"accepted","resolvedAt":"now","expiresAt":"later"}]},
+    "ts": {"type":"gossip-digest","v":1,"pendingKnocks":[{"knockId":"k","nodeId":"a","message":"","scope":{"kind":"resource","resourceId":"r"},"knockedAt":"now"}],"profiles":[],"pendingFriendRequests":[{"fromNodeId":"a","fromUsername":"a","toNodeId":"b","requestedAt":"now","expiresAt":"later"}],"friendRequestOutcomes":[{"fromNodeId":"a","resolverNodeId":"b","outcome":"accepted","resolvedAt":"now","expiresAt":"later"}]}
+  },
+  {
+    "name": "fractional-nested-request-accent",
+    "input": {"type":"gossip-digest","pendingFriendRequests":[{"fromNodeId":"a","fromUsername":"a","fromAccentColor":1.5,"toNodeId":"b","requestedAt":"now","expiresAt":"later"}]},
+    "rust": null,
+    "ts": null
+  },
+  {
+    "name": "fractional-nested-recipient-accent",
+    "input": {"type":"gossip-digest","pendingFriendRequests":[{"fromNodeId":"a","fromUsername":"a","toNodeId":"b","toAccentColor":1.5,"requestedAt":"now","expiresAt":"later"}]},
+    "rust": null,
+    "ts": null
+  },
+  {
+    "name": "fractional-nested-resolver-accent",
+    "input": {"type":"gossip-digest","friendRequestOutcomes":[{"fromNodeId":"a","resolverNodeId":"b","outcome":"accepted","resolverAccentColor":1.5,"resolvedAt":"now","expiresAt":"later"}]},
+    "rust": null,
+    "ts": null
+  }
+]

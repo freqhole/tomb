@@ -1,0 +1,9 @@
+{
+  "cases": [
+    { "operation": "add_key", "proof": null, "expected": "missing_proof" },
+    { "operation": "retire_key", "proof": "", "expected": "invalid_proof" },
+    { "operation": "revoke_key", "proof": "unverified", "expected": "unavailable" },
+    { "operation": "rotate_key", "proof": "{\"assertion\":\"unverified\"}", "expected": "unavailable" },
+    { "operation": "future_operation", "proof": "future-scheme", "expected": "unavailable" }
+  ]
+}

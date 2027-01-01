@@ -1,0 +1,32 @@
+{
+  "name": "chat-react-sibling-clock",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" } },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "do": "seedChat", "args": { "thread": "reactions", "with": ["sluggo"], "messages": [
+      { "from": "nancy", "nonce": "00000000000000000000000000000001", "at": 1, "text": "parent" }
+    ] } },
+    { "peer": "sluggo", "do": "seedChat", "args": { "thread": "reactions", "with": ["nancy"], "messages": [
+      { "from": "nancy", "nonce": "00000000000000000000000000000001", "at": 1, "text": "parent" }
+    ] } },
+    { "peer": "nancy", "do": "sendSealed", "args": { "to": "sluggo", "body": {
+      "v": 2, "kind": "react", "nonce": "00000000000000000000000000000002", "at": 8000000000000,
+      "to": "7c190a4ce05ec275d0cb30efdeeff993", "key": "like", "on": true
+    } } },
+    { "settle": true },
+    { "peer": "nancy.phone", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy.phone", "expect": { "chat": { "page": { "items": [
+      { "text": "parent", "reactions": [{ "key": "like", "by": ["ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d"] }] }
+    ] } } } },
+    { "peer": "nancy.phone", "do": "reactMessage", "args": { "with": "sluggo", "message": "7c190a4ce05ec275d0cb30efdeeff993", "key": "like", "on": false } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "sluggo", "expect": { "chat": { "page": { "items": [
+      { "text": "parent", "reactions": { "$length": 0 } }
+    ] } } } }
+  ]
+}

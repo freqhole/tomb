@@ -36,8 +36,7 @@ pub struct ImportedMedia {
 /// through the caller, since this is a rare (per queue-push), not
 /// per-frame, operation.
 async fn system_caller() -> Result<Caller, String> {
-    let service = crate::users::UserService::new();
-    let resp = service.get_first_root_user().await;
+    let resp = crate::users::lookup::get_first_root_user().await;
     resp.data
         .map(|u| Caller::new(&u.id, &u.username, u.role))
         .ok_or_else(|| "no root user configured on this device".to_string())

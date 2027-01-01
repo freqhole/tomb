@@ -6,10 +6,13 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::acl::AclEvaluator;
+use crate::acl::GrantStore;
+use crate::acl::Role;
+use crate::acl::{Resource, RoleGrant, Subject};
+use crate::group::Group;
+use crate::group::GroupStore;
 use crate::identity::Identity;
-use crate::stores::grant_store::{Resource, RoleGrant, Subject};
-use crate::stores::group_store::Group;
-use crate::stores::{GrantStore, GroupStore, IdentityStore, Role};
+use crate::identity::IdentityStore;
 
 use super::open_in_memory;
 
@@ -65,6 +68,7 @@ pub async fn evaluator_fixture() -> EvaluatorFixture {
             granted_by: FIXTURE_GRANTER.to_string(),
             granted_at: FIXTURE_SEEDED_AT,
             expires_at: None,
+            removed_at: None,
         })
         .await
         .expect("seed admin grant");
@@ -74,6 +78,8 @@ pub async fn evaluator_fixture() -> EvaluatorFixture {
         name: "editors".to_string(),
         color: None,
         created_at: FIXTURE_SEEDED_AT,
+        resource: None,
+        scopes: Vec::new(),
     };
     groups
         .create_group(editors_group.clone())
@@ -95,6 +101,7 @@ pub async fn evaluator_fixture() -> EvaluatorFixture {
             granted_by: FIXTURE_GRANTER.to_string(),
             granted_at: FIXTURE_SEEDED_AT,
             expires_at: None,
+            removed_at: None,
         })
         .await
         .expect("seed editors group grant");

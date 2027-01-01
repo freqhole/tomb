@@ -1,0 +1,18 @@
+{
+  "name": "remote-admin",
+  "unavailable": {
+    "type": "haruspex:admin-reply",
+    "v": 1,
+    "result": { "status": "unavailable" }
+  },
+  "refused": [
+    { "v": 2 },
+    { "method": "snapshot" },
+    { "actor": "agnes" },
+    { "params": { "resource": { "kind": "app", "id": "shared" }, "request": { "kind": "list_members" } } },
+    { "params": { "resource": { "kind": "hub", "id": "wall" }, "request": { "kind": "list_invites" } } },
+    { "params": { "resource": { "kind": "app", "id": "wall" }, "request": { "kind": "open" } } },
+    { "params": { "resource": { "kind": "app", "id": "wall" }, "request": { "kind": "list_devices" } } },
+    { "params": { "resource": { "kind": "app", "id": "wall" }, "request": { "kind": "generate_invites", "options": { "role": "admin" } } } }
+  ]
+}

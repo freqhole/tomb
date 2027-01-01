@@ -25,6 +25,16 @@ export const AcceptedProposalSchema = z.object({
 });
 export type AcceptedProposal = z.infer<typeof AcceptedProposalSchema>;
 
+export const AccountViewSchema = z.object({
+  id: z.string(),
+  username: z.string(),
+  role: z.union([z.literal('viewer'), z.literal('member'), z.literal('admin'), z.literal('root')]),
+  created_at: z.number(),
+  deleted_at: z.number().nullish(),
+  metadata: z.any().nullish()
+});
+export type AccountView = z.infer<typeof AccountViewSchema>;
+
 export const ActiveLibraryScanSchema = z.object({
   session_id: z.string(),
   path: z.string()

@@ -1,0 +1,71 @@
+{
+    "valid": [
+        {
+            "name": "active",
+            "value": {
+                "id": "rec-1",
+                "rev": 0,
+                "updated_at": 1700000000000,
+                "deleted_at": null,
+                "v": 1
+            }
+        },
+        {
+            "name": "deleted",
+            "value": {
+                "id": "rec-2",
+                "rev": 7,
+                "updated_at": 1700000000001,
+                "deleted_at": 1700000000001,
+                "v": 2
+            }
+        },
+        {
+            "name": "omitted-deleted-at",
+            "value": {
+                "id": "rec-3",
+                "rev": 1,
+                "updated_at": 5,
+                "v": 1
+            }
+        }
+    ],
+    "invalid": [
+        {
+            "name": "missing-id",
+            "value": {"rev": 1, "updated_at": 1, "v": 1}
+        },
+        {
+            "name": "empty-id",
+            "value": {"id": "", "rev": 1, "updated_at": 1, "v": 1}
+        },
+        {
+            "name": "negative-rev",
+            "value": {"id": "x", "rev": -1, "updated_at": 1, "v": 1}
+        },
+        {
+            "name": "fractional-rev",
+            "value": {"id": "x", "rev": 1.5, "updated_at": 1, "v": 1}
+        },
+        {
+            "name": "string-rev",
+            "value": {"id": "x", "rev": "1", "updated_at": 1, "v": 1}
+        },
+        {
+            "name": "zero-v",
+            "value": {"id": "x", "rev": 1, "updated_at": 1, "v": 0}
+        },
+        {
+            "name": "missing-v",
+            "value": {"id": "x", "rev": 1, "updated_at": 1}
+        },
+        {
+            "name": "missing-updated-at",
+            "value": {"id": "x", "rev": 1, "v": 1}
+        },
+        {
+            "name": "string-deleted-at",
+            "value": {"id": "x", "rev": 1, "updated_at": 1, "deleted_at": "1", "v": 1}
+        }
+    ]
+}

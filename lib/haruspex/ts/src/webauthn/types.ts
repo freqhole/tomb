@@ -5,33 +5,20 @@
 // protocol's wire convention and the shapes webauthn-rs (the rust side's
 // ceremony implementation) serializes.
 
-import { z } from "zod";
+import type { z } from "zod";
+import type {
+  AuthenticationPublicKeyCredentialSchema,
+  RegisterPublicKeyCredentialSchema,
+} from "./schema.js";
 
-export const AuthenticatorAttestationResponseSchema = z.object({
-  attestationObject: z.string(),
-  clientDataJSON: z.string(),
-});
-
-export const RegisterPublicKeyCredentialSchema = z.object({
-  id: z.string(),
-  rawId: z.string(),
-  type: z.literal("public-key"),
-  response: AuthenticatorAttestationResponseSchema,
-});
-
-export const AuthenticatorAssertionResponseSchema = z.object({
-  authenticatorData: z.string(),
-  clientDataJSON: z.string(),
-  signature: z.string(),
-  userHandle: z.string().optional(),
-});
-
-export const AuthenticationPublicKeyCredentialSchema = z.object({
-  id: z.string(),
-  rawId: z.string(),
-  type: z.literal("public-key"),
-  response: AuthenticatorAssertionResponseSchema,
-});
+export {
+  AuthenticationChallengeSchema,
+  AuthenticationPublicKeyCredentialSchema,
+  AuthenticatorAssertionResponseSchema,
+  AuthenticatorAttestationResponseSchema,
+  RegisterPublicKeyCredentialSchema,
+  RegistrationChallengeSchema,
+} from "./schema.js";
 
 export type RegisterPublicKeyCredential = z.infer<
   typeof RegisterPublicKeyCredentialSchema

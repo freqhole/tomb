@@ -1,0 +1,18 @@
+body { margin: 0; background: var(--hx-background); color: var(--hx-text); font-family: var(--hx-font); }
+#root { block-size: 100dvh; overflow: hidden; }
+.app-shell { block-size: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.app-shell > .hx-workspace { grid-row: 2; }
+.notification-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hx-space-2) var(--hx-space-4);
+  padding: var(--hx-space-2) var(--hx-space-4);
+  border-block-end: var(--hx-border-thin) solid var(--hx-border);
+  background: var(--hx-surface);
+  color: var(--hx-text);
+}
+.notification-prompt__message { display: flex; align-items: center; gap: var(--hx-space-3); font-size: var(--hx-font-label); font-weight: 600; }
+.notification-prompt__icon { display: grid; place-items: center; inline-size: var(--hx-control-size); block-size: var(--hx-control-size); flex: none; border-radius: var(--hx-radius-sm); background: color-mix(in srgb, var(--hx-accent) 15%, var(--hx-surface)); color: var(--hx-focus); }
+.notification-prompt__actions { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); margin-inline-start: auto; }

@@ -187,7 +187,7 @@ describe("radio stations", () => {
       expect(decodeShareToken(new URL(urls.webUrl).searchParams.get("share")!)).toMatchObject({
         s:
           transport === "wasm"
-            ? { n: shared.source.peer_addr }
+            ? { n: `ed25519-v1:${shared.source.peer_addr}` }
             : { h: shared.source.base_url },
         k: "radio_station",
         i: shared.station_id,

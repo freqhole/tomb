@@ -1,51 +1,15 @@
-import { createSignal, createEffect, For, Show } from "solid-js";
+import { createSignal, createEffect, createMemo, on, onCleanup, For, Show } from "solid-js";
+import { createUserAdmin } from "@freqhole/haruspex/solid";
+import type {
+  AdminInviteInfo,
+  AdminPeerSummary,
+  AdminUserSummary,
+  KnockRow,
+} from "@freqhole/haruspex/admin";
+import { latestKnocksByNodeId } from "@freqhole/haruspex/admin";
 import { useAdminTransport } from "../admin/context";
+import { userAdminClient } from "../admin/userAdmin";
 import OptionSelect, { ROLE_OPTIONS } from "../components/OptionSelect";
-
-interface User {
-  id: string;
-  username: string;
-  role: string;
-  created_at: number;
-  deleted_at?: number | null;
-}
-
-interface PeerNodeInfo {
-  user_id: string;
-  node_id: string;
-  instance_name: string | null;
-  created_at: number;
-  last_seen_at: number | null;
-  username: string;
-  role: string;
-  deleted_at?: number | null;
-  user_deleted_at?: number | null;
-}
-
-interface KnockInfo {
-  id: string;
-  node_id: string;
-  username: string;
-  message: string;
-  status: string;
-  created_at: number;
-  processed_at: number | null;
-  processed_by: string | null;
-}
-
-interface InviteCode {
-  code: string;
-  code_type: string;
-  grants_role: string;
-  created_at: number;
-  expires_at: number | null;
-  used_at: number | null;
-  used_by: string | null;
-  used_by_username: string | null;
-  link_for_user_id: string | null;
-  link_for_username: string | null;
-  is_active: boolean;
-}
 
 interface ConfirmDialogState {
   isOpen: boolean;
@@ -76,11 +40,13 @@ function formatDateTime(timestamp: number): string {
 
 export default function UsersView() {
   const admin = useAdminTransport();
-  const [users, setUsers] = createSignal<User[]>([]);
-  const [invites, setInvites] = createSignal<InviteCode[]>([]);
-  const [loading, setLoading] = createSignal(true);
-  const [invitesLoading, setInvitesLoading] = createSignal(true);
-  const [error, setError] = createSignal("");
+  const management = createUserAdmin<
+    AdminUserSummary,
+    AdminPeerSummary,
+    KnockRow,
+    AdminInviteInfo
+  >();
+  const { users, peers, knocks, invites, loading, invitesLoading, error } = management;
   const [generating, setGenerating] = createSignal(false);
   const [showInactive, setShowInactive] = createSignal(false);
   const [deactivatingAll, setDeactivatingAll] = createSignal(false);
@@ -96,161 +62,76 @@ export default function UsersView() {
     resolve: null,
   });
 
-  // peers and knocks (loaded across all users so we can aggregate counts
-  // and surface knock messages per peer node)
-  const [peers, setPeers] = createSignal<PeerNodeInfo[]>([]);
-  const [knocks, setKnocks] = createSignal<KnockInfo[]>([]);
   const [expandedUserId, setExpandedUserId] = createSignal<string | null>(null);
   const [removingNodeId, setRemovingNodeId] = createSignal<string | null>(null);
   const [copiedPeerNodeId, setCopiedPeerNodeId] = createSignal<string | null>(null);
 
-  // reload whenever the active admin target or include-deleted flag changes
-  createEffect(() => {
-    admin.current();
-    includeDeleted();
-    void Promise.all([loadUsers(), loadInvites(), loadPeersAndKnocks()]);
-  });
+  createEffect(
+    on(admin.current, (target) => {
+      resolveConfirm(false);
+      setConfirmDeactivateAll(false);
+      setExpandedUserId(null);
+      void management.selectTarget(
+        userAdminClient(
+          target.kind === "remote"
+            ? { kind: "remote", peerAddr: target.peerAddr ?? "" }
+            : { kind: "local" },
+        ),
+      );
+    }),
+  );
+  onCleanup(() => resolveConfirm(false));
 
-  async function loadPeersAndKnocks() {
-    try {
-      const [peerList, knockList] = await Promise.all([
-        admin.dispatchOrThrow<PeerNodeInfo[]>("peers_list_all", {
-          include_deleted: true,
-        }),
-        admin.dispatchOrThrow<KnockInfo[]>("knocks_list_all", {}).catch(() => [] as KnockInfo[]),
-      ]);
-      setPeers(peerList);
-      setKnocks(knockList);
-    } catch (e) {
-      console.error("failed to load peers/knocks:", e);
-    }
-  }
-
-  async function loadUsers() {
-    setLoading(true);
-    setError("");
-    try {
-      // always fetch the full set; the deleted-only toggle filters
-      // client-side so we can show a badge with the count without a
-      // round-trip.
-      const result = await admin.dispatchOrThrow<User[]>("users_list", {
-        include_deleted: true,
-      });
-      setUsers(result);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function loadInvites() {
-    setInvitesLoading(true);
-    try {
-      const result = await admin.dispatchOrThrow<InviteCode[]>("invites_list", {
-        active_only: false,
-      });
-      setInvites(result);
-    } catch (e) {
-      console.error("failed to load invites:", e);
-    } finally {
-      setInvitesLoading(false);
-    }
-  }
-
-  async function updateRole(userId: string, newRole: string) {
-    try {
-      await admin.dispatchOrThrow("users_update_role", {
-        user_id: userId,
-        role: newRole,
-      });
-      await loadUsers();
-    } catch (e) {
-      setError(String(e));
-    }
-  }
+  const updateRole = management.updateRole;
 
   async function deleteUser(userId: string, username: string) {
+    const target = admin.current();
     const confirmed = await openConfirm({
       title: "delete user?",
       message: `delete user "${username}"? this cannot be undone.`,
       confirmLabel: "delete",
     });
-    if (!confirmed) return;
-    try {
-      await admin.dispatchOrThrow("users_delete", { user_id: userId });
-      await loadUsers();
-    } catch (e) {
-      setError(String(e));
-    }
+    if (!confirmed || target !== admin.current()) return;
+    await management.deleteUser(userId);
   }
 
   async function hardDeleteUser(userId: string, username: string) {
+    const target = admin.current();
     const confirmed = await openConfirm({
       title: "delete user forever?",
       message: `permanently delete user "${username}" forever?\n\nthis removes the account and all FK references that don't cascade. this cannot be undone.`,
       confirmLabel: "delete forever",
     });
-    if (!confirmed) return;
-    try {
-      await admin.dispatchOrThrow("users_hard_delete", { user_id: userId });
-      await loadUsers();
-    } catch (e) {
-      setError(String(e));
-    }
+    if (!confirmed || target !== admin.current()) return;
+    await management.hardDeleteUser(userId);
   }
 
   async function restoreUser(userId: string) {
-    try {
-      await admin.dispatchOrThrow("users_restore", { user_id: userId });
-      await loadUsers();
-    } catch (e) {
-      setError(String(e));
-    }
+    await management.restoreUser(userId);
   }
 
   async function generateInvite() {
     setGenerating(true);
     try {
-      await admin.dispatchOrThrow("invites_generate", { count: 1 });
-      await loadInvites();
-    } catch (e) {
-      setError(String(e));
+      await management.generateInvite();
     } finally {
       setGenerating(false);
     }
   }
 
-  async function deactivateInvite(code: string) {
-    try {
-      await admin.dispatchOrThrow("invites_revoke", { code });
-      await loadInvites();
-    } catch (e) {
-      setError(String(e));
-    }
-  }
+  const deactivateInvite = management.revokeInvite;
 
   async function deactivateAllInvites() {
     setDeactivatingAll(true);
     setConfirmDeactivateAll(false);
     try {
-      await admin.dispatchOrThrow("invites_revoke_all", {});
-      await loadInvites();
-    } catch (e) {
-      setError(String(e));
+      await management.revokeAllInvites();
     } finally {
       setDeactivatingAll(false);
     }
   }
 
-  async function updateInviteRole(code: string, role: string) {
-    try {
-      await admin.dispatchOrThrow("invites_update_role", { code, role });
-      await loadInvites();
-    } catch (e) {
-      setError(String(e));
-    }
-  }
+  const updateInviteRole = management.updateInviteRole;
 
   async function copyToClipboard(text: string): Promise<boolean> {
     try {
@@ -265,25 +146,15 @@ export default function UsersView() {
   }
 
   async function generateAccountLink(userId: string) {
-    setError("");
-    try {
-      const result = await admin.dispatchOrThrow<{ code: string }>("users_generate_account_link", {
-        user_id: userId,
-      });
-      const code = result.code;
-      console.log("generated account link code:", code);
-      // show feedback immediately - code is generated and visible in invites list
+    const code = await management.generateAccountLink(userId);
+    if (code !== undefined) {
       setLinkCopiedUserId(userId);
       setTimeout(() => setLinkCopiedUserId(null), 5000);
-      // attempt clipboard copy (may fail due to expired user gesture)
       try {
         await navigator.clipboard.writeText(code);
       } catch (e) {
-        console.log("clipboard copy failed (expected after async dispatch):", e);
+        console.error("clipboard copy failed:", e);
       }
-      await loadInvites();
-    } catch (e) {
-      setError(String(e));
     }
   }
 
@@ -299,21 +170,11 @@ export default function UsersView() {
 
   const inactiveInviteCount = () => invites().filter((i) => !i.is_active || i.used_by).length;
 
-  // most-recent knock per node_id (for surfacing original join message).
-  const knockByNodeId = (): Map<string, KnockInfo> => {
-    const map = new Map<string, KnockInfo>();
-    for (const k of knocks()) {
-      const existing = map.get(k.node_id);
-      if (!existing || k.created_at > existing.created_at) {
-        map.set(k.node_id, k);
-      }
-    }
-    return map;
-  };
+  const knocksByNodeId = createMemo(() => latestKnocksByNodeId(knocks()));
 
   // peers grouped by user_id (live + deleted peers all included).
-  const peersByUserId = (): Map<string, PeerNodeInfo[]> => {
-    const map = new Map<string, PeerNodeInfo[]>();
+  const peersByUserId = (): Map<string, AdminPeerSummary[]> => {
+    const map = new Map<string, AdminPeerSummary[]>();
     for (const p of peers()) {
       const arr = map.get(p.user_id);
       if (arr) arr.push(p);
@@ -324,7 +185,7 @@ export default function UsersView() {
 
   // filter the user list based on the deleted-only toggle. when on,
   // shows ONLY deleted users; when off, only live ones.
-  const visibleUsers = (): User[] => {
+  const visibleUsers = (): AdminUserSummary[] => {
     const wantDeleted = includeDeleted();
     return users().filter((u) => (wantDeleted ? !!u.deleted_at : !u.deleted_at));
   };
@@ -379,21 +240,16 @@ export default function UsersView() {
   }
 
   async function removePeerNode(userId: string, nodeId: string) {
+    const target = admin.current();
     const confirmed = await openConfirm({
       title: "remove peer node?",
       message: `remove peer node ${formatNodeId(nodeId)}?\n\nthis soft-deletes the peer; you can restore it from the federation view.`,
       confirmLabel: "remove",
     });
-    if (!confirmed) return;
+    if (!confirmed || target !== admin.current()) return;
     setRemovingNodeId(nodeId);
     try {
-      await admin.dispatchOrThrow("peers_remove", {
-        user_id: userId,
-        node_id: nodeId,
-      });
-      await loadPeersAndKnocks();
-    } catch (e) {
-      setError(String(e));
+      await management.removePeer(userId, nodeId);
     } finally {
       setRemovingNodeId(null);
     }
@@ -402,31 +258,23 @@ export default function UsersView() {
   async function restorePeerNode(userId: string, nodeId: string) {
     setRemovingNodeId(nodeId);
     try {
-      await admin.dispatchOrThrow("peers_restore", {
-        user_id: userId,
-        node_id: nodeId,
-      });
-      await loadPeersAndKnocks();
-    } catch (e) {
-      setError(String(e));
+      await management.restorePeer(userId, nodeId);
     } finally {
       setRemovingNodeId(null);
     }
   }
 
   async function hardDeletePeerNode(nodeId: string) {
+    const target = admin.current();
     const confirmed = await openConfirm({
       title: "delete peer forever?",
       message: `permanently delete peer node ${formatNodeId(nodeId)}?\n\nthis cannot be undone. all knock requests + history for this peer will be gone.`,
       confirmLabel: "delete forever",
     });
-    if (!confirmed) return;
+    if (!confirmed || target !== admin.current()) return;
     setRemovingNodeId(nodeId);
     try {
-      await admin.dispatchOrThrow("peers_hard_delete", { node_id: nodeId });
-      await loadPeersAndKnocks();
-    } catch (e) {
-      setError(String(e));
+      await management.hardDeletePeer(nodeId);
     } finally {
       setRemovingNodeId(null);
     }
@@ -669,7 +517,7 @@ export default function UsersView() {
                           <For each={userPeers()}>
                             {(peer) => {
                               const peerDeleted = () => !!peer.deleted_at || !!peer.user_deleted_at;
-                              const knock = () => knockByNodeId().get(peer.node_id);
+                              const knock = () => knocksByNodeId().get(peer.node_id);
                               return (
                                 <div
                                   class="peer-node-row"

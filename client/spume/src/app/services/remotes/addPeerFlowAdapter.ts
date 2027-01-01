@@ -14,6 +14,7 @@ import type {
   PeerTarget,
   SavedRemote,
 } from "@freqhole/haruspex/flows";
+import { RegistrationAttemptError } from "@freqhole/haruspex/webauthn";
 import { getClientForRemote, isCharnelAvailable, type RemoteLike } from "../../api/client";
 import {
   authenticate,
@@ -84,7 +85,7 @@ export const addPeerFlowDeps: AddPeerFlowDeps = {
 
   authenticateHttp: async (url, data) => {
     const result = await authenticate(url, data);
-    if (!result.success) throw new Error(result.error ?? "authentication failed");
+    if (!result.success) throw new RegistrationAttemptError(result);
   },
 
   redeemInvite: async (peerAddr, username, inviteCode) => {
@@ -103,7 +104,7 @@ export const addPeerFlowDeps: AddPeerFlowDeps = {
 
   registerWithPasskey: async (peerAddr, username, inviteCode) => {
     const result = await registerWithWebauthnP2P(peerAddr, username ?? "", inviteCode);
-    if (!result.success) throw new Error(result.error ?? "passkey registration failed");
+    if (!result.success) throw new RegistrationAttemptError(result);
   },
 
   loginWithPasskey: async (target, username) => {

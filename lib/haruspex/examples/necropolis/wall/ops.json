@@ -1,0 +1,23 @@
+{
+  "initial": "black",
+  "seed": 0,
+  "steps": [
+    { "op": "paint", "generation": 0, "x": 2, "y": 3, "color": "#ABCDEF", "seq": 4,
+      "expect": { "base": "black", "generation": 0, "seed": 0, "cells": [{ "x": 2, "y": 3, "color": "#abcdef", "seq": 4 }] } },
+    { "op": "paint", "generation": 0, "x": 2, "y": 3, "color": "#ffffff", "seq": 3,
+      "expect": { "base": "black", "generation": 0, "seed": 0, "cells": [{ "x": 2, "y": 3, "color": "#abcdef", "seq": 4 }] } },
+    { "op": "paint", "generation": 0, "x": 63, "y": 63, "color": "#ffffff", "seq": 5,
+      "expect": { "base": "black", "generation": 0, "seed": 0, "cells": [{ "x": 2, "y": 3, "color": "#abcdef", "seq": 4 }, { "x": 63, "y": 63, "color": "#ffffff", "seq": 5 }] } },
+    { "op": "paint", "generation": 0, "x": 64, "y": 0, "color": "#ffffff", "seq": 6, "error": "coordinates" },
+    { "op": "paint", "generation": 0, "x": 0, "y": 64, "color": "#ffffff", "seq": 6, "error": "coordinates" },
+    { "op": "paint", "generation": 0, "x": 0, "y": 0, "color": "red", "seq": 6, "error": "color" },
+    { "op": "paint", "generation": 0, "x": 0, "y": 0, "color": "#ffffff", "seq": 0, "error": "sequence" },
+    { "op": "reset", "image": "logo", "seed": 305419896,
+      "expect": { "base": "logo", "generation": 1, "seed": 305419896, "cells": [] } },
+    { "op": "paint", "generation": 0, "x": 2, "y": 3, "color": "#ffffff", "seq": 6, "error": "generation" },
+    { "op": "paint", "generation": 1, "x": 0, "y": 0, "color": "#12ab34", "seq": 1,
+      "expect": { "base": "logo", "generation": 1, "seed": 305419896, "cells": [{ "x": 0, "y": 0, "color": "#12ab34", "seq": 1 }] } },
+    { "op": "reset", "image": "black", "seed": 4294967295,
+      "expect": { "base": "black", "generation": 2, "seed": 4294967295, "cells": [] } }
+  ]
+}

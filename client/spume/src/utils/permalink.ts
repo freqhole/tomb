@@ -40,6 +40,7 @@
 
 import type { ShareTargetKind } from "../components/share/types";
 import { isCharnelMode } from "../app/services/charnel/mode";
+import { parsePeerKey } from "@freqhole/haruspex/identity";
 import {
   decodeShareToken as haruspexDecodeShareToken,
   encodeShareToken as haruspexEncodeShareToken,
@@ -56,8 +57,6 @@ const VALID_KINDS: ShareTargetKind[] = [
   "video",
   "video_series",
 ];
-
-const NODE_ID_RE = /^[0-9a-f]{64}$/i;
 
 /** v1 share payload. keep field names short — they end up in url bars. */
 export interface SharePayloadV1 {
@@ -111,6 +110,8 @@ export interface SharePayloadV1 {
 export interface ShareUrls {
   /** `https://<webHost>/#?share=<token>` web mirror. */
   webUrl: string;
+  /** `freqhole://o/<token>` app deep link. */
+  appUrl: string;
 }
 
 /** query param name used inside the hash for web share urls. */
@@ -282,7 +283,60 @@ export function buildShareUrls(p: SharePayloadV1, webHost: string = getShareWebH
   const host = webHost.replace(/\/+$/, "");
   return {
     webUrl: `${host}/?${SHARE_HASH_PARAM}=${token}#`,
+    appUrl: `freqhole://o/${token}`,
   };
+}
+
+/**
+ * extract a share token from an app deep link.
+ * accepts `freqhole://o/<token>` and `freqhole://share/<token>`, with
+ * optional query or fragment suffixes. unknown hosts and extra path
+ * segments are rejected.
+ */
+export function extractShareTokenFromDeepLink(url: string): string | null {
+  if (typeof url !== "string") return null;
+  // preserve the previous parser's compatibility with query or fragment
+  // suffixes. only a slash after the token starts a new path segment and is
+  // rejected; suffix data cannot change the token itself.
+  const match = url.trim().match(/^freqhole:\/\/(?:o|share)\/([^/?#]+)(?:[?#].*)?$/i);
+  return match?.[1] ?? null;
+}
+
+/** true when a string attempted to use the freqhole app custom scheme. */
+export function isFreqholeDeepLink(url: string): boolean {
+  return typeof url === "string" && /^freqhole:\/\//i.test(url.trim());
+}
+
+export type DeepLinkRoute =
+  | { kind: "share"; token: string }
+  | { kind: "malformed" }
+  | { kind: "ignored" };
+
+/**
+ * classify a deep link once so cold-start and runtime event paths cannot
+ * disagree. malformed app-scheme links stay explicit, while unrelated urls
+ * are ignored and never persisted or opened.
+ */
+export function classifyShareDeepLink(url: string): DeepLinkRoute {
+  const token = extractShareTokenFromDeepLink(url);
+  if (token) return { kind: "share", token };
+  if (isFreqholeDeepLink(url)) return { kind: "malformed" };
+  return { kind: "ignored" };
+}
+
+export interface ShareDeepLinkHandlers {
+  onShare: (token: string) => void;
+  onMalformed: (url: string) => void;
+  onIgnored?: (url: string) => void;
+}
+
+/** shared by runtime and cold-start app deep-link handoff. */
+export function routeShareDeepLink(url: string, handlers: ShareDeepLinkHandlers): DeepLinkRoute {
+  const route = classifyShareDeepLink(url);
+  if (route.kind === "share") handlers.onShare(route.token);
+  else if (route.kind === "malformed") handlers.onMalformed(url);
+  else handlers.onIgnored?.(url);
+  return route;
 }
 
 /**
@@ -369,8 +423,8 @@ function validatePayload(p: SharePayloadV1): void {
       "invalid share payload: at least one of s.n (node_id) or s.h (http origin) must be set"
     );
   }
-  if (p.s.n !== undefined && !NODE_ID_RE.test(p.s.n)) {
-    throw new Error(`invalid share payload: s.n must be 64 hex chars, got "${p.s.n}"`);
+  if (p.s.n !== undefined && !parsePeerKey(p.s.n).ok) {
+    throw new Error(`invalid share payload: s.n is not a peer key, got "${p.s.n}"`);
   }
   if (p.s.h !== undefined) {
     try {

@@ -1,0 +1,21 @@
+{
+  "name": "app-switched-off-other-hub-delivers",
+  "cast": ["nancy", "sluggo", "rollo", "irma"],
+  "use": ["nancy-joins-garden-on-rollo", "nancy-joins-orchard-on-irma", "sluggo-and-rollo-are-friends", "sluggo-and-irma-are-friends"],
+  "peers": {
+    "nancy": { "disclosedApps": ["garden", "orchard"] },
+    "sluggo": { "disclosedApps": ["garden", "orchard"], "apps": { "garden": { "name": "garden", "relay": "rollo" }, "orchard": { "name": "orchard", "relay": "irma" } } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "setRelayUse", "args": { "app": "garden", "use": "off" } },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": { "$length": 1 } } },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "orchard", "target": "sluggo" }] } },
+    { "offline": "nancy" },
+    { "online": "sluggo" },
+    { "advance": "2m" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } }
+  ]
+}

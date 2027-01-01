@@ -1,0 +1,17 @@
+{
+  "name": "block-declines-pending",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "sluggo", "do": "block", "args": { "peer": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "rejected" }] }, "friends": [{ "peer": "nancy", "status": "blocked" }] } },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] }, "friends": { "$length": 0 } } },
+    { "advance": "5m" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 1 } }, "friends": [{ "peer": "nancy", "status": "blocked" }] } },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] }, "friends": { "$length": 0 } } }
+  ]
+}

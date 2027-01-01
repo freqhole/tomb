@@ -1,0 +1,21 @@
+{
+  "name": "@freqhole/necropolis-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --strictPort",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@freqhole/haruspex": "file:../../../ts",
+    "@freqhole/midden": "file:../../../../midden/pkg",
+    "solid-js": "^1.9.20"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.2",
+    "vite-plugin-solid": "^2.11.17",
+    "vite-plugin-wasm": "^3.6.0"
+  }
+}

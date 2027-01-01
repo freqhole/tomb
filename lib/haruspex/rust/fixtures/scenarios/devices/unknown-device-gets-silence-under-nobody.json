@@ -1,0 +1,20 @@
+{
+  "name": "unknown-device-gets-silence-under-nobody",
+  "cast": ["nancy.phone", "sluggo"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone" },
+    "sluggo": { "reachability": "nobody" }
+  },
+  "steps": [
+    { "peer": "nancy.phone", "do": "probe", "args": { "to": "sluggo", "message": "hello" } },
+    { "peer": "nancy.phone", "do": "deviceOps", "args": { "to": "sluggo" } },
+    { "peer": "nancy.phone", "do": "deviceStatement", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } }, "findings": ["reachability_dropped"] } },
+    { "peer": "sluggo", "do": "setReachability", "args": { "reachability": "open" } },
+    { "peer": "nancy.phone", "do": "deviceStatement", "args": { "to": "sluggo", "authority": "none" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } } } }
+  ]
+}

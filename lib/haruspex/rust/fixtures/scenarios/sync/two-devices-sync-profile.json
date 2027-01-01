@@ -1,0 +1,18 @@
+{
+  "name": "two-devices-sync-profile",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo"] } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo"] } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "setSyncProfile", "args": { "bio": "from the laptop" } },
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "sync": { "profile": { "bio": "from the laptop" } } } },
+    { "peer": "sluggo", "do": "setSyncProfile", "args": { "name": "nancy on the go" } },
+    { "peer": "sluggo", "do": "sync" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "sync": { "profile": { "name": "nancy on the go", "bio": "from the laptop" } } } }
+  ]
+}

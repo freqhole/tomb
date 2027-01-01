@@ -1,0 +1,2 @@
+ALTER TABLE social_records ADD COLUMN hlc TEXT NOT NULL DEFAULT '';
+ALTER TABLE social_records ADD COLUMN origin TEXT;

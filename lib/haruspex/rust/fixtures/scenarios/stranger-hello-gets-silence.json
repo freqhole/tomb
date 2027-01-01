@@ -1,0 +1,10 @@
+{
+  "name": "stranger-hello-gets-silence",
+  "cast": ["nancy", "sluggo"],
+  "peers": { "sluggo": { "reachability": "friends" } },
+  "steps": [
+    { "peer": "nancy", "do": "probe", "args": { "to": "sluggo", "message": "hello" } },
+    { "peer": "nancy", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "sluggo", "expect": { "findings": ["reachability_dropped"], "dials": {} } }
+  ]
+}

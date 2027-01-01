@@ -25,6 +25,8 @@ pub fn build_gossip_digest(
         v: 1,
         pending_knocks,
         profiles,
+        pending_friend_requests: Vec::new(),
+        friend_request_outcomes: Vec::new(),
         app_payload,
     })
 }

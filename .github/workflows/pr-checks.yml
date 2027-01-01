@@ -160,6 +160,24 @@ jobs:
         # reliquary::testing) never compile or run there. cover them here.
         run: cargo test -p reliquary -p haruspex --all-features --lib
 
+      - name: haruspex integration and account example tests
+        run: >-
+          cargo test -p haruspex --features webauthn,test-utils
+          --test protocol_fixtures --test webauthn_two_transports
+          --example account-lychgate
+
+      - name: grimoire peer trust integration test
+        run: cargo test -p grimoire --test admin_peer_trust
+
+      - name: invite transport integration tests
+        run: cargo test -p server --test http_guards invite
+
+      - name: run haruspex protocol walkthroughs
+        run: |
+          cargo run -p haruspex --example identity-lifecycle --features test-utils
+          cargo run -p haruspex --example acl-roles --features test-utils
+          cargo run -p haruspex --example knock-exchange --features test-utils
+
   web-check:
     name: web (typecheck + vitest + circular deps)
     if: github.head_ref != 'changeset-release/main'
@@ -240,6 +258,10 @@ jobs:
         with:
           node-version: 24
 
+      - name: install + build haruspex
+        working-directory: lib/haruspex/ts
+        run: npm ci && npm run build
+
       - name: install deps
         working-directory: client/charnel
         run: npm ci
@@ -264,17 +286,121 @@ jobs:
         with:
           node-version: 24
 
+      - name: setup rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: cache cargo + target
+        uses: Swatinem/rust-cache@v2
+
       - name: install deps
         working-directory: lib/haruspex/ts
         run: npm ci
+
+      - name: check generated schemas
+        working-directory: lib/haruspex/ts
+        run: npm run check:schemas
 
       - name: typecheck
         working-directory: lib/haruspex/ts
         run: npm run typecheck
 
-      - name: unit tests
+      - name: lint
         working-directory: lib/haruspex/ts
-        run: npm test
+        run: npm run lint
+
+      - name: circular dependency check
+        working-directory: lib/haruspex/ts
+        run: npm run lint:circular
+
+      - name: unit tests with coverage
+        working-directory: lib/haruspex/ts
+        run: npm run test:coverage
+
+      - name: upload TypeScript coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: haruspex-ts-coverage
+          path: lib/haruspex/ts/coverage/
+          if-no-files-found: error
+
+      - name: build account website
+        working-directory: lib/haruspex/ts
+        run: npm run build:www
+
+      - name: install playwright chromium
+        working-directory: lib/haruspex/ts
+        run: npx playwright install --with-deps chromium
+
+      - name: build storybook
+        working-directory: lib/haruspex/ts
+        run: npm run build-storybook
+
+      - name: storybook tests (play functions + accessibility, dark and light)
+        working-directory: lib/haruspex/ts
+        run: npm run test-storybook
+
+  haruspex-example-smoke:
+    name: haruspex example (iroh smoke)
+    if: github.head_ref != 'changeset-release/main'
+    runs-on: ${{ vars.LINUX_X86_64_RUNNER || 'ubuntu-24.04' }}
+    # advisory until it has a green run here. the red runs so far were harness and timing faults (a spawned
+    # vite that never reported ready, a chat edit inside the inbound budget window, screen steps), not the
+    # public n0 iroh relay; if n0 starts rate limiting, set SMOKE_IROH_RELAY to a local iroh relay.
+    continue-on-error: true
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: setup node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: setup rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      # the root target holds the remote-invite-bridge example the smokes build with cargo run.
+      - name: cache cargo + target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            lib/haruspex/seal-wasm -> target
+
+      - name: install wasm-pack
+        run: cargo install wasm-pack --locked
+
+      - name: install TypeScript dependencies
+        working-directory: lib/haruspex/ts
+        run: npm ci
+
+      - name: install PWA dependencies
+        working-directory: lib/haruspex/examples/hello-pwa
+        run: npm ci
+
+      - name: install Necropolis dependencies
+        working-directory: lib/haruspex/examples/necropolis/web
+        run: npm ci
+
+      - name: build seal wasm
+        working-directory: lib/haruspex/ts
+        run: npm run build:seal-wasm
+
+      - name: install playwright chromium
+        working-directory: lib/haruspex/ts
+        run: npx playwright install --with-deps chromium
+
+      - name: run networked example smoke
+        id: smoke
+        working-directory: lib/haruspex/examples
+        run: make smoke
+
+      - name: walk the cross-runtime screens
+        if: ${{ !cancelled() && (steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure') }}
+        working-directory: lib/haruspex/ts
+        run: npm run test:cross-runtime-ui
 
   reliquary-ts-check:
     name: reliquary (typecheck + vitest)
@@ -414,3 +540,16 @@ jobs:
             echo "::error::pick patch/minor/major and write a short summary for the release notes."
             exit 1
           fi
+
+  migrations-immutable:
+    name: released migrations unchanged
+    if: github.head_ref != 'changeset-release/main'
+    runs-on: ${{ vars.LINUX_X86_64_RUNNER || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # needs release tags to know which migrations have shipped.
+          fetch-depth: 0
+
+      - name: verify released migrations were not edited
+        run: scripts/check-migrations-immutable.sh

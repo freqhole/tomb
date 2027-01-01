@@ -124,7 +124,6 @@ pub async fn get_overview_stats() -> GrimoireResponse<OverviewStats> {
             (SELECT COUNT(*) FROM songz WHERE deleted_at IS NULL) as "total_songs!: i64",
             (SELECT COUNT(*) FROM albumz WHERE deleted_at IS NULL) as "total_albums!: i64",
             (SELECT COUNT(*) FROM artistz WHERE deleted_at IS NULL) as "total_artists!: i64",
-            (SELECT COUNT(*) FROM user_accountz WHERE deleted_at IS NULL) as "total_users!: i64",
             (SELECT COUNT(*) FROM play_eventz WHERE entity_type = 'song') as "total_plays!: i64",
             (SELECT COUNT(DISTINCT session_id) FROM play_eventz WHERE entity_type = 'song') as "total_sessions!: i64",
             (SELECT COUNT(*) FROM user_favoritez) as "total_favorites!: i64",
@@ -138,11 +137,18 @@ pub async fn get_overview_stats() -> GrimoireResponse<OverviewStats> {
         Err(e) => return GrimoireResponse::failure("Failed to fetch overview statistics", vec![e.into()]),
     };
 
+    let total_users = match crate::users::directory::active_user_count().await {
+        Ok(count) => count,
+        Err(e) => {
+            return GrimoireResponse::failure("Failed to count users", vec![e.into()]);
+        }
+    };
+
     let stats = OverviewStats {
         total_songs: result.total_songs,
         total_albums: result.total_albums,
         total_artists: result.total_artists,
-        total_users: result.total_users,
+        total_users,
         total_plays: result.total_plays,
         total_sessions: result.total_sessions,
         total_favorites: result.total_favorites,
@@ -351,19 +357,23 @@ pub async fn get_user_stats(user_id: &str) -> GrimoireResponse<UserStats> {
         }
     };
 
+    let username = match crate::users::directory::username_for(user_id).await {
+        Ok(Some(username)) => username,
+        Ok(None) => return GrimoireResponse::failure("User not found", vec![]),
+        Err(e) => {
+            return GrimoireResponse::failure("Failed to fetch user statistics", vec![e.into()])
+        }
+    };
+
     let result = match sqlx::query!(
         r#"
         SELECT
-            u.id as "user_id!",
-            u.username as "username!",
-            (SELECT COUNT(*) FROM play_eventz WHERE user_id = u.id AND entity_type = 'song') as "total_plays!: i64",
-            (SELECT COUNT(DISTINCT entity_id) FROM play_eventz WHERE user_id = u.id AND entity_type = 'song') as "unique_songs!: i64",
-            (SELECT COUNT(DISTINCT session_id) FROM play_eventz WHERE user_id = u.id AND entity_type = 'song') as "unique_sessions!: i64",
-            (SELECT COUNT(*) FROM user_favoritez WHERE user_id = u.id) as "total_favorites!: i64",
-            (SELECT MIN(created_at) FROM play_eventz WHERE user_id = u.id AND entity_type = 'song') as "first_activity?: i64",
-            (SELECT MAX(created_at) FROM play_eventz WHERE user_id = u.id AND entity_type = 'song') as "last_activity?: i64"
-        FROM user_accountz u
-        WHERE u.id = ?
+            (SELECT COUNT(*) FROM play_eventz WHERE user_id = ?1 AND entity_type = 'song') as "total_plays!: i64",
+            (SELECT COUNT(DISTINCT entity_id) FROM play_eventz WHERE user_id = ?1 AND entity_type = 'song') as "unique_songs!: i64",
+            (SELECT COUNT(DISTINCT session_id) FROM play_eventz WHERE user_id = ?1 AND entity_type = 'song') as "unique_sessions!: i64",
+            (SELECT COUNT(*) FROM user_favoritez WHERE user_id = ?1) as "total_favorites!: i64",
+            (SELECT MIN(created_at) FROM play_eventz WHERE user_id = ?1 AND entity_type = 'song') as "first_activity?: i64",
+            (SELECT MAX(created_at) FROM play_eventz WHERE user_id = ?1 AND entity_type = 'song') as "last_activity?: i64"
         "#,
         user_id
     )
@@ -375,8 +385,8 @@ pub async fn get_user_stats(user_id: &str) -> GrimoireResponse<UserStats> {
     };
 
     let stats = UserStats {
-        user_id: result.user_id,
-        username: result.username,
+        user_id: user_id.to_string(),
+        username,
         total_plays: result.total_plays,
         unique_songs_played: result.unique_songs,
         unique_sessions: result.unique_sessions,
@@ -399,44 +409,76 @@ pub async fn get_all_user_stats(limit: i64) -> GrimoireResponse<Vec<UserStats>> 
         }
     };
 
-    let rows = match sqlx::query!(
+    let accounts = match crate::users::directory::active_users().await {
+        Ok(accounts) => accounts,
+        Err(e) => {
+            return GrimoireResponse::failure("Failed to fetch user statistics", vec![e.into()])
+        }
+    };
+
+    // activity comes from media tables only, grouped by user id, and is
+    // matched to the account list here
+    let activity = match sqlx::query!(
         r#"
         SELECT
-            u.id as "user_id!",
-            u.username as "username!",
-            COALESCE((SELECT COUNT(*) FROM play_eventz WHERE user_id = u.id AND entity_type = 'song'), 0) as "total_plays!: i64",
-            COALESCE((SELECT COUNT(DISTINCT entity_id) FROM play_eventz WHERE user_id = u.id AND entity_type = 'song'), 0) as "unique_songs!: i64",
-            COALESCE((SELECT COUNT(DISTINCT session_id) FROM play_eventz WHERE user_id = u.id AND entity_type = 'song'), 0) as "unique_sessions!: i64",
-            COALESCE((SELECT COUNT(*) FROM user_favoritez WHERE user_id = u.id), 0) as "total_favorites!: i64",
-            (SELECT MIN(created_at) FROM play_eventz WHERE user_id = u.id AND entity_type = 'song') as "first_activity?: i64",
-            (SELECT MAX(created_at) FROM play_eventz WHERE user_id = u.id AND entity_type = 'song') as "last_activity?: i64"
-        FROM user_accountz u
-        WHERE u.deleted_at IS NULL
-        ORDER BY COALESCE((SELECT COUNT(*) FROM play_eventz WHERE user_id = u.id AND entity_type = 'song'), 0) DESC
-        LIMIT ?
-        "#,
-        limit
+            user_id as "user_id!",
+            COUNT(*) as "total_plays!: i64",
+            COUNT(DISTINCT entity_id) as "unique_songs!: i64",
+            COUNT(DISTINCT session_id) as "unique_sessions!: i64",
+            MIN(created_at) as "first_activity?: i64",
+            MAX(created_at) as "last_activity?: i64"
+        FROM play_eventz
+        WHERE entity_type = 'song' AND user_id IS NOT NULL
+        GROUP BY user_id
+        "#
     )
     .fetch_all(&pool)
     .await
     {
         Ok(r) => r,
-        Err(e) => return GrimoireResponse::failure("Failed to fetch user statistics", vec![e.into()]),
+        Err(e) => {
+            return GrimoireResponse::failure("Failed to fetch user statistics", vec![e.into()])
+        }
+    };
+    let favorites = match sqlx::query!(
+        r#"SELECT user_id, COUNT(*) as "total!: i64" FROM user_favoritez GROUP BY user_id"#
+    )
+    .fetch_all(&pool)
+    .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return GrimoireResponse::failure("Failed to fetch user statistics", vec![e.into()])
+        }
     };
 
-    let users = rows
+    let mut activity: std::collections::HashMap<_, _> = activity
         .into_iter()
-        .map(|row| UserStats {
-            user_id: row.user_id,
-            username: row.username,
-            total_plays: row.total_plays,
-            unique_songs_played: row.unique_songs,
-            unique_sessions: row.unique_sessions,
-            total_favorites: row.total_favorites,
-            first_activity_at: row.first_activity,
-            last_activity_at: row.last_activity,
+        .map(|row| (row.user_id.clone(), row))
+        .collect();
+    let favorites: std::collections::HashMap<_, _> = favorites
+        .into_iter()
+        .map(|row| (row.user_id, row.total))
+        .collect();
+
+    let mut users: Vec<UserStats> = accounts
+        .into_iter()
+        .map(|(user_id, username)| {
+            let row = activity.remove(&user_id);
+            UserStats {
+                total_favorites: favorites.get(&user_id).copied().unwrap_or(0),
+                total_plays: row.as_ref().map_or(0, |r| r.total_plays),
+                unique_songs_played: row.as_ref().map_or(0, |r| r.unique_songs),
+                unique_sessions: row.as_ref().map_or(0, |r| r.unique_sessions),
+                first_activity_at: row.as_ref().and_then(|r| r.first_activity),
+                last_activity_at: row.as_ref().and_then(|r| r.last_activity),
+                user_id,
+                username,
+            }
         })
         .collect();
+    users.sort_by_key(|user| std::cmp::Reverse(user.total_plays));
+    users.truncate(limit.max(0) as usize);
 
     GrimoireResponse::success("Retrieved statistics for all users", users)
 }

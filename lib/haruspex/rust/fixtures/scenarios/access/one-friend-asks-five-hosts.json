@@ -1,0 +1,37 @@
+{
+  "name": "one-friend-asks-five-hosts",
+  "cast": ["sluggo", "nancy", "fritzi", "irma", "butch", "rollo"],
+  "use": [
+    "nancy-and-sluggo-are-friends",
+    "sluggo-and-fritzi-are-friends",
+    "sluggo-and-irma-are-friends",
+    "sluggo-and-rollo-are-friends"
+  ],
+  "steps": [
+    {"peer":"irma","do":"updateSettings","args":{"patch":{"knocks":"off"}}},
+    {"peer":"rollo","do":"block","args":{"peer":"sluggo"}},
+    {"settle":true},
+    {"peer":"sluggo","do":"knock","args":{"to":"nancy","scope":{"kind":"browse"}}},
+    {"peer":"sluggo","do":"knock","args":{"to":"fritzi","scope":{"kind":"browse"}}},
+    {"settle":true},
+    {"peer":"nancy","expect":{"access":{"knocksIn":["pending"],"inboxKnocks":1}}},
+    {"peer":"fritzi","expect":{"access":{"knocksIn":["pending"],"inboxKnocks":1}}},
+    {"peer":"nancy","do":"answerKnock","args":{"decision":"accept"}},
+    {"peer":"fritzi","do":"answerKnock","args":{"decision":"deny"}},
+    {"settle":true},
+    {"peer":"sluggo","do":"probeKnock","args":{"to":"irma","wireId":"knocks-off"}},
+    {"peer":"sluggo","expect":{"probe":{"replies":0}}},
+    {"peer":"sluggo","do":"probeKnock","args":{"to":"butch","wireId":"stranger"}},
+    {"peer":"sluggo","expect":{"probe":{"replies":0}}},
+    {"peer":"sluggo","do":"probeKnock","args":{"to":"rollo","wireId":"blocked"}},
+    {"peer":"sluggo","expect":{"probe":{"replies":0}}},
+    {"settle":true},
+    {"peer":"sluggo","expect":{"access":{"knocksOut":["accepted","denied"],"inboxOutcomes":2}}},
+    {"peer":"sluggo","expect":{"access":{"knocksOut":{"$length":2}}}},
+    {"peer":"nancy","expect":{"access":{"knocksIn":["accepted"],"inboxKnocks":0}}},
+    {"peer":"fritzi","expect":{"access":{"knocksIn":["denied"],"inboxKnocks":0}}},
+    {"peer":"irma","expect":{"settings":{"knocks":"off"},"access":{"knocksIn":{"$length":0},"inboxKnocks":0}}},
+    {"peer":"butch","expect":{"access":{"knocksIn":{"$length":0},"inboxKnocks":0},"friends":{"$length":0}}},
+    {"peer":"rollo","expect":{"access":{"knocksIn":{"$length":0},"inboxKnocks":0},"friends":[{"peer":"sluggo","status":"blocked"}]}}
+  ]
+}

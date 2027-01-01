@@ -1,0 +1,18 @@
+{
+  "name": "duplicate-invite-idempotent",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "probeGroup", "args": { "to": "sluggo", "message": "invite", "copies": 2 } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "invites": { "$length": 1 } } } },
+    { "peer": "sluggo", "do": "answerGroupInvite", "args": { "name": "probe group 0", "answer": "decline" } },
+    { "restart": "sluggo" },
+    { "peer": "nancy", "do": "probeGroup", "args": { "to": "sluggo", "message": "invite" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "invites": { "$length": 0 } } } }
+  ]
+}

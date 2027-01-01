@@ -88,62 +88,6 @@ impl RadioStation {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn station(content_mode: &str, encode_args: Option<&str>) -> RadioStation {
-        RadioStation {
-            id: "s1".to_string(),
-            name: "test".to_string(),
-            description: None,
-            is_public: 0,
-            is_enabled: 1,
-            encode_args: encode_args.map(str::to_string),
-            codec: "audio/mp4; codecs=\"mp4a.40.2\"".to_string(),
-            play_mode: "shuffle".to_string(),
-            timeline_only_mode: 0,
-            content_mode: content_mode.to_string(),
-            bumper_frequency_seconds: None,
-            accepts_requests: 0,
-            created_at: 0,
-            updated_at: 0,
-        }
-    }
-
-    #[test]
-    fn effective_encode_args_uses_override_when_set() {
-        let cfg = crate::radio::config::RadioConfig::default();
-        let s = station("audio_only", Some("-vn -c:a libopus custom"));
-        assert_eq!(s.effective_encode_args(&cfg), "-vn -c:a libopus custom");
-    }
-
-    #[test]
-    fn effective_encode_args_falls_back_to_node_default_when_unset() {
-        let cfg = crate::radio::config::RadioConfig::default();
-        let s = station("audio_only", None);
-        assert_eq!(s.effective_encode_args(&cfg), cfg.encode_args);
-    }
-
-    #[test]
-    fn effective_encode_args_treats_empty_string_as_no_override() {
-        // the only way `update_station`'s COALESCE can "clear" an
-        // override from the admin UI - see the doc comment above.
-        let cfg = crate::radio::config::RadioConfig::default();
-        let audio = station("audio_only", Some(""));
-        assert_eq!(audio.effective_encode_args(&cfg), cfg.encode_args);
-        let video = station("video_only", Some(""));
-        assert_eq!(video.effective_encode_args(&cfg), cfg.video_encode_args);
-    }
-
-    #[test]
-    fn effective_encode_args_picks_video_default_for_video_capable_modes() {
-        let cfg = crate::radio::config::RadioConfig::default();
-        let s = station("audio_or_video", None);
-        assert_eq!(s.effective_encode_args(&cfg), cfg.video_encode_args);
-    }
-}
-
 /// create a new station. all fields except `name` are optional and use
 /// the schema defaults (private, enabled, default codec, shuffle).
 #[derive(Debug, Clone, Serialize, Deserialize, ZodSchema)]
@@ -389,4 +333,60 @@ pub struct PlayHistoryEntry {
     pub started_at: i64,
     pub duration_ms: Option<i64>,
     pub listener_count: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn station(content_mode: &str, encode_args: Option<&str>) -> RadioStation {
+        RadioStation {
+            id: "s1".to_string(),
+            name: "test".to_string(),
+            description: None,
+            is_public: 0,
+            is_enabled: 1,
+            encode_args: encode_args.map(str::to_string),
+            codec: "audio/mp4; codecs=\"mp4a.40.2\"".to_string(),
+            play_mode: "shuffle".to_string(),
+            timeline_only_mode: 0,
+            content_mode: content_mode.to_string(),
+            bumper_frequency_seconds: None,
+            accepts_requests: 0,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn effective_encode_args_uses_override_when_set() {
+        let cfg = crate::radio::config::RadioConfig::default();
+        let s = station("audio_only", Some("-vn -c:a libopus custom"));
+        assert_eq!(s.effective_encode_args(&cfg), "-vn -c:a libopus custom");
+    }
+
+    #[test]
+    fn effective_encode_args_falls_back_to_node_default_when_unset() {
+        let cfg = crate::radio::config::RadioConfig::default();
+        let s = station("audio_only", None);
+        assert_eq!(s.effective_encode_args(&cfg), cfg.encode_args);
+    }
+
+    #[test]
+    fn effective_encode_args_treats_empty_string_as_no_override() {
+        // the only way `update_station`'s COALESCE can "clear" an
+        // override from the admin UI - see the doc comment above.
+        let cfg = crate::radio::config::RadioConfig::default();
+        let audio = station("audio_only", Some(""));
+        assert_eq!(audio.effective_encode_args(&cfg), cfg.encode_args);
+        let video = station("video_only", Some(""));
+        assert_eq!(video.effective_encode_args(&cfg), cfg.video_encode_args);
+    }
+
+    #[test]
+    fn effective_encode_args_picks_video_default_for_video_capable_modes() {
+        let cfg = crate::radio::config::RadioConfig::default();
+        let s = station("audio_or_video", None);
+        assert_eq!(s.effective_encode_args(&cfg), cfg.video_encode_args);
+    }
 }

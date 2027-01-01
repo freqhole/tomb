@@ -10,7 +10,7 @@
 
 use uuid::Uuid;
 
-use crate::stores::grant_store::Role;
+use crate::acl::Role;
 
 /// the caller making a request: which identity (if any) resolved from
 /// `node_id`, the node id itself (always present - haruspex always knows

@@ -9,11 +9,11 @@
 //   - `null`      → query in flight (initial check pending)
 //   - `AuthInfo`  → resolved (loggedIn may be true or false)
 //
-// the store is a single module-level signal; multiple consumers share the
-// same map. callers trigger refreshes themselves; the store does not
-// auto-poll.
+// map state lives in haruspex's shared primitive. this module owns remote
+// resolution and refresh policy; callers share the same cache.
 
-import { createSignal, type Accessor } from "solid-js";
+import { createAuthStatus } from "@freqhole/haruspex/solid";
+import type { Accessor } from "solid-js";
 import { whoamiForRemote } from "./authService";
 import { isHttpRemote, type Remote } from "../storage/types";
 import { getRemoteById, onRemoteStatusChange } from "./remoteManager";
@@ -28,15 +28,7 @@ export interface AuthInfo {
 // undefined = never queried, null = query in flight, AuthInfo = resolved
 type AuthEntry = AuthInfo | null;
 
-const [authStatus, setAuthStatus] = createSignal<Map<string, AuthEntry>>(new Map());
-
-function patch(remoteId: string, entry: AuthEntry): void {
-  setAuthStatus((prev) => {
-    const next = new Map(prev);
-    next.set(remoteId, entry);
-    return next;
-  });
-}
+const store = createAuthStatus<AuthInfo>();
 
 async function resolveOne(remote: Remote): Promise<AuthInfo> {
   // skip remotes already known to be offline — the whoami call would
@@ -58,7 +50,13 @@ async function resolveOne(remote: Remote): Promise<AuthInfo> {
   if (remote.is_charnel_managed) {
     try {
       const result = await whoamiForRemote(remote);
-      debug("auth-store", "resolveOne charnel %s: loggedIn=%s role=%s", remote.remote_id, result.success, result.role);
+      debug(
+        "auth-store",
+        "resolveOne charnel %s: loggedIn=%s role=%s",
+        remote.remote_id,
+        result.success,
+        result.role
+      );
       return {
         loggedIn: result.success,
         username: result.username,
@@ -77,7 +75,13 @@ async function resolveOne(remote: Remote): Promise<AuthInfo> {
   if (!isHttpRemote(remote)) {
     try {
       const result = await whoamiForRemote(remote);
-      debug("auth-store", "resolveOne p2p %s: loggedIn=%s role=%s", remote.remote_id, result.success, result.role);
+      debug(
+        "auth-store",
+        "resolveOne p2p %s: loggedIn=%s role=%s",
+        remote.remote_id,
+        result.success,
+        result.role
+      );
       if (result.success) {
         return {
           loggedIn: true,
@@ -106,7 +110,13 @@ async function resolveOne(remote: Remote): Promise<AuthInfo> {
     // remote via `httpRemote(...)`, which is why admin gating used to
     // silently come back false on every non-charnel http remote.
     const result = await whoamiForRemote(remote);
-    debug("auth-store", "resolveOne http %s: loggedIn=%s role=%s", remote.remote_id, result.success, result.role);
+    debug(
+      "auth-store",
+      "resolveOne http %s: loggedIn=%s role=%s",
+      remote.remote_id,
+      result.success,
+      result.role
+    );
     return {
       loggedIn: result.success,
       username: result.username,
@@ -120,25 +130,23 @@ async function resolveOne(remote: Remote): Promise<AuthInfo> {
 
 /** read-only accessor for the per-remote auth status map. */
 export function getAuthStatus(): Accessor<Map<string, AuthEntry>> {
-  return authStatus;
+  return store.status;
 }
 
 /** convenience: snapshot lookup for a single remote. */
 export function getAuthInfo(remoteId: string): AuthEntry | undefined {
-  return authStatus().get(remoteId);
+  return store.get(remoteId);
 }
 
 /** mark all remotes as checking, then resolve each in parallel. */
 export async function refreshAll(remoteList: Remote[]): Promise<void> {
-  const initial = new Map<string, AuthEntry>();
-  for (const r of remoteList) initial.set(r.remote_id, null);
-  setAuthStatus(initial);
+  store.resetPending(remoteList.map((remote) => remote.remote_id));
 
   await Promise.all(
     remoteList.map(async (remote) => {
       const info = await resolveOne(remote);
-      patch(remote.remote_id, info);
-    }),
+      store.patch(remote.remote_id, info);
+    })
   );
 }
 
@@ -157,8 +165,8 @@ export async function refreshOne(remote: Remote): Promise<void> {
 
   // mark as in-flight immediately so other callers gating on
   // `getAuthInfo(id) !== undefined` short-circuit while we resolve.
-  if (authStatus().get(remote.remote_id) === undefined) {
-    patch(remote.remote_id, null);
+  if (store.get(remote.remote_id) === undefined) {
+    store.markPending(remote.remote_id);
   }
 
   const task = (async () => {
@@ -171,14 +179,14 @@ export async function refreshOne(remote: Remote): Promise<void> {
     // single retry is cheap and rescues that case without re-querying
     // on every render. skip the retry for known-offline remotes — the
     // peer isn't going to magically reappear in 250ms.
-    const prior = authStatus().get(remote.remote_id);
+    const prior = store.get(remote.remote_id);
     const wasUnknown = prior === undefined || prior === null;
     if (!info.loggedIn && wasUnknown && remote.is_offline !== true) {
       await new Promise((r) => setTimeout(r, 250));
       const retry = await resolveOne(remote);
       if (retry.loggedIn) info = retry;
     }
-    patch(remote.remote_id, info);
+    store.patch(remote.remote_id, info);
   })();
 
   pendingRefresh.set(remote.remote_id, task);
@@ -196,22 +204,17 @@ export async function refreshOne(remote: Remote): Promise<void> {
  * round-trip.
  */
 export function patchAuthInfo(remoteId: string, info: AuthInfo): void {
-  patch(remoteId, info);
+  store.patch(remoteId, info);
 }
 
 /** mark a remote as logged out without re-querying (for post-logout updates). */
 export function setLoggedOut(remoteId: string): void {
-  patch(remoteId, { loggedIn: false });
+  store.patch(remoteId, { loggedIn: false });
 }
 
 /** drop a remote's entry entirely (e.g. after deletion). */
 export function clearRemote(remoteId: string): void {
-  setAuthStatus((prev) => {
-    if (!prev.has(remoteId)) return prev;
-    const next = new Map(prev);
-    next.delete(remoteId);
-    return next;
-  });
+  store.clear(remoteId);
 }
 
 // ---- event-driven refresh on remote-online transitions ----

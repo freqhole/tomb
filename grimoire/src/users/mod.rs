@@ -4,24 +4,27 @@
 //! user authentication, authorization, and account management, plus
 //! domain-agnostic favorites/ratings (see the `favoritez` submodule).
 
+pub(crate) mod accounts;
+pub use accounts::{default_role, role_from_setting};
+pub mod api_keys;
+pub mod devices;
+pub mod directory;
+pub mod erase;
 pub mod favoritez;
+
+pub mod lookup;
 pub mod models;
-pub mod repository;
-pub mod service;
+pub mod pairing;
+pub mod provision;
 pub mod webauthn;
+#[cfg(feature = "webauthn")]
 pub mod webauthn_ceremony;
-pub mod webauthn_models;
-
-mod backfill_instance_grants;
-pub(crate) mod haruspex_bridge;
-mod migrate_to_haruspex;
-
-pub use backfill_instance_grants::{backfill_instance_grants, BackfillReport};
-pub use migrate_to_haruspex::{
-    migrate_to_haruspex, MigrationReport, TableCounts, UnresolvedUserRef,
-};
 
 // Re-export commonly used types
+pub use haruspex::api::passkeys::{
+    DeletePasskeyRequest, LinkNodeRequest, PasskeyCredentialSummary, RegisterStartRequest,
+    StartLoginRequest, UpdatePasskeyNameRequest,
+};
 pub use models::{
     // API response types
     ApiKeyRegenerateResponse,
@@ -30,35 +33,17 @@ pub use models::{
     CreateInviteCodeRequest,
     CreateUserRequest,
     InviteCode,
-    // CLI response types
-    InviteCodeInfoResponse,
-    InviteCodeType,
-    InviteCodesGeneratedResponse,
-    PeerNodeWithUser,
     RedeemInviteRequest,
     RevokeOwnInviteRequest,
     SelfAccountLinkResponse,
-    UpdateUserRequest,
     UpdateUsernameRequest,
     User,
     UserCreatedResponse,
-    UserInfoResponse,
-    UserListResponse,
     // Federation / P2P types
     UserPeerNode,
-    UserQueryParams,
     UserRole,
-    UserSession,
-    WebAuthnCredential,
     WhoAmIResponse,
 };
-pub use service::UserService;
-pub use webauthn::WebAuthnService;
-pub use webauthn_models::{
-    DeletePasskeyRequest, LinkNodeRequest, PasskeyCredentialSummary, RegisterStartRequest,
-    StartLoginRequest, UpdatePasskeyNameRequest,
-};
-
 // re-export favorites/ratings types at the top level - domain-agnostic,
 // usable by any domain (music, video, and future ones)
 pub use favoritez::{
@@ -68,21 +53,18 @@ pub use favoritez::{
 
 /// Find a user by their API key (for authentication)
 pub async fn find_user_by_api_key(api_key: &str) -> crate::response::GrimoireResponse<User> {
-    let service = UserService::new();
-    service.get_user_by_api_key(api_key).await
+    lookup::get_user_by_api_key(api_key).await
 }
 
 /// Get a user by their ID
 pub async fn get_user(user_id: &str) -> crate::response::GrimoireResponse<User> {
-    let service = UserService::new();
-    service.get_user(user_id).await
+    lookup::get_user(user_id).await
 }
 
 /// Get the first root user's ID (for system operations like scanning)
 ///
 /// Returns None if no root user exists.
 pub async fn get_root_user_id() -> Option<String> {
-    let service = UserService::new();
-    let response = service.get_first_root_user().await;
+    let response = lookup::get_first_root_user().await;
     response.data.map(|u| u.id)
 }

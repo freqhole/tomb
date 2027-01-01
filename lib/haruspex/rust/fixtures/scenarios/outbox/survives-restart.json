@@ -1,0 +1,18 @@
+{
+  "name": "survives-restart",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "one", "to": "sluggo" } },
+    { "advance": "30s" },
+    { "advance": "40s" },
+    { "restart": "nancy" },
+    { "peer": "nancy", "expect": { "outbox": {
+      "items": [{ "id": "one", "status": "waiting", "attempts": 3, "nextInMs": 20000 }]
+    } } },
+    { "advance": "20s" },
+    { "peer": "nancy", "expect": { "outbox": {
+      "items": [{ "id": "one", "status": "waiting", "attempts": 4, "nextInMs": 120000 }]
+    } } }
+  ]
+}

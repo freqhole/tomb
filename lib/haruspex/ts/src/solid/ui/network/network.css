@@ -1,0 +1,28 @@
+.hx-network {
+  display: grid;
+  gap: var(--hx-space-3);
+  padding: var(--hx-space-4);
+  margin-block-end: var(--hx-space-4);
+  color: var(--hx-text);
+  font: var(--hx-type-body)/1.5 var(--hx-font);
+}
+.hx-network :is(h2, h3, p, ul, ol) { margin: 0; }
+.hx-network__grid { display: grid; gap: var(--hx-space-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); }
+.hx-network__panel { display: grid; align-content: start; gap: var(--hx-space-2); min-width: 0; }
+.hx-network__graph { display: block; width: min(100%, 28rem); }
+.hx-network__graph circle { fill: var(--hx-background); stroke: var(--hx-text-muted); stroke-width: 2; }
+.hx-network__graph circle[data-online="true"], .hx-network__graph marker path { fill: var(--hx-accent); stroke: var(--hx-accent); }
+.hx-network__graph text { fill: var(--hx-text); }
+.hx-network__graph line { stroke: var(--hx-accent); stroke-width: 2; opacity: .55; animation: hx-network-hop .55s ease-out; }
+.hx-network__graph line:is([data-kind="dial_failed"], [data-kind="retried"]) { stroke-dasharray: 3 4; }
+@keyframes hx-network-hop { from { opacity: 1; stroke-width: 5; } }
+@media (prefers-reduced-motion: reduce) { .hx-network__graph line { animation: none; } }
+.hx-network__peers { list-style: none; padding: 0; display: grid; gap: var(--hx-space-2); }
+.hx-network__peers li[data-online="false"], .hx-network time { color: var(--hx-text-muted); }
+.hx-network__timeline { max-height: 20rem; overflow: auto; padding-inline-start: var(--hx-space-6); }
+.hx-network__timeline li { overflow-wrap: anywhere; padding: var(--hx-inset-sm); border-block-end: var(--hx-border-thin) solid var(--hx-border); }
+.hx-network__timeline li[data-highlighted="true"], .hx-network__items button[aria-pressed="true"] { outline: var(--hx-border-thin) solid var(--hx-accent); outline-offset: calc(-1 * var(--hx-border-thin)); }
+.hx-network__items { display: flex; flex-wrap: wrap; gap: var(--hx-space-2); }
+.hx-network__items button { max-width: 100%; overflow-wrap: anywhere; background: var(--hx-background); color: var(--hx-text); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); padding: var(--hx-space-1); font: inherit; cursor: pointer; }
+.hx-network__items button:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); }
+.hx-network__error { color: var(--hx-danger); overflow-wrap: anywhere; }

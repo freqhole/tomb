@@ -1,0 +1,21 @@
+{
+  "name": "bounded-by-limits",
+  "cast": ["nancy", "sluggo", "fritzi", "rollo"],
+  "peers": { "nancy": { "limits": { "outboxPending": 2, "outboxPerTarget": 1 } } },
+  "steps": [
+    { "offline": "sluggo" },
+    { "offline": "fritzi" },
+    { "offline": "rollo" },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "one", "to": "sluggo" } },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "two", "to": "sluggo", "refused": {
+      "reason": "limit_reached", "limit": "outboxPerTarget", "max": 1, "current": 1
+    } } },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "two", "to": "fritzi" } },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "three", "to": "rollo", "refused": {
+      "reason": "limit_reached", "limit": "outboxPending", "max": 2, "current": 2
+    } } },
+    { "peer": "nancy", "do": "cancelOutbox", "args": { "id": "one" } },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "three", "to": "rollo" } },
+    { "peer": "nancy", "expect": { "outbox": { "pending": 2, "failed": 0, "items": { "$length": 3 } } } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+    "v": 1,
+    "type": "friend-accept",
+    "fromNodeId": "node-abc123",
+    "fromUsername": "bob",
+    "requestId": "request-1",
+    "resolvedAt": 2000,
+    "requestDeadline": 86401000
+}

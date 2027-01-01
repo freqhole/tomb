@@ -1,0 +1,17 @@
+{
+  "name": "removed-friend-holds-a-dead-key",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "steps": [
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "removeFriend", "args": { "peer": "fritzi" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "open": [{ "from": "sluggo", "status": "pending", "mutualFriends": null }] } } }
+  ]
+}

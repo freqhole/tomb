@@ -1,0 +1,104 @@
+{
+    "description": "relay fields round-trip alongside the existing digest shape",
+    "input": {
+        "v": 1,
+        "type": "gossip-digest",
+        "pendingKnocks": [],
+        "profiles": [],
+        "pendingFriendRequests": [
+            {
+                "fromNodeId": "node-alice",
+                "fromUsername": "alice",
+                "fromBio": "hi",
+                "fromAvatarDataUrl": "data:image/png;base64,AA==",
+                "fromAccentColor": 16711680,
+                "toNodeId": "node-bob",
+                "toUsername": "bob",
+                "toBio": "yo",
+                "toAvatarDataUrl": "data:image/png;base64,AQ==",
+                "toAccentColor": 255,
+                "requestedAt": "2026-07-01T00:00:00Z",
+                "expiresAt": "2026-07-31T00:00:00Z"
+            },
+            {
+                "fromNodeId": "node-carol",
+                "fromUsername": "carol",
+                "toNodeId": "node-dave",
+                "requestedAt": "",
+                "expiresAt": "2026-07-31T00:00:00Z"
+            }
+        ],
+        "friendRequestOutcomes": [
+            {
+                "fromNodeId": "node-alice",
+                "resolverNodeId": "node-bob",
+                "outcome": "accepted",
+                "resolverUsername": "bob",
+                "resolverBio": "yo",
+                "resolverAvatarDataUrl": "data:image/png;base64,AQ==",
+                "resolverAccentColor": 255,
+                "resolvedAt": "2026-07-02T00:00:00Z",
+                "expiresAt": "2026-07-31T00:00:00Z"
+            },
+            {
+                "fromNodeId": "node-carol",
+                "resolverNodeId": "node-dave",
+                "outcome": "rejected",
+                "resolvedAt": "2026-07-02T00:00:00Z",
+                "expiresAt": "2026-07-31T00:00:00Z"
+            }
+        ]
+    },
+    "expect": {
+        "kind": "core",
+        "message": {
+            "v": 1,
+            "type": "gossip-digest",
+            "pendingKnocks": [],
+            "profiles": [],
+            "pendingFriendRequests": [
+                {
+                    "fromNodeId": "node-alice",
+                    "fromUsername": "alice",
+                    "fromBio": "hi",
+                    "fromAvatarDataUrl": "data:image/png;base64,AA==",
+                    "fromAccentColor": 16711680,
+                    "toNodeId": "node-bob",
+                    "toUsername": "bob",
+                    "toBio": "yo",
+                    "toAvatarDataUrl": "data:image/png;base64,AQ==",
+                    "toAccentColor": 255,
+                    "requestedAt": "2026-07-01T00:00:00Z",
+                    "expiresAt": "2026-07-31T00:00:00Z"
+                },
+                {
+                    "fromNodeId": "node-carol",
+                    "fromUsername": "carol",
+                    "toNodeId": "node-dave",
+                    "requestedAt": "",
+                    "expiresAt": "2026-07-31T00:00:00Z"
+                }
+            ],
+            "friendRequestOutcomes": [
+                {
+                    "fromNodeId": "node-alice",
+                    "resolverNodeId": "node-bob",
+                    "outcome": "accepted",
+                    "resolverUsername": "bob",
+                    "resolverBio": "yo",
+                    "resolverAvatarDataUrl": "data:image/png;base64,AQ==",
+                    "resolverAccentColor": 255,
+                    "resolvedAt": "2026-07-02T00:00:00Z",
+                    "expiresAt": "2026-07-31T00:00:00Z"
+                },
+                {
+                    "fromNodeId": "node-carol",
+                    "resolverNodeId": "node-dave",
+                    "outcome": "rejected",
+                    "resolvedAt": "2026-07-02T00:00:00Z",
+                    "expiresAt": "2026-07-31T00:00:00Z"
+                }
+            ]
+        }
+    }
+}

@@ -1,0 +1,6 @@
+.hx-consent-app [data-row-text] { overflow-wrap: normal; }
+.hx-consent-app :is(.hx-consent-app__name, .hx-consent-app__detail) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hx-consent-app__name { font-weight: 600; }
+.hx-consent-app__chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hx-space-1) var(--hx-space-2); margin-block-start: var(--hx-space-1); min-inline-size: 0; }
+.hx-consent-app__chips > * { max-inline-size: 100%; min-inline-size: 0; }
+.hx-consent-app__chips [data-hxp="badge"] { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

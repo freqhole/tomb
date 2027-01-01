@@ -1,0 +1,33 @@
+{
+  "valid": [
+    { "type": "haruspex:sync-summary", "v": 1, "identity": "ed25519-v1:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c", "items": [{"kind":"friend_edge","id":"edge","hlc":"0000000000000010:0000000000000000:laptop"}], "more": true, "page": 0 },
+    { "type": "haruspex:sync-want", "v": 1, "items": [{"kind":"friend_edge","id":"edge"}] },
+    { "type": "haruspex:sync-records", "v": 1, "records": [{"kind":"future","record":null}, 42], "more": false },
+    { "type": "haruspex:sync-ops", "v": 1, "ops": [] },
+    { "type": "haruspex:sync-skew", "v": 1, "items": [{"kind":"friend_edge","id":"edge","ahead":172800000}] }
+  ],
+  "invalid": [
+    { "type": "haruspex:sync-summary", "v": 1, "identity": "not a key", "items": [], "page": 0 },
+    { "type": "haruspex:sync-want", "v": 1, "items": [{"kind":"presence","id":"x"}] },
+    { "type": "haruspex:sync-records", "v": 1, "records": null },
+    { "type": "haruspex:sync-ops", "v": 1, "ops": ["invalid"] },
+    { "type": "haruspex:sync-skew", "v": 1, "items": [{"kind":"friend_edge","id":"edge","ahead":86400000}] }
+  ],
+  "future": [
+    { "type": "haruspex:sync-want", "v": 2, "items": [] }
+  ],
+  "diff": {
+    "local": [
+      {"kind":"friend_edge","id":"one","hlc":"0000000000000010:0000000000000000:laptop"},
+      {"kind":"friend_edge","id":"two","hlc":""},
+      {"kind":"own_profile","id":"profile","hlc":"0000000000000010:0000000000000000:laptop"}
+    ],
+    "remote": [
+      {"kind":"friend_edge","id":"two","hlc":"0000000000000009:0000000000000000:phone"},
+      {"kind":"friend_edge","id":"three","hlc":""},
+      {"kind":"own_profile","id":"profile","hlc":"0000000000000010:0000000000000000:laptop"}
+    ],
+    "send": [{"kind":"friend_edge","id":"one"},{"kind":"own_profile","id":"profile"}],
+    "want": [{"kind":"friend_edge","id":"two"},{"kind":"friend_edge","id":"three"},{"kind":"own_profile","id":"profile"}]
+  }
+}

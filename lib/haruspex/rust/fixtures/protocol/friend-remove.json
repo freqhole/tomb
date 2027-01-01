@@ -1,0 +1,7 @@
+{
+    "v": 1,
+    "type": "friend-remove",
+    "fromNodeId": "node-abc123",
+    "removedAt": 2000,
+    "signature": { "suite": "ed25519-v1", "value": "AA" }
+}

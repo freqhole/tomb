@@ -1,0 +1,14 @@
+{
+  "name": "thief-cannot-undo-removal",
+  "cast": ["nancy", "nancy.phone", "nancy.tablet"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" }, "nancy.tablet": { "identity": "nancy", "device": "tablet" } },
+  "steps": [
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "peer": "nancy.phone", "do": "removeDevice", "args": { "device": "nancy", "stale": true } },
+    { "peer": "nancy", "do": "learnDeviceHistory", "args": { "from": "nancy.phone" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "deviceSets": { "nancy": { "active": ["nancy.tablet"], "suspended": ["nancy", "nancy.phone"] } } } },
+    { "peer": "nancy.phone", "do": "probe", "args": { "to": "nancy", "message": "hello" } },
+    { "peer": "nancy.phone", "expect": { "probe": { "replies": 0 } } }
+  ]
+}

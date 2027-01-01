@@ -1,0 +1,18 @@
+{
+  "name": "unsigned-request-dropped",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "peers": {
+    "sluggo": { "sends": "unsigned" }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "incoming": { "$length": 0 } }, "friends": { "$length": 0 }, "findings": ["friend_request_without_proof"] } },
+    { "peer": "fritzi", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "fritzi", "status": "pending" }] } } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "fritzi" } },
+    { "settle": true },
+    { "peer": "fritzi", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] }, "friends": { "$length": 0 }, "findings": ["friend_request_without_proof"] } }
+  ]
+}

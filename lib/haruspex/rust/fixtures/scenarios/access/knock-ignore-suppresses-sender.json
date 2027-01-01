@@ -1,0 +1,14 @@
+{
+  "name": "knock-ignore-suppresses-sender",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+    {"peer":"sluggo","do":"acceptRequest","args":{"from":"nancy"}},
+    {"peer":"nancy","do":"knock","args":{"to":"sluggo","scope":{"kind":"account"}}},
+    {"peer":"sluggo","do":"answerKnock","args":{"decision":"ignore"}},
+    {"restart":"sluggo"},
+    {"peer":"nancy","do":"probeKnock","args":{"to":"sluggo"}},
+    {"peer":"nancy","expect":{"probe":{"replies":0},"access":{"knocksOut":["pending"],"inboxOutcomes":0}}},
+    {"peer":"sluggo","expect":{"access":{"knocksIn":[],"inboxKnocks":0}}}
+  ]
+}

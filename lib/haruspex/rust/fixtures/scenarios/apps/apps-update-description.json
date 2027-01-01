@@ -1,0 +1,11 @@
+{
+  "name": "apps-update-description",
+  "cast": ["nancy"],
+  "steps": [
+    { "peer": "nancy", "do": "registerApp", "args": { "app": { "id": "garden", "name": "garden club", "description": "seed exchange", "icon": "data:image/png;base64,iVBORw0KGgo=" } } },
+    { "peer": "nancy", "do": "updateApp", "args": { "id": "garden", "patch": { "description": "  community garden  " } } },
+    { "restart": "nancy" },
+    { "peer": "nancy", "do": "registerApp", "args": { "app": { "id": "garden", "name": "garden club", "description": "seed exchange" } } },
+    { "peer": "nancy", "expect": { "apps": [{ "id": "garden", "name": "garden club", "description": "community garden", "icon": "data:image/png;base64,iVBORw0KGgo=" }] } }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "cases": [
+    {
+      "name": "non-rfc-version-and-variant",
+      "account_id": "12345678-1234-1234-1234-123456789abc",
+      "valid": true,
+      "partition_key": "account:v1:12345678-1234-1234-1234-123456789abc"
+    },
+    {
+      "name": "uppercase-canonical",
+      "account_id": "E10B3E4C-9E2D-49A2-8AB3-8783C60C25B4",
+      "valid": true,
+      "partition_key": "account:v1:e10b3e4c-9e2d-49a2-8ab3-8783c60c25b4"
+    },
+    {
+      "name": "nil",
+      "account_id": "00000000-0000-0000-0000-000000000000",
+      "valid": true,
+      "partition_key": "account:v1:00000000-0000-0000-0000-000000000000"
+    },
+    {
+      "name": "too-short",
+      "account_id": "12345678123412341234123456789ab",
+      "valid": false
+    },
+    {
+      "name": "invalid-hex",
+      "account_id": "12345678-1234-1234-1234-123456789abg",
+      "valid": false
+    },
+    {
+      "name": "incorrect-group-length",
+      "account_id": "1234567-1234-1234-1234-123456789abc",
+      "valid": false
+    }
+  ]
+}

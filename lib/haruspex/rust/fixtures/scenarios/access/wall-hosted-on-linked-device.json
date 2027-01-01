@@ -1,0 +1,27 @@
+{
+  "name": "wall-hosted-on-linked-device",
+  "cast": ["nancy", "nancy.phone"],
+  "peers": {
+    "nancy": {"reachability": "friends"},
+    "nancy.phone": {
+      "identity": "nancy",
+      "device": "phone",
+      "reachability": "friends",
+      "resourcePolicies": {"wall": {"v": 1, "knock": "off", "memberInvites": false}}
+    }
+  },
+  "steps": [
+    {"peer":"nancy","do":"subscribeAppData","args":{"app":"wall"}},
+    {"peer":"nancy.phone","do":"subscribeAppData","args":{"app":"wall"}},
+    {"peer":"nancy","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"view","result":"delivered"}},
+    {"peer":"nancy.phone","expect":{"appData":{"received":[{"app":"wall","from":"nancy","body":"view"}]}}},
+    {"peer":"nancy.phone","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"snapshot","result":"delivered"}},
+    {"peer":"nancy","expect":{"appData":{"received":[{"app":"wall","from":"nancy","body":"snapshot"}]}}},
+    {"peer":"nancy","do":"removeDevice","args":{"device":"nancy.phone"}},
+    {"peer":"nancy","expect":{"deviceSets":{"nancy":{"active":["nancy"],"removed":["nancy.phone"]}}}},
+    {"peer":"nancy.phone","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"removed","result":"delivered"}},
+    {"peer":"nancy","expect":{"appData":{"received":{"$length":1}}}},
+    {"peer":"nancy","do":"sendAppData","args":{"to":"nancy","app":"wall","body":"view after removal","result":"refused"}},
+    {"peer":"nancy.phone","expect":{"appData":{"received":{"$length":1}}}}
+  ]
+}

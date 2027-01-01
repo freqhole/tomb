@@ -1,0 +1,12 @@
+{
+  "name": "thief-spam-cannot-exhaust-honest-quota",
+  "cast": ["nancy", "nancy.phone", "nancy.tablet", "nancy.watch"],
+  "peers": { "nancy.phone": { "identity": "nancy", "device": "phone" }, "nancy.tablet": { "identity": "nancy", "device": "tablet" }, "nancy.watch": { "identity": "nancy", "device": "watch", "linked": false } },
+  "steps": [
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "peer": "nancy.phone", "do": "recordStaleRemovals", "args": { "device": "nancy.tablet", "at": "nancy", "count": 65, "refused": 1 } },
+    { "peer": "nancy", "expect": { "deviceSets": { "nancy": { "active": ["nancy"], "suspended": ["nancy.tablet"], "removed": ["nancy.phone"], "storedOps": 68 } } } },
+    { "peer": "nancy", "do": "linkDevice", "args": { "device": "nancy.watch" } },
+    { "peer": "nancy", "expect": { "deviceSets": { "nancy": { "active": ["nancy", "nancy.watch"], "storedOps": 69 } } } }
+  ]
+}

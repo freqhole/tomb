@@ -1,0 +1,23 @@
+{
+  "name": "remove-cancels-pending-request",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending", "delivery": "queued" }] } } },
+    { "peer": "nancy", "do": "removeFriend", "args": { "peer": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": { "$length": 0 }, "requests": { "outgoing": { "$length": 0 } } } },
+    { "online": "sluggo" },
+    { "advance": "31s" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } } } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "rollo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "nancy", "do": "removeFriend", "args": { "peer": "rollo" } },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": { "$length": 0 }, "requests": { "outgoing": { "$length": 0 } } } }
+  ]
+}

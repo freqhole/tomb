@@ -1,0 +1,16 @@
+{
+  "description": "future notifications are unsupported",
+  "input": {
+    "type": "heartbeat",
+    "v": 2,
+    "nodeId": "node-abc",
+    "username": "alice"
+  },
+  "expect": {
+    "kind": "unsupported",
+    "messageType": "heartbeat",
+    "reason": "version",
+    "v": 2,
+    "reply": "none"
+  }
+}

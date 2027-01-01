@@ -1,0 +1,21 @@
+{
+  "name": "app-data-rate-cap-per-sender",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "subscribeAppData", "args": { "app": "wall" } },
+    { "advance": "1m" },
+    { "settle": true },
+    { "peer": "nancy", "do": "sendAppData", "args": { "app": "wall", "to": "sluggo", "body": "paint", "result": "delivered", "times": 11 } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "appData": { "received": { "$length": 10 }, "dropped": { "app_data_rate": 1 } } } },
+    { "advance": "1m" },
+    { "settle": true },
+    { "peer": "nancy", "do": "sendAppData", "args": { "app": "wall", "to": "sluggo", "body": "later", "result": "delivered" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "appData": { "received": { "$length": 11 } } } }
+  ]
+}

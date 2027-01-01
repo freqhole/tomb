@@ -1,0 +1,9 @@
+{
+  "name": "link-adopts-existing-profile",
+  "steps": [
+    { "do": "open", "result": "ok" },
+    { "do": "connect", "draft": { "name": "local name", "bio": "local draft", "accent": 3 }, "result": "ok" },
+    { "do": "completeLink", "result": "ok" },
+    { "expect": { "phase": "ready", "name": "nancy", "accent": null, "sameIdentity": true } }
+  ]
+}

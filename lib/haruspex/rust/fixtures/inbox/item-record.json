@@ -1,0 +1,20 @@
+{
+  "id": "notice-1",
+  "rev": 1,
+  "updated_at": 100,
+  "deleted_at": null,
+  "v": 1,
+  "ext": { "app.future": { "v": 99, "data": { "color": "violet" } } },
+  "extra": { "future_bag": true, "__proto__": { "v": 6 } },
+  "kind": "share",
+  "app": "sample",
+  "from": "ed25519-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "to": ["ed25519-v1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+  "summary": { "title": "a shared item", "subtitle": null, "thumbnail": null, "message": null, "future_summary": { "v": 2 }, "__proto__": { "v": 5 } },
+  "offer": { "kind": "group", "group": "group-1", "future_offer": { "v": 3 } },
+  "open": [{ "target": "web", "url": "https://example.test/item", "future_link": { "v": 4 } }],
+  "actions": ["dismiss", "open"],
+  "state": "new",
+  "expires_at": 200,
+  "future_field": { "v": 2, "text": "preserve" }
+}

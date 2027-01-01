@@ -1,0 +1,28 @@
+{
+  "name": "bridge-setup",
+  "cast": ["nancy", "sluggo", "fritzi", "rollo", "butch", "irma", "oona", "phil"],
+  "policy": {
+    "onUnknown": "allow",
+    "rules": [{ "agent": "skein", "deprecated": [{ "from": "1.0.0", "to": "1.2.0" }] }]
+  },
+  "peers": {
+    "nancy": { "apps": { "pond": "nancy's pond" } },
+    "rollo": { "apps": { "pond": "rollo's pond" } },
+    "sluggo": { "agent": { "name": "skein", "version": "1.1.0" } }
+  },
+  "steps": [
+    { "peer": "fritzi", "do": "setPresenceAudience", "args": { "audience": "nobody" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "peer": "fritzi", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy", "introduction": "we met at the pond" } },
+    { "peer": "oona", "do": "addFriend", "args": { "to": "nancy" } },
+    { "peer": "phil", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "setProfile", "args": { "patch": { "ext": { "game": { "v": 3 } } } } },
+    { "settle": true }
+  ]
+}

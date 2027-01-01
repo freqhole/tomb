@@ -1,0 +1,26 @@
+{
+  "name": "ticket-exchange-on-connect",
+  "cast": ["nancy", "sluggo", "fritzi"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "chat": { "sealed": { "$length": 0 }, "wire": { "ticketsTraded": false } } } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "chat": {
+      "sealed": [{ "with": "sluggo", "state": "ready", "devices": [], "classicalOnly": false }],
+      "wire": { "items": 0, "ticketsTraded": true }
+    } } },
+    { "peer": "sluggo", "expect": { "chat": { "sealed": [{ "with": "nancy", "state": "ready", "classicalOnly": false }] } } },
+    { "peer": "fritzi", "do": "sendSealed", "args": { "to": "sluggo", "text": "a stranger", "refused": { "ok": false, "reason": "no_ticket" } } },
+    { "peer": "fritzi", "expect": { "chat": { "sealed": { "$length": 0 } } } },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "first try" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "chat": {
+      "sealed": [{ "with": "sluggo", "state": "ready", "devices": ["sluggo"] }],
+      "events": [{ "type": "chat.message" }, { "type": "chat.status", "status": "delivered" }],
+      "wire": { "items": 2, "plaintext": false }
+    } } },
+    { "peer": "sluggo", "expect": { "chat": { "threads": [{ "with": ["nancy"], "unread": 1, "last": "first try" }] } } }
+  ]
+}

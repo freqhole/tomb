@@ -8,7 +8,7 @@ use crate::config::get_config;
 use crate::federation::client::NodeIdUserInfo;
 use crate::federation::setup::get_authenticated_client;
 use crate::response::GrimoireResponse;
-use crate::users::{User, UserRole, UserService};
+use crate::users::User;
 use serde::{Deserialize, Serialize};
 
 /// result of resolving a peer's node_id
@@ -103,10 +103,7 @@ pub async fn resolve_peer(node_id: &str) -> ResolvedPeer {
     };
 
     // check if we already have a local user with this haruspex_user_id
-    let user_service = UserService::new();
-    let existing_user = user_service
-        .get_by_haruspex_user_id(&haruspex_info.user_id)
-        .await;
+    let existing_user = super::accounts::get_by_haruspex_user_id(&haruspex_info.user_id).await;
 
     if let GrimoireResponse {
         success: true,
@@ -115,7 +112,7 @@ pub async fn resolve_peer(node_id: &str) -> ResolvedPeer {
     } = existing_user
     {
         // user already exists locally - ensure they have an API key
-        let user_with_key = match user_service.ensure_api_key(user).await {
+        let user_with_key = match crate::users::api_keys::ensure_api_key(user).await {
             GrimoireResponse {
                 success: true,
                 data: Some(u),
@@ -157,16 +154,15 @@ pub async fn resolve_peer(node_id: &str) -> ResolvedPeer {
         .display_name
         .clone()
         .unwrap_or_else(|| haruspex_info.user_id.clone());
-    let default_role = UserRole::from(federation_config.default_role.as_str());
+    let default_role = crate::users::role_from_setting(&federation_config.default_role);
 
-    match user_service
-        .sync_federated_user(
-            &username,
-            &haruspex_info.user_id,
-            default_role,
-            haruspex_info.avatar_url.as_deref(),
-        )
-        .await
+    match super::accounts::sync_federated_user(
+        &username,
+        &haruspex_info.user_id,
+        default_role,
+        haruspex_info.avatar_url.as_deref(),
+    )
+    .await
     {
         GrimoireResponse {
             success: true,
@@ -174,7 +170,7 @@ pub async fn resolve_peer(node_id: &str) -> ResolvedPeer {
             ..
         } => {
             // also register the peer node
-            let _ = user_service.upsert_peer_node(&user.id, node_id, None).await;
+            let _ = crate::users::devices::upsert_peer_node(&user.id, node_id, None).await;
 
             ResolvedPeer {
                 node_id: node_id.to_string(),
@@ -211,9 +207,8 @@ pub async fn resolve_peer(node_id: &str) -> ResolvedPeer {
 /// without contacting haruspex. returns true if we have a
 /// peer_node record for this node_id.
 pub async fn is_known_peer(node_id: &str) -> bool {
-    let user_service = UserService::new();
     matches!(
-        user_service.get_user_by_peer_node_id(node_id).await,
+        crate::users::lookup::get_user_by_node_id(node_id).await,
         GrimoireResponse {
             success: true,
             data: Some(_),
@@ -226,8 +221,7 @@ pub async fn is_known_peer(node_id: &str) -> bool {
 ///
 /// returns the local user if we have a peer_node record for this node_id.
 pub async fn get_local_user_by_node_id(node_id: &str) -> Option<User> {
-    let user_service = UserService::new();
-    match user_service.get_user_by_peer_node_id(node_id).await {
+    match crate::users::lookup::get_user_by_node_id(node_id).await {
         GrimoireResponse {
             success: true,
             data: Some(user),

@@ -1,0 +1,47 @@
+{
+  "name": "unfriend-with-bystanders-in-a-group",
+  "use": ["nancy-and-sluggo-are-friends", "nancy-and-fritzi-are-friends", "nancy-and-butch-are-friends", "sluggo-and-fritzi-are-friends"],
+  "steps": [
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "fritzi" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "butch" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "peer": "fritzi", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "peer": "butch", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "groups": { "owned": [{ "name": "garden club", "members": { "$length": 3 } }] } } },
+    { "peer": "nancy", "do": "seedChat", "args": { "thread": "s", "with": ["sluggo"], "messages": [
+      { "from": "sluggo", "text": "one", "at": 1000 },
+      { "from": "nancy", "text": "two", "at": 2000 }
+    ] } },
+    { "peer": "sluggo", "do": "seedChat", "args": { "thread": "s", "with": ["nancy"], "messages": [
+      { "from": "sluggo", "text": "one", "at": 1000 },
+      { "from": "nancy", "text": "two", "at": 2000 }
+    ] } },
+    { "peer": "sluggo", "do": "seedChat", "args": { "thread": "f", "with": ["fritzi"], "messages": [
+      { "from": "fritzi", "text": "seeds?", "at": 1000 }
+    ] } },
+    { "peer": "fritzi", "do": "seedChat", "args": { "thread": "n", "with": ["nancy"], "messages": [
+      { "from": "nancy", "text": "see you at the club", "at": 1000 }
+    ] } },
+    { "peer": "nancy", "do": "removeFriend", "args": { "peer": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "fritzi", "status": "accepted" }, { "peer": "butch", "status": "accepted" }], "chat": { "page": { "texts": "," } } } },
+    { "peer": "nancy", "expect": { "friends": { "$length": 2 } } },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "sluggo", "expect": { "friends": [{ "peer": "fritzi", "status": "accepted" }], "chat": { "page": { "texts": "ended,two,one" } } } },
+    { "peer": "sluggo", "expect": { "friends": { "$length": 1 } } },
+    { "peer": "sluggo", "do": "openChat", "args": { "with": "nancy", "refused": { "reason": "not_a_friend" } } },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "fritzi" } },
+    { "peer": "sluggo", "expect": { "chat": { "page": { "texts": "seeds?" } } } },
+    { "peer": "fritzi", "expect": { "friends": [{ "peer": "nancy", "status": "accepted", "sharedGroups": ["garden club"] }, { "peer": "sluggo", "status": "accepted" }] } },
+    { "peer": "fritzi", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "fritzi", "expect": { "chat": { "page": { "texts": "see you at the club" } } } },
+    { "peer": "butch", "expect": { "friends": [{ "peer": "nancy", "status": "accepted", "sharedGroups": ["garden club"] }], "groups": { "memberOf": [{ "name": "garden club", "owner": "nancy" }] } } },
+    { "peer": "nancy", "expect": { "groups": { "owned": [{ "name": "garden club", "members": [{ "peer": "butch" }, { "peer": "fritzi" }, { "peer": "sluggo" }] }] } } },
+    { "peer": "sluggo", "expect": { "groups": { "memberOf": [{ "name": "garden club", "owner": "nancy" }] } } }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "base": {
+    "id": "grant-1", "rev": 0, "updated_at": 0, "deleted_at": null, "v": 1,
+    "ext": {}, "extra": {}, "app": "calendar",
+    "scopes": [{"scope":{"kind":"dataset","name":"contacts"},"verb":"read"}],
+    "granted_at": 0, "expires_at": null
+  },
+  "cases": [
+    {"name":"stored read grant allows","records":[{}],"verb":"read","now":100,"expected":"allow"},
+    {"name":"read grant cannot write","records":[{}],"verb":"write","now":100,"expected":"deny"},
+    {"name":"expired stored grant denies","records":[{"expires_at":100}],"verb":"read","now":100,"expected":"deny"},
+    {"name":"future grant denies","records":[{"granted_at":101}],"verb":"read","now":100,"expected":"deny"},
+    {"name":"tombstone revokes grant","records":[{"deleted_at":90}],"verb":"read","now":100,"expected":"deny"},
+    {"name":"duplicate revisions fail closed","records":[{},{"deleted_at":90,"rev":1}],"verb":"read","now":100,"expected":"error"},
+    {"name":"future record version is preserved but not executed","records":[{"v":2}],"verb":"read","now":100,"expected":"error","roundtrip":true},
+    {"name":"unknown grant fields are preserved but not executed","records":[{"future_restriction":true}],"verb":"read","now":100,"expected":"error","roundtrip":true},
+    {"name":"unknown extension and extra are retained","records":[{"ext":{"other-app":{"v":7,"data":"kept"}},"extra":{"note":"kept"}}],"verb":"read","now":100,"expected":"allow","roundtrip":true},
+    {"name":"unknown dataset is rejected","records":[{"scopes":[{"scope":{"kind":"dataset","name":"future"},"verb":"read"}]}],"verb":"read","now":100,"expected":"error"},
+    {"name":"invalid expiration is rejected","records":[{"granted_at":100,"expires_at":100}],"verb":"read","now":100,"expected":"error"},
+    {"name":"empty app is rejected","records":[{"app":""}],"verb":"read","now":100,"expected":"error"}
+  ]
+}

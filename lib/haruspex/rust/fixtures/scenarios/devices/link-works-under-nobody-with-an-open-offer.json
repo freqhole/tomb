@@ -1,0 +1,25 @@
+{
+  "name": "link-works-under-nobody-with-an-open-offer",
+  "cast": ["nancy", "nancy.phone"],
+  "peers": {
+    "nancy": { "reachability": "friends" },
+    "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false, "reachability": "nobody" }
+  },
+  "steps": [
+    { "peer": "nancy.phone", "do": "openLinkOffer" },
+    { "peer": "nancy", "do": "probe", "args": { "to": "nancy.phone", "message": "hello" } },
+    { "peer": "nancy", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "nancy.phone", "expect": { "link": { "phase": "showing_offer" } } },
+    { "peer": "nancy", "do": "linkFromOffer", "args": { "from": "nancy.phone" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "link": { "phase": "comparing_code", "words": { "$length": 4 } } } },
+    { "peer": "nancy", "expect": { "link": { "phase": "comparing_code", "words": { "$length": 4 } } } },
+    { "peer": "nancy", "do": "confirmLink" },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "link": { "phase": "comparing_code" }, "deviceSets": { "nancy": { "active": ["nancy"] } } } },
+    { "peer": "nancy.phone", "do": "confirmLink" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "link": { "phase": "done" }, "deviceSets": { "nancy": { "active": ["nancy", "nancy.phone"] } } } },
+    { "peer": "nancy.phone", "expect": { "link": { "phase": "done" }, "deviceSets": { "nancy": { "active": ["nancy", "nancy.phone"] } } } }
+  ]
+}

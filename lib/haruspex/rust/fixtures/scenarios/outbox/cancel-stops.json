@@ -1,0 +1,16 @@
+{
+  "name": "cancel-stops",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "one", "to": "sluggo" } },
+    { "peer": "nancy", "do": "cancelOutbox", "args": { "id": "one" } },
+    { "online": "sluggo" },
+    { "restart": "nancy" },
+    { "advance": "30d" },
+    { "peer": "nancy", "expect": { "outbox": {
+      "pending": 0, "failed": 0, "failures": [],
+      "items": [{ "id": "one", "status": "cancelled", "attempts": 1, "nextInMs": null }]
+    } } }
+  ]
+}

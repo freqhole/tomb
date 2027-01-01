@@ -21,7 +21,7 @@
 use async_trait::async_trait;
 use uuid::Uuid;
 
-use crate::stores::grant_store::{Resource, Role};
+use crate::acl::{Resource, Role};
 
 #[async_trait]
 pub trait RoleResolver: Send + Sync {

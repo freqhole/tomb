@@ -1,0 +1,7 @@
+[
+  {"name": "stored indefinite wins", "user": 1, "stored": null, "external": 30, "expected": null},
+  {"name": "external indefinite wins", "user": 1, "stored": 30, "external": null, "expected": null},
+  {"name": "larger finite minimum wins", "user": 1, "stored": 30, "external": 60, "expected": 60},
+  {"name": "longer user retention remains", "user": 90, "stored": 30, "external": 60, "expected": 90},
+  {"name": "indefinite user retention remains", "user": null, "stored": 30, "external": 60, "expected": null}
+]

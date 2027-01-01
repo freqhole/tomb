@@ -1,0 +1,15 @@
+{
+  "name": "knock-outcome-on-reconnect",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    {"peer":"nancy","do":"addFriend","args":{"to":"sluggo"}},
+    {"peer":"sluggo","do":"acceptRequest","args":{"from":"nancy"}},
+    {"peer":"nancy","do":"knock","args":{"to":"sluggo","scope":{"kind":"browse"}}},
+    {"offline":"nancy"},
+    {"peer":"sluggo","do":"answerKnock","args":{"decision":"accept"}},
+    {"peer":"nancy","expect":{"access":{"knocksOut":["pending"]}}},
+    {"online":"nancy"},
+    {"peer":"sluggo","do":"probe","args":{"to":"nancy","message":"hello"}},
+    {"peer":"nancy","expect":{"access":{"knocksOut":["accepted"],"inboxOutcomes":1}}}
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "app-denied-then-read-only-then-revoked",
+  "cast": ["nancy"],
+  "steps": [
+    {"peer":"nancy","do":"requestConsent","args":{"app":"reader","scopes":{"read":[{"kind":"ext_namespace","namespace":"hello_music"},{"kind":"dataset","name":"profile"}],"write":[]}}},
+    {"peer":"nancy","expect":{"access":{"pendingApps":["reader"]}}},
+    {"peer":"nancy","do":"answerConsent","args":{"app":"reader","decision":"decline"}},
+    {"peer":"nancy","do":"readExt","args":{"app":"reader","namespace":"hello_music","decision":"needs_prompt"}},
+    {"peer":"nancy","do":"requestConsent","args":{"app":"reader","scopes":{"read":[{"kind":"ext_namespace","namespace":"hello_music"},{"kind":"dataset","name":"profile"}],"write":[]}}},
+    {"peer":"nancy","do":"answerConsent","args":{"app":"reader","decision":"read-only"}},
+    {"restart":"nancy"},
+    {"peer":"nancy","do":"readExt","args":{"app":"reader","namespace":"hello_music","decision":"allow","value":"fixture"}},
+    {"peer":"nancy","do":"readDataset","args":{"app":"reader","name":"profile","decision":"allow"}},
+    {"peer":"nancy","do":"readDataset","args":{"app":"reader","name":"contacts","decision":"needs_prompt"}},
+    {"peer":"nancy","do":"revokeConsent","args":{"app":"reader"}},
+    {"peer":"nancy","do":"readExt","args":{"app":"reader","namespace":"hello_music","decision":"needs_prompt"}},
+    {"peer":"nancy","expect":{"access":{"pendingApps":[],"grantedApps":[]}}}
+  ]
+}

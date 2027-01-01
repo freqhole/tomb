@@ -1,0 +1,21 @@
+{
+  "name": "delete-vs-edit-later-wins",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": { "sync": { "identity": "nancy", "members": ["sluggo"], "siblings": ["sluggo"], "edges": 1 } },
+    "sluggo": { "sync": { "identity": "nancy", "members": ["sluggo"], "edges": 1 } }
+  },
+  "steps": [
+    { "peer": "sluggo", "do": "setAlias", "args": { "peer": "fritzi", "alias": "old edit" } },
+    { "advance": "1s" },
+    { "peer": "nancy", "do": "remove", "args": { "peer": "fritzi" } },
+    { "peer": "nancy", "do": "sync" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "sync": { "edges": 0, "tombstones": 1 } } },
+    { "peer": "sluggo", "expect": { "sync": { "edges": 0, "tombstones": 1 } } },
+    { "peer": "sluggo", "do": "undoSyncNotice", "args": { "field": "deleted_at" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "sync": { "edges": 1, "tombstones": 0 }, "friends": [{ "name": "private contact card", "lastSeen": 7 }] } },
+    { "peer": "sluggo", "expect": { "sync": { "edges": 1, "tombstones": 0 } } }
+  ]
+}

@@ -11,7 +11,6 @@
 //! cancellation granularity in this codebase (see
 //! `repair_library_images_processor::is_cancelled`).
 
-use crate::database;
 use crate::jobs::{Job, JobError};
 use serde_json::{json, Value};
 use tracing::info;
@@ -102,9 +101,7 @@ async fn is_cancelled(job_id: &str) -> bool {
 }
 
 async fn resolve_username(user_id: &str) -> Option<String> {
-    let pool = database::connect().await.ok()?;
-    sqlx::query_scalar!("SELECT username FROM user_accountz WHERE id = ?", user_id)
-        .fetch_optional(&pool)
+    crate::users::directory::username_for(user_id)
         .await
         .ok()
         .flatten()

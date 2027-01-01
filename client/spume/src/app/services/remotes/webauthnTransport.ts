@@ -46,7 +46,15 @@ export function createWebauthnTransport(remote: RemoteLike): WebauthnTransport {
         isP2P ? { nonce: req.nonce, origin: req.origin, credential: req.credential } : req.credential,
       );
       if (!result.success) {
-        return { success: false, error: parseErrorMsg(result.error, "failed to finish registration") };
+        const definitive = result.error.issues.some((issue) =>
+          issue.path.some((part) =>
+            part === "bad_request" || part === "conflict" || part === "unauthorized"
+          )
+        );
+        return {
+          success: false, error: parseErrorMsg(result.error, "failed to finish registration"),
+          retryable: definitive ? false : undefined,
+        };
       }
       const data = result.data as { user_id?: string; username?: string } | undefined;
       return { success: true, data: { userId: data?.user_id, username: data?.username } };

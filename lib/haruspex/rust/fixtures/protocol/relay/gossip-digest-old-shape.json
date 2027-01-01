@@ -1,0 +1,18 @@
+{
+    "description": "older digest messages default to empty relay lists",
+    "input": {
+        "v": 1,
+        "type": "gossip-digest",
+        "pendingKnocks": [],
+        "profiles": []
+    },
+    "expect": {
+        "kind": "core",
+        "message": {
+            "v": 1,
+            "type": "gossip-digest",
+            "pendingKnocks": [],
+            "profiles": []
+        }
+    }
+}

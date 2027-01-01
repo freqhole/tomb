@@ -1,0 +1,25 @@
+.sb-scenario-surface {
+  border: 1px solid var(--hx-border);
+  border-radius: var(--hx-radius-md);
+  background: var(--hx-surface);
+  color: var(--hx-text);
+}
+
+.sb-scenario-surface--padded {
+  padding: var(--hx-space-4);
+}
+
+.sb-scenario-cast {
+  margin-block: var(--hx-space-4);
+}
+
+.sb-scenario-cast > p {
+  margin-block-end: var(--hx-space-2);
+  color: var(--hx-text-muted);
+}
+
+.sb-scenario-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hx-space-2);
+}

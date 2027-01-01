@@ -1,0 +1,18 @@
+{
+  "name": "stranger-knock-outcome",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": {
+      "reachability": "friends",
+      "knows": ["sluggo"],
+      "resourcePolicies": {"wall": {"v": 1, "knock": "anyone", "memberInvites": false}}
+    },
+    "sluggo": {"reachability": "friends"}
+  },
+  "steps": [
+    {"peer":"sluggo","do":"knock","args":{"to":"nancy","app":"wall","scope":{"kind":"resource","resourceId":"wall"}}},
+    {"peer":"sluggo","expect":{"access":{"knocksOut":["pending"],"inboxOutcomes":0},"friends":{"$length":0}}},
+    {"peer":"nancy","do":"answerKnock","args":{"app":"wall","decision":"accept","role":"member"}},
+    {"peer":"sluggo","expect":{"access":{"knocksOut":["accepted"],"inboxOutcomes":1},"friends":{"$length":0}}}
+  ]
+}

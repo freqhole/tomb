@@ -1,0 +1,37 @@
+{
+  "name": "delivered-after-reconnect",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "are you there" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": {
+      "outbox": { "pending": 1 },
+      "chat": {
+        "page": { "items": [{ "text": "are you there", "status": "pending" }] },
+        "events": { "$length": 1 },
+        "wire": { "items": 0 }
+      }
+    } },
+    { "restart": "nancy" },
+    { "online": "sluggo" },
+    { "settle": true },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": {
+      "outbox": { "pending": 0 },
+      "chat": {
+        "page": { "items": [{ "text": "are you there", "status": "delivered" }] },
+        "events": [{ "type": "chat.status", "status": "delivered" }],
+        "wire": { "plaintext": false }
+      }
+    } },
+    { "peer": "sluggo", "expect": { "chat": {
+      "threads": [{ "with": ["nancy"], "unread": 1, "last": "are you there" }]
+    } } }
+  ]
+}

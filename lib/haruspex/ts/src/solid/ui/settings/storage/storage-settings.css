@@ -1,0 +1,17 @@
+.hx-storage { display: grid; gap: var(--hx-space-4); min-width: 0; color: var(--hx-text); font: var(--hx-type-body)/1.5 var(--hx-font); }
+.hx-storage *, .hx-storage *::before, .hx-storage *::after { box-sizing: border-box; }
+.hx-storage h2, .hx-storage h3, .hx-storage p { margin: 0; }
+.hx-storage h2 { font-size: var(--hx-type-heading); line-height: 1.2; }
+.hx-storage h3 { margin-block-start: var(--hx-space-2); color: var(--hx-text-muted); font-size: var(--hx-type-small); font-weight: 700; }
+.hx-storage__summary { display: grid; gap: var(--hx-space-1); padding: var(--hx-space-4); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-md); background: var(--hx-surface); }
+.hx-storage__summary-label, .hx-storage__detail { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
+.hx-storage__total { font-size: var(--hx-font-display); line-height: var(--hx-line-tight); }
+.hx-storage__usage { margin-block-start: var(--hx-space-3); }
+.hx-storage__notice { padding: var(--hx-space-3); border-inline-start: var(--hx-border-indicator) solid var(--hx-accent); background: var(--hx-surface); }
+.hx-storage__list { display: grid; margin: 0; padding: 0; border-block-start: var(--hx-border-thin) solid var(--hx-border); list-style: none; }
+.hx-storage__item { display: grid; gap: var(--hx-space-2); min-width: 0; padding: var(--hx-space-3) 0; border-block-end: var(--hx-border-thin) solid var(--hx-border); }
+.hx-storage__category { display: flex; justify-content: space-between; gap: var(--hx-space-3); }
+.hx-storage__category > span { flex: none; font-variant-numeric: tabular-nums; }
+.hx-storage__chunk { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--hx-space-2); min-width: 0; }
+.hx-storage__chunk-copy { display: grid; flex: 1 1 10rem; min-width: 0; }
+.hx-storage__confirm { display: grid; flex-basis: 100%; gap: var(--hx-space-3); padding: var(--hx-space-3); border: var(--hx-border-thin) solid var(--hx-border); border-radius: var(--hx-radius-sm); background: var(--hx-surface); }

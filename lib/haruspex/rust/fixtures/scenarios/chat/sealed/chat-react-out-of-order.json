@@ -1,0 +1,26 @@
+{
+  "name": "chat-react-out-of-order",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "seedChat", "args": { "thread": "reactions", "with": ["nancy"], "messages": [
+      { "from": "nancy", "nonce": "00000000000000000000000000000001", "at": 1, "text": "parent" }
+    ] } },
+    { "peer": "nancy", "do": "sendSealed", "args": { "to": "sluggo", "body": {
+      "v": 2, "kind": "react", "nonce": "00000000000000000000000000000003", "at": 3,
+      "to": "7c190a4ce05ec275d0cb30efdeeff993", "key": "like", "on": true
+    } } },
+    { "peer": "nancy", "do": "sendSealed", "args": { "to": "sluggo", "body": {
+      "v": 2, "kind": "react", "nonce": "00000000000000000000000000000002", "at": 2,
+      "to": "7c190a4ce05ec275d0cb30efdeeff993", "key": "like", "on": false
+    } } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "sluggo", "expect": { "chat": { "page": { "items": [
+      { "text": "parent", "reactions": [{ "key": "like", "by": ["ed25519-v1:f0826b2c31f5b67b0ee73fb040548cd34bce4ac660973063c8243d175e34940d"] }] }
+    ] }, "waiting": 0, "events": [{ "type": "chat.changed", "message": "7c190a4ce05ec275d0cb30efdeeff993" }] } } }
+  ]
+}

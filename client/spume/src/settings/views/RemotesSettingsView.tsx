@@ -1,6 +1,7 @@
 // remotes settings view - displays configured remotes and allows deletion
 import { createSignal, createResource, onMount, Show, For } from "solid-js";
 import { useNavigate } from "@solidjs/router";
+import { buildNodeShareUrl } from "@freqhole/haruspex/share";
 import {
   getAllRemotes,
   deleteRemote,
@@ -514,7 +515,7 @@ export function RemotesSettingsView() {
                               class="text-xs px-2 py-0.5 rounded bg-[var(--color-bg-tertiary)] hover:bg-[var(--color-bg-quaternary)] text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] border border-[var(--color-border-default)] transition-colors"
                               onClick={() =>
                                 setQrPayload({
-                                  payload: `${DEFAULT_SHARE_WEB_HOST}/?r=${extractNodeId(remote.peer_addr!)}`,
+                                  payload: buildNodeShareUrl(remote.peer_addr!, DEFAULT_SHARE_WEB_HOST),
                                   name: remote.name,
                                 })
                               }

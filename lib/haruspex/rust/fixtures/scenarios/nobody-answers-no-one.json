@@ -1,0 +1,15 @@
+{
+  "name": "nobody-answers-no-one",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "sluggo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "acceptRequest", "args": { "from": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setReachability", "args": { "reachability": "nobody" } },
+    { "restart": "nancy" },
+    { "peer": "sluggo", "do": "probe", "args": { "to": "nancy", "message": "hello" } },
+    { "peer": "sluggo", "expect": { "probe": { "replies": 0, "closed": 1 } } },
+    { "peer": "nancy", "expect": { "reachability": "nobody", "friends": [{ "peer": "sluggo", "status": "accepted" }], "findings": ["reachability_dropped"] } }
+  ]
+}

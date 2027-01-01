@@ -1,0 +1,21 @@
+{
+  "name": "status-clears-on-time",
+  "cast": ["nancy", "sluggo"],
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "setProfile", "args": { "patch": { "status": { "text": "in a meeting", "clearAt": 1700000060000 } } } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "cards": { "nancy": { "status": { "text": "in a meeting", "clearAt": 1700000060000 } } } } },
+    { "advance": "30s" },
+    { "peer": "nancy", "expect": { "profile": { "status": { "text": "in a meeting", "clearAt": 1700000060000 } } } },
+    { "peer": "sluggo", "expect": { "cards": { "nancy": { "status": { "text": "in a meeting" } } } } },
+    { "advance": "30s" },
+    { "peer": "nancy", "expect": { "profile": { "status": null } } },
+    { "peer": "sluggo", "expect": { "cards": { "nancy": { "status": null } } } },
+    { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
+    { "peer": "sluggo", "expect": { "profileReply": { "status": null } } }
+  ]
+}

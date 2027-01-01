@@ -1,0 +1,14 @@
+{
+  "description": "namespaced extensions remain raw app messages",
+  "input": {
+    "type": "other:thing",
+    "v": 1,
+    "payload": {
+      "future": true
+    }
+  },
+  "expect": {
+    "kind": "app-extension",
+    "messageType": "other:thing"
+  }
+}

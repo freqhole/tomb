@@ -1,0 +1,40 @@
+[
+  {
+    "name": "inspect then redeem and retry",
+    "state": "available",
+    "steps": [
+      { "op": "inspect", "status": "available", "uses": 0, "receipts": 0 },
+      { "op": "inspect", "status": "available", "uses": 0, "receipts": 0 },
+      { "op": "redeem", "status": "joined", "uses": 1, "receipts": 1 },
+      { "op": "redeem", "status": "joined", "uses": 1, "receipts": 1 }
+    ]
+  },
+  { "name": "used up", "state": "used_up", "steps": [
+    { "op": "inspect", "status": "used_up", "uses": 1, "receipts": 0 },
+    { "op": "redeem", "status": "used_up", "uses": 1, "receipts": 0 }
+  ] },
+  { "name": "expired", "state": "expired", "steps": [
+    { "op": "inspect", "status": "expired", "uses": 0, "receipts": 0 },
+    { "op": "redeem", "status": "expired", "uses": 0, "receipts": 0 }
+  ] },
+  { "name": "revoked", "state": "revoked", "steps": [
+    { "op": "inspect", "status": "revoked", "uses": 0, "receipts": 0 },
+    { "op": "redeem", "status": "revoked", "uses": 0, "receipts": 0 }
+  ] },
+  { "name": "wrong resource", "state": "wrong_resource", "steps": [
+    { "op": "inspect", "status": "unavailable", "uses": 0, "receipts": 0 },
+    { "op": "redeem", "status": "unavailable", "uses": 0, "receipts": 0 }
+  ] },
+  { "name": "not for you", "state": "not_for_you", "steps": [
+    { "op": "inspect", "status": "unavailable", "uses": 0, "receipts": 0 },
+    { "op": "redeem", "status": "unavailable", "uses": 0, "receipts": 0 }
+  ] },
+  { "name": "blocked", "state": "blocked", "steps": [
+    { "op": "inspect", "status": "unavailable", "uses": 0, "receipts": 0 },
+    { "op": "redeem", "status": "unavailable", "uses": 0, "receipts": 0 }
+  ] },
+  { "name": "unreachable authority", "state": "unreachable", "steps": [
+    { "op": "inspect", "status": "unreachable", "uses": 0, "receipts": 0 },
+    { "op": "redeem", "status": "unreachable", "uses": 0, "receipts": 0 }
+  ] }
+]

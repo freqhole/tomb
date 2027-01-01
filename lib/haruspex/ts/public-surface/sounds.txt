@@ -1,0 +1,8 @@
+DEFAULT_NOTIFICATION_PREFERENCES
+NotificationControls
+NotificationPreferences
+NotificationSound
+SoundNotification
+SoundPort
+createNotificationControls
+silentSoundPort

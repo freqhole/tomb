@@ -1,0 +1,9 @@
+{
+  "name": "link-adopts-draft-when-existing-is-blank",
+  "steps": [
+    { "do": "open", "result": "ok" },
+    { "do": "connect", "draft": { "name": "local name", "bio": "local draft", "accent": 0 }, "result": "ok" },
+    { "do": "completeLink", "existingName": "", "result": "ok" },
+    { "expect": { "phase": "ready", "name": "local name", "bio": "local draft", "accent": 0, "sameIdentity": true } }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "name": "unknown-device-needs-authority-proof",
+  "cast": ["nancy.phone", "sluggo"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone" },
+    "sluggo": { "reachability": "friends" }
+  },
+  "steps": [
+    { "peer": "nancy.phone", "do": "deviceStatement", "args": { "to": "sluggo", "authority": "none" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } }, "findings": ["reachability_dropped"] } },
+    { "peer": "nancy.phone", "do": "deviceStatement", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": {
+      "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] },
+      "storedAuthority": { "$length": 1 }
+    } }
+  ]
+}

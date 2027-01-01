@@ -1,0 +1,29 @@
+{
+    "description": "hello negotiates the relay feature at version one",
+    "input": {
+        "v": 1,
+        "type": "hello",
+        "nodeId": "node-abc",
+        "capabilities": {
+            "browse": "knock",
+            "features": {
+                "relay": 1
+            }
+        }
+    },
+    "expect": {
+        "kind": "core",
+        "message": {
+            "v": 1,
+            "type": "hello",
+            "nodeId": "node-abc",
+            "capabilities": {
+                "browse": "knock",
+                "features": {
+                    "relay": 1
+                }
+            }
+        },
+        "agreedRelay": 1
+    }
+}

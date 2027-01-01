@@ -24,6 +24,7 @@ commands.allow = [
     "validate_and_set_ffmpeg_path",
     "validate_and_set_ytdlp_path",
     "get_setup_defaults",
+    "inspect_setup_dir",
     "run_setup_core",
     "create_admin_user",
     "get_default_data_dir",

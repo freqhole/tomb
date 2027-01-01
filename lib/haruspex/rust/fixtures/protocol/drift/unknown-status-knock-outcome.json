@@ -1,0 +1,15 @@
+{
+  "description": "unknown outcome statuses are denied",
+  "input": {
+    "type": "knock-outcome",
+    "v": 1,
+    "status": "future-status"
+  },
+  "expect": {
+    "kind": "unsupported",
+    "messageType": "knock-outcome",
+    "reason": "authorizing-value",
+    "field": "status",
+    "reply": "none"
+  }
+}

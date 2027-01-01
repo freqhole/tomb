@@ -1,0 +1,111 @@
+{
+  "description": "restoring a person from a backup file with its recovery code (backup file spec: recovering, what is written; owner rules: exactly one competing recovery stands, the lowest op id; a revocation beats a restore; a used code can still take over later, by a backdated recovery that doesn't have the use in its past). keys are ed25519 seeds of 32 bytes all equal to the given byte; `backup` is the files.json arm case's backup key (seed `arm.expected.seed`) and `a` is the identity. each `recover` case opens the files.json seal case named by `file` (after its `mutation` steps, in the files.json `open` format) with `code` or else `arm.expected.code`, validates the payload, then appends `ops` to the file's `device_ops` in order: each recipe is signed by `by` with deps = the heads of the history so far, or of the file's history alone when `deps` is \"file\"; recover_key and add_backup_key are accepted by `key`. with `recover`, refuse before signing when the derived set is retired or the file's backup key is missing or `removed` (a `used` key may sign again); otherwise unwrap the backup key's seed from `backup_key.wrapped`, sign one recover_key for `fresh` at `at` with deps = the heads of that history, and refuse with already_used unless `fresh` is then active. `expected` is either `refusal` (code_invalid, code_unsupported, file_unreadable, rules_too_new, no_longer_works, already_used) or the derived set over the final history: `op` (the recovery's id, only with `recover`), `devices` (key name to status or status/reason) and `backup` (key name to status or used:<recovered key name>); keys left out must not appear. each `import` case starts an empty store for `me` (default `a`), writes each `local` thread (members by key name, createdAt 1) and its messages (author me, sentAt 5, text = id), imports the files.json `full` case's `chat` `runs` times (default 1) and expects each import's {threads, messages, skipped} and the message ids then held per file thread, sorted. a conversation is imported only when its thread is absent or holds no messages, the file thread lists me and a held thread lists me; otherwise it is skipped whole and never merged.",
+  "keys": { "a": 1, "b": 2, "c": 65, "f": 49, "g": 50 },
+  "recover": [
+    {
+      "name": "recover-small", "file": "small", "recover": { "fresh": "f", "at": 1767139300000 },
+      "expected": {
+        "op": "c87082acc389b8847cb2295438dd013d76158607673e03fda40bbdd430d4dfbd",
+        "devices": { "a": "active", "f": "active" }, "backup": { "backup": "used:f" }
+      }
+    },
+    {
+      "name": "recover-full", "file": "full", "recover": { "fresh": "f", "at": 1767139300000 },
+      "expected": {
+        "op": "c87082acc389b8847cb2295438dd013d76158607673e03fda40bbdd430d4dfbd",
+        "devices": { "a": "active", "f": "active" }, "backup": { "backup": "used:f" }
+      }
+    },
+    {
+      "name": "backdated-recovery-takes-over", "file": "small",
+      "ops": [
+        { "kind": "recover_key", "by": "backup", "key": "f", "at": 1767139300000 },
+        { "kind": "recover_key", "by": "backup", "key": "g", "at": 1767139300000, "deps": "file" }
+      ],
+      "expected": {
+        "devices": { "a": "active", "g": "active", "f": "suspended/unvouched_add" }, "backup": { "backup": "used:g" }
+      }
+    },
+    {
+      "name": "second-recovery-after-use", "file": "small",
+      "ops": [{ "kind": "recover_key", "by": "backup", "key": "f", "at": 1767139300000 }],
+      "recover": { "fresh": "g", "at": 1767139400000 }, "expected": { "refusal": "already_used" }
+    },
+    {
+      "name": "revoked", "file": "small",
+      "ops": [{ "kind": "remove_key", "by": "a", "key": "backup", "at": 1767139300000 }],
+      "recover": { "fresh": "f", "at": 1767139400000 }, "expected": { "refusal": "no_longer_works" }
+    },
+    {
+      "name": "replaced", "file": "small",
+      "ops": [{ "kind": "add_backup_key", "by": "a", "key": "c", "at": 1767139300000 }],
+      "recover": { "fresh": "f", "at": 1767139400000 }, "expected": { "refusal": "no_longer_works" }
+    },
+    {
+      "name": "full-revoked", "file": "full",
+      "ops": [{ "kind": "remove_key", "by": "a", "key": "backup", "at": 1767139300000 }],
+      "recover": { "fresh": "f", "at": 1767139400000 }, "expected": { "refusal": "no_longer_works" }
+    },
+    {
+      "name": "full-replaced", "file": "full",
+      "ops": [{ "kind": "add_backup_key", "by": "a", "key": "c", "at": 1767139300000 }],
+      "recover": { "fresh": "f", "at": 1767139400000 }, "expected": { "refusal": "no_longer_works" }
+    },
+    {
+      "name": "full-wrong-code", "file": "full",
+      "code": "K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CG-NY1M",
+      "recover": { "fresh": "f", "at": 1767139300000 }, "expected": { "refusal": "code_invalid" }
+    },
+    {
+      "name": "retired", "file": "small",
+      "ops": [{ "kind": "identity_retired", "by": "a", "at": 1767139300000 }],
+      "recover": { "fresh": "f", "at": 1767139400000 }, "expected": { "refusal": "no_longer_works" }
+    },
+    {
+      "name": "revocation-beats-restore", "file": "small",
+      "ops": [
+        { "kind": "recover_key", "by": "backup", "key": "f", "at": 1767139300000, "deps": "file" },
+        { "kind": "remove_key", "by": "a", "key": "backup", "at": 1767139300000, "deps": "file" }
+      ],
+      "expected": { "devices": { "a": "active", "f": "suspended/unvouched_add" }, "backup": { "backup": "removed" } }
+    },
+    {
+      "name": "wrong-code", "file": "small", "code": "K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CG-NY1M",
+      "recover": { "fresh": "f", "at": 1767139300000 }, "expected": { "refusal": "code_invalid" }
+    },
+    {
+      "name": "newer-recovery-string", "file": "small",
+      "code": "haruspex-recovery:2:VX0T-TKXX-R9YP-DEK2-3SCY-XYGJ-1YAA-GRS7-8EDY-895B-PW66-3QPH-FW7G-AD2R",
+      "recover": { "fresh": "f", "at": 1767139300000 }, "expected": { "refusal": "code_unsupported" }
+    },
+    {
+      "name": "tampered-file", "file": "small", "mutation": [{ "op": "flip_byte", "pointer": "/ciphertext", "index": 5 }],
+      "recover": { "fresh": "f", "at": 1767139300000 }, "expected": { "refusal": "file_unreadable" }
+    }
+  ],
+  "import": [
+    {
+      "name": "absent",
+      "expected": { "results": [{ "threads": 1, "messages": 2, "skipped": [] }], "held": { "t-1": ["m-1", "m-2"] } }
+    },
+    {
+      "name": "empty-thread", "local": [{ "thread": "t-1", "members": ["a", "b"] }],
+      "expected": { "results": [{ "threads": 1, "messages": 2, "skipped": [] }], "held": { "t-1": ["m-1", "m-2"] } }
+    },
+    {
+      "name": "has-messages", "local": [{ "thread": "t-1", "members": ["a", "b"], "messages": ["x-1"] }],
+      "expected": { "results": [{ "threads": 0, "messages": 0, "skipped": ["t-1"] }], "held": { "t-1": ["x-1"] } }
+    },
+    {
+      "name": "held-thread-without-me", "local": [{ "thread": "t-1", "members": ["b"] }],
+      "expected": { "results": [{ "threads": 0, "messages": 0, "skipped": ["t-1"] }], "held": { "t-1": [] } }
+    },
+    {
+      "name": "repeated", "runs": 2,
+      "expected": {
+        "results": [{ "threads": 1, "messages": 2, "skipped": [] }, { "threads": 0, "messages": 0, "skipped": ["t-1"] }],
+        "held": { "t-1": ["m-1", "m-2"] }
+      }
+    }
+  ]
+}

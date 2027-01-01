@@ -1,0 +1,6 @@
+{
+  "name": "missing uv",
+  "uv": false,
+  "up": true,
+  "expected": "user_verification_missing"
+}

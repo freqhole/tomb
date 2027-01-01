@@ -1,0 +1,20 @@
+{
+  "id": "record-1",
+  "rev": 2,
+  "updated_at": 42,
+  "deleted_at": null,
+  "v": 2,
+  "ext": {
+    "future-owner": {
+      "v": 8,
+      "payload": true
+    }
+  },
+  "extra": {
+    "legacy": "kept"
+  },
+  "value": "known",
+  "future_body": {
+    "kept": true
+  }
+}

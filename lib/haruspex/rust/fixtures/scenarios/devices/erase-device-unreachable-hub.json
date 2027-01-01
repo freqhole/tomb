@@ -1,0 +1,19 @@
+{
+  "name": "erase-device-unreachable-hub",
+  "cast": ["nancy", "nancy.phone", "rollo"],
+  "peers": {
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "nancy.phone": { "identity": "nancy", "device": "phone" }
+  },
+  "steps": [
+    { "offline": "rollo" },
+    { "peer": "nancy", "do": "eraseDevice", "args": { "report": {
+      "notified": { "nancy.phone": ["device", "sent"], "rollo": ["relay", "unreachable"] },
+      "backup": {}, "progress": 2, "wiped": true
+    } } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "deviceSets": { "nancy": {
+      "active": ["nancy.phone"], "removed": ["nancy"]
+    } } } }
+  ]
+}

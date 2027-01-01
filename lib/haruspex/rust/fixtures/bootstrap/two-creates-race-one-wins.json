@@ -1,0 +1,8 @@
+{
+  "name": "two-creates-race-one-wins",
+  "steps": [
+    { "do": "open", "result": "ok" },
+    { "do": "raceCreates", "results": ["ok", "identity_exists"] },
+    { "expect": { "generates": 2, "writes": 2, "starts": 1, "stored": true, "ops": ["genesis"] } }
+  ]
+}

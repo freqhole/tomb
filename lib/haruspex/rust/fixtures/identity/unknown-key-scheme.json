@@ -1,0 +1,12 @@
+{
+  "name": "unknown future key scheme",
+  "peer_key": "ml-dsa-65-v1:abcdef0123456789",
+  "parsed_scheme": {
+    "id": "ml-dsa-65",
+    "version": 1,
+    "wire_name": "ml-dsa-65-v1"
+  },
+  "preserved": true,
+  "authorization": "denied",
+  "verification": "unsupported_key_scheme"
+}
