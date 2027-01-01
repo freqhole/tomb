@@ -1045,7 +1045,7 @@ impl Context {
                         }
                         known = true;
                         if claim.full && !entry.full {
-                            // the full text of a request first taken in shortened (D22) replaces
+                            // the full text of a request first taken in shortened replaces
                             // the pending knock's text; the signed intent commits to it.
                             self.fill_shortened_knock(
                                 store,

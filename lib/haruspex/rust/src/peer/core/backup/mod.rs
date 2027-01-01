@@ -1,42 +1,41 @@
-//! the `peer.backup` facade: turns the backup on with a recovery code and one hub, keeps the
-//! hub's bundle fresh within the floor interval, opts out, rotates, and restores from a code.
-//! the bundle and its slots come from `crate::backup`; the hub holds it as `haruspex:backup`.
+//! the `peer.backup` facade: the recovery code, `.haruspex-backup` files and their app copies
+//! (`copies`), restore from a file (`restore`) and the saved people waiting to confirm
+//! (`people`). the sealed file comes from `crate::backup`; a relay hub holds a copy as
+//! `haruspex:backup` at the code's locator.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use zod_gen_derive::ZodSchema;
 
 use crate::{
     backup::{
-        add_slot, arm_backup_key, build, import, recovery_string, BackupError, BackupMaintenance,
-        BackupRng, BackupScope, BackupTarget, BuildInput, ControlRecord, DatasetKey,
-        DatasetRegistry, Datasets, KeySlot, RecoveryCode, SealedBackupKey, SizePolicy, TargetKind,
-        Unlock, CONTROL_DATASET,
+        arm_backup_key, recovery_string, BackupError, BackupMaintenance, BackupRng, BackupScope,
+        SealedBackupKey,
     },
     devices::BackupKeyStatus,
     identity::{
         signing::{base64url_decode, base64url_encode},
         Ed25519Signer, PeerKey,
     },
-    protocol::{RelayAckReason, RelayAckResult, RelayGetBy, RelayMessage, RELAY_LOCATOR_KIND},
-    record::{canonical_json, RecordLimits},
-    relay::relay_header_aad,
-    social::{OpaqueSocialRecord, RecordId, UnixMillis},
+    protocol::RelayMessage,
+    record::RecordLimits,
+    social::{OpaqueSocialRecord, RecordId},
 };
 
 use super::{
-    devices::{BackupChange, DeviceChangeRefusal},
+    devices::{sync, BackupChange, DeviceChangeRefusal},
     relay::used_app_relay_keys as hubs,
     Context, PeerCore, PeerError,
 };
 
 mod copies;
 mod export;
+mod people;
 mod restore;
 pub use copies::{BackupCopies, BackupCopy, BackupCopyChanged, BackupCopyFound, BackupCopyState};
 pub use export::{BackupExportSummary, BackupFile, ExportAvatar};
+pub use people::WaitingPeople;
 pub use restore::{
     open_backup, preview_backup, recover_from_backup, BackupPreview, ChatImport, OpenedBackup,
     Recovered, RestoreRefusal, RestoreRefused,
@@ -44,7 +43,7 @@ pub use restore::{
 
 const STATE_KIND: &str = "backup_state";
 const STATE_ID: &str = "local";
-/// the state keeps slots and the control record; larger than the default limits.
+/// the state keeps the maintenance material and the app copies; larger than the default limits.
 const STATE_LIMITS: RecordLimits = RecordLimits::new(256 * 1024, 8);
 const SUITE: &str = "key-1";
 const SLOT: &str = "bundle";
@@ -52,7 +51,7 @@ const SLOT: &str = "bundle";
 const REFRESH_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const TTL_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 
-/// why a backup step did not happen (plan 3.7); `code()` is stable and names a catalog key.
+/// why a backup step did not happen; `code()` is stable and names a catalog key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ZodSchema, thiserror::Error)]
 #[serde(tag = "code")]
 #[non_exhaustive]
@@ -101,7 +100,7 @@ pub enum BackupReason {
     Failed,
 }
 
-/// why a passkey gave no PRF result (plan 3.5); the passkey port (BACKUP-1b) reports these.
+/// why a passkey gave no PRF result; the passkey port reports these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
 pub enum PrfUnavailable {
     #[serde(rename = "no_prf_extension")]
@@ -167,7 +166,6 @@ impl From<BackupError> for BackupReason {
             }
             BackupError::BundleInvalid(_) => BackupReason::BundleInvalid,
             BackupError::TooLarge { .. } => BackupReason::BundleTooLarge,
-            _ => BackupReason::Failed,
         }
     }
 }
@@ -249,95 +247,8 @@ pub struct BackupImported {
     pub skipped: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
-pub enum BackupState {
-    /// not set up yet: `enable` shows the recovery code once.
-    #[serde(rename = "off")]
-    Off,
-    #[serde(rename = "on")]
-    On,
-    #[serde(rename = "opted_out")]
-    OptedOut,
-    /// no relay is configured to hold a bundle.
-    #[serde(rename = "no_hub")]
-    NoHub,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
-pub struct BackupStatus {
-    pub state: BackupState,
-    pub hub: Option<PeerKey>,
-    #[serde(rename = "lastOkAt")]
-    pub last_ok_at: Option<u64>,
-    pub seq: u64,
-    pub generation: u64,
-    /// something changed since the last bundle the hub acked.
-    pub pending: bool,
-    pub reason: Option<BackupReason>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
-pub struct BackupEnabled {
-    /// shown once; `None` when backup was already on.
-    #[serde(rename = "recoveryCode")]
-    pub recovery_code: Option<String>,
-    pub status: BackupStatus,
-}
-
-/// an opened bundle, not applied: the caller confirms before anything is imported (plan 3.7).
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BackupRestored {
-    pub identity_id: String,
-    pub created_at: u64,
-    pub generation: u64,
-    pub friends: usize,
-    pub datasets: Datasets,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
-pub struct BackupDatasetUsage {
-    pub name: String,
-    pub bytes: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
-pub struct BackupHubUsage {
-    pub hub: PeerKey,
-    pub used: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub allowed: Option<u64>,
-    /// the relay's per-put cap for `haruspex:backup`, not its storage quota.
-    #[serde(rename = "bundleCap", skip_serializing_if = "Option::is_none")]
-    pub bundle_cap: Option<u64>,
-    pub datasets: Vec<BackupDatasetUsage>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ZodSchema)]
-pub struct BackupUsage {
-    pub hubs: Vec<BackupHubUsage>,
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Stored {
-    #[serde(default)]
-    opted_out: bool,
-    #[serde(default)]
-    control: Option<ControlRecord>,
-    /// assumption (CHAT): the dataset key stays on the device beside `W` (plan 3.7 step 7).
-    #[serde(default)]
-    key: Option<String>,
-    #[serde(default)]
-    generation: u64,
-    #[serde(default)]
-    slots: Vec<KeySlot>,
-    /// the digest of the datasets the hub last acked.
-    #[serde(default)]
-    digest: Option<String>,
-    #[serde(default)]
-    armed_at: Option<i64>,
-    #[serde(default)]
-    reason: Option<BackupReason>,
     /// the armed backup key's maintenance material: export seals files under its wrap key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     maintenance: Option<StoredMaintenance>,
@@ -346,6 +257,24 @@ struct Stored {
     copies: Vec<copies::StoredCopy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     copies_armed_at: Option<i64>,
+    /// the shared maintenance record's generation and backup key; `maintenance` at
+    /// `None` with a generation is a revocation at that generation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maintenance_generation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    maintenance_key: Option<PeerKey>,
+}
+
+/// the private sibling-only backup maintenance record: the twin of the TypeScript
+/// `backupMaintenanceValue`, synced whole between this identity's devices.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SharedMaintenance {
+    record_version: u32,
+    generation: u64,
+    backup_key: PeerKey,
+    maintenance: Option<StoredMaintenance>,
+    copies: Vec<copies::StoredCopy>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -384,165 +313,157 @@ impl StoredMaintenance {
     }
 }
 
-impl Stored {
-    fn enabled(&self) -> Option<&ControlRecord> {
-        self.control.as_ref().filter(|control| control.enabled)
-    }
-
-    fn dataset_key(&self) -> Option<DatasetKey> {
-        let bytes: [u8; 32] = base64url_decode(self.key.as_deref()?)?.try_into().ok()?;
-        Some(DatasetKey::from_bytes(bytes))
-    }
-}
-
 async fn load(ctx: &Context) -> Result<(Stored, Option<u64>), PeerError> {
     let id = RecordId::new(STATE_ID).map_err(PeerError::Invalid)?;
     let mut tx = ctx.options.store.begin().await?;
-    let row = tx.load_opaque(STATE_KIND, &id, STATE_LIMITS).await;
+    let read = async {
+        let row = tx.load_opaque(STATE_KIND, &id, STATE_LIMITS).await?;
+        let shared = sync::backup_maintenance(tx.as_mut()).await?;
+        Ok::<_, PeerError>((row, shared))
+    }
+    .await;
     tx.rollback().await;
-    let row = row?;
+    let (row, shared) = read?;
     let revision = row.as_ref().map(|row| row.revision);
-    let stored = row
+    let mut stored: Stored = row
         .filter(|row| row.deleted_at.is_none())
         .and_then(|row| serde_json::from_value(row.value).ok())
         .unwrap_or_default();
+    match shared.and_then(|value| serde_json::from_value::<SharedMaintenance>(value).ok()) {
+        Some(shared) => {
+            // the shared record is what every sibling maintains; the reasons stay this device's.
+            stored.maintenance_generation = Some(shared.generation);
+            stored.maintenance_key = Some(shared.backup_key);
+            let local = std::mem::replace(&mut stored.copies, shared.copies);
+            copies::keep_reasons(&mut stored.copies, &local);
+            stored.maintenance = shared.maintenance;
+        }
+        None => {
+            if let Some(maintenance) = stored.maintenance.as_mut() {
+                // maintenance kept before the shared record starts it at generation 1.
+                stored.maintenance_generation.get_or_insert(1);
+                stored
+                    .maintenance_key
+                    .get_or_insert_with(|| maintenance.backup_key.key.clone());
+                maintenance
+                    .write_seed
+                    .get_or_insert_with(|| base64url_encode(&BackupRng::Os.draw::<32>()));
+                if copies::armed(ctx, &stored).await.is_some() {
+                    if let Some(value) = shared_value(&stored)? {
+                        let mut tx = ctx.options.store.begin().await?;
+                        match sync::write_backup_maintenance(
+                            tx.as_mut(),
+                            value,
+                            ctx.options.clock.now(),
+                        )
+                        .await
+                        {
+                            Ok(wrote) => {
+                                tx.commit().await?;
+                                if wrote {
+                                    ctx.queue_refresh();
+                                }
+                            }
+                            Err(error) => {
+                                tx.rollback().await;
+                                return Err(error);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     Ok((stored, revision))
 }
 
-/// writes `stored` if nobody wrote since `revision`; a lost race is an error.
+/// the shared record's value for `stored`; `None` before any recovery code, or while a code
+/// made before app copies has no write key yet.
+fn shared_value(stored: &Stored) -> Result<Option<serde_json::Value>, PeerError> {
+    let (Some(generation), Some(backup_key)) = (
+        stored.maintenance_generation,
+        stored.maintenance_key.clone(),
+    ) else {
+        return Ok(None);
+    };
+    if stored
+        .maintenance
+        .as_ref()
+        .is_some_and(|maintenance| maintenance.write_seed.is_none())
+    {
+        return Ok(None);
+    }
+    let mut value = serde_json::to_value(SharedMaintenance {
+        record_version: 1,
+        generation,
+        backup_key,
+        maintenance: stored.maintenance.clone(),
+        copies: stored
+            .copies
+            .iter()
+            .map(copies::StoredCopy::shared)
+            .collect(),
+    })?;
+    if let Some(copies) = value["copies"].as_array_mut() {
+        // the same order and bound the record's merge keeps.
+        copies.sort_by(|left, right| left["app"].as_str().cmp(&right["app"].as_str()));
+        crate::sync::merge::prune_backup_copies(copies);
+    }
+    Ok(Some(value))
+}
+
+/// writes `stored` if nobody wrote since `revision`, with the shared record in the same
+/// transaction; a lost race is an error. maintenance whose code is no longer armed is dropped.
 async fn save(ctx: &Context, stored: &Stored, revision: Option<u64>) -> Result<u64, PeerError> {
+    let mut stored = stored.clone();
+    if ctx.options.devices.is_some()
+        && stored.maintenance.is_some()
+        && copies::armed(ctx, &stored).await.is_none()
+    {
+        if let Some(maintenance) = stored.maintenance.take() {
+            stored.maintenance_generation.get_or_insert(1);
+            stored.maintenance_key = Some(maintenance.backup_key.key);
+        }
+    }
+    let shared = shared_value(&stored)?;
     let id = RecordId::new(STATE_ID).map_err(PeerError::Invalid)?;
-    let now = ctx.options.clock.now().get();
+    let now = ctx.options.clock.now();
     let next = revision.map_or(0, |revision| revision + 1);
     let row = OpaqueSocialRecord::new(
         STATE_KIND.into(),
         id.clone(),
         next,
-        now,
+        now.get(),
         None,
         1,
-        serde_json::to_value(stored)?,
+        serde_json::to_value(&stored)?,
     )
     .map_err(PeerError::Invalid)?;
     let mut tx = ctx.options.store.begin().await?;
-    match tx
-        .compare_exchange_opaque(STATE_KIND, &id, revision, row, STATE_LIMITS)
-        .await
-    {
-        Ok(()) => tx.commit().await?,
+    let written = async {
+        tx.compare_exchange_opaque(STATE_KIND, &id, revision, row, STATE_LIMITS)
+            .await?;
+        let wrote = match shared {
+            Some(value) => sync::write_backup_maintenance(tx.as_mut(), value, now).await?,
+            None => false,
+        };
+        Ok::<_, PeerError>(wrote)
+    }
+    .await;
+    match written {
+        Ok(wrote) => {
+            tx.commit().await?;
+            if wrote {
+                // a full session, so siblings admit the armed key before the record naming it.
+                ctx.queue_refresh();
+            }
+        }
         Err(error) => {
             tx.rollback().await;
-            return Err(error.into());
+            return Err(error);
         }
     }
     Ok(next)
-}
-
-/// the datasets this peer backs up, without the control record.
-// assumption (CHAT): `identity` carries the identity key only until the device log is exported
-// (SEC-1); `friends` is the live accepted edges.
-async fn datasets(ctx: &Context) -> Result<Datasets, PeerError> {
-    ctx.ensure_hydrated().await?;
-    let mut friends = {
-        let state = ctx.state.lock().await;
-        let snapshot = ctx.read(ctx.scope(state.known.iter())).await?;
-        snapshot
-            .edges
-            .iter()
-            .filter(|edge| {
-                edge.deleted_at.is_none()
-                    && matches!(
-                        edge.status,
-                        crate::friend::FriendStatus::Accepted
-                            | crate::friend::FriendStatus::Allowed
-                    )
-            })
-            .filter_map(|edge| edge.peer_key.as_ref()?.canonical_text().ok())
-            .collect::<Vec<_>>()
-    };
-    friends.sort();
-    friends.dedup();
-    let key = ctx
-        .key()
-        .canonical_text()
-        .map_err(|_| PeerError::Invalid("invalid local key"))?;
-    let profile = serde_json::to_value(ctx.own_profile().await?)?;
-    Ok(BTreeMap::from([
-        ("identity".to_owned(), json!({ "key": key })),
-        ("profile".to_owned(), profile),
-        (
-            "friends".to_owned(),
-            Value::Array(
-                friends
-                    .into_iter()
-                    .map(|peer| json!({ "peer": peer }))
-                    .collect(),
-            ),
-        ),
-    ]))
-}
-
-fn digest(datasets: &Datasets) -> Result<String, PeerError> {
-    let text = canonical_json(&serde_json::to_value(datasets)?)?;
-    Ok(blake3::hash(text.as_bytes()).to_hex().to_string())
-}
-
-/// a stable bundle identity id: the first 16 bytes of `blake3(identity key)`, as a v4 uuid.
-fn identity_id(ctx: &Context) -> Result<uuid::Uuid, PeerError> {
-    let key = ctx
-        .key()
-        .canonical_text()
-        .map_err(|_| PeerError::Invalid("invalid local key"))?;
-    let hash = blake3::hash(key.as_bytes());
-    let bytes: [u8; 16] = hash.as_bytes()[..16].try_into().expect("16 of 32 bytes");
-    Ok(uuid::Builder::from_random_bytes(bytes).into_uuid())
-}
-
-fn build_bundle(
-    ctx: &Context,
-    stored: &Stored,
-    key: &DatasetKey,
-    datasets: &Datasets,
-) -> Result<Result<Vec<u8>, BackupError>, PeerError> {
-    Ok(build(
-        &BuildInput {
-            identity_id: identity_id(ctx)?,
-            created_at: u64::try_from(ctx.options.clock.now().get()).unwrap_or_default(),
-            generation: stored.generation,
-            key,
-            slots: &stored.slots,
-            datasets,
-        },
-        &DatasetRegistry::standard(),
-        &SizePolicy::default(),
-        &mut BackupRng::Os,
-    ))
-}
-
-fn hub_bound(target: &BackupTarget, hub: &PeerKey) -> bool {
-    let Ok(text) = hub.canonical_text() else {
-        return false;
-    };
-    target
-        .hub_slot_state
-        .as_ref()
-        .and_then(|state| state.get("bound")?.as_array().cloned())
-        .is_some_and(|bound| bound.iter().any(|entry| entry.as_str() == Some(&text)))
-}
-
-fn mark_bound(target: &mut BackupTarget, hub: &PeerKey) {
-    let Ok(text) = hub.canonical_text() else {
-        return;
-    };
-    let mut bound = target
-        .hub_slot_state
-        .as_ref()
-        .and_then(|state| state.get("bound")?.as_array().cloned())
-        .unwrap_or_default();
-    if !bound.iter().any(|entry| entry.as_str() == Some(&text)) {
-        bound.push(Value::from(text));
-    }
-    target.hub_slot_state = Some(json!({ "bound": bound }));
 }
 
 /// one request and its answer with `hub`, after a hello that agrees on relay items v2.
@@ -560,313 +481,31 @@ async fn exchange(
     .map_err(|_| BackupReason::HubUnreachable)
 }
 
-/// builds the bundle and puts it at every hub of every target; updates `stored` on success.
-async fn put(ctx: &Context, stored: &mut Stored) -> Result<(), PeerError> {
-    let (Some(mut control), Some(key)) = (stored.control.clone(), stored.dataset_key()) else {
-        return Ok(());
-    };
-    let mut datasets = datasets(ctx).await?;
-    let fresh = digest(&datasets)?;
-    let now = ctx.options.clock.now().get();
-    let seq = control.last_seq + 1;
-    let mut carried = control.clone();
-    carried.last_seq = seq;
-    carried.last_ok_at = u64::try_from(now).ok();
-    datasets.insert(CONTROL_DATASET.to_owned(), serde_json::to_value(&carried)?);
-    let bytes = match build_bundle(ctx, stored, &key, &datasets)? {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            stored.reason = Some(error.into());
-            return Ok(());
-        }
-    };
-    let mut reason = None;
-    let mut acked = 0;
-    let mut targets = control.targets.clone();
-    for target in &mut targets {
-        for hub in target.hubs.clone() {
-            let header = relay_header_aad(SUITE, RELAY_LOCATOR_KIND, &target.locator, Some(SLOT));
-            let Some(proof) =
-                control.put_proof(&hub, &header, &bytes, seq, !hub_bound(target, &hub))
-            else {
-                reason = Some(BackupReason::Failed);
-                continue;
-            };
-            let message = RelayMessage::Put {
-                v: 2,
-                kind: RELAY_LOCATOR_KIND.to_owned(),
-                target: target.locator.clone(),
-                payload: base64url_encode(&bytes),
-                suite: Some(SUITE.to_owned()),
-                ttl_ms: Some(TTL_MS),
-                slot: Some(SLOT.to_owned()),
-                app: None,
-                proof: Some(proof),
-                admission: None,
-            };
-            match exchange(ctx, &hub, &message).await {
-                Ok(RelayMessage::Ack {
-                    result,
-                    reason: refusal,
-                    ..
-                }) => match (result, refusal) {
-                    (RelayAckResult::Stored | RelayAckResult::Duplicate, _) => {
-                        mark_bound(target, &hub);
-                        acked += 1;
-                    }
-                    (_, Some(RelayAckReason::RateLimited)) => {}
-                    (_, Some(RelayAckReason::TooLarge | RelayAckReason::QuotaBytes)) => {
-                        reason = Some(BackupReason::BundleTooLarge);
-                    }
-                    (_, refusal) => {
-                        ctx.finding(
-                            "backup_refused",
-                            format!("a hub refused the backup: {refusal:?}"),
-                        );
-                        reason = Some(BackupReason::HubUnreachable);
-                    }
-                },
-                Ok(_) => reason = Some(BackupReason::HubUnreachable),
-                Err(failed) => reason = Some(failed),
-            }
-        }
-    }
-    control.targets = targets;
-    if acked > 0 {
-        control.last_seq = seq;
-        control.last_ok_at = u64::try_from(now).ok();
-        stored.digest = Some(fresh);
-    }
-    stored.control = Some(control);
-    stored.reason = reason;
-    Ok(())
-}
-
-/// asks every hub of every target to drop the slot; consumes one `seq`. one entry per hub, with
-/// the reason it did not answer.
-async fn retract(
-    ctx: &Context,
-    control: &mut ControlRecord,
-) -> Vec<(PeerKey, Option<BackupReason>)> {
-    let seq = control.last_seq + 1;
-    let mut results = Vec::new();
-    for target in &control.targets {
-        for hub in &target.hubs {
-            let Some(proof) = control.retract_proof(hub, &target.locator, seq) else {
-                continue;
-            };
-            let message = RelayMessage::Retract {
-                v: 2,
-                ids: None,
-                kind: Some(RELAY_LOCATOR_KIND.to_owned()),
-                slot: Some(SLOT.to_owned()),
-                target: Some(target.locator.clone()),
-                proof: Some(proof),
-            };
-            let failed = exchange(ctx, hub, &message).await.err();
-            results.push((hub.clone(), failed));
-        }
-    }
-    control.last_seq = seq;
-    results
-}
-
-fn failure(results: Vec<(PeerKey, Option<BackupReason>)>) -> Option<BackupReason> {
-    results
-        .into_iter()
-        .filter_map(|(_, reason)| reason)
-        .next_back()
-}
-
-/// the opt-out: retracts the bundle from its hubs and stops maintenance; kept across restarts.
-async fn opt_out(
-    ctx: &Context,
-) -> Result<(Stored, Vec<(PeerKey, Option<BackupReason>)>), PeerError> {
-    let (mut stored, revision) = load(ctx).await?;
-    let mut results = Vec::new();
-    if let Some(mut control) = stored.control.take() {
-        if control.enabled {
-            results = retract(ctx, &mut control).await;
-        }
-        control.enabled = false;
-        stored.control = Some(control);
-    }
-    stored.opted_out = true;
-    stored.armed_at = None;
-    stored.reason = failure(results.clone());
-    save(ctx, &stored, revision).await?;
-    ctx.changed();
-    Ok((stored, results))
-}
-
-/// erase: opts this device's backup out; one entry per hub, with the reason it did not answer.
+/// erase: erasing one device leaves the copies on for the others to maintain, so nothing
+/// is retracted. deleting the account (`everything`) takes every copy down and records a sticky
+/// revocation (no maintenance at this generation) so no device puts one back. one entry per
+/// hub, with the reason it did not answer.
 pub(super) async fn retract_for_erase(
     ctx: &Context,
+    everything: bool,
 ) -> Result<Vec<(PeerKey, Option<BackupReason>)>, PeerError> {
     let _gate = ctx.backup_gate.lock().await;
-    Ok(opt_out(ctx).await?.1)
-}
-
-/// a fresh code, dataset key, write key and slot for `hub` at `generation`.
-fn fresh(stored: &mut Stored, hub: PeerKey, generation: u64, rng: &mut BackupRng) -> String {
-    let code = RecoveryCode::generate(rng);
-    let key = DatasetKey::generate(rng);
-    let mut control = ControlRecord::new(rng);
-    let unlock = Unlock::RecoveryCode(code.clone());
-    let slot = add_slot(&unlock, generation, &key, rng);
-    let slot_id = match &slot {
-        KeySlot::RecoveryCode { slot_id, .. } => *slot_id,
-        _ => uuid::Uuid::nil(),
-    };
-    if let Some(previous) = &stored.control {
-        control.last_seq = previous.last_seq;
+    if !everything {
+        return Ok(Vec::new());
     }
-    control.targets = vec![BackupTarget {
-        slot_id,
-        credential_id: None,
-        kind: TargetKind::RecoveryCode,
-        locator: unlock.locator(),
-        hubs: vec![hub],
-        hub_slot_state: None,
-    }];
-    stored.opted_out = false;
-    stored.control = Some(control);
-    stored.key = Some(base64url_encode(key.as_bytes()));
-    stored.generation = generation;
-    stored.slots = vec![slot];
-    stored.digest = None;
-    stored.reason = None;
-    code.text()
-}
-
-async fn status(ctx: &Context, stored: &Stored) -> Result<BackupStatus, PeerError> {
-    let hubs = hubs(ctx).await?;
-    let control = stored.enabled();
-    let state = if stored.opted_out {
-        BackupState::OptedOut
-    } else if control.is_some() {
-        BackupState::On
-    } else if hubs.is_empty() {
-        BackupState::NoHub
-    } else {
-        BackupState::Off
-    };
-    let pending = match control {
-        Some(_) => stored.digest.as_deref() != Some(digest(&datasets(ctx).await?)?.as_str()),
-        None => false,
-    };
-    Ok(BackupStatus {
-        state,
-        hub: stored
-            .control
-            .as_ref()
-            .and_then(|control| control.targets.first()?.hubs.first().cloned())
-            .or_else(|| (!stored.opted_out).then(|| hubs.first().cloned()).flatten()),
-        last_ok_at: stored
-            .control
-            .as_ref()
-            .and_then(|control| control.last_ok_at),
-        seq: stored
-            .control
-            .as_ref()
-            .map_or(0, |control| control.last_seq),
-        generation: stored.generation,
-        pending,
-        reason: stored.reason.clone(),
-    })
-}
-
-/// re-arms the maintenance timer at the next floor boundary; writes the armed time so only the
-/// newest timer acts.
-async fn arm(ctx: &Arc<Context>) -> Result<(), PeerError> {
     let (mut stored, revision) = load(ctx).await?;
-    let Some(control) = stored.enabled() else {
-        return Ok(());
-    };
-    let floor = i64::try_from(control.interval_floor_ms).unwrap_or(i64::MAX);
-    let now = ctx.options.clock.now().get();
-    let last = control
-        .last_ok_at
-        .and_then(|at| i64::try_from(at).ok())
-        .unwrap_or(now);
-    let at = last
-        .saturating_add(floor)
-        .max(now.saturating_add(floor))
-        .min(crate::social::MAX_UNIX_MILLIS);
-    stored.armed_at = Some(at);
-    save(ctx, &stored, revision).await?;
-    let weak = Arc::downgrade(ctx);
-    // the armed time in the state retires an older timer, so the cancel handle is not kept.
-    let _ = ctx.options.clock.schedule(
-        UnixMillis::new(at).map_err(PeerError::Invalid)?,
-        Box::new(move || {
-            let Some(ctx) = weak.upgrade() else {
-                return;
-            };
-            let task = weak.clone();
-            ctx.tasks.lock().unwrap().spawn_on(
-                async move {
-                    if let Some(ctx) = task.upgrade() {
-                        if let Err(error) = tick(&ctx, at).await {
-                            ctx.finding("backup_failed", error);
-                        }
-                    }
-                },
-                &ctx.runtime,
-            );
-        }),
-    );
-    Ok(())
-}
-
-/// the maintenance step: put when the datasets changed (or a month passed) and the floor since
-/// the last acked put has passed.
-// boxed with an explicit `Send`, since the timer it re-arms spawns it again.
-fn tick(
-    ctx: &Arc<Context>,
-    at: i64,
-) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), PeerError>> + Send + '_>> {
-    Box::pin(maintain(ctx, at))
-}
-
-async fn maintain(ctx: &Arc<Context>, at: i64) -> Result<(), PeerError> {
-    let _gate = ctx.backup_gate.lock().await;
-    let (mut stored, revision) = load(ctx).await?;
-    let Some(control) = stored.enabled() else {
-        return Ok(());
-    };
-    if stored.armed_at != Some(at) {
-        return Ok(());
-    }
-    let now = ctx.options.clock.now().get();
-    let last = control.last_ok_at.and_then(|at| i64::try_from(at).ok());
-    let floor = i64::try_from(control.interval_floor_ms).unwrap_or(i64::MAX);
-    let changed = stored.digest.as_deref() != Some(digest(&datasets(ctx).await?)?.as_str());
-    let stale = last.is_none_or(|last| now - last >= REFRESH_MS);
-    let floored = last.is_none_or(|last| now - last >= floor);
-    if (changed || stale) && floored {
-        put(ctx, &mut stored).await?;
+    let results = copies::retract_every(ctx, &mut stored.copies).await;
+    if stored.maintenance.is_some() || !stored.copies.is_empty() {
+        stored.maintenance_generation.get_or_insert(1);
+        stored.maintenance = None;
         save(ctx, &stored, revision).await?;
-        ctx.changed();
     }
-    arm(ctx).await
+    Ok(results)
 }
 
-/// arms maintenance when backup is on; called once as the peer opens.
+/// starts the hourly copy check; called once as the peer opens.
 pub(super) fn start(ctx: &Arc<Context>) {
     copies::start(ctx);
-    let weak = Arc::downgrade(ctx);
-    ctx.tasks.lock().unwrap().spawn_on(
-        async move {
-            if let Some(ctx) = weak.upgrade() {
-                let _gate = ctx.backup_gate.lock().await;
-                if let Err(error) = arm(&ctx).await {
-                    ctx.finding("backup_failed", error);
-                }
-            }
-        },
-        &ctx.runtime,
-    );
 }
 
 /// `peer.backup`: the backup facade over the peer's store and its relays.
@@ -885,204 +524,12 @@ impl PeerBackup<'_> {
         &self.core.inner
     }
 
-    pub async fn status(&self) -> Result<BackupStatus, PeerError> {
-        let (stored, _) = load(self.ctx()).await?;
-        status(self.ctx(), &stored).await
-    }
-
-    pub async fn usage(&self) -> Result<BackupUsage, PeerBackupError> {
-        let ctx = self.ctx();
-        let (stored, _) = load(ctx).await?;
-        let control = stored.enabled();
-        let target_hubs = if let Some(control) = &stored.control {
-            control
-                .targets
-                .iter()
-                .flat_map(|target| target.hubs.iter().cloned())
-                .collect::<Vec<_>>()
-        } else {
-            hubs(ctx).await?
-        };
-        let mut unique_hubs = Vec::new();
-        for hub in target_hubs {
-            if !unique_hubs.contains(&hub) {
-                unique_hubs.push(hub);
-            }
-        }
-        let dataset_values = if control.is_some() {
-            datasets(ctx).await?
-        } else {
-            Datasets::new()
-        };
-        let dataset_sizes = dataset_values
-            .iter()
-            .map(|(name, value)| {
-                let bytes = u64::try_from(canonical_json(value)?.len())
-                    .map_err(|_| PeerError::Invalid("backup dataset too large"))?;
-                Ok(BackupDatasetUsage {
-                    name: name.clone(),
-                    bytes,
-                })
-            })
-            .collect::<Result<Vec<_>, PeerError>>()?;
-        let used = dataset_sizes
-            .iter()
-            .map(|dataset| dataset.bytes)
-            .sum::<u64>();
-        let mut reports = Vec::with_capacity(unique_hubs.len());
-        for hub in unique_hubs {
-            let limits = match exchange(ctx, &hub, &RelayMessage::Info { v: 2 }).await {
-                Ok(RelayMessage::Limits { kinds, .. }) => kinds,
-                _ => return Err(BackupReason::HubUnreachable.into()),
-            };
-            let kind = limits.get(RELAY_LOCATOR_KIND);
-            let remaining = kind
-                .and_then(|kind| kind.quota_remaining)
-                .map(|quota| quota.bytes);
-            reports.push(BackupHubUsage {
-                hub,
-                used,
-                allowed: remaining
-                    .map(|bytes| {
-                        used.checked_add(bytes)
-                            .ok_or(PeerError::Invalid("relay quota exceeds supported size"))
-                    })
-                    .transpose()?,
-                bundle_cap: kind.map(|kind| kind.max_payload_bytes),
-                datasets: dataset_sizes.clone(),
-            });
-        }
-        Ok(BackupUsage { hubs: reports })
-    }
-
-    /// turns backup on with `hub` (or the first relay in use) and a new recovery code, shown
-    /// once, and puts the first bundle. already on: nothing changes and no code is returned.
-    // assumption (CHAT): "default on once a key source exists" means the app calls this when
-    // setup finishes; the facade does not turn itself on, since the code must be shown once.
-    pub async fn enable(&self, hub: Option<PeerKey>) -> Result<BackupEnabled, PeerBackupError> {
-        let ctx = self.ctx();
-        let _gate = ctx.backup_gate.lock().await;
-        let (mut stored, revision) = load(ctx).await?;
-        if stored.enabled().is_some() {
-            return Ok(BackupEnabled {
-                recovery_code: None,
-                status: status(ctx, &stored).await?,
-            });
-        }
-        let hub = match hub {
-            Some(hub) => hub,
-            None => hubs(ctx)
-                .await?
-                .into_iter()
-                .next()
-                .ok_or(BackupReason::NoHub)?,
-        };
-        let generation = stored.generation + 1;
-        let code = fresh(&mut stored, hub, generation, &mut BackupRng::Os);
-        put(ctx, &mut stored).await?;
-        save(ctx, &stored, revision).await?;
-        arm(ctx).await?;
-        ctx.changed();
-        Ok(BackupEnabled {
-            recovery_code: Some(code),
-            status: status(ctx, &stored).await?,
-        })
-    }
-
-    /// the opt-out: retracts the bundle from its hubs and stops maintenance; kept across restarts.
-    pub async fn disable(&self) -> Result<BackupStatus, PeerError> {
-        let _gate = self.ctx().backup_gate.lock().await;
-        let (stored, _) = opt_out(self.ctx()).await?;
-        status(self.ctx(), &stored).await
-    }
-
-    /// a new recovery code, dataset key and write key (generation + 1); the old slot is retracted.
-    pub async fn rotate(&self) -> Result<BackupEnabled, PeerBackupError> {
-        let ctx = self.ctx();
-        let _gate = ctx.backup_gate.lock().await;
-        let (mut stored, revision) = load(ctx).await?;
-        let Some(mut control) = stored.enabled().cloned() else {
-            return Err(BackupReason::Failed.into());
-        };
-        let hub = control
-            .targets
-            .first()
-            .and_then(|target| target.hubs.first().cloned())
-            .ok_or(BackupReason::NoHub)?;
-        let retracted = failure(retract(ctx, &mut control).await);
-        stored.control = Some(control);
-        let generation = stored.generation + 1;
-        let code = fresh(&mut stored, hub, generation, &mut BackupRng::Os);
-        put(ctx, &mut stored).await?;
-        if stored.reason.is_none() {
-            stored.reason = retracted;
-        }
-        save(ctx, &stored, revision).await?;
-        arm(ctx).await?;
-        ctx.changed();
-        Ok(BackupEnabled {
-            recovery_code: Some(code),
-            status: status(ctx, &stored).await?,
-        })
-    }
-
-    /// finds and opens the bundle for `code` at the relays in use; nothing is applied.
-    pub async fn restore(&self, code: &str) -> Result<BackupRestored, PeerBackupError> {
-        let ctx = self.ctx();
-        let unlock = Unlock::RecoveryCode(RecoveryCode::parse(code).map_err(BackupReason::from)?);
-        let hubs = hubs(ctx).await?;
-        if hubs.is_empty() {
-            return Err(BackupReason::NoHub.into());
-        }
-        let message = RelayMessage::Get {
-            v: 2,
-            by: RelayGetBy::Locator {
-                kind: RELAY_LOCATOR_KIND.to_owned(),
-                target: unlock.locator(),
-            },
-        };
-        let mut reached = false;
-        let mut failure = BackupReason::BackupNotFound;
-        for hub in &hubs {
-            let Ok(RelayMessage::Items { items, .. }) = exchange(ctx, hub, &message).await else {
-                continue;
-            };
-            reached = true;
-            for item in items.iter().filter(|item| item.kind == RELAY_LOCATOR_KIND) {
-                let Some(bytes) = base64url_decode(&item.payload) else {
-                    failure = BackupReason::BundleInvalid;
-                    continue;
-                };
-                match import(
-                    &bytes,
-                    &unlock,
-                    &DatasetRegistry::standard(),
-                    &SizePolicy::default(),
-                ) {
-                    Ok(imported) => {
-                        let friends = imported
-                            .datasets
-                            .get("friends")
-                            .and_then(Value::as_array)
-                            .map_or(0, Vec::len);
-                        return Ok(BackupRestored {
-                            identity_id: imported.identity_id.to_string(),
-                            created_at: imported.created_at,
-                            generation: imported.generation,
-                            friends,
-                            datasets: imported.datasets,
-                        });
-                    }
-                    Err(error) => failure = error.into(),
-                }
-            }
-        }
-        Err(if reached {
-            failure
-        } else {
-            BackupReason::HubUnreachable
-        }
-        .into())
+    /// restored friends and joined apps still waiting for their own confirmation; they
+    /// are not friends or joined apps yet. test-only until a flow spec gives the waiting state a
+    /// public read in both runtimes.
+    #[cfg(feature = "test-utils")]
+    pub async fn waiting_people(&self) -> Result<WaitingPeople, PeerError> {
+        self.ctx().waiting_people().await
     }
 
     /// where the recovery code stands in device history.
@@ -1137,6 +584,9 @@ impl PeerBackup<'_> {
                 BackupReason::WrongAccount,
                 "this backup belongs to another account",
             ));
+        }
+        if ctx.own_recovery(&opened.payload.device_ops).await.is_some() {
+            ctx.import_people(&opened).await?;
         }
         ctx.queue_recovery(
             &opened.payload.device_ops,
@@ -1240,6 +690,8 @@ async fn make_code(ctx: &Arc<Context>) -> Result<(String, BackupMaintenance), Pe
         .map_err(change_refusal)?;
     let text = recovery_string(&armed.code, &armed.maintenance.hubs).map_err(BackupReason::from)?;
     let (mut stored, revision) = load(ctx).await?;
+    stored.maintenance_generation = Some(stored.maintenance_generation.unwrap_or(0) + 1);
+    stored.maintenance_key = Some(armed.maintenance.backup_key.key.clone());
     stored.maintenance = Some(StoredMaintenance::new(&armed.maintenance));
     save(ctx, &stored, revision).await?;
     ctx.changed();
@@ -1257,12 +709,16 @@ async fn forget(ctx: &Context, key: &PeerKey) -> Result<(), PeerError> {
         return Ok(());
     }
     stored.maintenance = None;
+    stored.maintenance_generation.get_or_insert(1);
+    stored.maintenance_key = Some(key.clone());
     save(ctx, &stored, revision).await?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]

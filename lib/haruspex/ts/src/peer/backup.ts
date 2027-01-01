@@ -1,10 +1,9 @@
-// `peer.backup`: the encrypted identity backup as the app sees it. `enable` shows a recovery code
-// once and puts the first bundle at one hub; the peer keeps that bundle fresh within the floor
-// interval; `disable` is the opt-out; `restore` opens a bundle from a recovery code without
-// applying it. the twin of rust's `peer::PeerBackup`.
+// `peer.backup`: the encrypted identity backup as the app sees it. `exportFile` seals a
+// `.haruspex-backup` file under the recovery code; app copies keep that file at the relay hubs
+// the person switches on; `findCopy` finds one again from the recovery string's printed hubs.
+// the twin of rust's `peer::PeerBackup`.
 
 import type { PeerKey } from "../identity/index.js";
-import type { Datasets } from "../backup/index.js";
 
 /** why a passkey gave no PRF result; the passkey port reports these. */
 export type PrfUnavailable = "no_prf_extension" | "unsupported_authenticator" | "salt_rejected" | "ceremony_denied" | "unknown";
@@ -31,53 +30,6 @@ export type BackupReason =
 
 /** the en-US catalog key: `backup-` and the code in kebab case, without a `backup_` prefix. */
 export const backupCatalogKey = (code: BackupReasonCode) => `backup-${code.replace(/^backup_/, "").replaceAll("_", "-")}`;
-
-/** `off`: not set up yet; `no_hub`: no relay is configured to hold a bundle. */
-export type BackupState = "off" | "on" | "opted_out" | "no_hub";
-
-export interface BackupStatus {
-  readonly state: BackupState;
-  readonly hub: PeerKey | null;
-  readonly lastOkAt: number | null;
-  readonly seq: number;
-  readonly generation: number;
-  /** something changed since the last bundle the hub acked. */
-  readonly pending: boolean;
-  readonly reason: BackupReason | null;
-}
-
-export interface BackupEnabled {
-  /** shown once; null when backup was already on. */
-  readonly recoveryCode: string | null;
-  readonly status: BackupStatus;
-}
-
-/** an opened bundle, not applied: the caller confirms before anything is imported. */
-export interface BackupRestored {
-  readonly identityId: string;
-  readonly createdAt: number;
-  readonly generation: number;
-  readonly friends: number;
-  readonly datasets: Datasets;
-}
-
-export interface BackupDatasetUsage {
-  readonly name: string;
-  readonly bytes: number;
-}
-
-export interface BackupHubUsage {
-  readonly hub: PeerKey;
-  readonly used: number;
-  readonly allowed?: number;
-  /** the relay's per-put cap for `haruspex:backup`, not its storage quota. */
-  readonly bundleCap?: number;
-  readonly datasets: readonly BackupDatasetUsage[];
-}
-
-export interface BackupUsage {
-  readonly hubs: readonly BackupHubUsage[];
-}
 
 /** `small` is identity, profile, settings, friends and joined apps; `full` adds groups and chat. */
 export type BackupScope = "small" | "full";
@@ -164,20 +116,6 @@ export interface BackupCopyFound {
 }
 
 export interface PeerBackup {
-  status(): Promise<BackupResult<BackupStatus>>;
-  /**
-   * turns backup on with `hub` (or the first relay in use) and a new recovery code, shown once,
-   * and puts the first bundle. already on: nothing changes and no code is returned.
-   */
-  enable(hub?: string): Promise<BackupResult<BackupEnabled>>;
-  /** the opt-out: retracts the bundle from its hubs and stops maintenance; kept across restarts. */
-  disable(): Promise<BackupResult<BackupStatus>>;
-  /** a new recovery code, dataset key and write key (generation + 1); the old slot is retracted. */
-  rotate(): Promise<BackupResult<BackupEnabled>>;
-  /** finds and opens the bundle for `code` at the relays in use; nothing is applied. */
-  restore(code: string): Promise<BackupResult<BackupRestored>>;
-  /** per-hub backup dataset sizes and any quota the hub reports. */
-  usage(): Promise<BackupResult<BackupUsage>>;
   /**
    * seals one consistent local snapshot into a `.haruspex-backup` file, without a relay, under the
    * current recovery code; makes the first code (returned once) when there is none armed.

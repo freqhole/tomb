@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use crate::{
     identity::{Ed25519Signer, PeerKey},
-    social::{MemorySocialStore, OrderedPage, SenderProfile, SocialLimitName, SocialStore},
+    social::{
+        MemorySocialStore, OrderedCursor, OrderedPage, SenderProfile, SocialLimitName, SocialStore,
+    },
     testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
 };
 
@@ -897,6 +899,84 @@ async fn chat_clear_memory() {
     let signer = Arc::new(Ed25519Signer::from_seed(&[1; 32]));
     let store = MemorySocialStore::new(signer.key().clone()).unwrap();
     clear_round_trip(Arc::new(store), signer).await;
+}
+
+#[tokio::test]
+async fn cleared_friendship_lines_do_not_consume_history_page_limits() {
+    let signer = Ed25519Signer::from_seed(&[1; 32]);
+    let store = MemorySocialStore::new(signer.key().clone()).unwrap();
+    let mut tx = store.begin().await.unwrap();
+    for (id, at, content_type, deleted) in [
+        ("hidden-before", 50, FRIENDSHIP_CONTENT_TYPE, true),
+        ("visible-before", 40, CHAT_CONTENT_TYPE, false),
+        ("visible-after", 30, CHAT_CONTENT_TYPE, false),
+        ("hidden-after", 20, FRIENDSHIP_CONTENT_TYPE, true),
+    ] {
+        let mut message = StoredChatMessage::new(
+            id,
+            "thread",
+            signer.key().clone(),
+            at,
+            if deleted { "" } else { id },
+        );
+        message.content_type = content_type.to_owned();
+        if deleted {
+            message.deleted = Some(ChatDeletion {
+                at,
+                scope: ChatDeleteScope::Me,
+            });
+        }
+        records::put_record(
+            tx.as_mut(),
+            &records::ChatHistoryEntry {
+                message,
+                nonce: id.to_owned(),
+                edit: None,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    let before = records::page_messages(
+        tx.as_mut(),
+        "thread",
+        &OrderedPage::Before {
+            cursor: None,
+            limit: 1,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        before
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect::<Vec<_>>(),
+        ["visible-before"]
+    );
+
+    let after = records::page_messages(
+        tx.as_mut(),
+        "thread",
+        &OrderedPage::After {
+            cursor: OrderedCursor {
+                at: 10,
+                id: "cursor".to_owned(),
+            },
+            limit: 1,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        after
+            .iter()
+            .map(|message| message.id.as_str())
+            .collect::<Vec<_>>(),
+        ["visible-after"]
+    );
+    tx.rollback().await;
 }
 
 #[tokio::test]

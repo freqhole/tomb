@@ -1,5 +1,5 @@
 //! the carrier a peer's sealed items leave by when the host gives none: straight to the device
-//! when it answers and agrees on the ticket exchange, else handed to the peer's relays (plan 2.8).
+//! when it answers and agrees on the ticket exchange, else handed to the peer's relays.
 
 use std::sync::{Arc, Weak};
 
@@ -19,7 +19,7 @@ use super::{
         relay::{self, hand_off_item, PreparedItem},
         Context, PeerError,
     },
-    greet,
+    greet, Close,
 };
 
 struct WireCarrier(Weak<Context>);
@@ -34,10 +34,23 @@ impl CiphertextCarrier for WireCarrier {
         let ctx = self.0.upgrade().ok_or("the peer is closed")?;
         let item = unframe(envelope.sealed.as_bytes(), 0).ok_or("a malformed sealed item")?;
         let device = PeerKey::parse(&envelope.device).map_err(|error| error.to_string())?;
-        match ctx
-            .with_deadline(direct(&ctx, &envelope.to, &device, &item))
-            .await
-        {
+        let mut connection = None;
+        let result = ctx
+            .with_deadline(async {
+                Ok(direct(&ctx, &envelope.to, &device, &item, &mut connection).await)
+            })
+            .await;
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                if let Some(stream) = &connection {
+                    stream.0.close_stale();
+                }
+                Err(error)
+            }
+        };
+        drop(connection);
+        match result {
             Ok(true) => return Ok(CarrierReceipt::Delivered),
             Ok(false) => {}
             Err(error) => tracing::debug!(%error, "sealed item device unavailable"),
@@ -69,8 +82,9 @@ async fn direct(
     identity: &PeerKey,
     device: &PeerKey,
     item: &HeldItem,
+    connection: &mut Option<Close>,
 ) -> Result<bool, PeerError> {
-    let Some(stream) = greet(ctx, identity, device).await? else {
+    let Some(stream) = greet(ctx, identity, device, connection).await? else {
         return Ok(false);
     };
     let message = RelayMessage::Items {

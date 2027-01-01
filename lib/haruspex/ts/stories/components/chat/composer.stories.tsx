@@ -57,6 +57,7 @@ const seals = [
   ["waiting", "waiting for device", false],
   ["catching-up", "catching up", false],
   ["state-unreported", "status unreported", false],
+  ["confirming", "waiting for them to confirm", false],
   ["checking", "checking", true],
   ["unavailable", "unavailable", true],
   ["group-unavailable", "group sealing unavailable", true],

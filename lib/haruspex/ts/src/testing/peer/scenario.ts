@@ -5,6 +5,7 @@ import { z } from "zod";
 import { parseDuration, scenarioDurationSchema } from "./scenario-duration.js";
 import { cast, castAddressSigner, isCastAddress } from "./cast.js";
 import { declaredPeersSchema, versionPolicySchema, type DeclaredScenario } from "./declared.js";
+import { SETTLE_LIMIT_MS, withinWallTime } from "./loopback.js";
 import type { CastAddress, Scenario, ScenarioEnv, ScenarioReport, ScenarioStep, ScenarioStepResult } from "./types.js";
 
 export { parseDuration, scenarioDurationSchema } from "./scenario-duration.js";
@@ -182,13 +183,29 @@ function matches(expected: unknown, actual: unknown): boolean {
   return expected === actual;
 }
 
-/** lets every peer finish what it started (timers, incoming streams) and the network deliver what that sent. */
-export async function settleScenario<Name extends CastAddress>(env: ScenarioEnv<Name>): Promise<void> {
+/**
+ * lets every peer finish what it started (timers, incoming streams) and the network deliver what
+ * that sent. fails after `SETTLE_LIMIT_MS` of wall time, naming the peers not idle and the handler
+ * tasks still running.
+ */
+export async function settleScenario<Name extends CastAddress>(env: ScenarioEnv<Name>, step?: number): Promise<void> {
+  const busy = new Set<string>();
+  await withinWallTime(SETTLE_LIMIT_MS, settlePeers(env, busy), () =>
+    `settle exceeded ${SETTLE_LIMIT_MS}ms at step ${step ?? "-"}; peers not idle: [${[...busy].join(", ")}]; ` +
+    `${env.network.pendingHandlers()} loopback handler tasks unfinished`);
+}
+
+async function settlePeers<Name extends CastAddress>(env: ScenarioEnv<Name>, busy: Set<string>): Promise<void> {
   await env.network.settle();
-  const peers = Object.keys(env.peers).map((name) => env.peers[name as Name]).filter((peer) => peer.idle !== undefined);
+  const peers = (Object.keys(env.peers) as Name[]).map((name) => [name, env.peers[name]] as const)
+    .filter(([, peer]) => peer.idle !== undefined);
   if (peers.length === 0) return;
   for (let round = 0; round < 3; round++) {
-    await Promise.all(peers.map((peer) => peer.idle?.()));
+    for (const [name] of peers) busy.add(name);
+    await Promise.all(peers.map(async ([name, peer]) => {
+      await peer.idle?.();
+      busy.delete(name);
+    }));
     await env.network.settle();
   }
 }
@@ -207,10 +224,10 @@ async function runStep<Name extends CastAddress>(
       return { index, step, ok: false, expected, actual, message: `expected ${expected} but got ${actual}` };
     }
   } else if ("settle" in step) {
-    await settleScenario(env);
+    await settleScenario(env, index);
   } else if ("advance" in step) {
     env.clock.advance(parseDuration(step.advance));
-    await settleScenario(env);
+    await settleScenario(env, index);
   } else if ("offline" in step) {
     env.network.setOnline(castAddressSigner(step.offline).key, false);
   } else if ("online" in step) {

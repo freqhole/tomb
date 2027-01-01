@@ -1,13 +1,12 @@
 import { z } from "zod";
-import { parsePeerKey } from "../identity/index.js";
 import { base64url } from "../identity/foundation/base64url.js";
 import type {
   BackupReasonCode, BackupResult, PeerBackup,
 } from "./backup.js";
 import type { Channel } from "./ports.js";
 import {
-  backupCopiesSchema, backupCopyChangedSchema, backupCopyFoundSchema, backupEnabledSchema, backupFileSchema,
-  backupImportedSchema, backupRestoredSchema, backupStatusSchema, backupUsageSchema, recoveryCodeStateSchema,
+  backupCopiesSchema, backupCopyChangedSchema, backupCopyFoundSchema, backupFileSchema,
+  backupImportedSchema, recoveryCodeStateSchema,
 } from "./schema.js";
 
 // a recovery string is at most 1024 bytes.
@@ -40,16 +39,6 @@ export function createRemoteBackup(channel: Channel): PeerBackup {
   }
 
   return {
-    status: () => call("backup_status", {}, backupStatusSchema),
-    async enable(hub) {
-      const parsed = hub === undefined ? undefined : parsePeerKey(hub);
-      if (parsed && !parsed.ok) return failure("failed", "invalid hub peer key");
-      return call("backup_enable", parsed ? { hub: parsed.peer_key } : {}, backupEnabledSchema);
-    },
-    disable: () => call("backup_disable", {}, backupStatusSchema),
-    rotate: () => call("backup_rotate", {}, backupEnabledSchema),
-    restore: (code) => call("backup_restore", { code }, backupRestoredSchema),
-    usage: () => call("backup_usage", {}, backupUsageSchema),
     exportFile: (scope) => call("backup_export_file", { scope }, backupFileSchema),
     recoveryCode: () => call("backup_recovery_code", {}, recoveryCodeStateSchema),
     newRecoveryCode: () => call("backup_new_recovery_code", {}, recoveryText),

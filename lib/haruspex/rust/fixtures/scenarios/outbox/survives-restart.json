@@ -4,15 +4,15 @@
   "steps": [
     { "offline": "sluggo" },
     { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "one", "to": "sluggo" } },
-    { "advance": "1m" },
-    { "advance": "10s" },
+    { "advance": "30s" },
+    { "advance": "40s" },
     { "restart": "nancy" },
     { "peer": "nancy", "expect": { "outbox": {
-      "items": [{ "id": "one", "status": "waiting", "attempts": 3, "nextInMs": 290000 }]
+      "items": [{ "id": "one", "status": "waiting", "attempts": 3, "nextInMs": 20000 }]
     } } },
-    { "advance": "290s" },
+    { "advance": "20s" },
     { "peer": "nancy", "expect": { "outbox": {
-      "items": [{ "id": "one", "status": "waiting", "attempts": 4, "nextInMs": 1800000 }]
+      "items": [{ "id": "one", "status": "waiting", "attempts": 4, "nextInMs": 120000 }]
     } } }
   ]
 }

@@ -77,8 +77,9 @@ impl RelayStore for ExtendingExpiry {
                 .expect("scenario expiry remains in the safe range"),
             ..item.clone()
         };
+        // the faulty hub ignores its own hold limit too, so the copy outlives the signed deadline.
         let policy = RelayPolicy {
-            max_ttl_ms: policy.max_ttl_ms.saturating_add(MONTH_MS as u64),
+            max_ttl_ms: u64::MAX,
             ..policy.clone()
         };
         self.0.put(&item, &policy).await
@@ -90,6 +91,14 @@ impl RelayStore for ExtendingExpiry {
         limit: usize,
     ) -> Result<Vec<RelayItem>, crate::error::StoreError> {
         self.0.for_target(target, limit).await
+    }
+
+    async fn of_kinds(
+        &self,
+        kinds: &[&str],
+        limit: usize,
+    ) -> Result<Vec<RelayItem>, crate::error::StoreError> {
+        self.0.of_kinds(kinds, limit).await
     }
 
     async fn get(

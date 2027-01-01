@@ -1,45 +1,32 @@
-//! the encrypted identity backup: the foundation's `EncryptedBundle` with passkey and
-//! recovery-code slots, the dataset registry, the backup control record, and the pure `build`
-//! (datasets in, bundle bytes out) and `import` (bundle bytes in, datasets out).
+//! the encrypted identity backup: the `.haruspex-backup` file (`seal_file` / `open_file`, one
+//! recovery-code slot), the recovery code and its string (`recovery_string` /
+//! `parse_recovery_string`, `arm_backup_key`, `unwrap_backup_seed`, `BackupMaintenance`), the
+//! copy write key (`WriteKey`) that signs hub put and retract proofs, `BackupRng` and the typed
+//! `BackupError`. everything here is pure: time, ids and randomness come in as parameters
+//! (`BackupRng::Seeded` in tests).
 //!
-//! port: `build`, `import`, `add_slot`, `Unlock`, `RecoveryCode`, `DatasetRegistry`,
-//! `SizePolicy`, `ControlRecord`, `BackupRng`, the typed `BackupError`, the
-//! `.haruspex-backup` file's `seal_file` / `open_file`, and the recovery layer
-//! (`recovery_string` / `parse_recovery_string`, `arm_backup_key`, `unwrap_backup_seed`,
-//! `BackupMaintenance`). everything here is
-//! pure: time, ids and randomness come in as parameters (`BackupRng::Seeded` in tests).
-//!
-//! never depends on: stores, the relay, the peer core, the clock or io. the relay put and the
+//! never depends on: stores, the relay, the peer core, the clock or io. the hub copies and the
 //! restore flow live with their callers.
 //!
 //! removal: delete this directory, the `backup` feature and its two crates in `Cargo.toml`, and
 //! the `pub mod backup;` line in `lib.rs`.
 
-mod build;
 mod bundle;
-mod control;
-mod datasets;
 mod file;
-mod import;
 mod recovery;
 mod slots;
+mod write_key;
 
 #[cfg(test)]
 mod tests;
 
-pub use build::{build, BuildInput};
-pub use bundle::{DatasetKey, EncryptedBundle, EncryptedRecord, KeySlot, BUNDLE_V};
-pub use control::{BackupTarget, ControlRecord, TargetKind, CONTROL_DATASET};
-pub use datasets::{DatasetRegistry, DatasetRegistryError, DatasetSpec, Datasets, SizePolicy};
-pub use file::{
-    json_depth, open_file, seal_file, BackupScope, FILE_FORMAT, FILE_MAX_DEPTH, FILE_V,
-};
-pub use import::{import, Imported};
+pub use file::{open_file, seal_file, BackupScope};
 pub use recovery::{
     arm_backup_key, parse_recovery_string, recovery_string, unwrap_backup_seed, ArmedBackupKey,
     BackupMaintenance, SealedBackupKey, WrappedSeed,
 };
-pub use slots::{add_recovery_slot, add_slot, prf_salt, RecoveryCode, Unlock, BACKUP_LABEL};
+pub use slots::RecoveryCode;
+pub use write_key::WriteKey;
 
 /// a typed backup failure; `code()` is the stable snake_case reason.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -51,19 +38,12 @@ pub enum BackupError {
     /// a recovery string of a newer version than this build reads.
     #[error("recovery code unsupported")]
     RecoveryCodeUnsupported,
-    /// the bundle cannot be opened; nothing is imported.
+    /// the file cannot be opened; nothing is imported.
     #[error("bundle invalid: {}", .0.code())]
     BundleInvalid(BundleInvalid),
-    /// a dataset (`Some`) or the whole serialized bundle (`None`) is over its cap.
+    /// the file or its plaintext is over its scope's cap.
     #[error("bundle too large: {bytes} bytes, cap {cap}")]
-    TooLarge {
-        dataset: Option<String>,
-        bytes: usize,
-        cap: usize,
-    },
-    /// `build` was given a dataset nobody registered.
-    #[error("dataset not registered: {0}")]
-    UnknownDataset(String),
+    TooLarge { bytes: usize, cap: usize },
 }
 
 impl BackupError {
@@ -73,12 +53,11 @@ impl BackupError {
             BackupError::RecoveryCodeUnsupported => "recovery_code_unsupported",
             BackupError::BundleInvalid(_) => "bundle_invalid",
             BackupError::TooLarge { .. } => "bundle_too_large",
-            BackupError::UnknownDataset(_) => "unknown_dataset",
         }
     }
 }
 
-/// why a bundle failed to open.
+/// why a file failed to open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BundleInvalid {
@@ -86,15 +65,12 @@ pub enum BundleInvalid {
     Malformed,
     UnsupportedVersion,
     UnknownSuite,
-    /// no slot for this unlock (no recovery-code slot, or no passkey slot for the credential).
-    NoSlot,
-    /// the slot did not unwrap: a wrong code or passkey output, or a changed slot.
+    /// the slot did not unwrap: a wrong code or a changed slot.
     WrongKey,
-    /// a record failed authentication.
+    /// the payload failed authentication.
     Tampered,
-    /// a record decrypted but is not valid for its registered dataset.
+    /// the payload decrypted but is not canonical json within the depth cap.
     DatasetInvalid,
-    DuplicateDataset,
 }
 
 impl BundleInvalid {
@@ -103,11 +79,9 @@ impl BundleInvalid {
             BundleInvalid::Malformed => "malformed",
             BundleInvalid::UnsupportedVersion => "unsupported_version",
             BundleInvalid::UnknownSuite => "unknown_suite",
-            BundleInvalid::NoSlot => "no_slot",
             BundleInvalid::WrongKey => "wrong_key",
             BundleInvalid::Tampered => "tampered",
             BundleInvalid::DatasetInvalid => "dataset_invalid",
-            BundleInvalid::DuplicateDataset => "duplicate_dataset",
         }
     }
 }

@@ -11,6 +11,9 @@ import { filterFriendRequests, ignoreFriendRequests } from "../panel/view-models
 import { ciphertextFromSealed } from "./chat.js";
 import type { AppRegistration } from "./apps.js";
 
+/** one short retry, then the old daily fallback. */
+const every = (ms: number) => ({ steps: [ms], phases: [], then: 86_400_000 });
+
 it("seeds an app-owned social store for the peer core", async () => {
   const { clock, peers, network } = buildWorld(["sluggo"]);
   const { key, card } = cast.nancy;
@@ -64,7 +67,7 @@ it("persists the friend request and its retry together in IndexedDB, and cancels
   const reopened = open();
   try {
     const [item] = (await reopened.outbox.list({ kind: "friend-request", status: "waiting" })).items;
-    expect(item).toMatchObject({ target: cast.sluggo.key, nextAttemptAt: clock.now() + 60_000 });
+    expect(item).toMatchObject({ target: cast.sluggo.key, nextAttemptAt: clock.now() + 30_000 });
     expect((await reopened.snapshot()).requests.outgoing).toMatchObject([{ id: item.id, status: "pending" }]);
     expect(await reopened.outbox.cancel(item.id)).toMatchObject({ ok: true, value: { status: "cancelled" } });
     expect((await reopened.snapshot()).requests.outgoing).toEqual([]);
@@ -189,7 +192,7 @@ it("pages filtered outbox rows and gives a failed item one manual attempt withou
   const changed = vi.fn();
   const off = nancy.outbox.subscribe(changed);
   const send = vi.fn(() => ({ status: "retry", reason: "offline" }) as const);
-  nancy.registerOutboxKind("custom", { send, schedule: [2_000], maxAttempts: 2 });
+  nancy.registerOutboxKind("custom", { send, schedule: every(2_000), maxAttempts: 2 });
   try {
     const bare = ` ${cast.sluggo.key.split(":")[1].toUpperCase()} `;
     expect(await nancy.outbox.enqueue({ id: "bad", kind: "custom", target: "invalid", payloadRef: "payload" }))
@@ -228,7 +231,7 @@ it("expires an in-flight send even if its handler never settles", async () => {
   let started = () => {};
   const sending = new Promise<void>((resolve) => { started = resolve; });
   nancy.registerOutboxKind("slow", {
-    schedule: [2_000],
+    schedule: every(2_000),
     expiresAfter: 3_000,
     async send({ attempts }) {
       if (attempts === 1) return { status: "retry", reason: "offline" };
@@ -256,7 +259,8 @@ it("keeps unreachable request dials within their retry budget after local reconn
   const targets = [cast.sluggo.key, cast.fritzi.key];
   try {
     for (const target of targets) expect(await nancy.addFriend(target)).toEqual({ ok: true });
-    for (let i = 0; i < 5; i++) {
+    // the first scheduled retry is 30 s after the request; reconnect before it.
+    for (let i = 0; i < 2; i++) {
       clock.advance(10_000);
       network.setOnline(nancy.key, false);
       network.setOnline(nancy.key, true);
@@ -279,7 +283,7 @@ it.each([undefined, true])("retries an unreachable item early on local reconnect
   const { peers: { nancy }, clock, network } = buildWorld(["nancy"]);
   const target = cast.sluggo.key;
   const send = vi.fn(() => ({ status: "retry", reason: "unreachable" }) as const);
-  nancy.registerOutboxKind("custom", { send, schedule: [2_000], retryEarlyAfterUnreachable: optIn });
+  nancy.registerOutboxKind("custom", { send, schedule: every(2_000), retryEarlyAfterUnreachable: optIn });
   try {
     expect(await nancy.outbox.enqueue({ id: "custom", kind: "custom", target, payloadRef: "payload" }))
       .toMatchObject({ ok: true, value: { attempts: 1, nextAttemptAt: clock.now() + 2_000 } });
@@ -308,7 +312,7 @@ it("keeps other outbox retries on schedule while a send is in flight", async () 
   let started = () => {};
   const sending = new Promise<void>((resolve) => { started = resolve; });
   nancy.registerOutboxKind("slow", {
-    schedule: [2_000],
+    schedule: every(2_000),
     async send({ attempts }) {
       if (attempts === 1) return { status: "retry", reason: "offline" };
       started();
@@ -316,7 +320,7 @@ it("keeps other outbox retries on schedule while a send is in flight", async () 
     },
   });
   nancy.registerOutboxKind("fast", {
-    schedule: [3_000],
+    schedule: every(3_000),
     send: ({ attempts }) => attempts === 1 ? { status: "retry", reason: "offline" } : { status: "accepted" },
   });
   try {

@@ -1015,6 +1015,14 @@ impl Runtime {
                         .unwrap_or_else(|| "sharing is not available yet.".into())
                 }
             }
+            "/link-device" | "/remove-device" | "/devices" => {
+                let Some(director) = &self.options.director else {
+                    return Ok(self.reply("device management is not available yet."));
+                };
+                director(author.clone(), "necropolis".into(), text.to_owned())
+                    .await?
+                    .unwrap_or_else(|| "device management is not available yet.".into())
+            }
             "/redeem-invite" | "/ask-access" => match (name, args.as_slice()) {
                 ("/redeem-invite", [authority, app, code]) => {
                     let Ok(authority) = PeerKey::parse(authority) else {

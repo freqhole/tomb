@@ -69,6 +69,9 @@ export interface RelayDeliveryContext {
   readonly directApps?: unknown;
   /** the requester's unsigned mutuals ticket from a direct frame; it carries its own signature. */
   readonly directMutuals?: unknown;
+  /** the holder is a relay hub the local owner has a role on and pulled itself, so it may hand over
+   * a signed first request or its answer without being a friend. */
+  readonly usedHub?: boolean;
 }
 
 function trustedSenderMatches(
@@ -250,7 +253,7 @@ export async function handleFriendRelay(
     const relayEdge = relayedRequest || relayedOutcome
       ? snapshot.edges.find((edge) => edge.peer_key === authenticatedSender)
       : undefined;
-    if ((relayedRequest || relayedOutcome) &&
+    if ((relayedRequest || relayedOutcome) && deliveryValue?.usedHub !== true &&
         relayEdge?.status !== "accepted" && relayEdge?.status !== "allowed") {
       await rollback(tx);
       transaction = undefined;

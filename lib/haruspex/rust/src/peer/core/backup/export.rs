@@ -19,7 +19,7 @@ use crate::{
 
 use super::{
     super::{
-        access::joined_apps,
+        access::joined_apps::{self, JoinedApp},
         chat::{export_messages, list_threads},
         groups::live_groups,
         settings::{load_peers, load_values, KnockAudience, RequestsAnswer},
@@ -352,7 +352,9 @@ async fn read(
         .ok_or(PeerError::Invalid("own profile is not valid"))?;
     let mut rest = Map::new();
     rest.insert("settings".into(), settings(tx).await?);
-    let friends = friends(ctx, tx).await?;
+    // unresolved waiting rows ride along with the live ones, so a later file keeps them.
+    let waiting = super::people::waiting_in(tx).await?;
+    let friends = friends(ctx, tx, &waiting.friends).await?;
     let mut summary = BackupExportSummary {
         device_ops: 0,
         friends: friends.len() as u64,
@@ -363,7 +365,7 @@ async fn read(
         avatar: ExportAvatar::None,
     };
     rest.insert("friends".into(), Value::Array(friends));
-    let apps = apps(tx).await?;
+    let apps = apps(tx, waiting.apps).await?;
     summary.apps = apps.len() as u64;
     rest.insert("apps".into(), Value::Array(apps));
     if scope == BackupScope::Full {
@@ -416,8 +418,12 @@ async fn settings(tx: &mut dyn SocialTransaction) -> Result<Value, PeerError> {
     Ok(Value::Object(out))
 }
 
-/// live resolved accepted/allowed edges, one per peer, sorted by peer.
-async fn friends(ctx: &Context, tx: &mut dyn SocialTransaction) -> Result<Vec<Value>, PeerError> {
+/// live resolved accepted/allowed edges, one per peer, then waiting rows, sorted by peer.
+async fn friends(
+    ctx: &Context,
+    tx: &mut dyn SocialTransaction,
+    waiting: &[PeerKey],
+) -> Result<Vec<Value>, PeerError> {
     use crate::friend::FriendStatus;
     let me = ctx.key();
     let peers = load_peers(tx).await?;
@@ -440,13 +446,22 @@ async fn friends(ctx: &Context, tx: &mut dyn SocialTransaction) -> Result<Vec<Va
             return Err(PeerError::Invalid("two live edges for one friend"));
         }
     }
+    for peer in waiting.iter().filter(|peer| *peer != me) {
+        let text = key_text(peer)?;
+        friends
+            .entry(text.clone())
+            .or_insert_with(|| json!({ "peer": text, "status": "accepted" }));
+    }
     if friends.len() > MAX_FRIENDS {
         return Err(PeerError::Invalid("too many friends for a backup file"));
     }
     Ok(friends.into_values().collect())
 }
 
-async fn apps(tx: &mut dyn SocialTransaction) -> Result<Vec<Value>, PeerError> {
+async fn apps(
+    tx: &mut dyn SocialTransaction,
+    waiting: Vec<JoinedApp>,
+) -> Result<Vec<Value>, PeerError> {
     let mut apps = std::collections::BTreeMap::new();
     for app in joined_apps::list_in(tx).await? {
         let chars = |text: &str| (1..=MAX_APP_CHARS).contains(&text.chars().count());
@@ -456,6 +471,12 @@ async fn apps(tx: &mut dyn SocialTransaction) -> Result<Vec<Value>, PeerError> {
         let key = (key_text(&app.authority)?, app.app.clone());
         if apps.insert(key, serde_json::to_value(&app)?).is_some() {
             return Err(PeerError::Invalid("two joined apps with one key"));
+        }
+    }
+    for app in waiting {
+        let key = (key_text(&app.authority)?, app.app.clone());
+        if let std::collections::btree_map::Entry::Vacant(entry) = apps.entry(key) {
+            entry.insert(serde_json::to_value(&app)?);
         }
     }
     if apps.len() > MAX_APPS {

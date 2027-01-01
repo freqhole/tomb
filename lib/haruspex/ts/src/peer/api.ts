@@ -239,6 +239,11 @@ export interface PeerSnapshot {
   readonly shares?: ShareCounts;
   /** present on local peers and bridges that expose access. */
   readonly access?: PeerAccessSnapshot;
+  /**
+   * restored friends and joined apps still waiting for their own confirmation. they are not
+   * in `friends` or `access.joinedApps` and grant nothing until confirmed; absent while none wait.
+   */
+  readonly waiting?: PeerWaitingSnapshot;
   /** apps attached to the active identity by the local host; absent when not reported. */
   readonly localAppHosts?: readonly string[];
   /** blocked people, most recently blocked first. */
@@ -356,4 +361,9 @@ export interface PeerAccessSnapshot {
   readonly consent: readonly ConsentRequestView[];
   readonly appGrants: readonly AppGrantRecord[];
   readonly joinedApps?: readonly JoinedApp[];
+}
+
+export interface PeerWaitingSnapshot {
+  readonly friends: readonly PersonView[];
+  readonly apps: readonly JoinedApp[];
 }

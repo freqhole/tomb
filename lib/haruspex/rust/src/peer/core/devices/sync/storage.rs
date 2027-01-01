@@ -15,15 +15,17 @@ use crate::{
         labels,
         merge::{merge_record, MergeResult, SyncRecord},
         messages::{
-            opaque_sync_kind, SkewItem, SyncKind, DEVICE_APPEARANCE, GROUP_KIND, JOINED_APP_KIND,
-            MEMBERSHIP_KIND,
+            opaque_sync_kind, SkewItem, SyncKind, BACKUP_MAINTENANCE_KIND, DEVICE_APPEARANCE,
+            GROUP_KIND, JOINED_APP_KIND, MEMBERSHIP_KIND,
         },
         notices::{decide_notices, SyncNotice},
     },
 };
 
 use super::{records, Context, DeviceAppearance, PeerError};
-use crate::peer::core::{access::joined_apps, profile::OWN_PROFILE_KIND, settings, State};
+use crate::peer::core::{
+    access::joined_apps, chat::pair_thread, profile::OWN_PROFILE_KIND, settings, State,
+};
 use crate::social::MAX_UNIX_MILLIS;
 
 const MARKS: &str = "peer_core_sync_rows";
@@ -37,7 +39,12 @@ const CHAT_CLEAR: &str = "chat_clear";
 const IGNORED: &str = "ignored_identity";
 const INBOX_STATE: &str = "inbox_entry_state";
 /// stored rows that sync whole; their clocks live in `MARKS`, bound to the local revision.
-const OPAQUE_KINDS: [&str; 3] = [JOINED_APP_KIND, MEMBERSHIP_KIND, GROUP_KIND];
+const OPAQUE_KINDS: [&str; 4] = [
+    JOINED_APP_KIND,
+    MEMBERSHIP_KIND,
+    GROUP_KIND,
+    BACKUP_MAINTENANCE_KIND,
+];
 const NOTICE_TTL: u64 = 7 * 86_400_000;
 
 async fn load<T: DeserializeOwned>(
@@ -329,6 +336,76 @@ fn requester_id(requester: &PeerKey) -> Result<RecordId, PeerError> {
         .canonical_text()
         .map_err(|_| PeerError::Invalid("invalid requester key"))?;
     RecordId::new(key).map_err(PeerError::Invalid)
+}
+
+/// the held backup maintenance record's value, when one is held and sound.
+#[cfg(feature = "backup")]
+pub(crate) async fn backup_maintenance(
+    tx: &mut dyn SocialTransaction,
+) -> Result<Option<Value>, PeerError> {
+    let id = RecordId::new(BACKUP_MAINTENANCE_KIND).map_err(PeerError::Invalid)?;
+    Ok(tx
+        .load_opaque(BACKUP_MAINTENANCE_KIND, &id, RecordLimits::DEFAULT)
+        .await?
+        .filter(|row| {
+            row.deleted_at.is_none()
+                && row.v == joined_apps::VERSION
+                && records::valid_backup_maintenance(&row.value)
+        })
+        .map(|row| row.value))
+}
+
+/// writes this device's backup maintenance value through the record's merge, so a sibling's
+/// higher generation or sticky revocation is never overwritten; the next capture stamps it.
+/// true when the held record changed.
+#[cfg(feature = "backup")]
+pub(crate) async fn write_backup_maintenance(
+    tx: &mut dyn SocialTransaction,
+    value: Value,
+    now: UnixMillis,
+) -> Result<bool, PeerError> {
+    if !records::valid_backup_maintenance(&value) || !RecordLimits::DEFAULT.contains(&value) {
+        return Err(PeerError::Invalid("invalid backup maintenance record"));
+    }
+    let id = RecordId::new(BACKUP_MAINTENANCE_KIND).map_err(PeerError::Invalid)?;
+    let held = tx
+        .load_opaque(BACKUP_MAINTENANCE_KIND, &id, RecordLimits::DEFAULT)
+        .await?;
+    let sound = held.as_ref().filter(|row| {
+        row.deleted_at.is_none()
+            && row.v == joined_apps::VERSION
+            && records::valid_backup_maintenance(&row.value)
+    });
+    let next = match sound {
+        Some(row) => {
+            let (_, merged) =
+                crate::sync::merge::merge_backup_maintenance(&row.value, &value, true);
+            if merged == row.value {
+                return Ok(false);
+            }
+            merged
+        }
+        None => value,
+    };
+    let row = OpaqueSocialRecord::new(
+        BACKUP_MAINTENANCE_KIND.to_owned(),
+        id.clone(),
+        held.as_ref().map_or(0, |row| row.revision + 1),
+        now.get(),
+        None,
+        joined_apps::VERSION,
+        next,
+    )
+    .map_err(PeerError::Invalid)?;
+    tx.compare_exchange_opaque(
+        BACKUP_MAINTENANCE_KIND,
+        &id,
+        held.map(|row| row.revision),
+        row,
+        RecordLimits::DEFAULT,
+    )
+    .await?;
+    Ok(true)
 }
 
 pub(crate) async fn write_ignored_identity(
@@ -1060,6 +1137,18 @@ impl Context {
                 row_save(tx.as_mut(), &next, now).await?;
                 held.insert(key, next);
             }
+            let mut friendship_endings = Vec::new();
+            for (peer, at) in std::mem::take(&mut staged.friendship_endings) {
+                let thread = pair_thread(self.key(), &peer)?;
+                let cleared_at = held
+                    .values()
+                    .find(|row| row.kind == CHAT_CLEAR && row.record.envelope.id == thread)
+                    .and_then(|row| row.record.fields.get("at").and_then(Value::as_i64));
+                if cleared_at.is_none_or(|cleared_at| cleared_at < at.get()) {
+                    friendship_endings.push((peer, at));
+                }
+            }
+            staged.friendship_endings = friendship_endings;
             if ignored > 0 {
                 self.finding(
                     "sync_records_ignored",
@@ -1245,74 +1334,6 @@ struct Stage {
     friendship_endings: Vec<(PeerKey, UnixMillis)>,
 }
 
-fn friendship_ending(
-    before: Option<&SocialRecord>,
-    after: &SocialRecord,
-) -> Option<(PeerKey, UnixMillis)> {
-    let (Some(SocialRecord::FriendEdge(before)), SocialRecord::FriendEdge(after)) = (before, after)
-    else {
-        return None;
-    };
-    if before.deleted_at.is_some()
-        || before.peer_key != after.peer_key
-        || !super::super::super::limits::is_friend(before)
-    {
-        return None;
-    }
-    Some((
-        after.peer_key.clone()?,
-        UnixMillis::new(after.deleted_at?).ok()?,
-    ))
-}
-
-#[cfg(test)]
-mod friendship_ending_tests {
-    use super::*;
-    use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
-
-    #[test]
-    fn only_a_live_friend_tombstone_is_an_ending() {
-        let peer = PeerKey::parse(&format!("ed25519-v1:{}", "ab".repeat(32))).unwrap();
-        let friend = FriendEdge::new(
-            "edge",
-            Some(peer.clone()),
-            None,
-            FriendStatus::Accepted,
-            FriendDirection::Outbound,
-            1,
-        );
-        let mut removed = friend.clone();
-        removed.deleted_at = Some(42);
-        let before = SocialRecord::FriendEdge(friend.clone());
-        let after = SocialRecord::FriendEdge(removed.clone());
-        assert_eq!(
-            friendship_ending(Some(&before), &after),
-            Some((peer.clone(), UnixMillis::new(42).unwrap()))
-        );
-        let mut allowed = friend.clone();
-        allowed.status = FriendStatus::Allowed;
-        assert_eq!(
-            friendship_ending(Some(&SocialRecord::FriendEdge(allowed)), &after),
-            Some((peer, UnixMillis::new(42).unwrap()))
-        );
-        assert_eq!(friendship_ending(Some(&after), &after), None);
-        assert_eq!(friendship_ending(None, &after), None);
-        let mut pending = friend.clone();
-        pending.status = FriendStatus::Pending;
-        assert_eq!(
-            friendship_ending(Some(&SocialRecord::FriendEdge(pending)), &after),
-            None
-        );
-        removed.peer_key =
-            Some(PeerKey::parse(&format!("ed25519-v1:{}", "cd".repeat(32))).unwrap());
-        assert_eq!(
-            friendship_ending(Some(&before), &SocialRecord::FriendEdge(removed)),
-            None
-        );
-        assert_eq!(friendship_ending(Some(&before), &before), None);
-    }
-}
-
 impl Stage {
     fn install(self, ctx: &Context, state: &mut State) {
         if let Some(audience) = self.audience {
@@ -1459,4 +1480,72 @@ async fn stage_row(
         }
     }
     Ok(None)
+}
+
+fn friendship_ending(
+    before: Option<&SocialRecord>,
+    after: &SocialRecord,
+) -> Option<(PeerKey, UnixMillis)> {
+    let (Some(SocialRecord::FriendEdge(before)), SocialRecord::FriendEdge(after)) = (before, after)
+    else {
+        return None;
+    };
+    if before.deleted_at.is_some()
+        || before.peer_key != after.peer_key
+        || !super::super::super::limits::is_friend(before)
+    {
+        return None;
+    }
+    Some((
+        after.peer_key.clone()?,
+        UnixMillis::new(after.deleted_at?).ok()?,
+    ))
+}
+
+#[cfg(test)]
+mod friendship_ending_tests {
+    use super::*;
+    use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
+
+    #[test]
+    fn only_a_live_friend_tombstone_is_an_ending() {
+        let peer = PeerKey::parse(&format!("ed25519-v1:{}", "ab".repeat(32))).unwrap();
+        let friend = FriendEdge::new(
+            "edge",
+            Some(peer.clone()),
+            None,
+            FriendStatus::Accepted,
+            FriendDirection::Outbound,
+            1,
+        );
+        let mut removed = friend.clone();
+        removed.deleted_at = Some(42);
+        let before = SocialRecord::FriendEdge(friend.clone());
+        let after = SocialRecord::FriendEdge(removed.clone());
+        assert_eq!(
+            friendship_ending(Some(&before), &after),
+            Some((peer.clone(), UnixMillis::new(42).unwrap()))
+        );
+        let mut allowed = friend.clone();
+        allowed.status = FriendStatus::Allowed;
+        assert_eq!(
+            friendship_ending(Some(&SocialRecord::FriendEdge(allowed)), &after),
+            Some((peer, UnixMillis::new(42).unwrap()))
+        );
+        assert_eq!(friendship_ending(Some(&after), &after), None);
+        assert_eq!(friendship_ending(None, &after), None);
+        let mut pending = friend.clone();
+        pending.status = FriendStatus::Pending;
+        assert_eq!(
+            friendship_ending(Some(&SocialRecord::FriendEdge(pending)), &after),
+            None
+        );
+        removed.peer_key =
+            Some(PeerKey::parse(&format!("ed25519-v1:{}", "cd".repeat(32))).unwrap());
+        assert_eq!(
+            friendship_ending(Some(&before), &SocialRecord::FriendEdge(removed)),
+            None
+        );
+        assert_eq!(friendship_ending(Some(&before), &before), None);
+    }
 }

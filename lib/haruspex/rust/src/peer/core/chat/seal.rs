@@ -340,7 +340,7 @@ impl SealPort for ManagedSeal {
 
     async fn open(&self, sealed: &Ciphertext, now: UnixMillis) -> OpenedItem {
         let now = millis(now);
-        // assumption (CHAT): every item counts as direct; a relayed commit is not held for the
+        // assumption: every item counts as direct; a relayed commit is not held for the
         // settle window until the frame says how it came.
         let Some(item) = unframe(sealed.as_bytes(), now) else {
             return OpenedItem::default();

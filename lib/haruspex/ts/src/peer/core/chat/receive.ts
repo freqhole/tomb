@@ -122,7 +122,7 @@ export function createReceive(emit: Emit, carryAll: (current: CoreContext, items
   /** keeps the chats a seal call opened, then carries what it answered with. */
   async function settle(current: CoreContext, { chats, carry }: SealOutput, now: number): Promise<void> {
     for (const item of chats) {
-      // assumption (CHAT): other content types wait for the app registry (SEAL-ONE).
+      // assumption: other content types wait for the app registry.
       if (item.contentType !== CHAT_CONTENT_TYPE) continue;
       const scope = await authorize(current, item);
       if (!scope) {

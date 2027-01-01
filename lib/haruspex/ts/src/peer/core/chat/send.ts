@@ -15,6 +15,7 @@ import {
 } from "../../chat.js";
 import type { OutboxDelivery, OutboxItem } from "../../outbox.js";
 import type { CoreContext } from "../context.js";
+import { waitingPeople } from "../backup/people.js";
 import { isFriend } from "../devices/directory.js";
 import { text as applyText } from "./apply.js";
 import { applyMutation, storeText } from "./backlog.js";
@@ -55,11 +56,17 @@ export async function writing<T>(store: SocialStore, work: (tx: SocialTransactio
   }
 }
 
-export async function friendCheck(current: CoreContext, friend: PeerKey) {
+/** refuses anyone but a friend; `waiting` also admits a restored friend still waiting to confirm, whose chat only queues. */
+export async function friendCheck(current: CoreContext, friend: PeerKey, waiting = false) {
   const edge = liveEdge(await current.read(), friend);
   if (edge?.status === "blocked") return chatFailure("blocked", "this peer is blocked");
-  return isFriend(edge?.status) ? undefined : chatFailure("not_a_friend", "chat opens only with a friend");
+  if (isFriend(edge?.status) || (waiting && await waitingFriend(current, friend))) return undefined;
+  return chatFailure("not_a_friend", "chat opens only with a friend");
 }
+
+/** a restored friend who has not confirmed yet; their chat stays queued here until they do. */
+export const waitingFriend = async (current: CoreContext, friend: PeerKey) =>
+  (await waitingPeople(current.store)).friends.includes(friend);
 
 /** the derived pair thread with `peer`, created when missing; a stored one must hold the same pair. */
 export async function ensurePair(current: CoreContext, tx: SocialTransaction, thread: string, peer: PeerKey,
@@ -140,7 +147,7 @@ export async function sendMutation(current: CoreContext, emit: Emit, thread: str
   const held = await reading(current.store, (tx) => loadThread(tx, thread));
   const friend = held && pairPeer(held, current.key);
   if (!friend || pairThread(current.key, friend) !== thread) return chatFailure("not_found", "no such chat thread");
-  const refused = await friendCheck(current, friend);
+  const refused = await friendCheck(current, friend, true);
   if (refused) return refused;
   const result = await chatMutation(current, async () => {
     const active = await pendingTo(current, friend);
@@ -234,7 +241,7 @@ export async function sendText(current: CoreContext, emit: Emit, thread: string,
     });
     return chatFailure("stale_thread", "this conversation is stale");
   }
-  const refused = await friendCheck(current, friend);
+  const refused = await friendCheck(current, friend, true);
   if (refused) {
     log.warn("friend-refused", "chat queue refused", { reason: refused.reason });
     return refused;
@@ -283,17 +290,17 @@ export async function sendText(current: CoreContext, emit: Emit, thread: string,
 /** the carrier chat items leave by: the one configured, else the peer's own wire. */
 export const carrierOf = (current: CoreContext, chat: PeerChatOptions) => chat.carrier ?? current.sealed?.carrier;
 
-/** marks an own message failed when its outbox item gives up (or expires). */
-export async function failed(current: CoreContext, emit: Emit, item: OutboxItem): Promise<void> {
+/** marks an own message failed when its outbox item gives up (or expires), or `discarded` when it was dropped unsent. */
+export async function failed(current: CoreContext, emit: Emit, item: OutboxItem, status: "failed" | "discarded" = "failed"): Promise<void> {
   const now = current.clock.now();
   const thread = pairThread(current.key, item.target);
   const changed = await chatMutation(current, () => writing(current.store, async (tx) => {
     const body = (await loadOut(tx, item.id))?.body;
     const text = body && ("items" in body ? body.text : body.content.kind === "text");
-    return text && putStatus(tx, thread, item.id, "failed", now);
+    return text && putStatus(tx, thread, item.id, status, now);
   }));
   if (changed) {
-    emit(current, { type: "chat.status", thread, message: item.id, status: "failed" });
+    emit(current, { type: "chat.status", thread, message: item.id, status });
   }
 }
 

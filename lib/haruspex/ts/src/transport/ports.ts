@@ -10,6 +10,8 @@ export interface Stream {
   send(frame: Uint8Array): Promise<void>;
   frames(): AsyncIterable<Uint8Array>;
   close(): void;
+  /** closes the exact pooled outbound connection after a reply deadline. */
+  closeStale?(): void;
 }
 
 export interface DialError {

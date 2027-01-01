@@ -1,0 +1,40 @@
+{
+  "name": "hub-delivers-linked-device-answer",
+  "cast": ["nancy", "nancy.phone", "sluggo", "rollo"],
+  "peers": {
+    "nancy": { "apps": { "wall": { "name": "wall", "relay": "sluggo" } } },
+    "nancy.phone": { "identity": "nancy", "device": "phone", "apps": { "wall": { "name": "wall", "relay": "sluggo" } } },
+    "rollo": { "knows": ["sluggo"] },
+    "sluggo": {
+      "knows": ["nancy", "rollo"],
+      "resourcePolicies": { "wall": { "v": 1, "knock": "anyone", "memberInvites": false } }
+    }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "knock", "args": { "to": "sluggo", "app": "wall", "scope": { "kind": "resource", "resourceId": "wall" } } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "answerKnock", "args": { "app": "wall", "from": "nancy", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "knock", "args": { "to": "sluggo", "app": "wall", "scope": { "kind": "resource", "resourceId": "wall" } } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "answerKnock", "args": { "app": "wall", "from": "rollo", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "setRelayUse", "args": { "app": "wall", "use": "off" } },
+    { "peer": "nancy.phone", "do": "probeAppData", "args": { "to": "sluggo", "app": "wall", "body": "phone" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "friends": { "$length": 0 }, "deviceSets": { "nancy": { "active": ["nancy", "nancy.phone"] } } } },
+    { "peer": "rollo", "do": "addFriend", "args": { "to": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "requests": { "incoming": [{ "from": "rollo", "status": "pending" }] } } },
+    { "offline": "rollo" },
+    { "offline": "nancy" },
+    { "peer": "nancy.phone", "do": "acceptRequest", "args": { "from": "rollo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "relayHeldFor": ["rollo"] } },
+    { "offline": "nancy.phone" },
+    { "online": "rollo" },
+    { "advance": "2m" },
+    { "peer": "rollo", "expect": { "friends": [{ "peer": "nancy", "status": "accepted" }] } },
+    { "peer": "sluggo", "expect": { "relayHeldFor": [] } }
+  ]
+}

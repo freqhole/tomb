@@ -217,22 +217,6 @@ const METHODS: &[(&str, Method)] = &[
         Box::pin(notifications::mark_all_read(core, input))
     }),
     #[cfg(feature = "backup")]
-    ("backup_status", |core, _| Box::pin(backup::status(core))),
-    #[cfg(feature = "backup")]
-    ("backup_enable", |core, input| {
-        Box::pin(backup::enable(core, input))
-    }),
-    #[cfg(feature = "backup")]
-    ("backup_disable", |core, _| Box::pin(backup::disable(core))),
-    #[cfg(feature = "backup")]
-    ("backup_rotate", |core, _| Box::pin(backup::rotate(core))),
-    #[cfg(feature = "backup")]
-    ("backup_restore", |core, input| {
-        Box::pin(backup::restore(core, input))
-    }),
-    #[cfg(feature = "backup")]
-    ("backup_usage", |core, _| Box::pin(backup::usage(core))),
-    #[cfg(feature = "backup")]
     ("backup_export_file", |core, input| {
         Box::pin(backup::export_file(core, input))
     }),
@@ -1036,6 +1020,14 @@ async fn snapshot(
             app_grants: grants,
             joined_apps: snapshot.joined_apps,
         },
+        #[cfg(feature = "backup")]
+        waiting: (!snapshot.waiting.friends.is_empty() || !snapshot.waiting.apps.is_empty())
+            .then_some(snapshot_wire::BridgeWaiting {
+                friends: snapshot.waiting.friends,
+                apps: snapshot.waiting.apps,
+            }),
+        #[cfg(not(feature = "backup"))]
+        waiting: None,
         local_app_hosts: (!local_app_hosts.is_empty()).then_some(local_app_hosts),
         limits: snapshot.limits.effective,
         outbox: snapshot.outbox,

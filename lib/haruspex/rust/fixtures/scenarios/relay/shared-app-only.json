@@ -1,6 +1,5 @@
 {
   "name": "shared-app-only",
-  "knownBug": "first-request-relay: a sender learns a person's apps only as a friend, so a first request is not relayed",
   "cast": ["nancy", "sluggo", "fritzi", "butch", "rollo", "irma"],
   "peers": {
     "nancy": { "apps": { "A": { "name": "A", "relay": "rollo" }, "B": { "name": "B", "relay": "irma" } } },
@@ -16,14 +15,14 @@
     { "offline": "sluggo" },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
     { "settle": true },
-    { "peer": "nancy", "expect": { "relayPuts": [] } },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "A", "target": "sluggo" }, { "app": "B", "target": "sluggo" }] } },
     { "offline": "fritzi" },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
     { "settle": true },
-    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "B", "target": "fritzi" }] } },
+    { "peer": "nancy", "expect": { "relayPuts": { "$length": 2 } } },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "butch" } },
     { "settle": true },
-    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "B", "target": "fritzi" }] } },
+    { "peer": "nancy", "expect": { "relayPuts": { "$length": 2 } } },
     { "peer": "butch", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } }
   ]
 }

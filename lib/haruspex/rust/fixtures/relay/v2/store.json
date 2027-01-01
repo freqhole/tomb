@@ -123,6 +123,20 @@
       ]
     },
     {
+      "name": "ofKinds answers the held items of the given kinds for every target, oldest first",
+      "policy": {},
+      "steps": [
+        { "put": { "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 3000 }, "expect": { "kind": "stored" } },
+        { "put": { "kind": "haruspex:app", "payload": "b", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "kind": "haruspex:friend-outcome", "payload": "c", "target": "bob", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 2000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "d", "target": "l1", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 4000 }, "expect": { "kind": "stored" } },
+        { "ofKinds": ["haruspex:friend-request", "haruspex:friend-outcome"], "limit": 10, "expect": [{ "payload": "c", "target": "bob" }, { "payload": "a", "target": "alice" }, { "payload": "d", "target": "l1" }] },
+        { "ofKinds": ["haruspex:friend-request", "haruspex:friend-outcome"], "limit": 2, "expect": [{ "payload": "c" }, { "payload": "a" }] },
+        { "ofKinds": ["haruspex:friend-outcome"], "limit": 10, "expect": [{ "payload": "c" }] },
+        { "ofKinds": [], "limit": 10, "expect": [] }
+      ]
+    },
+    {
       "name": "list pages by (receivedAt, id) after a cursor",
       "policy": {},
       "steps": [

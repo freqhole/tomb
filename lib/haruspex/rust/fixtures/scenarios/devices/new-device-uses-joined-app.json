@@ -1,6 +1,5 @@
 {
   "name": "new-device-uses-joined-app",
-  "knownBug": "D42: a newly linked device cannot use an already joined app while its original device is offline",
   "cast": ["nancy", "nancy.phone", "sluggo"],
   "peers": {
     "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false },

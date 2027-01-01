@@ -1,10 +1,18 @@
-use std::{collections::BTreeMap, future::poll_fn, io, sync::Arc, task::Poll};
+use std::{
+    collections::BTreeMap,
+    future::poll_fn,
+    io,
+    sync::{Arc, Mutex},
+    task::Poll,
+};
 
 use serde::Serialize;
 use serde_json::Value;
 
 use super::{
-    cast_key, CastName, Fields, LoopbackNetwork, ManualClock, Scenario, ScenarioPeer, ScenarioStep,
+    cast_key,
+    loopback::{within_wall_time, SETTLE_LIMIT},
+    CastName, Fields, LoopbackNetwork, ManualClock, Scenario, ScenarioPeer, ScenarioStep,
 };
 
 /// the host-built world; the runner does not interpret declared peer setup.
@@ -44,13 +52,32 @@ impl<P: ScenarioPeer> ScenarioEnv<P> {
             .ok_or(ScenarioError::MissingPeer(name.as_str()))
     }
 
+    /// lets handlers and peers finish; fails after `SETTLE_LIMIT` of wall time, naming the peers
+    /// not yet idle and the handler tasks still running.
     pub async fn settle(&self) -> Result<(), ScenarioError> {
-        self.network.settle().await?;
+        let busy = Mutex::new(Vec::new());
+        within_wall_time(SETTLE_LIMIT, self.settle_unbounded(&busy))
+            .await
+            .unwrap_or_else(|| {
+                Err(ScenarioError::SettleTimeout {
+                    step: None,
+                    peers: busy.into_inner().unwrap(),
+                    handlers: self.network.pending_tasks(),
+                })
+            })
+    }
+
+    async fn settle_unbounded(&self, busy: &Mutex<Vec<&'static str>>) -> Result<(), ScenarioError> {
+        self.network.settle_tasks().await?;
         for _ in 0..3 {
-            let mut waiting: Vec<_> = self.peers.values().map(|peer| peer.idle()).collect();
+            let mut waiting: Vec<_> = self
+                .peers
+                .iter()
+                .map(|(name, peer)| (name.as_str(), peer.idle()))
+                .collect();
             let mut failure = None;
             poll_fn(|cx| {
-                waiting.retain_mut(|idle| match idle.as_mut().poll(cx) {
+                waiting.retain_mut(|(_, idle)| match idle.as_mut().poll(cx) {
                     Poll::Pending => true,
                     Poll::Ready(result) => {
                         if let Err(error) = result {
@@ -59,6 +86,7 @@ impl<P: ScenarioPeer> ScenarioEnv<P> {
                         false
                     }
                 });
+                *busy.lock().unwrap() = waiting.iter().map(|(name, _)| *name).collect();
                 if waiting.is_empty() {
                     Poll::Ready(())
                 } else {
@@ -69,7 +97,7 @@ impl<P: ScenarioPeer> ScenarioEnv<P> {
             if let Some(error) = failure {
                 return Err(ScenarioError::Adapter(error));
             }
-            self.network.settle().await?;
+            self.network.settle_tasks().await?;
         }
         Ok(())
     }
@@ -89,6 +117,31 @@ pub enum ScenarioError {
     Clock(&'static str),
     #[error("cannot serialize scenario view: {0}")]
     Json(#[from] serde_json::Error),
+    #[error(
+        "settle exceeded {SETTLE_LIMIT:?} at step {}; peers not idle: {peers:?}; \
+         {handlers} loopback handler tasks unfinished",
+        step.map_or("-".to_string(), |step| step.to_string())
+    )]
+    SettleTimeout {
+        step: Option<usize>,
+        peers: Vec<&'static str>,
+        handlers: usize,
+    },
+}
+
+impl ScenarioError {
+    fn at(self, index: usize) -> Self {
+        match self {
+            Self::SettleTimeout {
+                peers, handlers, ..
+            } => Self::SettleTimeout {
+                step: Some(index),
+                peers,
+                handlers,
+            },
+            other => other,
+        }
+    }
 }
 
 /// a failed expectation carries the expected and actual snapshots as compact JSON text.
@@ -184,13 +237,13 @@ impl<'a, P: ScenarioPeer> ScenarioStepper<'a, P> {
                     result.actual = Some(actual);
                 }
             }
-            ScenarioStep::Settle { .. } => env.settle().await?,
+            ScenarioStep::Settle { .. } => env.settle().await.map_err(|e| e.at(self.index))?,
             ScenarioStep::Advance { advance } => {
                 env.network.settle().await?;
                 env.clock
                     .advance(advance.millis())
                     .map_err(ScenarioError::Clock)?;
-                env.settle().await?;
+                env.settle().await.map_err(|e| e.at(self.index))?;
             }
             ScenarioStep::Offline { offline } => env.network.set_online(cast_key(*offline), false),
             ScenarioStep::Online { online } => env.network.set_online(cast_key(*online), true),

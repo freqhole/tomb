@@ -68,7 +68,7 @@ export async function armBackupKey(
     code, seed,
     maintenance: {
       backup_key: { key, wrapped: { suite: suite(AES_GCM), nonce: base64url(nonce), ciphertext: base64url(ciphertext) } },
-      wrap_key: await recoveryWrapKey(code), locator: await locator({ kind: "recovery_code", code }), hubs: printed,
+      wrap_key: await recoveryWrapKey(code), locator: await locator(code), hubs: printed,
     },
   };
 }

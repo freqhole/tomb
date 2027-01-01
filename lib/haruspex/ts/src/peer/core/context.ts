@@ -3,7 +3,7 @@
 
 import type { LinkWire } from "../../devices/link/wire.js";
 import type { AvatarStore } from "../../avatar/ports.js";
-import type { DeviceOptions } from "../../devices/ops.js";
+import type { DeviceOp, DeviceOptions } from "../../devices/ops.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { memoizeVerify } from "../../identity/memoize-verify.js";
 import type { Signer } from "../../identity/signing.js";
@@ -38,7 +38,7 @@ import { RecordIdSchema } from "../../social/core/primitives.js";
 import type { DialResult, Stream, Transport } from "../../transport/ports.js";
 import type { Clock, IdSource, PeerFinding } from "../ports.js";
 import type { GroupPort } from "../groups.js";
-import type { OutboxFailure, OutboxResult } from "../outbox.js";
+import type { OutboxFailure, OutboxResult, RetrySchedule } from "../outbox.js";
 import type { Cancel } from "../ports.js";
 import type { createOutbox } from "./outbox.js";
 import { PEER_CORE_CALLER, scopeFor } from "./ids.js";
@@ -64,7 +64,7 @@ import { createVersionGate, type VersionOptions } from "./version/gate.js";
 import { REQUEST_DAY_MS, resolveLimits, type SocialLimits } from "../../social/core/limits.js";
 import type { ConsentOptions } from "../apps.js";
 import type { CiphertextCarrier, PeerChatOptions } from "../chat.js";
-import type { parse as parseChatContent } from "./chat/content.js";
+import { pairThread, type parse as parseChatContent } from "./chat/content.js";
 import type { KnockOptions, KnockService } from "../access.js";
 import type { LocalAdminAuthority } from "../admin.js";
 import {
@@ -128,6 +128,9 @@ export interface CoreContextOptions extends VersionOptions, ConsentOptions, Knoc
    * (see `social/core/limits.ts`). the effective limits are in `snapshot.limits`.
    */
   readonly limits?: Partial<SocialLimits>;
+  /** when outbox items are tried again, unless a kind sets its own; a relay hub retries held friend
+   * statements on it too. defaults to the outbox's standard schedule. */
+  readonly retry?: RetrySchedule;
   /** sealed chat; without it chat answers `unavailable` and never sends plaintext. */
   readonly chat?: PeerChatOptions;
   /** the content reader used to replay items after a reader upgrade. */
@@ -142,7 +145,7 @@ export interface CoreContextOptions extends VersionOptions, ConsentOptions, Knoc
     readonly outbox?: RelayStore;
     /** app ids this relay advertises; omitted retains the unrestricted reply. */
     readonly hostedApps?: readonly string[];
-    /** friend relay or hub, the class table and the hook naming a storing identity's class (BACKUP-1a3). */
+    /** friend relay or hub, the class table and the hook naming a storing identity's class. */
     readonly hub?: RelayHub;
     /** the authority's side of sealed admission copies; without it this peer pulls none. */
     readonly admission?: RelayAdmission;
@@ -199,14 +202,18 @@ export interface Relay {
   readonly features: FeatureMap;
   /** a peer proved reachable: push our outbox to it, and what we hold for it when it is a friend or a relay. */
   arrived(peer: PeerKey, device: PeerKey): Promise<void>;
-  servePull(peer: PeerKey, device: PeerKey, session: RelayExchange): Promise<void>;
+  /** `carried`: signed device history the puller sent on this session to claim `peer`. */
+  servePull(peer: PeerKey, device: PeerKey, session: RelayExchange, carried?: readonly DeviceOp[]): Promise<void>;
+  /** the history `device` carried proves it a live device of `identity`; nothing is kept. */
+  provesCarried(identity: PeerKey, device: PeerKey, carried: readonly DeviceOp[]): Promise<boolean>;
   /** serves the sealed admission copies held for the dialling `device`, and nothing else. */
   serveAdmission(device: PeerKey, session: RelayExchange): Promise<void>;
   refresh(): Promise<void>;
   refreshAppsForRelay(relay: PeerKey): Promise<void>;
   refreshAppProvider(app: string, relay: PeerKey): Promise<void>;
-  /** hands a signed statement its target did not take to up to three relays; true when one holds it. */
-  handOff(binding: SocialOriginBinding, proof: FriendProof): Promise<boolean>;
+  /** hands a friend statement its target did not take to up to three of this peer's own relay hubs,
+   * signed again as the trimmed hub copy (name and message only); true when one holds it. */
+  handOff(binding: SocialOriginBinding, authority?: FriendProof["authority"]): Promise<boolean>;
   /** hands a prepared item to up to three relays now; the apps whose relay stored it. */
   handOffItem(item: PreparedItem): Promise<string[]>;
   /** keeps a prepared item in the outbox until one relay acks it or its ttl ends. */
@@ -300,6 +307,8 @@ export class CoreContext {
     end(peer: PeerKey, remove: boolean, at: number): Promise<void>;
     line(peer: PeerKey, text: "ended" | "again", at?: number): Promise<void>;
     clearUntil(thread: string, until: number): Promise<void>;
+    /** a waiting restored friend was dropped: what was queued for them is discarded unsent. */
+    discard(peer: PeerKey): Promise<void>;
   };
   links?: LinkIntake;
   /** the settings as the person chose them; `audience`, `reachability` and `requests` are them with the app's locks. */
@@ -404,7 +413,10 @@ export class CoreContext {
               await this.conversation.clearUntil(record.id, record.at);
             }
           }
-          for (const { peer, at } of endings) await this.conversation.line(peer, "ended", at);
+          for (const { peer, at } of endings) {
+            const clearedAt = await this.syncStore.chatClearAt(pairThread(this.key, peer));
+            if (clearedAt === undefined || clearedAt < at) await this.conversation.line(peer, "ended", at);
+          }
           if (records.some(({ kind }) => kind === "own_profile" || kind === "friend_edge")) {
             this.track(this.avatars.cleanup());
           }

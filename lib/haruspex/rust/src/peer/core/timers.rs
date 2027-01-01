@@ -198,7 +198,11 @@ impl Context {
                 return self.outbox_sweep(None, target, kind).await
             }
             Timer::AppAccessReachable(target) => {
-                return self.recheck_joined_apps(target.as_ref()).await
+                #[cfg(feature = "backup")]
+                if let Err(error) = self.reconcile_waiting_people(target.as_ref()).await {
+                    self.finding("restore_people_check_failed", error);
+                }
+                return self.recheck_joined_apps(target.as_ref()).await;
             }
             _ => {}
         }

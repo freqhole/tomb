@@ -899,7 +899,7 @@ impl Device {
         let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
             return Err(SealError::MalformedEnvelope);
         };
-        // assumption (CHAT): a member that never committed still carries its ticket's lifetime
+        // assumption: a member that never committed still carries its ticket's lifetime
         // in the tree; a joiner does not refuse the thread for it (rotation, R2, replaces those
         // leaves). the tickets themselves are checked against `now` when they are added.
         let staged = StagedWelcome::build_from_welcome(

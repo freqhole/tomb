@@ -32,6 +32,7 @@ use super::{
 mod admission;
 #[cfg(all(test, feature = "seal"))]
 mod admission_tests;
+mod deliver;
 mod hand_off;
 mod hold;
 #[cfg(test)]
@@ -39,11 +40,13 @@ mod selection_tests;
 #[cfg(test)]
 mod tickets_tests;
 
+pub(super) use deliver::RELAY_DELIVER_FEATURE;
 pub use hand_off::PreparedItem;
 pub(super) use hand_off::{hand_off_item, RelayOutbox, RELAY_OUTBOX};
 pub(super) use hold::{hold, serve};
 
 pub(super) const MAX_RELAYS: usize = 3;
+const TAKEN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const WATCH_MS: i64 = 60_000;
 pub(super) const RELAY_PULL_FEATURE: &str = "relay-pull";
 pub(super) const RELAY_APP_INFO_FEATURE: &str = "relay-app-info";
@@ -113,7 +116,7 @@ struct FriendItem {
     binding: RelayOriginBinding,
     signature: FriendSignature,
     authority: Option<Vec<DeviceOp>>,
-    /// the relayed copy's unsigned ticket bundles, for the carrier check (CHAT-1b reads them).
+    /// the relayed copy's unsigned ticket bundles, for the carrier check.
     #[cfg_attr(not(test), allow(dead_code))]
     tickets: Option<Value>,
 }
@@ -150,6 +153,26 @@ fn friend_kind(binding: &RelayOriginBinding) -> &'static str {
         RelayEvent::Request(_) => "haruspex:friend-request",
         RelayEvent::Outcome(_) => "haruspex:friend-outcome",
     }
+}
+
+/// the statement as a hub holds it: the name and short message only, no picture or bio.
+fn hub_copy(binding: &RelayOriginBinding) -> RelayOriginBinding {
+    let mut binding = binding.clone();
+    match &mut binding.event {
+        RelayEvent::Request(request) => {
+            let introduction = &mut request.introduction;
+            introduction.bio = None;
+            introduction.avatar = None;
+            introduction.accent = None;
+        }
+        RelayEvent::Outcome(outcome) => {
+            if let Some(profile) = &mut outcome.profile {
+                profile.bio = None;
+                profile.accent = None;
+            }
+        }
+    }
+    binding
 }
 
 fn friend_payload(
@@ -309,15 +332,23 @@ fn relay_options(ctx: &Context) -> Option<&PeerRelayOptions> {
     ctx.options.relay.as_ref()
 }
 
+/// `pushed`: a hub dialled this peer to deliver; only friend statements are read from it,
+/// and it may hand them over like a used hub, on the author's origin signature.
 pub(super) async fn receive_items(
     ctx: &std::sync::Arc<Context>,
     from: &PeerKey,
     items: &[RelayWireItem],
+    pushed: bool,
 ) -> Result<Vec<String>, PeerError> {
     let mut taken = Vec::new();
+    // a hub this peer has a role on may hand over first requests from non-friends.
+    let mut used_hub: Option<bool> = pushed.then_some(true);
     #[cfg(feature = "seal")]
     let (mut waiting, mut recheck) = (Vec::new(), 0);
     for item in items {
+        if pushed && !hold::friend_kind(&item.kind) {
+            continue;
+        }
         #[cfg(feature = "seal")]
         if item.kind == crate::seal::MLS_KIND {
             if super::sealed::receive(ctx, item).await {
@@ -375,7 +406,11 @@ pub(super) async fn receive_items(
         )
         .map_err(PeerError::Invalid)?;
         let evidence = evidence(&parsed)?;
-        let delivery = RelayDelivery::new(ctx.key().clone(), &evidence);
+        if used_hub.is_none() {
+            used_hub = Some(used_app_relay_keys(ctx).await?.contains(from));
+        }
+        let delivery =
+            RelayDelivery::new(ctx.key().clone(), &evidence).from_used_hub(used_hub == Some(true));
         let scope = peer_scope(ctx, [from, &author]);
         let now = ctx.options.clock.now();
         let result = match &parsed.binding.event {
@@ -454,8 +489,16 @@ pub(super) async fn receive_items(
                     );
                 }
                 let mut state = ctx.state.lock().await;
-                ctx.remember(&mut state, from.clone()).await?;
+                if !pushed {
+                    ctx.remember(&mut state, from.clone()).await?;
+                }
                 ctx.remember(&mut state, author).await?;
+                if matches!(parsed.binding.event, RelayEvent::Request(_))
+                    && !result.decision.delta.operations.is_empty()
+                {
+                    let known = state.known.iter().cloned().collect::<Vec<_>>();
+                    ctx.cap_pending(&known).await?;
+                }
                 ctx.capture_local_change(&state).await;
                 ctx.reconcile(&mut state).await?;
                 drop(state);
@@ -481,18 +524,44 @@ fn agreed_relay(features: &BTreeMap<String, u32>) -> bool {
         .is_some_and(|version| *version >= 1)
 }
 
-/// the pulling key proves itself as `peer`, or has active device evidence binding it to `peer`.
-async fn proves_target(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<bool, PeerError> {
+/// the pulling key proves itself as `peer`, or has active device evidence binding it to `peer`:
+/// held history, or the signed history the device carried on this session.
+async fn proves_target(
+    ctx: &Context,
+    peer: &PeerKey,
+    device: &PeerKey,
+    carried: Option<&[DeviceOp]>,
+) -> Result<bool, PeerError> {
     use super::devices::{AppDeviceIdentity, Sender};
     Ok(match ctx.resolve_device(device).await? {
         Sender::Friend(identity) => &identity == peer,
-        Sender::Unknown if hosts_apps(ctx) => match ctx.app_device_identity(device, None).await? {
-            AppDeviceIdentity::Active(identity) => &identity == peer,
-            AppDeviceIdentity::Unproven => device == peer,
-            AppDeviceIdentity::Refused => false,
+        Sender::Unknown if hosts_apps(ctx) => match carried {
+            Some(ops) => carried_proves(ctx, peer, device, ops).await?,
+            None => match ctx.app_device_identity(device, None).await? {
+                AppDeviceIdentity::Active(identity) => &identity == peer,
+                AppDeviceIdentity::Unproven => device == peer,
+                AppDeviceIdentity::Refused => false,
+            },
         },
         _ => false,
     })
+}
+
+/// a device that is not the identity key proves it is a live device of `identity` with signed
+/// history it carried itself, checked against held revocations. nothing is kept.
+pub(super) async fn carried_proves(
+    ctx: &Context,
+    identity: &PeerKey,
+    device: &PeerKey,
+    ops: &[DeviceOp],
+) -> Result<bool, PeerError> {
+    if identity == device || ops.is_empty() || !hosts_apps(ctx) {
+        return Ok(false);
+    }
+    Ok(ctx
+        .verified_app_request(identity, device, false, Some(ops))
+        .await
+        .is_ok_and(|proved| proved.is_some()))
 }
 
 fn hosts_apps(ctx: &Context) -> bool {
@@ -503,12 +572,14 @@ fn hosts_apps(ctx: &Context) -> bool {
 
 /// serves held items to a puller. `admission`: the dedicated admission pull, which serves only
 /// the sealed admission copies addressed to the key the puller dialled from, and nothing else.
+/// `carried`: signed device history the puller sent on this session to claim `peer`.
 pub(super) async fn serve_target(
     ctx: &Context,
     peer: &PeerKey,
     device: &PeerKey,
     stream: &dyn super::super::Stream,
     admission: bool,
+    carried: Option<&[DeviceOp]>,
 ) -> Result<(), PeerError> {
     let Some(options) = relay_options(ctx) else {
         return Ok(());
@@ -521,13 +592,13 @@ pub(super) async fn serve_target(
     } else if device != peer {
         targets.push(RelayTarget::Peer(device.clone()));
     }
-    let mut held = deliverable(ctx, options, &targets, admission).await?;
+    let mut held = deliverable(ctx, options, &targets, device, admission).await?;
     if held.is_empty() {
         stream.close();
         return Ok(());
     }
     while !held.is_empty() {
-        if !admission && !proves_target(ctx, peer, device).await? {
+        if !admission && !proves_target(ctx, peer, device, carried).await? {
             stream.close();
             return Ok(());
         }
@@ -546,7 +617,11 @@ pub(super) async fn serve_target(
                 .collect(),
         };
         stream.send(encode(&message)?).await?;
-        let Some(frame) = stream.next_frame().await? else {
+        let Ok(frame) = tokio::time::timeout(TAKEN_TIMEOUT, stream.next_frame()).await else {
+            stream.close();
+            return Ok(());
+        };
+        let Some(frame) = frame? else {
             return Ok(());
         };
         let WireMessage::Relay(RelayMessage::Taken { ids, .. }) = decode(&frame)? else {
@@ -571,7 +646,7 @@ pub(super) async fn serve_target(
         if taken.len() < held.len() {
             break;
         }
-        held = deliverable(ctx, options, &targets, admission).await?;
+        held = deliverable(ctx, options, &targets, device, admission).await?;
     }
     stream.close();
     Ok(())
@@ -703,9 +778,13 @@ pub(super) async fn refresh_apps_for_relay(
 
 /// `admission` picks the sealed admission copies alone, else everything but them: those copies
 /// leave the relay hub only through the dedicated admission pull.
+/// what `store` holds for `targets`, as given to `device`: a device-form item (a sealed copy)
+/// goes only to the key it names, so another device of the person gets the person's
+/// identity-form items and its own copies, never a sibling's.
 async fn held_for(
     options: &PeerRelayOptions,
     targets: &[RelayTarget],
+    device: &PeerKey,
     admission: bool,
 ) -> Result<Vec<RelayItem>, PeerError> {
     let mut held = Vec::new();
@@ -719,6 +798,7 @@ async fn held_for(
                     .await?
                     .into_iter()
                     .filter(|item| (item.kind == crate::relay::admission::KIND) == admission)
+                    .filter(|item| given_to(item, device))
                     .take(room),
             );
         }
@@ -726,13 +806,22 @@ async fn held_for(
     Ok(held)
 }
 
+fn given_to(item: &RelayItem, device: &PeerKey) -> bool {
+    match &item.target {
+        RelayTarget::Peer(key) if key != device => crate::relay::relay_kind(&item.kind)
+            .is_none_or(|row| row.target != crate::relay::RelayTargetForm::Device),
+        _ => true,
+    }
+}
+
 async fn deliverable(
     ctx: &Context,
     options: &PeerRelayOptions,
     targets: &[RelayTarget],
+    device: &PeerKey,
     admission: bool,
 ) -> Result<Vec<RelayItem>, PeerError> {
-    let mut held = held_for(options, targets, admission).await?;
+    let mut held = held_for(options, targets, device, admission).await?;
     if !options
         .hosted_apps
         .as_ref()
@@ -772,7 +861,9 @@ async fn push_held(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<()
         RelayTarget::Peer(peer.clone()),
         RelayTarget::Peer(device.clone()),
     ];
-    if deliverable(ctx, options, &targets, false).await?.is_empty()
+    if deliverable(ctx, options, &targets, device, false)
+        .await?
+        .is_empty()
         || !matches!(ctx.resolve_device(device).await?, super::devices::Sender::Friend(ref identity) if identity == peer)
     {
         return Ok(());
@@ -809,7 +900,7 @@ async fn push_held(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<()
                 ctx.observe_version(peer, &capabilities);
                 ctx.observe_profile_revision(peer, device, &capabilities);
                 if agreed_relay(&capabilities.features) {
-                    serve_target(ctx, peer, device, stream.0.as_ref(), false).await?;
+                    serve_target(ctx, peer, device, stream.0.as_ref(), false, None).await?;
                 }
             }
         }
@@ -821,13 +912,20 @@ pub(super) async fn hand_off(
     ctx: &Context,
     target: &PeerKey,
     binding: &RelayOriginBinding,
-    signature: &FriendSignature,
     authority: Option<&[DeviceOp]>,
 ) -> Result<bool, PeerError> {
     let Some(options) = relay_options(ctx) else {
         return Ok(false);
     };
-    // assumption (CHAT): the outbound message's tickets reach the relay copy with CHAT-1b.
+    // the hub copy is unsealed, so it carries the name and short message only: the
+    // sending device signs that trimmed statement again for it.
+    let binding = &hub_copy(binding);
+    let signer = ctx.options.signer.as_ref();
+    let signature = &FriendSignature::new(
+        signer.sign(&crate::social::statement_bytes(binding)?)?,
+        (signer.key() != ctx.key()).then(|| signer.key().clone()),
+    );
+    // assumption: the outbound message's tickets reach the relay copy.
     let payload = friend_payload(binding, signature, authority, &[])?;
     if payload.len() > MAX_RELAY_PAYLOAD_BYTES {
         ctx.finding(
@@ -909,10 +1007,14 @@ pub(super) async fn used_app_relay_keys(ctx: &Context) -> Result<Vec<PeerKey>, P
         .collect())
 }
 
+/// the hubs to hand an item for `target` to. a friend statement (`own_hubs`) goes to every own
+/// hub, since its target is not a friend yet and shares no known app; anything else goes
+/// only to hubs of apps the target person is known to use.
 async fn candidates(
     ctx: &Context,
     target: &RelayTarget,
     bound_app: Option<&str>,
+    own_hubs: bool,
 ) -> Result<Vec<(String, PeerKey)>, PeerError> {
     use super::devices::Sender;
     let person = match target {
@@ -924,6 +1026,7 @@ async fn candidates(
         },
         _ => None,
     };
+    let person = person.filter(|_| !own_hubs);
     let mut shared = HashSet::new();
     if let Some(person) = &person {
         let id = crate::social::RecordId::new(
@@ -1026,16 +1129,37 @@ pub(super) async fn refresh(
         return refresh_registered_app_providers(ctx).await;
     };
     hand_off::retry(ctx);
-    let peers = used_app_relay_keys(ctx).await?;
-    for peer in peers.into_iter().take(MAX_RELAYS) {
-        pull(ctx, &peer, false).await?;
-    }
+    deliver::retry(ctx);
+    pull_hubs(
+        ctx,
+        used_app_relay_keys(ctx).await?.into_iter().take(MAX_RELAYS),
+        false,
+    )
+    .await?;
     // a friend on another relay hub for the same app holds there for this peer.
     let snapshot = ctx.read(ctx.scope(known.iter())).await?;
-    for peer in ctx.friend_relay_hubs(&snapshot).await? {
-        pull(ctx, &peer, false).await?;
-    }
+    pull_hubs(ctx, ctx.friend_relay_hubs(&snapshot).await?, false).await?;
     refresh_registered_app_providers(ctx).await
+}
+
+async fn pull_hubs(
+    ctx: &std::sync::Arc<Context>,
+    peers: impl IntoIterator<Item = PeerKey>,
+    admission: bool,
+) -> Result<(), PeerError> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for peer in peers {
+        let ctx = ctx.clone();
+        tasks.spawn(async move { pull(&ctx, &peer, admission).await });
+    }
+    let mut result = Ok(());
+    while let Some(joined) = tasks.join_next().await {
+        let pulled = joined
+            .map_err(std::io::Error::other)
+            .map_err(PeerError::from)?;
+        result = result.and(pulled);
+    }
+    result
 }
 
 /// dials one relay hub and takes what it holds for this peer. `admission`: the dedicated
@@ -1056,6 +1180,19 @@ async fn pull(
         Err(error) => return Err(error),
     };
     let exchange = async {
+        // a linked device carries its signed history to a hub that holds none of it, so the
+        // hub can serve what it holds for the person. nothing is registered there.
+        if !admission
+            && ctx.options.signer.key() != ctx.key()
+            && !matches!(
+                ctx.resolve_device(&device).await?,
+                super::devices::Sender::Friend(_)
+            )
+        {
+            if let Some(ops) = ctx.app_request_proof().await? {
+                ctx.send_device_history(stream.as_ref(), ops).await?;
+            }
+        }
         let capabilities = exchange_capabilities(ctx).with_feature(RELAY_PULL_FEATURE, 1);
         let capabilities = if admission {
             capabilities
@@ -1102,7 +1239,7 @@ async fn pull(
                 Ok(_) => break,
                 Err(_) => continue,
             };
-            let ids = receive_items(ctx, peer, &items).await?;
+            let ids = receive_items(ctx, peer, &items, false).await?;
             if ids.is_empty() {
                 break;
             }
@@ -1225,8 +1362,4 @@ pub(super) fn is_relay_feature(features: &BTreeMap<String, u32>) -> bool {
 pub(super) fn remote_authority(message: &CoreMessage) -> Option<&[DeviceOp]> {
     let authority = message.friend_authority();
     (!authority.is_empty()).then_some(authority)
-}
-
-pub(super) fn remote_signature(message: &CoreMessage) -> Option<FriendSignature> {
-    message.friend_signature().cloned()
 }

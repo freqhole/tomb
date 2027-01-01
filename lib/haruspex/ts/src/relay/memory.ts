@@ -66,6 +66,8 @@ export function createMemoryRelayStore(): RelayStore {
     async remove(target, ids) {
       remove((held) => held.target === target && ids.includes(held.id));
     },
+    ofKinds: async (kinds, limit) =>
+      [...items.values()].filter((held) => kinds.includes(held.kind)).sort(oldestFirst).slice(0, Math.max(limit, 0)),
     retract: async (handedBy, ids) => remove((held) => held.handedBy === handedBy && ids.includes(held.id)).length,
     purge: async ({ target, handedBy }) =>
       remove((held) => held.target === target && (handedBy === undefined || held.handedBy === handedBy)).length,

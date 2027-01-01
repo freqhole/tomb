@@ -165,6 +165,19 @@ impl RelayStore for MemoryRelayStore {
         Ok(held)
     }
 
+    async fn of_kinds(&self, kinds: &[&str], limit: usize) -> Result<Vec<RelayItem>, StoreError> {
+        let mut held: Vec<_> = self
+            .held()
+            .items
+            .values()
+            .filter(|held| kinds.contains(&held.kind.as_str()))
+            .cloned()
+            .collect();
+        held.sort_by(|a, b| (a.received_at, &a.id).cmp(&(b.received_at, &b.id)));
+        held.truncate(limit);
+        Ok(held)
+    }
+
     async fn list(
         &self,
         target: &RelayTarget,

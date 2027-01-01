@@ -37,13 +37,13 @@ const maintenanceValue = (generation: number, backupKey = sluggo, maintenance: u
   locator: `locator:${"a".repeat(64)}`,
   hubs: [sluggo],
   write_seed: base64url(new Uint8Array(32)),
-}, seq = 0) => ({
+}, seq = 0, on = true, switchedAt = 1) => ({
   record_version: 1,
   generation,
   backup_key: backupKey,
   maintenance,
   copies: [{
-    app: "freqhole", hub: sluggo, on: true,
+    app: "freqhole", hub: sluggo, on, switched_at: switchedAt,
     placed: [{ locator: `locator:${"a".repeat(64)}`, write_seed: base64url(new Uint8Array(32)), seq, bound: true }],
   }],
 });
@@ -131,6 +131,25 @@ it("preserves the highest copy sequence when a lower-clock sibling record arrive
   expect(mergeRecord(held, sibling, 400)).toMatchObject({
     action: "merge", restamp: true, record: { record: { value: { copies: [{ placed: [{ seq: 4 }] }] } } },
   });
+});
+
+it("keeps the later on/off change per copy, an off on a tie", () => {
+  const live = maintenanceValue(1);
+  const off = maintenanceRecord(1, 200, maintenanceValue(1, sluggo, live.maintenance, 2, false, 50));
+  const staleOn = maintenanceRecord(1, 300, maintenanceValue(1, sluggo, live.maintenance, 0, true, 10));
+  const copyOf = (result: ReturnType<typeof mergeRecord>, fallback: SyncRecord) =>
+    ((result.action === "keep" || result.action === "ignore" ? fallback : result.record).record.value as BackupMaintenanceValue).copies[0];
+  const oneWay = copyOf(mergeRecord(off, staleOn, 400), off);
+  const otherWay = copyOf(mergeRecord(staleOn, off, 400), staleOn);
+  expect(oneWay).toMatchObject({ on: false, switched_at: 50, placed: [{ seq: 2 }] });
+  expect(otherWay).toEqual(oneWay);
+
+  const reOn = maintenanceRecord(1, 100, maintenanceValue(1, sluggo, live.maintenance, 0, true, 60));
+  expect(copyOf(mergeRecord(off, reOn, 400), off)).toMatchObject({ on: true, switched_at: 60 });
+
+  const tieOn = maintenanceRecord(1, 300, maintenanceValue(1, sluggo, live.maintenance, 0, true, 50));
+  expect(copyOf(mergeRecord(off, tieOn, 400), off)).toMatchObject({ on: false });
+  expect(copyOf(mergeRecord(tieOn, off, 400), tieOn)).toMatchObject({ on: false });
 });
 
 it("stores the private maintenance payload as a version-11 sibling record", async () => {

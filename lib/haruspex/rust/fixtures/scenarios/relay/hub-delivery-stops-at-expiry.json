@@ -1,0 +1,16 @@
+{
+  "name": "hub-delivery-stops-at-expiry",
+  "cast": ["nancy", "irma", "rollo"],
+  "use": ["nancy-joins-orchard-on-irma"],
+  "steps": [
+    { "offline": "rollo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "orchard", "target": "rollo" }] } },
+    { "offline": "nancy" },
+    { "advance": "8d" },
+    { "online": "rollo" },
+    { "advance": "2h" },
+    { "peer": "rollo", "expect": { "requests": { "incoming": { "$length": 0 } } } }
+  ]
+}

@@ -1,4 +1,4 @@
-//! the seal tickets direct exchange (plan 2.3): sent only on a session whose hello and hello-ok
+//! the seal tickets direct exchange: sent only on a session whose hello and hello-ok
 //! both advertised `SEAL_TICKETS_FEATURE`, between friends and between a person's own devices.
 //! an offer says "here are my current tickets"; a request says "send me tickets for these
 //! devices" (none named: all of them). tickets are public, self-authenticating data, so the

@@ -1,5 +1,5 @@
-//! the foundation's bundle format: header, records and key slots, plus the aes-256-gcm-v1
-//! seal and open helpers and the canonical additional-data tuple both use.
+//! the file's key slot and dataset key, plus the aes-256-gcm-v1 seal and open helpers and the
+//! canonical additional-data tuple they use.
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::Aes256Gcm;
@@ -7,10 +7,8 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::BundleInvalid;
-use crate::identity::foundation::{PeerKey, SuiteRef};
-use crate::record::{Ext, Extra};
+use crate::identity::foundation::SuiteRef;
 
-pub const BUNDLE_V: u16 = 1;
 pub(crate) const AES_GCM: &str = "aes-256-gcm-v1";
 pub(crate) const HKDF_SHA256: &str = "hkdf-sha256-v1";
 
@@ -25,68 +23,11 @@ pub(crate) fn is_suite(suite: &SuiteRef, id: &str) -> bool {
     suite.id == id && suite.version == 1
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EncryptedBundle {
-    pub v: u16,
-    pub bundle_id: Uuid,
-    pub identity_id: Uuid,
-    /// unix milliseconds; metadata shown before an import, not proof of anything.
-    pub created_at: u64,
-    pub generation: u64,
-    pub ciphertext_suite: SuiteRef,
-    pub slots: Vec<KeySlot>,
-    pub records: Vec<EncryptedRecord>,
-    pub ext: Ext,
-    pub extra: Extra,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
-pub struct EncryptedRecord {
-    pub record_id: String,
-    pub dataset: String,
-    pub generation: u64,
-    pub suite: SuiteRef,
-    #[serde(with = "b64")]
-    pub nonce: [u8; 12],
-    #[serde(with = "b64")]
-    pub ciphertext: Vec<u8>,
-}
-
-/// the foundation's slot shapes, unchanged (contracts 4.3). `Device` is carried so a bundle
-/// that has one still parses; this module neither makes nor opens device slots.
+/// the file's one slot shape: the dataset key wrapped under the recovery code's wrap key. the
+/// `kind` tag stays on the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum KeySlot {
-    Device {
-        slot_id: Uuid,
-        generation: u64,
-        recipient_key: PeerKey,
-        wrap_suite: SuiteRef,
-        #[serde(with = "b64")]
-        ephemeral_public: Vec<u8>,
-        #[serde(with = "b64")]
-        salt: [u8; 32],
-        #[serde(with = "b64")]
-        nonce: [u8; 12],
-        #[serde(with = "b64")]
-        wrapped_key: Vec<u8>,
-    },
-    Passkey {
-        slot_id: Uuid,
-        generation: u64,
-        credential_id: String,
-        rp_id: String,
-        prf_suite: SuiteRef,
-        wrap_suite: SuiteRef,
-        #[serde(with = "b64")]
-        prf_salt: [u8; 32],
-        #[serde(with = "b64")]
-        nonce: [u8; 12],
-        #[serde(with = "b64")]
-        wrapped_key: Vec<u8>,
-    },
+pub(crate) enum KeySlot {
     RecoveryCode {
         slot_id: Uuid,
         generation: u64,
@@ -101,20 +42,20 @@ pub enum KeySlot {
     },
 }
 
-/// the 32-byte key that encrypts every record of one generation.
+/// the fresh 32-byte key that encrypts one file's payload.
 #[derive(Clone, PartialEq, Eq)]
-pub struct DatasetKey([u8; 32]);
+pub(crate) struct DatasetKey([u8; 32]);
 
 impl DatasetKey {
-    pub fn generate(rng: &mut super::BackupRng) -> Self {
+    pub(crate) fn generate(rng: &mut super::BackupRng) -> Self {
         Self(rng.draw())
     }
 
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+    pub(crate) fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 
-    pub fn as_bytes(&self) -> &[u8; 32] {
+    pub(crate) fn as_bytes(&self) -> &[u8; 32] {
         &self.0
     }
 }
@@ -125,7 +66,7 @@ impl std::fmt::Debug for DatasetKey {
     }
 }
 
-/// assumption (CHAT): the foundation names a "canonical length-prefixed tuple" without bytes;
+/// assumption: the foundation names a "canonical length-prefixed tuple" without bytes;
 /// each element is its utf-8 text (integers in decimal, uuids lowercase hyphenated, a suite as
 /// its canonical json) preceded by its byte length as a big-endian u32.
 pub(crate) fn tuple(parts: &[&str]) -> Vec<u8> {

@@ -92,7 +92,7 @@ impl Seal {
     }
 
     /// R1: changes another device should have committed are committed here once this device's
-    /// rank delay passed. assumption (CHAT): pending CHAT-ORDER (HP-1).
+    /// rank delay passed. assumption: pending a decision on chat ordering (HP-1).
     fn take_over(&mut self, now: u64, effects: &mut Effects) {
         for thread in self.live() {
             let waiting = self.book.threads.get(&thread).is_some_and(|book| {
@@ -105,7 +105,7 @@ impl Seal {
     }
 
     /// R2: a self-update when `now >= rotated_at + update_every_ms + jitter`, the jitter fixed
-    /// per device and thread. assumption (CHAT): pending CHAT-ORDER (HP-1).
+    /// per device and thread. assumption: pending a decision on chat ordering (HP-1).
     fn rotate_due(&mut self, now: u64, effects: &mut Effects) {
         let every = self.options.rotation.update_every_ms;
         if every == 0 {
@@ -139,8 +139,8 @@ impl Seal {
     }
 
     /// `blake3(device key || thread id) mod 10 percent of update_every_ms`; the device key is its
-    /// text form, the thread id its 16 bytes. assumption (CHAT): the encoding of the two inputs is
-    /// this card's (HP-9).
+    /// text form, the thread id its 16 bytes. assumption: the encoding of the two inputs is
+    /// chosen here (HP-9).
     fn jitter(&self, thread: &[u8], every: u64) -> u64 {
         jitter(&self.me.device, thread, every)
     }
@@ -148,7 +148,7 @@ impl Seal {
     /// a thread off the current suite (with `follow_current`), on a retired suite, or written by
     /// another library moves to a new thread on the current suite, once every other member has a
     /// ticket for it. the members commit it by rank, all members together (HP-6).
-    /// assumption (CHAT): pending CHAT-ORDER (HP-1).
+    /// assumption: pending a decision on chat ordering (HP-1).
     fn rekey_due(&mut self, now: u64, effects: &mut Effects) {
         let current = self.options.current_suite.clone();
         if suite::creatable(&current).is_err() {

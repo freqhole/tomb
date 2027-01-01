@@ -16,7 +16,7 @@ use crate::{
 use super::{
     apply,
     content::{hex_id, id, pair_thread, ChatContent, Kind, Reply, CHAT_QUOTE_MAX},
-    friend_check,
+    friend_check, friend_or_waiting,
     history::known_thread,
     records::{
         find_message, find_record, list_threads, load_out, load_thread, load_thread_row, put_out,
@@ -367,7 +367,7 @@ pub(super) async fn send(
             "this conversation is stale",
         ));
     }
-    friend_check(ctx, friend).await?;
+    friend_or_waiting(ctx, friend).await?;
     let pending = ctx
         .outbox_active(CHAT_OUTBOX)
         .await?
@@ -488,7 +488,11 @@ fn emit_status(ctx: &Context, thread: String, item: &OutboxItem, status: ChatMes
     ctx.changed();
 }
 
-async fn failed(ctx: &Context, item: &OutboxItem) -> Result<(), PeerError> {
+async fn failed(
+    ctx: &Context,
+    item: &OutboxItem,
+    status: ChatMessageStatus,
+) -> Result<(), PeerError> {
     let now = ctx.options.clock.now();
     let text = in_tx!(ctx, |tx| load_out(tx, &item.id).await)?
         .and_then(|(_, body)| body)
@@ -496,7 +500,6 @@ async fn failed(ctx: &Context, item: &OutboxItem) -> Result<(), PeerError> {
     if !text {
         return Ok(());
     }
-    let status = ChatMessageStatus::Failed;
     let thread = pair_thread(ctx.key(), &item.target)?;
     if retry_write!(ctx, |tx| update_status(
         tx,
@@ -527,7 +530,7 @@ pub(in crate::peer::core) fn watch(core: &PeerCore) {
         let task = Arc::clone(&ctx);
         ctx.tasks.lock().unwrap().spawn_on(
             async move {
-                if let Err(error) = failed(&task, &item).await {
+                if let Err(error) = failed(&task, &item, ChatMessageStatus::Failed).await {
                     task.finding("chat_status_failed", error);
                 }
             },
@@ -538,12 +541,49 @@ pub(in crate::peer::core) fn watch(core: &PeerCore) {
 
 pub(crate) struct ChatOutbox;
 
+/// a restored friend who has not confirmed this identity yet; chat to them only queues.
+pub(super) async fn waiting_friend(ctx: &Context, friend: &PeerKey) -> Result<bool, PeerError> {
+    #[cfg(feature = "backup")]
+    return Ok(ctx.waiting_people().await?.friends.contains(friend));
+    #[cfg(not(feature = "backup"))]
+    {
+        let _ = (ctx, friend);
+        Ok(false)
+    }
+}
+
+/// cancels what was queued for a waiting friend who dropped; each text shows as not sent.
+#[cfg(feature = "backup")]
+pub(in crate::peer::core) async fn discard_queued(
+    ctx: &Context,
+    peer: &PeerKey,
+) -> Result<(), PeerError> {
+    let Some(ctx) = ctx.weak.upgrade() else {
+        return Ok(());
+    };
+    for item in ctx.outbox_active(CHAT_OUTBOX).await? {
+        if &item.target != peer {
+            continue;
+        }
+        ctx.outbox_cancel_matching(&item.id, CHAT_OUTBOX, peer)
+            .await?;
+        failed(&ctx, &item, ChatMessageStatus::Discarded).await?;
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl OutboxHandler for ChatOutbox {
     async fn send(&self, ctx: &Context, item: &OutboxItem) -> OutboxDelivery {
         let Some(chat) = ctx.options.chat.as_ref() else {
             return OutboxDelivery::Retry("chat has no seal".into());
         };
+        // nothing reaches the wire, not even a seal sync, until a restored friend confirms.
+        match waiting_friend(ctx, &item.target).await {
+            Ok(false) => {}
+            Ok(true) => return OutboxDelivery::Retry("waiting for confirmation".into()),
+            Err(error) => return OutboxDelivery::Retry(error.to_string()),
+        }
         #[cfg(feature = "seal")]
         crate::peer::core::sealed::sync(ctx, &item.target).await;
         match carry(ctx, chat, item).await {

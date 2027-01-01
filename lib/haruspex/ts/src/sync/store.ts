@@ -428,6 +428,10 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
       [record.id, chatReadFields.parse({ upTo: record.upTo }).upTo]))),
     chatMutes: () => transact(async (tx) => new Map((await opaqueRows(tx, "chat_mute")).map(({ record }) =>
       [record.id, chatMuteFields.parse({ muted: record.muted }).muted]))),
+    chatClearAt: (thread: string) => transact(async (tx) => {
+      const row = await readFieldRecord(tx, "chat_clear", thread);
+      return row?.kind === "chat_clear" && typeof row.record.at === "number" ? row.record.at : undefined;
+    }),
     backupMaintenance: () => transact(async (tx) => {
       const row = await tx.loadOpaque("backup_maintenance", RecordIdSchema.parse("backup_maintenance"), DEFAULT_RECORD_LIMITS);
       const parsed = row && backupMaintenanceValue.safeParse(row.value);

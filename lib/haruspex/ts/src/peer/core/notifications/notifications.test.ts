@@ -208,7 +208,7 @@ it("keeps an expired outbox failure visible without offering a retry", async () 
   try {
     const { id, afterMs } = fixture.outboxExpiry;
     const send = vi.fn(() => ({ status: "retry", reason: "unreachable" }) as const);
-    nancy.registerOutboxKind("fixture", { send, schedule: [afterMs * 2] });
+    nancy.registerOutboxKind("fixture", { send, schedule: { steps: [afterMs * 2], phases: [], then: afterMs * 2 } });
     await nancy.outbox.enqueue({ id, kind: "fixture", target: sluggo.key, payloadRef: "payload", expiresAt: clock.now() + afterMs });
     clock.advance(afterMs);
     await settleScenario(env);

@@ -1,0 +1,38 @@
+{
+  "name": "erase-device-keeps-copies",
+  "cast": ["nancy", "nancy.phone", "rollo", "fritzi"],
+  "peers": {
+    "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "nancy.phone": { "identity": "nancy", "device": "phone" },
+    "fritzi": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "rollo": { "resourcePolicies": { "garden": { "v": 1, "knock": "friends", "memberInvites": false } } }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "do": "knock", "args": { "to": "rollo", "app": "garden", "scope": { "kind": "resource", "resourceId": "garden" } } },
+    { "settle": true },
+    { "peer": "rollo", "do": "answerKnock", "args": { "app": "garden", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "advance": "1m" },
+    { "peer": "nancy", "do": "setBackupCopy", "args": { "app": "garden", "on": true } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "backup": { "recoveryCodeStale": false, "copies": [{ "app": "garden", "hub": "rollo", "state": "saved", "savedAt": 1700000060000 }] } } },
+    { "advance": "1m" },
+    { "peer": "nancy", "do": "eraseDevice", "args": { "report": {
+      "notified": { "nancy.phone": ["device", "sent"], "rollo": ["relay", "sent"] },
+      "backup": {}, "progress": 2, "wiped": true
+    } } },
+    { "settle": true },
+    { "peer": "rollo", "expect": { "deviceSets": { "nancy": { "active": ["nancy.phone"], "removed": ["nancy"] } } } },
+    { "peer": "fritzi", "do": "findBackupCopy", "args": { "codeFrom": "nancy" } },
+    { "peer": "fritzi", "expect": { "backup": { "found": { "hub": "rollo", "identity": "nancy" } } } },
+    { "peer": "nancy.phone", "expect": { "backup": { "recoveryCodeStale": true, "copies": [{ "app": "garden", "hub": "rollo", "state": "saved", "savedAt": 1700000060000 }] } } },
+    { "peer": "nancy.phone", "do": "setProfile", "args": { "patch": { "name": "nancy updated" } } },
+    { "advance": "1h" },
+    { "peer": "nancy.phone", "do": "refreshBackupCopies" },
+    { "peer": "nancy.phone", "expect": { "backup": { "copies": [{ "app": "garden", "hub": "rollo", "state": "saved", "savedAt": 1700003720000 }] } } }
+  ]
+}

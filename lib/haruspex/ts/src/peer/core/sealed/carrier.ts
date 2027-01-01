@@ -1,5 +1,5 @@
 // the carrier a peer's sealed items leave by when the host gives none: straight to the device when
-// it answers and agrees on the ticket exchange, else handed to the peer's relays (plan 2.8).
+// it answers and agrees on the ticket exchange, else handed to the peer's relays.
 
 import { fromBase64url } from "../../../identity/foundation/base64url.js";
 import { logger } from "../../../log.js";

@@ -1,8 +1,9 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    future::poll_fn,
+    future::{poll_fn, Future},
     io,
-    sync::{Arc, Mutex, Weak},
+    sync::{mpsc::RecvTimeoutError, Arc, Mutex, Weak},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -117,8 +118,27 @@ impl LoopbackNetwork {
     }
 
     /// waits for inbound handlers, including those started by other handlers. call serially;
-    /// a reader waiting for end of stream must finish or be closed before settling.
+    /// a reader waiting for end of stream must finish or be closed before settling. fails after
+    /// `SETTLE_LIMIT` of wall time, naming the handler tasks still running.
     pub async fn settle(&self) -> io::Result<()> {
+        within_wall_time(SETTLE_LIMIT, self.settle_tasks())
+            .await
+            .unwrap_or_else(|| {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!(
+                        "loopback settle exceeded {SETTLE_LIMIT:?}; {} handler tasks unfinished",
+                        self.pending_tasks()
+                    ),
+                ))
+            })
+    }
+
+    pub(super) fn pending_tasks(&self) -> usize {
+        self.0.lock().unwrap().tasks.len()
+    }
+
+    pub(super) async fn settle_tasks(&self) -> io::Result<()> {
         let mut failures = Vec::new();
         while let Some(result) = poll_fn(|cx| self.0.lock().unwrap().tasks.poll_join_next(cx)).await
         {
@@ -140,6 +160,27 @@ impl LoopbackNetwork {
                     .join("; ")
             ))),
         }
+    }
+}
+
+/// how long one settle may take; every passing scenario settles in well under a second, so
+/// reaching this means a handler waits for a reply that never comes.
+pub(super) const SETTLE_LIMIT: Duration = Duration::from_secs(20);
+
+/// `None` once `limit` of wall time passed. a thread measures it because test worlds may pause
+/// tokio time, which would make a tokio timer fire as soon as the runtime sits idle.
+pub(super) async fn within_wall_time<F: Future>(limit: Duration, future: F) -> Option<F::Output> {
+    let (expire, expired) = tokio::sync::oneshot::channel::<()>();
+    let (_finished, finish) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        if finish.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+            let _ = expire.send(());
+        }
+    });
+    tokio::select! {
+        biased;
+        output = future => Some(output),
+        _ = expired => None,
     }
 }
 

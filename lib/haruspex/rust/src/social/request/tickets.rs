@@ -1,4 +1,4 @@
-//! seal ticket bundles on friend messages (plan 2.3, contracts 3.4): which tickets ride inline
+//! seal ticket bundles on friend messages (contracts 3.4): which tickets ride inline
 //! within a carrier's cap, and the carrier check on receipt. the bundles stay opaque json here
 //! (only the seal manager parses a ticket), so a build without the `seal` feature carries them
 //! unchanged. the twin of ts `social/request/tickets.ts`.
@@ -40,7 +40,7 @@ fn serialized_len(bundles: &[Value]) -> usize {
 /// current suite first (when given), then the other suites in order of first appearance; within
 /// a suite one ticket per device before any device gets a second, normal tickets before the last
 /// resort. a bundle with no ticket inlined is left out, the rest follows by the direct exchange.
-/// assumption (CHAT): normal before last resort within a device's suite (contracts 3.4 leaves
+/// assumption: normal before last resort within a device's suite (contracts 3.4 leaves
 /// the order open; the receiver uses a last resort only when the others are gone).
 pub fn inline_tickets(bundles: &[Value], current_suite: Option<&str>, room: usize) -> Vec<Value> {
     let carried: Vec<(&Value, &Vec<Value>)> = bundles

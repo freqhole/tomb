@@ -6,6 +6,8 @@ const sealAppearance = {
   classical: { icon: "lock", tone: "accent", blocked: false },
   waiting: { icon: "clock", tone: "warning", blocked: false },
   "catching-up": { icon: "clock", tone: "warning", blocked: false },
+  // a restored friend who has not confirmed yet: messages queue here until they do.
+  confirming: { icon: "clock", tone: "neutral", blocked: false },
   "state-unreported": { icon: "question", tone: "neutral", blocked: false },
   checking: { icon: "clock", tone: "neutral", blocked: true },
   unavailable: { icon: "blocked", tone: "danger", blocked: true },

@@ -10,6 +10,8 @@ const LEAVE_REQUEST: &str = "haruspex:app-leave-request";
 const LEAVE_REPLY: &str = "haruspex:app-leave-reply";
 const ACCESS_REQUEST: &str = "haruspex:app-access-request";
 const ACCESS_REPLY: &str = "haruspex:app-access-reply";
+const FRIEND_STATUS_REQUEST: &str = "haruspex:friend-status-request";
+const FRIEND_STATUS_REPLY: &str = "haruspex:friend-status-reply";
 pub(crate) const VERSION: u8 = 1;
 pub(crate) const MAX_APP_ID_CHARS: usize = 256;
 const MAX_REQUEST_ID_CHARS: usize = 128;
@@ -43,6 +45,14 @@ pub(crate) enum MembershipMessage {
         app: String,
         has_access: bool,
     },
+    #[serde(rename = "haruspex:friend-status-request")]
+    FriendStatusRequest { v: u8, request_id: String },
+    #[serde(rename = "haruspex:friend-status-reply")]
+    FriendStatusReply {
+        v: u8,
+        request_id: String,
+        still_friends: bool,
+    },
 }
 
 impl RegisteredKind for MembershipMessage {
@@ -52,6 +62,8 @@ impl RegisteredKind for MembershipMessage {
             Self::LeaveReply { .. } => LEAVE_REPLY,
             Self::AccessRequest { .. } => ACCESS_REQUEST,
             Self::AccessReply { .. } => ACCESS_REPLY,
+            Self::FriendStatusRequest { .. } => FRIEND_STATUS_REQUEST,
+            Self::FriendStatusReply { .. } => FRIEND_STATUS_REPLY,
         }
     }
 
@@ -61,7 +73,7 @@ impl RegisteredKind for MembershipMessage {
 }
 
 impl MembershipMessage {
-    pub(crate) fn route(&self) -> (&str, &str) {
+    pub(crate) fn route(&self) -> (&str, Option<&str>) {
         match self {
             Self::LeaveRequest {
                 request_id, app, ..
@@ -74,7 +86,9 @@ impl MembershipMessage {
             }
             | Self::AccessReply {
                 request_id, app, ..
-            } => (request_id, app),
+            } => (request_id, Some(app.as_str())),
+            Self::FriendStatusRequest { request_id, .. }
+            | Self::FriendStatusReply { request_id, .. } => (request_id, None),
         }
     }
 
@@ -83,14 +97,15 @@ impl MembershipMessage {
             Self::LeaveRequest { v, .. }
             | Self::LeaveReply { v, .. }
             | Self::AccessRequest { v, .. }
-            | Self::AccessReply { v, .. } => *v,
+            | Self::AccessReply { v, .. }
+            | Self::FriendStatusRequest { v, .. }
+            | Self::FriendStatusReply { v, .. } => *v,
         };
         let (id, app) = self.route();
         if v != VERSION
             || id.is_empty()
             || id.chars().count() > MAX_REQUEST_ID_CHARS
-            || app.is_empty()
-            || app.chars().count() > MAX_APP_ID_CHARS
+            || app.is_some_and(|app| app.is_empty() || app.chars().count() > MAX_APP_ID_CHARS)
         {
             return Err(serde::de::Error::custom("invalid app membership frame"));
         }
@@ -114,6 +129,8 @@ pub(crate) const KINDS: &[KindEntry<MembershipMessage>] = &[
     KindEntry::haruspex(LEAVE_REPLY, false, VERSION, decode, encode),
     KindEntry::haruspex(ACCESS_REQUEST, true, VERSION, decode, encode),
     KindEntry::haruspex(ACCESS_REPLY, false, VERSION, decode, encode),
+    KindEntry::haruspex(FRIEND_STATUS_REQUEST, true, VERSION, decode, encode),
+    KindEntry::haruspex(FRIEND_STATUS_REPLY, false, VERSION, decode, encode),
 ];
 
 fn schema(kind: &str, reply: Option<&str>) -> String {
@@ -139,6 +156,8 @@ struct AppLeaveRequestWire;
 struct AppLeaveReplyWire;
 struct AppAccessRequestWire;
 struct AppAccessReplyWire;
+struct FriendStatusRequestWire;
+struct FriendStatusReplyWire;
 
 impl ZodSchema for AppLeaveRequestWire {
     fn zod_schema() -> String {
@@ -164,11 +183,46 @@ impl ZodSchema for AppAccessReplyWire {
     }
 }
 
+impl ZodSchema for FriendStatusRequestWire {
+    fn zod_schema() -> String {
+        let tag = zod_literal(FRIEND_STATUS_REQUEST);
+        let version = format!("z.literal({VERSION})");
+        let id = format!(
+            "z.string().refine(s => [...s].length >= 1 && [...s].length <= {MAX_REQUEST_ID_CHARS})"
+        );
+        let fields = [
+            ("type", tag.as_str()),
+            ("v", version.as_str()),
+            ("requestId", id.as_str()),
+        ];
+        format!("{}.strict()", zod_object(&fields))
+    }
+}
+
+impl ZodSchema for FriendStatusReplyWire {
+    fn zod_schema() -> String {
+        let tag = zod_literal(FRIEND_STATUS_REPLY);
+        let version = format!("z.literal({VERSION})");
+        let id = format!(
+            "z.string().refine(s => [...s].length >= 1 && [...s].length <= {MAX_REQUEST_ID_CHARS})"
+        );
+        let fields = [
+            ("type", tag.as_str()),
+            ("v", version.as_str()),
+            ("requestId", id.as_str()),
+            ("stillFriends", "z.boolean()"),
+        ];
+        format!("{}.strict()", zod_object(&fields))
+    }
+}
+
 pub(crate) fn register_types(generator: &mut ZodGenerator) {
     generator.add_schema::<AppAccessReplyWire>("AppAccessReply");
     generator.add_schema::<AppAccessRequestWire>("AppAccessRequest");
     generator.add_schema::<AppLeaveReplyWire>("AppLeaveReply");
     generator.add_schema::<AppLeaveRequestWire>("AppLeaveRequest");
+    generator.add_schema::<FriendStatusReplyWire>("FriendStatusReply");
+    generator.add_schema::<FriendStatusRequestWire>("FriendStatusRequest");
 }
 
 #[cfg(test)]

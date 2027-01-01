@@ -49,11 +49,23 @@ pub trait RelayOriginVerifier: Send + Sync {
 pub struct RelayDelivery<'a> {
     pub target: PeerKey,
     pub evidence: &'a [u8],
+    /// the holder is a relay hub the local owner has a role on and pulled itself, so it may
+    /// hand over a signed first request or its answer without being a friend.
+    pub used_hub: bool,
 }
 
 impl<'a> RelayDelivery<'a> {
     pub fn new(target: PeerKey, evidence: &'a [u8]) -> Self {
-        Self { target, evidence }
+        Self {
+            target,
+            evidence,
+            used_hub: false,
+        }
+    }
+
+    pub fn from_used_hub(mut self, used_hub: bool) -> Self {
+        self.used_hub = used_hub;
+        self
     }
 }
 
@@ -263,14 +275,17 @@ impl<'a> SocialRelayEngine<'a> {
         }) {
             return Err(invalid("peer", "blocked peer"));
         }
-        if !snapshot.edges.iter().any(|edge| {
-            edge.deleted_at.is_none()
-                && edge.peer_key.as_ref() == Some(immediate_sender)
-                && matches!(
-                    edge.status,
-                    crate::friend::FriendStatus::Accepted | crate::friend::FriendStatus::Allowed
-                )
-        }) {
+        if !delivery.used_hub
+            && !snapshot.edges.iter().any(|edge| {
+                edge.deleted_at.is_none()
+                    && edge.peer_key.as_ref() == Some(immediate_sender)
+                    && matches!(
+                        edge.status,
+                        crate::friend::FriendStatus::Accepted
+                            | crate::friend::FriendStatus::Allowed
+                    )
+            })
+        {
             return Err(invalid("sender", "relay sender is not an accepted friend"));
         }
         let binding = RelayOriginBinding {

@@ -1,4 +1,4 @@
-// seal ticket bundles on friend messages (plan 2.3, contracts 3.4): which tickets ride inline
+// seal ticket bundles on friend messages (contracts 3.4): which tickets ride inline
 // within a carrier's cap, and the carrier check on receipt. the bundles stay opaque json here
 // (only the seal manager parses a ticket). the twin of rust `social/request/tickets.rs`, pinned
 // to it by fixtures/protocol/seal-tickets/messages.json.

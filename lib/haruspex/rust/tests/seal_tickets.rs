@@ -1,4 +1,4 @@
-//! the shared `ticket-exchange-on-connect` scenario (plan 2.3): seal ticket bundles inlined in a
+//! the shared `ticket-exchange-on-connect` scenario: seal ticket bundles inlined in a
 //! friend request and sent by the `haruspex:seal-tickets` exchange, checked by the carrier check
 //! and the seal manager. a device's tick publishes only its shared bundle (the last resort); the
 //! bundles a step carries are issued to the receiving device. ts runs the same json in

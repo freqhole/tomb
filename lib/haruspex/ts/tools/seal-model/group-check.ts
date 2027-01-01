@@ -1,4 +1,4 @@
-// exhaustive and random checker for the group log rules (GROUP-LOG-SPEC). not production code.
+// exhaustive and random checker for the group log rules. not production code.
 // every case is a fixed start (a founder and three people in some roles) followed by up to
 // --ops=N operations that each build on any earlier point, so every concurrency and every
 // backdated op among them is covered. --random=N adds N random longer histories.

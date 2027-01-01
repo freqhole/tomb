@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onMount, Show, useContext } from "solid-js";
 import type { PeerKey } from "../../../identity/foundation/index.js";
+import type { PersonView } from "../../../panel/view-models/add-friend.js";
 import type { FriendAction, FriendListViewModel, FriendView } from "../../../panel/view-models/friend-list.js";
 import { friendDetailView } from "../../../panel/view-models/friend-detail.js";
 import type { OutgoingFriendRequestView } from "../../../panel/view-models/friend-requests.js";
@@ -68,6 +69,8 @@ export function FriendsTab(props: {
   onOpenApp?: (id: string) => void;
   /** sent requests not answered yet, listed as pending rows until they become friends. */
   pending?: readonly OutgoingFriendRequestView[];
+  /** restored friends still waiting to confirm; a row opens a chat that queues until they do. */
+  waiting?: readonly PersonView[];
   /** retries a queued request through the outbox. */
   resend?: (outboxId: string) => Promise<boolean>;
 }) {
@@ -264,7 +267,9 @@ export function FriendsTab(props: {
     }
     setOpened(id);
     const activate = props.rows?.openFriend ?? ((_friend, profile) => profile());
-    activate(() => friends().find(friend => friend.person.id === id), () => openProfile(id), () => sharedGroups().get(id));
+    const waiting = props.waiting?.find(person => person.id === id);
+    activate(() => friends().find(friend => friend.person.id === id) ?? (waiting && { person: waiting, presence: "unknown" }),
+      () => openProfile(id), () => sharedGroups().get(id));
   };
   const actions = (groups?: Parameters<GroupPanelProps["children"]>[0]) =>
     <Menu label={t("friends-add-actions")} icon="plus" variant="primary" tourId="friend-actions" disabled={props.busy}
@@ -303,6 +308,7 @@ export function FriendsTab(props: {
           props.onOpenApp?.(app.id ?? app.app);
         }}
         pending={props.pending} selectedPendingId={pendingShown() || !layout?.wide() ? pendingId() : undefined}
+        waiting={props.waiting}
         onOpenPending={openPendingRow}
         selectedId={layout?.wide() ? props.activeFriend ?? (layout.active?.() ? opened() : undefined) : opened()} groupsOf={id => sharedGroups().get(id)}
         presentation={props.rows} onOpenProfile={openProfile} onOpen={openFriendRow}

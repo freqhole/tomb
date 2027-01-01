@@ -339,7 +339,7 @@ impl Seal {
             .any(|known| known.device == device)
     }
 
-    /// D9: the live thread with the friend with the smallest id.
+    /// the live thread with the friend with the smallest id.
     fn primary(&self, peer: &str) -> Option<String> {
         self.book
             .threads
@@ -357,7 +357,7 @@ impl Seal {
             .cloned()
     }
 
-    /// 16 bytes from the injected source (D10).
+    /// 16 bytes from the injected source.
     fn random16(&mut self) -> Result<[u8; 16], SealError> {
         match self.rng {
             SealRng::Provider => self.device.random16(),

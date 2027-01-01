@@ -4,6 +4,7 @@
 import { AVATAR_FEATURES, AVATAR_MESSAGE_KINDS, type AvatarHello, type AvatarMessage } from "../../../avatar/messages.js";
 import { DEVICE_OPS_FEATURE, DEVICE_OPS_KINDS, DEVICE_OPS_VERSION, type DeviceOpsMessage } from "../../../devices/messages.js";
 import { isBarred } from "../../../devices/resolve.js";
+import { MAX_FRIEND_AUTHORITY } from "../../../devices/schema.js";
 import type { PeerKey } from "../../../identity/index.js";
 import {
   decodeWithRegistry, encodeMessageWithRegistry, FrameTooLargeError, MAX_FRAME_BYTES,
@@ -18,6 +19,7 @@ import type { UnixMillis } from "../../../social/core/primitives.js";
 import type { Stream } from "../../../transport/ports.js";
 import type { CoreContext, RelayExchange } from "../context.js";
 import { dialDevice, dialIdentity } from "../devices/dial.js";
+import { encodeOps } from "../devices/exchange.js";
 import { GROUP_FEATURES, GROUP_KINDS, type GroupMessage } from "../groups/wire.js";
 import { advertiseProfileRevision, observeProfileRevision } from "../profile/index.js";
 
@@ -28,6 +30,8 @@ export const RELAY_PULL_FEATURE = "relay-pull";
 export const RELAY_APP_INFO_FEATURE = "relay-app-info";
 /** with relay-pull: pull only the sealed admission copies held for the dialling key, silently. */
 export const RELAY_ADMISSION_FEATURE = "relay-admission";
+/** the hello feature a hub carries when it dials to deliver held friend statements. */
+export const RELAY_DELIVER_FEATURE = "relay-deliver";
 export const PULL_TIMEOUT_MS = 10_000;
 
 interface Session extends RelayExchange {
@@ -59,7 +63,7 @@ export function isRelayMessage(message: WireMessage): message is RelayMessage {
 }
 
 export async function hello(ctx: CoreContext, type: AvatarHello["type"], device: PeerKey,
-  { pull = false, profileOnly = false, relayAppInfo = false, admission = false } = {}): Promise<AvatarHello> {
+  { pull = false, profileOnly = false, relayAppInfo = false, admission = false, deliver = false } = {}): Promise<AvatarHello> {
   const features = {
     ...ctx.relay.features,
     ...AVATAR_FEATURES,
@@ -69,6 +73,7 @@ export async function hello(ctx: CoreContext, type: AvatarHello["type"], device:
     ...(pull && { [RELAY_PULL_FEATURE]: 1 }),
     ...(relayAppInfo && { [RELAY_APP_INFO_FEATURE]: 1 }),
     ...(admission && { [RELAY_ADMISSION_FEATURE]: 1, [RELAY_ITEMS_FEATURE]: RELAY_ITEMS_VERSION }),
+    ...(deliver && { [RELAY_DELIVER_FEATURE]: 1, [RELAY_ITEMS_FEATURE]: RELAY_ITEMS_VERSION }),
   };
   const { agent } = ctx.versions;
   const [profile, avatar] = await Promise.all([advertiseProfileRevision(ctx, device), ctx.avatars.advertisement(device)]);
@@ -100,14 +105,19 @@ export async function openSession(
   to: PeerKey,
   options: {
     pulls?: Set<() => void>; device?: PeerKey; relayAppInfo?: boolean; refreshApps?: boolean; admission?: boolean;
+    /** a hub delivering held friend statements: the target must echo relay-deliver. */
+    deliver?: boolean;
   } = {},
 ): Promise<Session | "unreachable" | "silent"> {
-  const { pulls, device: explicitDevice, relayAppInfo = false, refreshApps = true, admission = false } = options;
+  const {
+    pulls, device: explicitDevice, relayAppInfo = false, refreshApps = true, admission = false, deliver = false,
+  } = options;
   const dialed = explicitDevice === undefined ? await dialIdentity(ctx, to)
     : { device: explicitDevice, stream: await dialDevice(ctx, to, explicitDevice) };
   if (!dialed?.stream) return "unreachable";
   const { stream, device } = dialed;
-  const timeout = pulls && ctx.clock.schedule((ctx.clock.now() + PULL_TIMEOUT_MS) as UnixMillis, () => close());
+  const timeout = pulls || deliver
+    ? ctx.clock.schedule((ctx.clock.now() + PULL_TIMEOUT_MS) as UnixMillis, () => close()) : undefined;
   pulls?.add(close);
   function close() {
     timeout?.();
@@ -124,9 +134,16 @@ export async function openSession(
   const next = async () => (await incoming.next()).value as WireMessage | undefined;
   let version: number | undefined;
   try {
-    if (ctx.deviceExchange) await ctx.deviceExchange.announce(to, device, stream);
+    if (ctx.deviceExchange && !deliver) await ctx.deviceExchange.announce(to, device, stream);
+    // a linked device carries its signed history to a hub that holds none of it, so the hub can
+    // serve what it holds for the person. nothing is registered there.
+    if (pulls !== undefined && !admission && ctx.options.transport.self !== ctx.key &&
+        (await ctx.devices?.resolve(device))?.kind !== "friend") {
+      const ops = (await ctx.devices?.ownHistory())?.ops;
+      if (ops?.length && ops.length <= MAX_FRIEND_AUTHORITY) await stream.send(encodeOps(ctx.key, [...ops]));
+    }
     await stream.send(encodeWire(await hello(ctx, "hello", device, {
-      pull: pulls !== undefined, relayAppInfo, profileOnly: true, admission,
+      pull: pulls !== undefined, relayAppInfo, profileOnly: true, admission, deliver,
     })));
     const answer = await next();
     if (answer?.type === "hello-ok") {
@@ -134,8 +151,10 @@ export async function openSession(
       ctx.track(observeProfileRevision(ctx, device, answer.capabilities.profileRevision));
       ctx.track(ctx.avatars.observe(device, answer));
       // an applicant need not hold for anyone to hand its sealed request to a relay hub.
-      const local = admission ? { ...ctx.relay.features, [RELAY_ITEMS_FEATURE]: RELAY_ITEMS_VERSION } : ctx.relay.features;
+      const local = admission || deliver
+        ? { ...ctx.relay.features, [RELAY_ITEMS_FEATURE]: RELAY_ITEMS_VERSION } : ctx.relay.features;
       version = negotiate(local, answer.capabilities.features).supports(RELAY_ITEMS_FEATURE);
+      if (deliver && answer.capabilities.features?.[RELAY_DELIVER_FEATURE] !== 1) version = undefined;
     }
     if (answer?.type !== "hello-ok" || version === undefined) {
       close();

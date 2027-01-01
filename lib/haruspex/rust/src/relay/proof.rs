@@ -35,7 +35,7 @@ pub fn put_proof_bytes(
 }
 
 /// `locator` is the target's full wire text, `locator:<hex>`.
-// assumption (CHAT): contract 4.6 names `locator` without its form; the wire text keeps one
+// assumption: contract 4.6 names `locator` without its form; the wire text keeps one
 // spelling per locator, as the target does.
 pub fn retract_proof_bytes(relay: &str, locator: &str, seq: u64) -> Option<Vec<u8>> {
     canonical_json(&json!({

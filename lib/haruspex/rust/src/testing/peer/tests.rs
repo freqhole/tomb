@@ -144,6 +144,30 @@ fn clock_runs_due_timers_in_order_and_defers_newly_past_timers() {
     assert_eq!(clock.pending_count(), 0);
 }
 
+// paused tokio time would fire a tokio timer at once; the settle bound must count real time.
+#[tokio::test(start_paused = true)]
+async fn settle_bound_counts_wall_time_even_when_tokio_time_is_paused() {
+    use std::time::Duration;
+
+    use super::loopback::within_wall_time;
+
+    let (reply, replied) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        reply.send(()).unwrap();
+    });
+    assert!(within_wall_time(Duration::from_secs(5), replied)
+        .await
+        .is_some());
+    let started = std::time::Instant::now();
+    assert!(
+        within_wall_time(Duration::from_millis(50), std::future::pending::<()>())
+            .await
+            .is_none()
+    );
+    assert!(started.elapsed() >= Duration::from_millis(50));
+}
+
 #[tokio::test]
 async fn loopback_fans_out_ordered_frames_and_offline_closes_both_ends() {
     let network = LoopbackNetwork::default();

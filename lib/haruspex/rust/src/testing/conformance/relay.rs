@@ -82,6 +82,12 @@ enum Step {
         limit: usize,
         expect: Vec<Expected>,
     },
+    OfKinds {
+        #[serde(rename = "ofKinds")]
+        of_kinds: Vec<String>,
+        limit: usize,
+        expect: Vec<Expected>,
+    },
     Get {
         get: String,
         ids: Vec<String>,
@@ -158,6 +164,7 @@ struct FixtureItem {
     target: String,
     from: Option<String>,
     handed_by: String,
+    charged_to: Option<String>,
     expires_at: i64,
     received_at: i64,
 }
@@ -226,6 +233,7 @@ impl Names {
             "target": self.back[&item.target],
             "from": self.peer_name(&item.from),
             "handedBy": self.peer_name(&item.handed_by),
+            "chargedTo": item.charged_to.as_ref().map(|key| self.peer_name(key)),
             "expiresAt": item.expires_at.get(),
             "receivedAt": item.received_at.get(),
         })
@@ -257,6 +265,7 @@ impl Names {
             item.suite = suite.clone();
         }
         item.slot = put.slot.clone();
+        item.charged_to = put.charged_to.as_deref().map(|name| self.peer(name));
         item
     }
 }
@@ -603,6 +612,15 @@ async fn run_case(store: &dyn RelayStore, case: &Case, names: &Names) {
                     .for_target(&names.target(for_target), *limit)
                     .await
                     .unwrap();
+                names.compare(&held, expect, &at);
+            }
+            Step::OfKinds {
+                of_kinds,
+                limit,
+                expect,
+            } => {
+                let kinds: Vec<&str> = of_kinds.iter().map(String::as_str).collect();
+                let held = store.of_kinds(&kinds, *limit).await.unwrap();
                 names.compare(&held, expect, &at);
             }
             Step::Get { get, ids, expect } => {

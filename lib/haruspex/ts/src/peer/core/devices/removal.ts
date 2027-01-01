@@ -7,6 +7,7 @@ import type { CoreContext } from "../context.js";
 import { readJoinedApps } from "../joined-apps.js";
 import { OUTBOX_UNREACHABLE } from "../outbox.js";
 import { decodeWire } from "../relay/session.js";
+import { reconcilePeople } from "../backup/people.js";
 import { dialIdentity } from "./dial.js";
 import { isFriend } from "./directory.js";
 import { encodeOps, removalEvidence } from "./exchange.js";
@@ -54,7 +55,15 @@ export function registerRemovalOutbox(ctx: CoreContext) {
         for await (const frame of stream.frames()) {
           const ack = decodeWire(frame);
           if (ack?.type !== "haruspex:device-ops" || ack.identity !== ctx.key) break;
-          if (ack.ops.length === 1 && ack.ops[0].id === removal.id) return { status: "accepted" };
+          if (ack.ops.length === 1 && ack.ops[0].id === removal.id) {
+            // the unchanged echo verifies this device to the witness; only then ask it.
+            if (recovery) {
+              stream.close();
+              await reconcilePeople(ctx, target).catch(() =>
+                ctx.emergent("restore_people_check_failed", "could not ask a restored friend or app host", target));
+            }
+            return { status: "accepted" };
+          }
           // a refusal carries what defeats the recovery; replay decides, the witness isn't trusted.
           if (recovery && await ctx.devices?.learn(ctx.key, ack.ops)) {
             ctx.options.onChange?.();
@@ -97,12 +106,18 @@ export async function queueRemoval(ctx: CoreContext, removal: DeviceOp, targets?
 const ownRecovery = (ctx: CoreContext, ops: readonly DeviceOp[]) => ops.find(({ statement }) =>
   statement.kind === "recover_key" && statement.key === ctx.options.transport.self);
 
-/** after a restore, sends this device's recovery to the file's witnesses once. */
-export async function queueRecovery(ctx: CoreContext, fileOps: readonly DeviceOp[], witnesses: Iterable<PeerKey>) {
+/** this device's recovery, when the file's backup key signed it. */
+export async function fileRecovery(ctx: CoreContext, fileOps: readonly DeviceOp[]) {
   const own = await ctx.devices?.ownHistory();
   const recovery = own && ownRecovery(ctx, own.ops);
-  if (!recovery || !fileOps.some(({ statement }) => statement.kind === "add_backup_key" && statement.key === recovery.statement.by) ||
-      (await ctx.outbox.items(REMOVAL_OUTBOX)).some(({ payloadRef }) => payloadRef === recovery.id)) return;
+  return recovery && fileOps.some(({ statement }) => statement.kind === "add_backup_key" && statement.key === recovery.statement.by)
+    ? recovery : undefined;
+}
+
+/** after a restore, sends this device's recovery to the file's witnesses once. */
+export async function queueRecovery(ctx: CoreContext, fileOps: readonly DeviceOp[], witnesses: Iterable<PeerKey>) {
+  const recovery = await fileRecovery(ctx, fileOps);
+  if (!recovery || (await ctx.outbox.items(REMOVAL_OUTBOX)).some(({ payloadRef }) => payloadRef === recovery.id)) return;
   await queueRemoval(ctx, recovery, new Set([...witnesses].filter((peer) => peer !== ctx.key)));
 }
 

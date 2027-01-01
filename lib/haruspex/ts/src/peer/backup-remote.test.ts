@@ -3,36 +3,27 @@ import { castKey } from "../testing/peer/cast.js";
 import { createLoopbackChannel } from "../testing/peer/bridge-channel.js";
 import { createRemotePeer } from "./remote.js";
 
-describe("remote backup usage", () => {
-  it("preserves per-hub and per-dataset usage without inventing an allowance", async () => {
+describe("remote backup copies", () => {
+  it("preserves each app's copy as the bridge reports it", async () => {
     const hub = castKey("rollo");
+    const copies = {
+      copies: [{ app: "garden", hub, state: "saved", savedAt: 1200, reason: null }],
+      codeStale: false,
+    };
     const remote = createRemotePeer(createLoopbackChannel(({ method }) => ({
       ok: true,
-      value: method === "backup_usage" ? {
-        hubs: [{
-          hub, used: 1200, bundleCap: 4096,
-          datasets: [{ name: "friends", bytes: 400 }, { name: "profile", bytes: 800 }],
-        }],
-      } : null,
+      value: method === "backup_copies" ? copies : null,
     })));
 
-    expect(await remote.backup.usage()).toEqual({
-      ok: true,
-      value: {
-        hubs: [{
-          hub, used: 1200, bundleCap: 4096,
-          datasets: [{ name: "friends", bytes: 400 }, { name: "profile", bytes: 800 }],
-        }],
-      },
-    });
+    expect(await remote.backup.copies()).toEqual({ ok: true, value: copies });
   });
 
   it("rejects malformed peer keys in the bridge response", async () => {
     const remote = createRemotePeer(createLoopbackChannel(() => ({
       ok: true,
-      value: { hubs: [{ hub: "not-a-peer-key", used: 0, datasets: [] }] },
+      value: { copies: [{ app: "garden", hub: "not-a-peer-key", state: "off", savedAt: null, reason: null }], codeStale: false },
     })));
 
-    expect(await remote.backup.usage()).toMatchObject({ ok: false, reason: "failed" });
+    expect(await remote.backup.copies()).toMatchObject({ ok: false, reason: "failed" });
   });
 });

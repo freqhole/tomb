@@ -55,6 +55,7 @@ import { CHAT_CONTENT_TYPE, type PeerChat, type SealedThread, type ThreadSummary
 import { createChat, readThreads } from "./chat/service.js";
 import type { PeerBackup } from "../backup.js";
 import { createBackup } from "./backup/service.js";
+import { dropWaitingApp, reconcileWaitingPeople, waitingPeople, type WaitingPeople } from "./backup/people.js";
 import { announceErase, eraseRecipients, forgetRelays } from "./devices/erase.js";
 import type { OutboxChanged, OutboxCounts, OutboxKind, PeerOutbox } from "../outbox.js";
 import type { InboxCounts, PeerEvent, PeerInbox, PeerNotifications } from "../../inbox/read-model/contracts.js";
@@ -77,6 +78,8 @@ export interface CoreSnapshot extends Pick<CoreContextOptions, "identity"> {
   readonly avatars: Awaited<ReturnType<CoreContext["avatars"]["read"]>>;
   readonly groups: Awaited<ReturnType<CoreContext["groups"]["read"]>>;
   readonly chat: readonly ThreadSummary[];
+  /** restored friends and joined apps still waiting for their own confirmation; they grant nothing. */
+  readonly waiting?: WaitingPeople;
   /** whether the seal port is ready, loading, or configured off. */
   readonly sealStatus: "ready" | "loading" | "unavailable";
   /** each friend's sealed thread, when chat is configured. */
@@ -204,10 +207,11 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     connection = options.transport.status?.() ?? "online";
     const current = new CoreContext(settings, trace);
     ctx = current;
-    current.appAccess = createAppAccess(current);
+    current.appAccess = createAppAccess(current, (authority) => reconcileWaitingPeople(current, authority));
     current.avatars = createAvatarExchange(current, avatarStore);
     current.outbox = createOutbox({
-      store: current.store, clock: current.clock, limits: current.limits, track: (work) => current.track(work),
+      store: current.store, clock: current.clock, limits: current.limits, retry: settings.retry,
+      track: (work) => current.track(work),
       friend: async (tx, peer) =>
         isFriend(liveEdge(await tx.load(scopeFor(current.key, [peer], ["friend_edge"])), peer)?.status),
       changed(event) {
@@ -236,6 +240,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       end: (peer, remove, at) => chat.endConversation(current, peer, remove, at),
       line: (peer, text, at) => chat.friendshipLine(current, peer, text, at),
       clearUntil: (thread, until) => chat.clearUntil(current, thread, until),
+      discard: (peer) => chat.discardQueued(current, peer),
     };
     current.groups = createGroups(current);
     current.knocksAccess = createKnocks(current);
@@ -463,6 +468,8 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
       removeJoinedApp: (authority, app) => enqueue(async () => {
         try {
           await ready;
+          // a restored app still waiting for its host is dropped for good instead.
+          await dropWaitingApp(ctx, authority as PeerKey, app);
           if (await writeJoinedApp(ctx, authority, app, false)) ctx.options.onChange?.();
           return { ok: true };
         } catch {
@@ -559,6 +566,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
         },
         groups: await current.groups.read(), groupAvatars: await current.avatars.readGroups(),
         chat: await readThreads(current),
+        waiting: await waitingPeople(current.store),
         sealStatus: options.chat?.seal.status?.() ?? "unavailable",
         sealed: await current.options.chat?.seal.threads?.() ?? [],
         outbox: await current.outbox.counts(),
@@ -631,7 +639,7 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
           // before the removal: a relay hub that learns of it, from here or from a sibling, no
           // longer serves this device, so the forgets and the backup retract go first.
           const forgotten = await forgetRelays(current, targets);
-          const retracted = await backup.retractForErase(current).catch((error: unknown) => {
+          const retracted = await backup.retractForErase(current, action === "destroyIdentity").catch((error: unknown) => {
             current.emergent("backup_retract_failed", String(error));
             return [];
           });

@@ -13,6 +13,7 @@ export interface MiddenStreamLike {
   /** resolves to null when the peer finished the stream cleanly. */
   read_message(): Promise<Uint8Array | null>;
   close(): void;
+  close_stale?(): void;
 }
 
 /** the part of a midden `MiddenNode` this wrapper uses. */
@@ -60,6 +61,7 @@ export interface MiddenStream {
   receive(): Promise<Uint8Array | null>;
   /** closes the stream; idempotent. later `send` and `receive` reject with code `closed`. */
   close(): void;
+  closeStale(): void;
 }
 
 function errorMessage(error: unknown): string {
@@ -75,9 +77,19 @@ function wrapStream(stream: MiddenStreamLike, options?: MiddenStreamOptions): Mi
   const peerNodeId = stream.peer_node_id();
   const alpn = stream.alpn();
   let closed = false;
-  let underlyingClosed = false;
   let sendChain: Promise<void> = Promise.resolve();
   let receiveChain: Promise<void> = Promise.resolve();
+
+  function close(stale = false) {
+    if (closed) return;
+    closed = true;
+    try {
+      if (stale && stream.close_stale) stream.close_stale();
+      else stream.close();
+    } catch {
+      // closing is best-effort
+    }
+  }
 
   return {
     peerNodeId,
@@ -121,16 +133,8 @@ function wrapStream(stream: MiddenStreamLike, options?: MiddenStreamOptions): Mi
       receiveChain = operation.then(() => undefined, () => undefined);
       return operation;
     },
-    close() {
-      closed = true;
-      if (underlyingClosed) return;
-      underlyingClosed = true;
-      try {
-        stream.close();
-      } catch {
-        // closing is best-effort
-      }
-    },
+    close: () => close(),
+    closeStale: () => close(true),
   };
 }
 

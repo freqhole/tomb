@@ -1,4 +1,4 @@
-// reference model of the device authority rule v1 (AUTH-DESIGN). not production code, not exported.
+// reference model of the device authority rule v1. not production code, not exported.
 // ops are abstract (no crypto): the model decides which ops count and what each key's status is.
 //
 // everything is defined by induction over the causal order. the only global notion is concurrency (neither op is

@@ -181,6 +181,7 @@ export function ChatComposer(props: ChatComposerProps) {
       <div role="status" class="hx-chat-composer__status">
         <Show when={sending()}>{t("chat-sending")}</Show>
         <Show when={offline()}>{t("chat-offline")}</Show>
+        <Show when={props.sealStatus === "confirming"}>{t("chat-confirming-note")}</Show>
       </div>
     </form>
   );

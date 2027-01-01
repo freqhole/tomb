@@ -1,7 +1,9 @@
 // the relay's side: holding a put under its kind's registry row, and answering get, list, retract,
 // purge, forget and info. a friend statement is verified before it is stored and its author and
 // deadline come from the signed statement. a write-key kind (backup slots) is held under a signed
-// proof and the storing identity's live role on at least one hosted app.
+// proof and the storing identity's live role on at least one hosted app. a linked device with no
+// role of its own is held under its person's role and caps, through this hub's held signed device
+// history.
 
 import { base64url, fromBase64url } from "../../../identity/foundation/base64url.js";
 import { parsePeerKey, verifySignature, type PeerKey } from "../../../identity/index.js";
@@ -39,6 +41,11 @@ const REQUESTS = new Set([
 export const isRelayRequest = (message: { readonly type: string }): message is RelayRequest => REQUESTS.has(message.type);
 
 const friendKind = (kind: string) => kind === FRIEND_REQUEST_KIND || kind === FRIEND_OUTCOME_KIND;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** how long a friend statement is held when its target has a role on this hub. */
+export const FRIEND_HOLD_MEMBER_MS = 30 * DAY_MS;
+/** how long a friend statement is held when its target has no role on this hub. */
+export const FRIEND_HOLD_STRANGER_MS = 7 * DAY_MS;
 const isLocator = (target: RelayTarget) => target.startsWith("locator:");
 
 /** the most a `relay-limits` number may carry. */
@@ -124,7 +131,7 @@ async function appRole(
  * the highest live role `person` has across the hosted apps that still hold, for puts that name
  * no app (backups) and the info reply. the twin of rust `best_role`.
  */
-async function bestRole(ctx: CoreContext, config: Config, person: PeerKey): Promise<FreqholeRole | undefined> {
+export async function bestRole(ctx: CoreContext, config: Config, person: PeerKey): Promise<FreqholeRole | undefined> {
   let best: FreqholeRole | undefined;
   for (const app of config.hostedApps ?? []) {
     const found = await appRole(ctx, app, person);
@@ -133,6 +140,32 @@ async function bestRole(ctx: CoreContext, config: Config, person: PeerKey): Prom
     }
   }
   return best;
+}
+
+/**
+ * the role a put is held under and the person it is charged to. the handing key's own role comes
+ * first; a key with none that this hub's held signed device history shows as an active device of
+ * another person is held under that person's live role and caps, the same check a pull
+ * makes. a removed, suspended or unplaceable device stays `not_a_member`. the twin of
+ * rust `put_role`.
+ */
+async function putRole(
+  ctx: CoreContext, config: Config, from: PeerKey, app: string | undefined,
+): Promise<{ readonly role: FreqholeRole; readonly person: PeerKey } | { readonly refused: Reason }> {
+  const roleFor = async (person: PeerKey) => {
+    if (app !== undefined) return await appRole(ctx, app, person);
+    const role = await bestRole(ctx, config, person);
+    return role === undefined ? { refused: "not_a_member" as const } : { role };
+  };
+  const own = await roleFor(from);
+  if ("role" in own) return { role: own.role, person: from };
+  const directory = ctx.devices;
+  if (own.refused !== "not_a_member" || directory === undefined || !(config.hostedApps ?? []).length) return own;
+  if ((await directory.resolve(from)).kind !== "unknown") return own;
+  const device = await directory.resolve(from, true);
+  if (device.kind !== "friend" || device.identity === from) return own;
+  const found = await roleFor(device.identity);
+  return "role" in found ? { role: found.role, person: device.identity } : found;
 }
 
 /**
@@ -216,30 +249,52 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
   }
   const writeKey = row.handOver === "write_key_on_hub";
   const hub = hubPolicy(config.hub);
+  let member: Promise<boolean> | undefined;
+  const targetMember = () => member ??= friend && !isLocator(target)
+    ? bestRole(ctx, config, target as PeerKey).then(found => found !== undefined)
+    : Promise.resolve(false);
   // a write-key kind (backup slots) that names no app is held for someone with a live role on at
   // least one hosted app that still holds, under that best role's caps and the hub's floor. every
-  // other put needs a named hosted app and the sender's live role on it.
+  // other put needs a named hosted app and the sender's live role on it. either way a linked
+  // device is held under its person's role and charged to the person.
   let role: FreqholeRole | undefined;
+  let charged = from;
   if (writeKey && put.app === undefined) {
-    role = await bestRole(ctx, config, from);
-    if (role === undefined) return refuse("not_a_member");
+    const found = await putRole(ctx, config, from, undefined);
+    if ("refused" in found) return refuse(found.refused);
+    ({ role, person: charged } = found);
+  } else if (put.app === undefined && put.kind === FRIEND_OUTCOME_KIND && await targetMember()) {
+    // an answer handed back to the hub that delivered its request names no app: it is held for
+    // a requester with a role here.
   } else {
     if (put.app === undefined || !(config.hostedApps ?? []).includes(put.app)) return refuse("app_not_allowed");
-    const found = await appRole(ctx, put.app, from);
-    if ("refused" in found) return refuse(found.refused);
-    role = found.role;
+    const found = await putRole(ctx, config, from, put.app);
+    // the accept or decline goes back the way the request came: it is held for a requester
+    // with a role here even when the answering device has none.
+    if ("refused" in found) {
+      if (!(found.refused === "not_a_member" && put.kind === FRIEND_OUTCOME_KIND &&
+        await targetMember())) return refuse(found.refused);
+    } else {
+      ({ role, person: charged } = found);
+    }
   }
   let policy = ctx.relayPolicy;
   if (writeKey) {
+    if (role === undefined) return refuse("not_a_member");
     policy = classPolicy(hub, ctx.relayPolicy, row, roleRule(hub, role));
   } else if (!friend) {
     policy = rowPolicy(ctx.relayPolicy, row);
+  } else {
+    // a friend statement is held 30 days for a target with a role on this hub and 7 days for
+    // anyone else.
+    const cap = await targetMember() ? FRIEND_HOLD_MEMBER_MS : FRIEND_HOLD_STRANGER_MS;
+    policy = { ...policy, maxTtlMs: Math.min(policy.maxTtlMs, cap) };
   }
   let verified: { readonly proof: RelayVerifiedProof; readonly bound?: RelaySlotBinding } | undefined;
   if (writeKey) {
     await config.store.expire(now);
     if (put.proof === undefined) return refuse("bad_proof");
-    // assumption (CHAT): a write-key put names its slot; one without is `invalid`.
+    // assumption: a write-key put names its slot; one without is `invalid`.
     if (put.slot === undefined || !isLocator(target)) return refuse("invalid");
     const header = relayHeaderAad({ suite, kind: put.kind, target: put.target, slot: put.slot });
     const checked = await verifyPut(ctx, config.store, header, payload, target as RelayLocator, put.kind, put.proof);
@@ -256,17 +311,21 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
       if (row.caps.maxBytesPerTarget !== undefined && bytes > row.caps.maxBytesPerTarget) return refuse("quota_bytes");
     }
   }
+  // a linked device's put is held as its person's: the person is the author of a non-friend
+  // item and its caps count against the person, while `handedBy` stays the device, so a retract,
+  // a purge and the hub push check still see who handed it over.
   const item: RelayItem = {
     id,
     kind: put.kind,
     target,
-    from: author,
+    from: friend ? author : charged,
     payload,
     expiresAt: expiresAt as UnixMillis,
     handedBy: from,
     receivedAt: now,
     suite,
     ...(put.slot !== undefined && { slot: put.slot }),
+    ...(charged !== from && { chargedTo: charged }),
   };
   const result = verified !== undefined
     ? await config.store.bindAndPut(item, verified.proof, policy)
@@ -277,6 +336,13 @@ export async function hold(ctx: CoreContext, from: PeerKey, put: RelayPut): Prom
   if (result.kind === "refused") {
     if (result.reason === "rate_limited" && verified?.bound !== undefined && put.v >= 2) {
       return ack("refused", { reason: "rate_limited", retry_after_ms: slotRetryAfterMs(verified.bound, policy.slotFloorMs ?? 0, now) });
+    }
+    // the stored sequence lets the writer retry above it; a bound slot holding nothing
+    // was taken down, which a retry must not undo.
+    if (result.reason === "slot_conflict" && verified?.bound !== undefined && put.v >= 2) {
+      const held = await config.store.forTarget(target, Number.MAX_SAFE_INTEGER);
+      const takenDown = !held.some((other) => other.kind === put.kind && other.slot === put.slot);
+      return ack("refused", { reason: "slot_conflict", stored_seq: verified.bound.seq, taken_down: takenDown });
     }
     return refuse(result.reason);
   }
@@ -297,7 +363,11 @@ export async function serve(
   if (config === undefined) return undefined;
   const { store } = config;
   const now = ctx.clock.now();
-  await store.expire(now);
+  if (ctx.trace.active && store.expireIds !== undefined) {
+    for (const item of await store.expireIds(now)) ctx.trace.emit({ kind: "expired", item });
+  } else {
+    await store.expire(now);
+  }
   const mine: RelayTarget[] = device === from ? [from] : [from, device];
   switch (message.type) {
     case "haruspex:relay-get": {

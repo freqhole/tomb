@@ -185,7 +185,7 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
 
   function threads(): SealedThread[] {
     const view = manager.call("snapshot", {});
-    // assumption (CHAT): without a configured current suite, no thread counts as downgraded.
+    // assumption: without a configured current suite, no thread counts as downgraded.
     const current = options?.current_suite;
     const identities = new Set([
       ...Object.keys(allowed),
@@ -262,7 +262,7 @@ export async function createManagedSeal({ store, me, options, rngSeed }: Managed
       }
     }),
     open: (sealed: Ciphertext, now) => locked(async (): Promise<OpenedItem> => {
-      // assumption (CHAT): every item counts as direct; a commit that came the long way is not
+      // assumption: every item counts as direct; a commit that came the long way is not
       // held for the settle window until the frame says how it came.
       const item = unframe(sealed, now);
       if (!item) return { chats: [], carry: [], taken: false };

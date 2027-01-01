@@ -235,53 +235,6 @@ export type BackupCopyChanged = z.infer<typeof BackupCopyChangedSchema>;
 export const BackupCopyStateSchema = z.union([z.literal('off'), z.literal('saving'), z.literal('saved'), z.literal('removing')]);
 export type BackupCopyState = z.infer<typeof BackupCopyStateSchema>;
 
-export const BackupDatasetUsageSchema = z.object({
-  name: z.string(),
-  bytes: z.number()
-});
-export type BackupDatasetUsage = z.infer<typeof BackupDatasetUsageSchema>;
-
-export const BackupEnabledSchema = z.object({
-  recoveryCode: z.string().nullish(),
-  status: z.object({
-  state: z.union([z.literal('off'), z.literal('on'), z.literal('opted_out'), z.literal('no_hub')]),
-  hub: z.string().min(1).nullish(),
-  lastOkAt: z.number().nullish(),
-  seq: z.number(),
-  generation: z.number(),
-  pending: z.boolean(),
-  reason: z.discriminatedUnion('code', [z.object({
-  code: z.literal('prf_unavailable'),
-  reason: z.union([z.literal('no_prf_extension'), z.literal('unsupported_authenticator'), z.literal('salt_rejected'), z.literal('ceremony_denied'), z.literal('unknown')])
-}), z.object({
-  code: z.literal('backup_not_found')
-}), z.object({
-  code: z.literal('bundle_invalid')
-}), z.object({
-  code: z.literal('authorizer_not_registered')
-}), z.object({
-  code: z.literal('rules_too_new')
-}), z.object({
-  code: z.literal('hub_unreachable')
-}), z.object({
-  code: z.literal('recovery_code_invalid')
-}), z.object({
-  code: z.literal('bundle_too_large')
-}), z.object({
-  code: z.literal('no_hub')
-}), z.object({
-  code: z.literal('device_not_active')
-}), z.object({
-  code: z.literal('snapshot_changed')
-}), z.object({
-  code: z.literal('wrong_account')
-}), z.object({
-  code: z.literal('failed')
-})]).nullish()
-})
-});
-export type BackupEnabled = z.infer<typeof BackupEnabledSchema>;
-
 export const BackupExportSummarySchema = z.object({
   deviceOps: z.number(),
   friends: z.number(),
@@ -292,18 +245,6 @@ export const BackupExportSummarySchema = z.object({
   avatar: z.union([z.literal('none'), z.literal('included'), z.literal('missing')])
 });
 export type BackupExportSummary = z.infer<typeof BackupExportSummarySchema>;
-
-export const BackupHubUsageSchema = z.object({
-  hub: z.string().min(1),
-  used: z.number(),
-  allowed: z.number().nullish(),
-  bundleCap: z.number().nullish(),
-  datasets: z.array(z.object({
-  name: z.string(),
-  bytes: z.number()
-}))
-});
-export type BackupHubUsage = z.infer<typeof BackupHubUsageSchema>;
 
 export const BackupImportedSchema = z.object({
   scope: z.union([z.literal('small'), z.literal('full')]),
@@ -360,61 +301,6 @@ export type BackupReason = z.infer<typeof BackupReasonSchema>;
 
 export const BackupScopeSchema = z.union([z.literal('small'), z.literal('full')]);
 export type BackupScope = z.infer<typeof BackupScopeSchema>;
-
-export const BackupStateSchema = z.union([z.literal('off'), z.literal('on'), z.literal('opted_out'), z.literal('no_hub')]);
-export type BackupState = z.infer<typeof BackupStateSchema>;
-
-export const BackupStatusSchema = z.object({
-  state: z.union([z.literal('off'), z.literal('on'), z.literal('opted_out'), z.literal('no_hub')]),
-  hub: z.string().min(1).nullish(),
-  lastOkAt: z.number().nullish(),
-  seq: z.number(),
-  generation: z.number(),
-  pending: z.boolean(),
-  reason: z.discriminatedUnion('code', [z.object({
-  code: z.literal('prf_unavailable'),
-  reason: z.union([z.literal('no_prf_extension'), z.literal('unsupported_authenticator'), z.literal('salt_rejected'), z.literal('ceremony_denied'), z.literal('unknown')])
-}), z.object({
-  code: z.literal('backup_not_found')
-}), z.object({
-  code: z.literal('bundle_invalid')
-}), z.object({
-  code: z.literal('authorizer_not_registered')
-}), z.object({
-  code: z.literal('rules_too_new')
-}), z.object({
-  code: z.literal('hub_unreachable')
-}), z.object({
-  code: z.literal('recovery_code_invalid')
-}), z.object({
-  code: z.literal('bundle_too_large')
-}), z.object({
-  code: z.literal('no_hub')
-}), z.object({
-  code: z.literal('device_not_active')
-}), z.object({
-  code: z.literal('snapshot_changed')
-}), z.object({
-  code: z.literal('wrong_account')
-}), z.object({
-  code: z.literal('failed')
-})]).nullish()
-});
-export type BackupStatus = z.infer<typeof BackupStatusSchema>;
-
-export const BackupUsageSchema = z.object({
-  hubs: z.array(z.object({
-  hub: z.string().min(1),
-  used: z.number(),
-  allowed: z.number().nullish(),
-  bundleCap: z.number().nullish(),
-  datasets: z.array(z.object({
-  name: z.string(),
-  bytes: z.number()
-}))
-}))
-});
-export type BackupUsage = z.infer<typeof BackupUsageSchema>;
 
 export const BootstrapErrorSchema = z.discriminatedUnion('reason', [z.object({
   reason: z.literal('identity_exists')
@@ -602,15 +488,6 @@ export const BridgeBackupFileSchema = z.object({
 });
 export type BridgeBackupFile = z.infer<typeof BridgeBackupFileSchema>;
 
-export const BridgeBackupRestoredSchema = z.object({
-  identityId: z.string(),
-  createdAt: z.number(),
-  generation: z.number(),
-  friends: z.number(),
-  datasets: z.record(z.string(), z.any())
-});
-export type BridgeBackupRestored = z.infer<typeof BridgeBackupRestoredSchema>;
-
 export const BridgeBootstrapCapabilitiesSchema = z.object({
   connectExisting: z.boolean(),
   restore: z.boolean()
@@ -745,7 +622,7 @@ export const BridgeChatThreadSchema = z.object({
   at: z.number(),
   scope: z.union([z.literal('everyone'), z.literal('me')])
 }).nullish(),
-  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed')]).nullish(),
+  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed'), z.literal('discarded')]).nullish(),
   heldBy: z.array(z.string())
 }).nullish(),
   lastActivityAt: z.number(),
@@ -1111,6 +988,15 @@ export const BridgeSnapshotSchema = z.object({
   title: z.string().nullish()
 }))
 }),
+  waiting: z.object({
+  friends: z.array(z.string().min(1)),
+  apps: z.array(z.object({
+  authority: z.string().min(1),
+  app: z.string(),
+  joined_at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  title: z.string().nullish()
+}))
+}).nullish(),
   localAppHosts: z.array(z.string()).nullish(),
   limits: z.object({
   friends: z.number().int().nonnegative(),
@@ -1220,7 +1106,7 @@ export const BridgeSnapshotSchema = z.object({
   at: z.number(),
   scope: z.union([z.literal('everyone'), z.literal('me')])
 }).nullish(),
-  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed')]).nullish(),
+  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed'), z.literal('discarded')]).nullish(),
   heldBy: z.array(z.string())
 }).nullish(),
   lastActivityAt: z.number(),
@@ -1362,6 +1248,17 @@ export const BridgeUndoTokenSchema = z.object({
 });
 export type BridgeUndoToken = z.infer<typeof BridgeUndoTokenSchema>;
 
+export const BridgeWaitingSchema = z.object({
+  friends: z.array(z.string().min(1)),
+  apps: z.array(z.object({
+  authority: z.string().min(1),
+  app: z.string(),
+  joined_at: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+  title: z.string().nullish()
+}))
+});
+export type BridgeWaiting = z.infer<typeof BridgeWaitingSchema>;
+
 export const ChatDeleteScopeSchema = z.union([z.literal('everyone'), z.literal('me')]);
 export type ChatDeleteScope = z.infer<typeof ChatDeleteScopeSchema>;
 
@@ -1377,7 +1274,7 @@ export const ChatEditedSchema = z.object({
 });
 export type ChatEdited = z.infer<typeof ChatEditedSchema>;
 
-export const ChatMessageStatusSchema = z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed')]);
+export const ChatMessageStatusSchema = z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed'), z.literal('discarded')]);
 export type ChatMessageStatus = z.infer<typeof ChatMessageStatusSchema>;
 
 export const ChatPageSchema = z.object({
@@ -1406,7 +1303,7 @@ export const ChatPageSchema = z.object({
   at: z.number(),
   scope: z.union([z.literal('everyone'), z.literal('me')])
 }).nullish(),
-  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed')]).nullish(),
+  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed'), z.literal('discarded')]).nullish(),
   heldBy: z.array(z.string())
 })),
   next: z.object({
@@ -2135,7 +2032,7 @@ export const StoredChatMessageSchema = z.object({
   at: z.number(),
   scope: z.union([z.literal('everyone'), z.literal('me')])
 }).nullish(),
-  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed')]).nullish(),
+  status: z.union([z.literal('pending'), z.literal('sent'), z.literal('delivered'), z.literal('read'), z.literal('failed'), z.literal('discarded')]).nullish(),
   heldBy: z.array(z.string())
 });
 export type StoredChatMessage = z.infer<typeof StoredChatMessageSchema>;

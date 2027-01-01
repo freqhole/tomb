@@ -10,7 +10,7 @@ export interface ConsentRequestView {
   expires: string; // needs: peer.appConsent
   status: "pending" | "granted" | "read-only" | "declined" | "expired"; // needs: peer.appConsent
   /** the app is a hub that can hold messages while you are offline; the request then asks whether to use it. */
-  relay?: boolean; // needs: `ConsentRequestView.relay = entry.relay !== undefined` (RELAY-APP-1)
+  relay?: boolean; // needs: `ConsentRequestView.relay = entry.relay !== undefined`
 }
 
 /**
@@ -22,10 +22,10 @@ export type ConnectedAppView = Pick<ConsentRequestView, "id" | "app" | "read" | 
   activity?: boolean;
   /**
    * the app's relay provider state: absent when the app never offered one. `provides` can flip while a screen is open;
-   * it never resets `relayUse`. needs: `AppView.relay` from `peer.apps.list()` (RELAY-APP-1).
+   * it never resets `relayUse`. needs: `AppView.relay` from `peer.apps.list()`.
    */
   relay?: Pick<NonNullable<AppEntry["relay"]>, "provides" | "checkedAt">;
-  /** the person's choice; absent reads as "use". needs: `AppRegistration.relayUse`, set with `peer.apps.setRelayUse` (RELAY-APP-2). */
+  /** the person's choice; absent reads as "use". needs: `AppRegistration.relayUse`, set with `peer.apps.setRelayUse`. */
   relayUse?: "use" | "off";
 };
 

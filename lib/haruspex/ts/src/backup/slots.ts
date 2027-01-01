@@ -1,6 +1,7 @@
-// passkey and recovery-code slots (contracts 4.1 to 4.3): one derivation for both paths, the
-// recovery code's text form, and wrapping and unwrapping the dataset key. hkdf and aes-gcm are
-// WebCrypto `subtle`; sha-256 is `@noble/hashes` so the code text parses synchronously.
+// the recovery code (contracts 4.1 to 4.3): its text form, the keys it derives (slot wrap key,
+// copy locator, backup key wrap key), and wrapping and unwrapping the file's dataset key. hkdf
+// and aes-gcm are WebCrypto `subtle`; sha-256 is `@noble/hashes` so the code text parses
+// synchronously.
 
 import { sha256 } from "@noble/hashes/sha256.js";
 
@@ -8,17 +9,17 @@ import { base64url } from "../identity/foundation/base64url.js";
 import { hexEncode } from "../identity/foundation/hex.js";
 import {
   AES_GCM, BackupError, bytes, HKDF_SHA256, invalid, isSuite, open, seal, suite, suiteText, tuple, uuidFrom,
-  type BackupRng, type BundleInvalid, type KeySlot,
+  type BackupRng, type KeySlot,
 } from "./bundle.js";
 
-/** the PRF label of generation 1; its sha-256 is the PRF input and every hkdf salt here. */
-export const BACKUP_LABEL = "haruspex/backup/v1";
+/** the label of generation 1; its sha-256 is every hkdf salt here and the slot's `salt`. */
+const BACKUP_LABEL = "haruspex/backup/v1";
 const LOCATOR_INFO = "haruspex/backup/locator/v1";
-const PASSKEY_WRAP_INFO = "haruspex/dataset-key/v1/passkey-wrap";
 const RECOVERY_WRAP_INFO = "haruspex/dataset-key/v1/recovery-wrap";
 const RECOVERY_SEED_INFO = "haruspex/backup/recovery-seed/v1";
 const BACKUP_KEY_WRAP_INFO = "haruspex/backup/backup-key-wrap/v1";
 const SLOT_AAD = "haruspex-key-slot";
+const SLOT_KIND = "recovery_code";
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_CHARS = 52;
 const CHECK_CHARS = 4;
@@ -26,12 +27,9 @@ const CHECK_CHARS = 4;
 const PRF_SALT = sha256(new TextEncoder().encode(BACKUP_LABEL));
 const PRF_SALT_TEXT = base64url(PRF_SALT);
 
-/** `SHA-256(BACKUP_LABEL)`: the passkey PRF input (`eval.first`) and the slots' salt. */
-export const prfSalt = () => Uint8Array.from(PRF_SALT);
-
 async function hkdf32(ikm: Uint8Array<ArrayBuffer>, info: string): Promise<Uint8Array<ArrayBuffer>> {
   const key = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
-  const params = { name: "HKDF", hash: "SHA-256", salt: prfSalt(), info: new TextEncoder().encode(info) };
+  const params = { name: "HKDF", hash: "SHA-256", salt: Uint8Array.from(PRF_SALT), info: new TextEncoder().encode(info) };
   return new Uint8Array(await crypto.subtle.deriveBits(params, key, 256));
 }
 
@@ -84,95 +82,46 @@ export function parseRecoveryCode(text: string): Uint8Array<ArrayBuffer> {
   return code;
 }
 
-/** what opens a slot: a passkey's PRF output for `eval.first = prfSalt()`, or a recovery code. */
-export type Unlock =
-  | { kind: "passkey"; credential_id: string; rp_id: string; prf_output: Uint8Array<ArrayBuffer> }
-  | { kind: "recovery_code"; code: Uint8Array<ArrayBuffer> };
+const seed = (code: Uint8Array<ArrayBuffer>) => hkdf32(code, RECOVERY_SEED_INFO);
 
-const seed = (unlock: Unlock) =>
-  unlock.kind === "passkey" ? Promise.resolve(unlock.prf_output) : hkdf32(unlock.code, RECOVERY_SEED_INFO);
-
-/** the relay target of this credential's bundle: `locator:<hex>`. */
-export const locator = async (unlock: Unlock) =>
-  `locator:${hexEncode(await hkdf32(await seed(unlock), LOCATOR_INFO))}`;
-
-const kek = async (unlock: Unlock) =>
-  hkdf32(await seed(unlock), unlock.kind === "passkey" ? PASSKEY_WRAP_INFO : RECOVERY_WRAP_INFO);
+/** the relay target of this code's copies: `locator:<hex>`. */
+export const locator = async (code: Uint8Array<ArrayBuffer>) =>
+  `locator:${hexEncode(await hkdf32(await seed(code), LOCATOR_INFO))}`;
 
 /** the recovery slot's wrap key for `code`: what a device keeps to seal new files without the code. */
-export const recoveryWrapKey = (code: Uint8Array<ArrayBuffer>) => kek({ kind: "recovery_code", code });
+export const recoveryWrapKey = async (code: Uint8Array<ArrayBuffer>) => hkdf32(await seed(code), RECOVERY_WRAP_INFO);
 
 /** the key that seals the backup key's signer seed into `backup_key.wrapped`. */
 export const backupKeyWrapKey = async (code: Uint8Array<ArrayBuffer>) =>
-  hkdf32(await seed({ kind: "recovery_code", code }), BACKUP_KEY_WRAP_INFO);
+  hkdf32(await seed(code), BACKUP_KEY_WRAP_INFO);
 
-const slotAad = (slotId: string, kind: string, generation: number) =>
-  tuple([SLOT_AAD, slotId, kind, String(generation), suiteText(suite(AES_GCM))]);
+const slotAad = (slotId: string, generation: number) =>
+  tuple([SLOT_AAD, slotId, SLOT_KIND, String(generation), suiteText(suite(AES_GCM))]);
 
-async function wrap(
-  wrapping: Uint8Array<ArrayBuffer>, kind: Unlock["kind"], generation: number, key: Uint8Array<ArrayBuffer>,
-  rng: BackupRng,
-) {
+/**
+ * a recovery-code slot wrapping `key` under the stored wrap key; draws the slot id (16 bytes, as a
+ * v4 uuid) then the nonce.
+ */
+export async function recoverySlot(
+  wrapKey: Uint8Array<ArrayBuffer>, generation: number, key: Uint8Array<ArrayBuffer>, rng: BackupRng,
+): Promise<KeySlot> {
   const slot_id = uuidFrom(rng.draw(16));
   const nonce = rng.draw(12);
+  const wrapped_key = base64url(await seal(wrapKey, nonce, key, slotAad(slot_id, generation)));
   return {
-    slot_id, generation, wrap_suite: suite(AES_GCM), nonce: base64url(nonce),
-    wrapped_key: base64url(await seal(wrapping, nonce, key, slotAad(slot_id, kind, generation))),
+    kind: SLOT_KIND, slot_id, generation, wrap_suite: suite(AES_GCM), nonce: base64url(nonce), wrapped_key,
+    kdf_suite: suite(HKDF_SHA256), salt: PRF_SALT_TEXT,
   };
 }
 
-/** a recovery-code slot from the stored wrap key; draws the slot id then the nonce, as `addSlot`. */
-export const recoverySlot = async (
-  wrapKey: Uint8Array<ArrayBuffer>, generation: number, key: Uint8Array<ArrayBuffer>, rng: BackupRng,
-): Promise<KeySlot> => ({
-  kind: "recovery_code", ...await wrap(wrapKey, "recovery_code", generation, key, rng),
-  kdf_suite: suite(HKDF_SHA256), salt: PRF_SALT_TEXT,
-});
-
-/** wraps `key` for `unlock`. draws the slot id (16 bytes, as a v4 uuid) then the nonce. */
-export async function addSlot(
-  unlock: Unlock, generation: number, key: Uint8Array<ArrayBuffer>, rng: BackupRng,
-): Promise<KeySlot> {
-  if (unlock.kind === "recovery_code") return recoverySlot(await kek(unlock), generation, key, rng);
-  return {
-    kind: "passkey", ...await wrap(await kek(unlock), unlock.kind, generation, key, rng),
-    credential_id: unlock.credential_id, rp_id: unlock.rp_id, prf_suite: suite(HKDF_SHA256), prf_salt: PRF_SALT_TEXT,
-  };
-}
-
-/** unwraps the dataset key from the first slot of `slots` that `unlock` opens. */
-export async function openSlot(slots: readonly KeySlot[], unlock: Unlock): Promise<Uint8Array<ArrayBuffer>> {
-  const wrapping = await kek(unlock);
-  let failure: BundleInvalid = "no_slot";
-  for (const slot of slots) {
-    let kdf;
-    let salt;
-    if (slot.kind === "passkey" && unlock.kind === "passkey" &&
-        slot.credential_id === unlock.credential_id && slot.rp_id === unlock.rp_id) {
-      [kdf, salt] = [slot.prf_suite, slot.prf_salt];
-    } else if (slot.kind === "recovery_code" && unlock.kind === "recovery_code") {
-      [kdf, salt] = [slot.kdf_suite, slot.salt];
-    } else {
-      continue;
-    }
-    if (!isSuite(kdf, HKDF_SHA256) || !isSuite(slot.wrap_suite, AES_GCM)) {
-      failure = "unknown_suite";
-      continue;
-    }
-    if (salt !== PRF_SALT_TEXT) {
-      failure = "malformed";
-      continue;
-    }
-    const aad = slotAad(slot.slot_id, slot.kind, slot.generation);
-    let key;
-    try {
-      key = await open(wrapping, bytes(slot.nonce, 12), bytes(slot.wrapped_key), aad, "wrong_key");
-    } catch {
-      failure = "wrong_key";
-      continue;
-    }
-    if (key.length !== 32) throw invalid("malformed");
-    return key;
-  }
-  throw invalid(failure);
+/** unwraps the dataset key from `slot` with `code`. */
+export async function openSlot(slot: KeySlot, code: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  if (!isSuite(slot.kdf_suite, HKDF_SHA256) || !isSuite(slot.wrap_suite, AES_GCM)) throw invalid("unknown_suite");
+  if (slot.salt !== PRF_SALT_TEXT) throw invalid("malformed");
+  const aad = slotAad(slot.slot_id, slot.generation);
+  const key = await open(
+    await recoveryWrapKey(code), bytes(slot.nonce, 12), bytes(slot.wrapped_key), aad, "wrong_key",
+  );
+  if (key.length !== 32) throw invalid("malformed");
+  return key;
 }

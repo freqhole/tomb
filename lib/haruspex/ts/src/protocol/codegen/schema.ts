@@ -139,6 +139,21 @@ export const FriendRequestSchema = z.object({
 });
 export type FriendRequest = z.infer<typeof FriendRequestSchema>;
 
+export const FriendStatusReplySchema = z.object({
+  type: z.literal('haruspex:friend-status-reply'),
+  v: z.literal(1),
+  requestId: z.string().refine(s => [...s].length >= 1 && [...s].length <= 128),
+  stillFriends: z.boolean()
+}).strict();
+export type FriendStatusReply = z.infer<typeof FriendStatusReplySchema>;
+
+export const FriendStatusRequestSchema = z.object({
+  type: z.literal('haruspex:friend-status-request'),
+  v: z.literal(1),
+  requestId: z.string().refine(s => [...s].length >= 1 && [...s].length <= 128)
+}).strict();
+export type FriendStatusRequest = z.infer<typeof FriendStatusRequestSchema>;
+
 export const GossipDigestSchema = z.object({
   type: z.literal('gossip-digest'),
   v: z.number().int().nonnegative().max(1).default(1),
@@ -366,7 +381,9 @@ export const RelayAckSchema = z.object({
   result: z.union([z.literal('stored'), z.literal('duplicate'), z.literal('refused')]),
   reason: z.union([z.literal('not_a_friend'), z.literal('policy_off'), z.literal('too_large'), z.literal('expired'), z.literal('full'), z.literal('too_many_from_peer'), z.literal('too_many_for_target'), z.literal('invalid'), z.literal('kind_not_allowed'), z.literal('suite_not_allowed'), z.literal('rate_limited'), z.literal('quota_bytes'), z.literal('bad_proof'), z.literal('slot_conflict'), z.literal('app_not_allowed'), z.literal('target_not_allowed'), z.literal('not_a_member')]).optional(),
   granted_ttl_ms: z.preprocess((value) => value === null ? undefined : value, z.number().int().nonnegative().optional()),
-  retry_after_ms: z.preprocess((value) => value === null ? undefined : value, z.number().int().nonnegative().optional())
+  retry_after_ms: z.preprocess((value) => value === null ? undefined : value, z.number().int().nonnegative().optional()),
+  stored_seq: z.preprocess((value) => value === null ? undefined : value, z.number().int().nonnegative().optional()),
+  taken_down: z.preprocess((value) => value === null ? undefined : value, z.boolean().optional())
 });
 export type RelayAck = z.infer<typeof RelayAckSchema>;
 

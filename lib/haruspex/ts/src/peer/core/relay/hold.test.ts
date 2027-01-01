@@ -11,7 +11,7 @@ import { createMemoryKnockStore } from "../../../knock/memory.js";
 import type { UnixMillis } from "../../../social/core/primitives.js";
 import { PROFILE_AVATAR_MAX_BYTES } from "../../../social/profile/profile.js";
 import { statementBytes } from "../../../social/request/origin.js";
-import { friendRequestBody } from "../../../social/request/wire.js";
+import { friendOutcomeBody, friendRequestBody } from "../../../social/request/wire.js";
 import { cast, castSigner } from "../../../testing/peer/cast.js";
 import { runScenario, settleScenario } from "../../../testing/peer/scenario.js";
 import type { CastName } from "../../../testing/peer/types.js";
@@ -87,7 +87,7 @@ async function signedRequest(world: ReturnType<typeof buildWorld>, signer: CastN
 }
 
 /** rollo hosts garden, where nancy holds a member role and sluggo none. */
-function gardenWorld() {
+function gardenWorld(members: readonly CastName[] = ["nancy"]) {
   return buildAddressWorld<CastName>(["rollo", "nancy", "sluggo"], undefined, {
     nancy: { apps: { garden: { name: "garden", relay: "rollo" } } },
   }, (name) => name !== "rollo" ? {} : {
@@ -95,7 +95,7 @@ function gardenWorld() {
       withResource: async (resource, run) => resource.kind === "app" && resource.id === "garden"
         ? run({
           identity: cast.rollo.key,
-          roleOf: async (identity) => identity === cast.nancy.key ? "member" : null,
+          roleOf: async (identity) => members.some(member => cast[member].key === identity) ? "member" : null,
           dispatch: { dispatchOrThrow: async () => { throw new Error("unused"); } },
         })
         : undefined,
@@ -266,7 +266,7 @@ describe("holding items for members", () => {
   });
 
   it("stores a signed request under its signed deadline and refuses a forged one", async () => {
-    const world = gardenWorld();
+    const world = gardenWorld(["nancy", "sluggo"]);
     const forged = await toRollo(world, "nancy", await signedRequest(world, "fritzi", "garden"));
     expect(forged).toEqual([]);
     expect(await world.held.rollo.forTarget(cast.sluggo.key, 20)).toHaveLength(0);
@@ -276,6 +276,38 @@ describe("holding items for members", () => {
     const [item] = await world.held.rollo.forTarget(cast.sluggo.key, 20);
     expect(item).toMatchObject({ from: cast.nancy.key, handedBy: cast.nancy.key, expiresAt: world.clock.now() + 30 * DAY_MS });
     expect(await toRollo(world, "nancy", await signedRequest(world, "nancy", "garden"))).toMatchObject([{ result: "duplicate" }]);
+  });
+
+  it("holds a first request 7 days for a target with no role here", async () => {
+    const world = gardenWorld();
+    expect(await toRollo(world, "nancy", { ...await signedRequest(world, "nancy", "garden"), v: 2 }))
+      .toMatchObject([{ result: "stored", granted_ttl_ms: 7 * DAY_MS }]);
+    const [item] = await world.held.rollo.forTarget(cast.sluggo.key, 20);
+    expect(item).toMatchObject({ expiresAt: world.clock.now() + 7 * DAY_MS });
+  });
+
+  it("holds an answer from a device with no role only for a requester with a role here", async () => {
+    const outcome = async (world: ReturnType<typeof buildWorld>) => {
+      const now = world.clock.now();
+      const decoded = decodeFriendzMessage(friendOutcomeBody({
+        from: cast.sluggo.key, outcome: "accepted", profile: null, requestId: "nancy-request-1",
+        resolvedAt: now, requestDeadline: now + 30 * DAY_MS,
+      }));
+      if (decoded.kind !== "core") throw new Error("not a core message");
+      const binding = bindingFor(cast.sluggo.key, cast.nancy.key, decoded.message, now);
+      if (binding === undefined) throw new Error("not a friend message");
+      const signature = await castSigner("sluggo").sign(statementBytes(binding));
+      return {
+        type: "haruspex:relay-put", v: 1, kind: "haruspex:friend-outcome", target: cast.nancy.key,
+        payload: base64url(friendPayload(binding, signature)), app: "garden",
+      } satisfies RelayMessage;
+    };
+    const member = gardenWorld();
+    expect(await toRollo(member, "sluggo", await outcome(member))).toMatchObject([{ result: "stored" }]);
+    expect(await member.held.rollo.forTarget(cast.nancy.key, 20)).toMatchObject([{ from: cast.sluggo.key }]);
+    const stranger = gardenWorld([]);
+    expect(await toRollo(stranger, "sluggo", await outcome(stranger)))
+      .toMatchObject([{ result: "refused", reason: "not_a_member" }]);
   });
 
 

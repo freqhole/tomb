@@ -285,9 +285,10 @@ export const RestoringFromABackupFile: Story = {
     const scenario = loaded as Awaited<ReturnType<typeof makeRestoreScenario>>;
     const canvas = within(canvasElement);
     await userEvent.click(await canvas.findByRole("button", { name: t("first-run-action-restore") }));
-    await userEvent.upload(canvas.getByLabelText(t("devices-backup-file")), new File([scenario.file], "nancy.haruspex-backup"));
+    // the bootstrap here offers a hub lookup, so the file field is optional and the button reads "find or open".
+    await userEvent.upload(canvas.getByLabelText(t("devices-backup-file-optional")), new File([scenario.file], "nancy.haruspex-backup"));
     await userEvent.type(canvas.getByLabelText(t("devices-backup-code")), scenario.code);
-    fireEvent.submit(canvas.getByRole("button", { name: t("devices-backup-open") }).closest("form")!);
+    fireEvent.submit(canvas.getByRole("button", { name: t("devices-backup-find-or-open") }).closest("form")!);
     await userEvent.click(await canvas.findByRole("button", { name: t("first-run-action-confirm-restore") }));
     await expect(await canvas.findByText(t("first-run-restored-detail"))).toBeVisible();
     await expect(canvas.getByText(t("first-run-restored-in-touch"))).toBeVisible();

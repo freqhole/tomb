@@ -37,7 +37,7 @@ impl RelayHeld {
             let size = held.payload.len() as u64;
             tally.total += 1;
             tally.bytes += size;
-            if held.handed_by == item.handed_by {
+            if held.charged() == item.charged() {
                 tally.from_peer += 1;
                 tally.bytes_from_peer += size;
             }
@@ -52,7 +52,7 @@ impl RelayHeld {
 
 /// whether storing `item` replaces `held`: the same target, kind and slot, and (unless the
 /// slot is bound to a write key) the same handing peer.
-// assumption (CHAT): contract 2.1 says "(target, slot)"; plan 1.3 keys a plain slot put by the
+// assumption: contract 2.1 says "(target, slot)"; this also keys a plain slot put by the
 // handing peer too, and contract 2.5 replaces a bound slot whoever hands it over.
 pub(crate) fn replaces(item: &RelayItem, held: &RelayItem, any_sender: bool) -> bool {
     item.slot.is_some()

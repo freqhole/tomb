@@ -20,7 +20,7 @@
     { "offline": "sluggo" },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
     { "settle": true },
-    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending", "delivery": "queued" }] } } },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending", "delivery": "held" }] } } },
     { "online": "sluggo" },
     { "advance": "2m" },
     { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },

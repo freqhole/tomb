@@ -9,6 +9,7 @@ use std::{
 
 use haruspex::{
     acl::Role,
+    devices::link::{link_code, ExistingDevicePhase},
     identity::PeerKey,
     peer::{
         bootstrap::{
@@ -190,6 +191,8 @@ impl CastApps {
 #[derive(Clone, Default)]
 struct CommandRoutes {
     members: Arc<RwLock<BTreeMap<String, PersonaCommandHandle>>>,
+    peers: Arc<RwLock<BTreeMap<String, Arc<PeerCore>>>>,
+    device_peers: Arc<RwLock<BTreeMap<(String, String), Arc<PeerCore>>>>,
     wall: Option<Arc<CastWallInvites>>,
     hub: Option<Arc<HubInvite>>,
 }
@@ -286,6 +289,9 @@ struct CastWallInvites {
     peer: Arc<PeerCore>,
     owners: Owners,
     cast: PersonaRoster,
+    root: PathBuf,
+    peers: Arc<RwLock<BTreeMap<String, Arc<PeerCore>>>>,
+    device_peers: Arc<RwLock<BTreeMap<(String, String), Arc<PeerCore>>>>,
 }
 
 impl CastWallInvites {
@@ -293,25 +299,260 @@ impl CastWallInvites {
         if !self.owners.keys.contains(author) {
             return Ok("only a configured cast owner can manage the wall.".into());
         }
-        let mut parts = command.split_whitespace();
-        let recipient = match (parts.next(), parts.next(), parts.next()) {
-            (Some("/share-wall"), Some(key), None) => PeerKey::parse(key).ok(),
-            (Some("/share-wall"), _, _) => None,
+        match command.split_whitespace().collect::<Vec<_>>().as_slice() {
+            ["/devices", bot] => self.list_devices(bot).await,
+            ["/devices", ..] => Ok("use /devices <bot>.".into()),
+            ["/link-device", bot, label] => self.link_device(bot, label).await,
+            ["/link-device", ..] => Ok("use /link-device <bot> <device>.".into()),
+            ["/remove-device", bot, device] => self.remove_device(bot, device).await,
+            ["/remove-device", ..] => Ok("use /remove-device <bot> <device>.".into()),
+            ["/share-wall", key] => {
+                let Ok(recipient) = PeerKey::parse(key) else {
+                    return Ok("use /share-wall with the recipient's peer key.".into());
+                };
+                let invite = self
+                    .host
+                    .mint_viewer_invite(&self.peer, &recipient)
+                    .await
+                    .map_err(|_| "could not create the wall invite".to_owned())?;
+                serde_json::to_string(&invite)
+                    .map_err(|_| "could not encode the wall invite".to_owned())
+            }
+            ["/share-wall", ..] => Ok("use /share-wall with the recipient's peer key.".into()),
             _ => {
                 let reply = host_access_command(&self.peer, &self.cast, command).await?;
-                return Ok(reply.unwrap_or_else(|| "the wall doesn't manage that app.".into()));
+                Ok(reply.unwrap_or_else(|| "the wall doesn't manage that app.".into()))
             }
-        };
-        let Some(recipient) = recipient else {
-            return Ok("use /share-wall with the recipient's peer key.".into());
-        };
-        let invite = self
-            .host
-            .mint_viewer_invite(&self.peer, &recipient)
-            .await
-            .map_err(|_| "could not create the wall invite".to_owned())?;
-        serde_json::to_string(&invite).map_err(|_| "could not encode the wall invite".to_owned())
+        }
     }
+
+    fn peer(&self, bot: &str) -> Result<Arc<PeerCore>, String> {
+        self.peers
+            .read()
+            .map_err(|error| error.to_string())?
+            .get(bot)
+            .cloned()
+            .ok_or_else(|| format!("unknown or offline bot: {bot}"))
+    }
+
+    async fn list_devices(&self, bot: &str) -> Result<String, String> {
+        let peer = match self.peer(bot) {
+            Ok(peer) => peer,
+            Err(_) => return Ok(format!("unknown or offline bot: {bot}")),
+        };
+        let Some(set) = peer
+            .own_device_set()
+            .await
+            .map_err(|_| "could not read the bot's device history".to_owned())?
+        else {
+            return Ok("device linking isn't configured for that bot.".into());
+        };
+        let mut rows = Vec::new();
+        for entry in set.devices {
+            let status = match entry.status {
+                haruspex::devices::DeviceStatus::Active => "active",
+                haruspex::devices::DeviceStatus::Suspended => "suspended",
+                haruspex::devices::DeviceStatus::Removed => "removed",
+                _ => "unknown",
+            };
+            rows.push((
+                entry
+                    .key
+                    .canonical_text()
+                    .map_err(|_| "could not format a device key".to_owned())?,
+                status,
+            ));
+        }
+        rows.sort_by(|left, right| left.0.cmp(&right.0));
+        Ok(format!(
+            "devices for {bot}:\n{}",
+            rows.into_iter()
+                .map(|(key, status)| format!("{status}\t{key}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ))
+    }
+
+    async fn remove_device(&self, bot: &str, device: &str) -> Result<String, String> {
+        let peer = match self.peer(bot) {
+            Ok(peer) => peer,
+            Err(_) => return Ok(format!("unknown or offline bot: {bot}")),
+        };
+        let Ok(device) = PeerKey::parse(device) else {
+            return Ok("use /remove-device <bot> <device> with a listed device key.".into());
+        };
+        let set = peer
+            .own_device_set()
+            .await
+            .map_err(|_| "could not read the bot's device history".to_owned())?
+            .ok_or_else(|| "device linking isn't configured for that bot.".to_owned())?;
+        if !set.devices.iter().any(|entry| {
+            entry.key == device && entry.status == haruspex::devices::DeviceStatus::Active
+        }) {
+            return Ok("that device isn't active.".into());
+        }
+        if peer
+            .snapshot()
+            .await
+            .map_err(|_| "could not read the bot.".to_owned())?
+            .device_key
+            == device
+        {
+            return Ok("the bot can't remove the device handling this command.".into());
+        }
+        if peer.remove_device(&device).await.is_err() {
+            return Ok("could not remove that device.".into());
+        }
+        Ok(format!(
+            "removed device {} from {bot}.",
+            device
+                .canonical_text()
+                .map_err(|_| "could not format the device key".to_owned())?
+        ))
+    }
+
+    async fn link_device(&self, bot: &str, label: &str) -> Result<String, String> {
+        if label.is_empty()
+            || label.len() > 64
+            || !label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Ok(
+                "use a device label of up to 64 letters, numbers, dashes, or underscores.".into(),
+            );
+        }
+        let peer = match self.peer(bot) {
+            Ok(peer) => peer,
+            Err(_) => return Ok(format!("unknown or offline bot: {bot}")),
+        };
+        let identity = (bot.to_owned(), label.to_owned());
+        if self
+            .device_peers
+            .read()
+            .map_err(|error| error.to_string())?
+            .contains_key(&identity)
+        {
+            return Ok("that device label is already in use.".into());
+        }
+        let path = self.root.join("devices").join(bot).join(label);
+        if path.exists() {
+            return Ok("that device label already has stored data.".into());
+        }
+        let device = match link_cast_device(&peer, &path).await {
+            Ok(device) => device,
+            Err(error) => return Ok(format!("could not link the device: {error}")),
+        };
+        let key = device
+            .snapshot()
+            .await
+            .map_err(|_| "could not read the linked device.".to_owned())?
+            .device_key;
+        if let Err(_) = peer.rename_device(&key, label).await {
+            let _ = peer.remove_device(&key).await;
+            let _ = device.shutdown().await;
+            return Ok("could not save the private device label.".into());
+        }
+        self.device_peers
+            .write()
+            .map_err(|error| error.to_string())?
+            .insert(identity, device);
+        Ok(format!(
+            "linked {label} to {bot} after both devices confirmed the matching words."
+        ))
+    }
+}
+
+async fn link_cast_device(peer: &Arc<PeerCore>, path: &Path) -> Result<Arc<PeerCore>, String> {
+    let mut options = BootstrapOptions::new(path);
+    options.app = Some(DeviceApp::new(crate::APP_ID, None));
+    let bootstrap = open_bootstrap(options)
+        .await
+        .map_err(|error| format!("could not prepare a new device: {error}"))?;
+    if !matches!(bootstrap.state(), BootstrapState::Empty) {
+        return Err("the new device already has stored identity data.".into());
+    }
+    let offer = bootstrap
+        .connect_existing()
+        .await
+        .map_err(|error| format!("could not open a device offer: {error}"))?;
+    let link = match peer.link_new_device(&offer, None) {
+        Ok(link) => link,
+        Err(error) => {
+            let _ = bootstrap.cancel().await;
+            return Err(format!("could not start the device link: {error}"));
+        }
+    };
+    let compared = timeout(Duration::from_secs(30), async {
+        loop {
+            let existing = link.state();
+            match bootstrap.state() {
+                BootstrapState::Failed { error } => return Err(error.to_string()),
+                BootstrapState::Linking { offer: Some(offer) }
+                    if existing.phase == ExistingDevicePhase::ComparingCode =>
+                {
+                    if let Some(words) = offer.words {
+                        let existing_key = existing.existing_key.as_ref().ok_or_else(|| {
+                            "the existing device has no comparison key".to_owned()
+                        })?;
+                        let expected =
+                            link_code(&existing.offer.nonce, existing_key, &existing.offer.key);
+                        return Ok(expected == words);
+                    }
+                }
+                _ => {}
+            }
+            if existing.phase == ExistingDevicePhase::Failed {
+                return Err("the existing device refused the link.".into());
+            }
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(|_| "the device comparison timed out.".to_owned())
+    .and_then(|result| result);
+    match compared {
+        Ok(true) => {}
+        Ok(false) => {
+            link.cancel();
+            let _ = bootstrap.cancel().await;
+            return Err("the devices showed different comparison words.".into());
+        }
+        Err(error) => {
+            link.cancel();
+            let _ = bootstrap.cancel().await;
+            return Err(error);
+        }
+    }
+    if !link.confirm(true) {
+        let _ = bootstrap.cancel().await;
+        return Err("the existing device could not confirm the comparison.".into());
+    }
+    if let Err(error) = bootstrap.confirm_link(true) {
+        link.cancel();
+        let _ = bootstrap.cancel().await;
+        return Err(format!(
+            "the new device could not confirm the comparison: {error}"
+        ));
+    }
+    timeout(Duration::from_secs(30), async {
+        loop {
+            match bootstrap.state() {
+                BootstrapState::Ready { peer }
+                    if link.state().phase == ExistingDevicePhase::Done =>
+                {
+                    return Ok(peer);
+                }
+                BootstrapState::Failed { error } => return Err(error.to_string()),
+                _ if link.state().phase == ExistingDevicePhase::Failed => {
+                    return Err("the existing device failed to finish the link.".into());
+                }
+                _ => sleep(Duration::from_millis(20)).await,
+            }
+        }
+    })
+    .await
+    .map_err(|_| "the device link timed out.".to_owned())?
 }
 
 pub(super) async fn run(args: &[String]) -> Result<(), Error> {
@@ -367,16 +608,17 @@ async fn run_at(
         );
     }
     let apps = CastApps::open(root, hub.as_deref()).await?;
-    let routes = CommandRoutes {
-        wall: Some(Arc::new(CastWallInvites {
-            host: apps.wall.clone(),
-            peer: apps.wall_peer.clone(),
-            owners: owners.clone(),
-            cast: cast.clone(),
-        })),
-        hub,
-        ..Default::default()
-    };
+    let mut routes = CommandRoutes::default();
+    routes.hub = hub;
+    routes.wall = Some(Arc::new(CastWallInvites {
+        host: apps.wall.clone(),
+        peer: apps.wall_peer.clone(),
+        owners: owners.clone(),
+        cast: cast.clone(),
+        root: root.to_path_buf(),
+        peers: routes.peers.clone(),
+        device_peers: routes.device_peers.clone(),
+    }));
     let wall = &apps.wall;
     if owners.keys.is_empty() {
         tracing::warn!("wall has no administrator; start the cast with --owner");
@@ -480,6 +722,17 @@ async fn run_at(
             result = result.and(Err(error));
         }
     }
+    let device_peers: Vec<_> = routes
+        .device_peers
+        .read()
+        .map(|devices| devices.values().cloned().collect())
+        .unwrap_or_default();
+    for peer in device_peers {
+        if let Err(error) = peer.shutdown().await {
+            tracing::error!(%error, "cast device shutdown failed");
+            result = result.and(Err(Error::from(error)));
+        }
+    }
     drop(wall_live);
     let closed = apps.wall_peer.shutdown().await;
     result.and(closed.map_err(Error::from))
@@ -521,12 +774,17 @@ impl Owners {
     }
 
     fn prepare_commands(&self, persona: &mut CastPersona) {
-        if self.any {
-            if let Some(commands) = persona
-                .chat
-                .as_mut()
-                .and_then(|chat| chat.commands.as_mut())
-            {
+        if let Some(commands) = persona
+            .chat
+            .as_mut()
+            .and_then(|chat| chat.commands.as_mut())
+        {
+            for command in ["/link-device", "/remove-device", "/devices"] {
+                if !commands.enabled.iter().any(|enabled| enabled == command) {
+                    commands.enabled.push(command.to_owned());
+                }
+            }
+            if self.any {
                 commands.scope = CastPersonaCommandScope::Anyone;
             }
         }
@@ -702,6 +960,11 @@ impl Member {
             .write()
             .map_err(|error| error.to_string())?
             .insert(self.name.clone(), engine.command_handle());
+        self.routes
+            .peers
+            .write()
+            .map_err(|error| error.to_string())?
+            .insert(self.name.clone(), peer.clone());
         self.peer = Some(peer);
         self.engine = Some(engine);
         Ok(snapshot)
@@ -712,6 +975,11 @@ impl Member {
             Control::Pause => {
                 self.routes
                     .members
+                    .write()
+                    .map_err(|error| error.to_string())?
+                    .remove(&self.name);
+                self.routes
+                    .peers
                     .write()
                     .map_err(|error| error.to_string())?
                     .remove(&self.name);
@@ -772,6 +1040,11 @@ impl Member {
         .await;
         self.routes
             .members
+            .write()
+            .map_err(|error| error.to_string())?
+            .remove(&self.name);
+        self.routes
+            .peers
             .write()
             .map_err(|error| error.to_string())?
             .remove(&self.name);

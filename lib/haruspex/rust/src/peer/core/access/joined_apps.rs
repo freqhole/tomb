@@ -237,8 +237,13 @@ impl PeerCore {
         list(self.inner.options.store.as_ref()).await
     }
 
-    /// removes one local membership without changing the app registry or other authorities.
+    /// removes one local membership without changing the app registry or other authorities; a
+    /// restored app still waiting for its host is dropped for good instead.
     pub async fn remove_joined_app(&self, authority: &PeerKey, app: &str) -> Result<(), PeerError> {
+        #[cfg(feature = "backup")]
+        if self.inner.drop_waiting_app(authority, app).await? {
+            self.inner.changed();
+        }
         if change(
             self.inner.options.store.as_ref(),
             authority,

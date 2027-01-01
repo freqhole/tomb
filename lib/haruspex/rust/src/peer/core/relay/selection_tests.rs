@@ -21,6 +21,7 @@ struct PullStream {
     frames: Mutex<Vec<Vec<u8>>>,
     reply: Mutex<Option<Vec<u8>>>,
     closed: Mutex<bool>,
+    silent: bool,
 }
 
 #[async_trait::async_trait]
@@ -31,12 +32,92 @@ impl Stream for PullStream {
     }
 
     async fn next_frame(&self) -> std::io::Result<Option<Vec<u8>>> {
+        if self.silent {
+            std::future::pending::<()>().await;
+        }
         Ok(self.reply.lock().unwrap().take())
     }
 
     fn close(&self) {
         *self.closed.lock().unwrap() = true;
     }
+}
+
+#[tokio::test]
+async fn refresh_overlaps_own_pulls_without_exceeding_the_hub_cap() {
+    let network = LoopbackNetwork::default();
+    let signer = Arc::new(Ed25519Signer::from_seed(&[90; 32]));
+    let store = Arc::new(MemorySocialStore::new(signer.key().clone()).unwrap());
+    let mut options = PeerOptions::new(
+        SenderProfile {
+            name: "sender".into(),
+            bio: None,
+            avatar: None,
+            accent: None,
+        },
+        store.clone(),
+        Arc::new(network.transport_for(signer.key().clone())),
+        signer,
+        Arc::new(ManualClock::default()),
+        Arc::new(SeqIds::new("pull-overlap")),
+    );
+    options.relay = Some(PeerRelayOptions::new(Arc::new(MemoryRelayStore::default())));
+    let peer = PeerCore::open(options).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(3), peer.idle())
+        .await
+        .expect("startup refresh with no configured hubs should finish")
+        .unwrap();
+    let inbox = SocialInboxStore::for_peer(store);
+    let (entered, mut observed) = tokio::sync::mpsc::unbounded_channel();
+    let (release, gate) = tokio::sync::watch::channel(false);
+    let mut handlers = Vec::new();
+    for index in 0..4 {
+        let key = Ed25519Signer::from_seed(&[91 + index; 32]).key().clone();
+        let app = format!("app-{index}");
+        let mut entry = AppEntry::new(&app, &app, 1);
+        entry.relay = Some(AppRelay {
+            key: key.clone(),
+            provides: true,
+            checked_at: None,
+        });
+        inbox.register_app(&entry).await.unwrap();
+        let (gate, entered) = (gate.clone(), entered.clone());
+        let handler = network.transport_for(key).on_stream(Arc::new(move |_, stream| {
+            let (mut gate, entered) = (gate.clone(), entered.clone());
+            Box::pin(async move {
+                let frame = stream.next_frame().await?;
+                if matches!(frame.as_deref().map(decode), Some(Ok(WireMessage::Core(message))) if matches!(
+                    message.as_ref(), CoreMessage::Hello { capabilities, .. }
+                        if capabilities.features.contains_key(RELAY_PULL_FEATURE)
+                )) {
+                    entered.send(index).unwrap();
+                    gate.wait_for(|open| *open).await.unwrap();
+                }
+                stream.close();
+                Ok(())
+            })
+        }));
+        handlers.push(handler);
+    }
+    let check = async {
+        let mut selected = Vec::new();
+        for _ in 0..MAX_RELAYS {
+            selected.push(observed.recv().await.unwrap());
+        }
+        selected.sort_unstable();
+        assert_eq!(selected, [0, 1, 2]);
+        release.send(true).unwrap();
+    };
+    let known = HashSet::new();
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        tokio::join!(refresh(&peer.inner, &known), check)
+    })
+    .await
+    .expect("three pulls should reach their hubs before any replies");
+    result.unwrap();
+    assert!(observed.try_recv().is_err());
+    drop(handlers);
+    peer.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -118,7 +199,7 @@ async fn pull_skips_malformed_frames_and_closes_malformed_hello() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn shared_pull_proof_cases() {
     let cases: Value =
         serde_json::from_str(include_str!("../../../../fixtures/relay/pull-proof.json")).unwrap();
@@ -146,6 +227,7 @@ async fn shared_pull_proof_cases() {
         "other" => other.key(),
         _ => panic!("unknown fixture key"),
     };
+    let mut checked_deadline = false;
     for case in cases.as_array().unwrap() {
         let history = case["history"].as_str().unwrap();
         let ops = Arc::new(MemoryDeviceOpStore::default());
@@ -183,7 +265,7 @@ async fn shared_pull_proof_cases() {
         let device = key(case["device"].as_str().unwrap());
         let target = RelayTarget::Peer(peer.clone());
         let item = RelayItem::new(
-            "haruspex:app",
+            "haruspex:friend-request",
             target.clone(),
             other.key().clone(),
             vec![1],
@@ -192,8 +274,23 @@ async fn shared_pull_proof_cases() {
             now,
         );
         store.put(&item, &RelayPolicy::default()).await.unwrap();
+        // a copy sealed to the identity key is another device's; no other device is given it.
+        let sibling = RelayItem::new(
+            "haruspex:app",
+            target.clone(),
+            other.key().clone(),
+            vec![3],
+            UnixMillis::new(now.get() + 60_000).unwrap(),
+            other.key().clone(),
+            now,
+        );
+        if device != peer {
+            store.put(&sibling, &RelayPolicy::default()).await.unwrap();
+        }
         let device_target = RelayTarget::Peer(device.clone());
-        let mut ids = vec![item.id];
+        let item_id = item.id.clone();
+        // the puller would take the sibling copy if it were given it.
+        let mut ids = vec![item.id, sibling.id.clone()];
         if device != peer {
             let item = RelayItem::new(
                 "haruspex:app",
@@ -209,21 +306,59 @@ async fn shared_pull_proof_cases() {
         }
         let stream = PullStream::default();
         *stream.reply.lock().unwrap() = Some(encode(&RelayMessage::Taken { v: 1, ids }).unwrap());
-        serve_target(&hub.inner, peer, device, &stream, false)
+        let carried = match case["carried"].as_str() {
+            None => None,
+            Some("active") => Some(vec![genesis.clone(), add.clone()]),
+            Some("removed-phone") => Some(vec![genesis.clone(), add.clone(), remove_phone.clone()]),
+            Some(_) => panic!("unknown carried history"),
+        };
+        let allowed = case["allowed"].as_bool().unwrap();
+        if allowed && !checked_deadline {
+            let silent = PullStream {
+                silent: true,
+                ..Default::default()
+            };
+            let start = tokio::time::Instant::now();
+            serve_target(&hub.inner, peer, device, &silent, false, carried.as_deref())
+                .await
+                .unwrap();
+            assert_eq!(start.elapsed(), std::time::Duration::from_secs(30));
+            assert!(*silent.closed.lock().unwrap());
+            assert_eq!(silent.frames.lock().unwrap().len(), 1);
+            assert!(store
+                .for_target(&target, 10)
+                .await
+                .unwrap()
+                .iter()
+                .any(|item| item.id == item_id));
+            checked_deadline = true;
+        }
+        serve_target(&hub.inner, peer, device, &stream, false, carried.as_deref())
             .await
             .unwrap();
-        let allowed = case["allowed"].as_bool().unwrap();
         let name = case["name"].as_str().unwrap();
         assert_eq!(
             stream.frames.lock().unwrap().len(),
             usize::from(allowed),
             "{name}"
         );
-        assert_eq!(
-            store.for_target(&target, 10).await.unwrap().is_empty(),
-            allowed,
-            "{name}"
-        );
+        let mut left = vec![];
+        if !allowed {
+            left.push(item_id.clone());
+        }
+        if device != peer {
+            left.push(sibling.id.clone());
+        }
+        left.sort();
+        let mut held: Vec<_> = store
+            .for_target(&target, 10)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        held.sort();
+        assert_eq!(held, left, "{name}");
         assert_eq!(
             store
                 .for_target(&device_target, 10)
@@ -310,7 +445,7 @@ async fn selection_filters_before_deduplicating_and_caps_attempts() {
         .await
         .unwrap();
 
-    let selected = candidates(&peer.inner, &RelayTarget::Peer(target.clone()), None)
+    let selected = candidates(&peer.inner, &RelayTarget::Peer(target.clone()), None, false)
         .await
         .unwrap();
     assert_eq!(
@@ -322,26 +457,44 @@ async fn selection_filters_before_deduplicating_and_caps_attempts() {
     );
     assert_eq!(selected[0].1, first);
     assert_eq!(
-        candidates(&peer.inner, &RelayTarget::Peer(target), Some("c-duplicate"))
-            .await
-            .unwrap(),
+        candidates(
+            &peer.inner,
+            &RelayTarget::Peer(target),
+            Some("c-duplicate"),
+            false
+        )
+        .await
+        .unwrap(),
         vec![("c-duplicate".into(), first)]
     );
     let unknown = Ed25519Signer::from_seed(&[24; 32]).key().clone();
-    assert!(candidates(&peer.inner, &RelayTarget::Peer(unknown), None)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(candidates(
+        &peer.inner,
+        &RelayTarget::Peer(unknown.clone()),
+        None,
+        false
+    )
+    .await
+    .unwrap()
+    .is_empty());
     let own = candidates(
         &peer.inner,
         &RelayTarget::Peer(peer.inner.key().clone()),
         None,
+        false,
     )
     .await
     .unwrap();
-    let locator = candidates(&peer.inner, &RelayTarget::Locator([1; 32]), None)
+    let locator = candidates(&peer.inner, &RelayTarget::Locator([1; 32]), None, false)
         .await
         .unwrap();
     assert_eq!(own, locator);
     assert_eq!(own[0].0, "a-unshared");
+    // a friend statement to someone sharing no known app goes to every own hub.
+    assert_eq!(
+        candidates(&peer.inner, &RelayTarget::Peer(unknown), None, true)
+            .await
+            .unwrap(),
+        own
+    );
 }

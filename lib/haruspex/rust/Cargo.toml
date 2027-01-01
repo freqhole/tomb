@@ -174,7 +174,7 @@ seal = [
     "dep:openmls_traits",
     "dep:zeroize",
 ]
-# the encrypted identity backup bundle (`src/backup`): slots, datasets, build and import.
+# the encrypted identity backup (`src/backup`): the backup file, the recovery code and the copy write key.
 backup = ["dep:aes-gcm", "dep:hkdf"]
 
 [[example]]

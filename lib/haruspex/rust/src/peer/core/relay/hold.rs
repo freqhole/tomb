@@ -1,6 +1,7 @@
 //! the relay's side: holding a put under its kind's registry row, and answering get, list,
 //! retract, purge, forget and info. a write-key kind (backup slots) is held under a signed proof
-//! and the storing identity's live role on at least one hosted app.
+//! and the storing identity's live role on at least one hosted app. a key with no role of its own
+//! that is an active linked device of a person with one puts under that person's role and caps.
 
 use crate::{
     acl::{store::ResourceRelayHoldFor, Resource, Role},
@@ -23,8 +24,8 @@ use crate::{
 
 use super::super::{Context, PeerError, PeerRelayOptions};
 use super::{
-    encode_base64url, event_peer, evidence, read_friend_payload, refused, relay_options,
-    request_deadline,
+    encode_base64url, event_peer, evidence, hosts_apps, read_friend_payload, refused,
+    relay_options, request_deadline,
 };
 
 /// the most a `relay-limits` number may carry.
@@ -39,9 +40,15 @@ fn after(now: UnixMillis, ms: u64) -> UnixMillis {
     .expect("clamped to the safe range")
 }
 
-fn friend_kind(kind: &str) -> bool {
+pub(super) fn friend_kind(kind: &str) -> bool {
     matches!(kind, "haruspex:friend-request" | "haruspex:friend-outcome")
 }
+
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+/// how long a friend statement is held when its target has a role on this hub.
+const FRIEND_HOLD_MEMBER_MS: u64 = 30 * DAY_MS;
+/// how long a friend statement is held when its target has no role on this hub.
+const FRIEND_HOLD_STRANGER_MS: u64 = 7 * DAY_MS;
 
 async fn app_role(
     ctx: &Context,
@@ -74,7 +81,7 @@ async fn app_role(
 
 /// the highest live role the asker has across the hosted apps whose hold setting is not off,
 /// or `None`. used for puts that name no app (backups) and for the info reply.
-async fn best_role(
+pub(super) async fn best_role(
     ctx: &Context,
     options: &PeerRelayOptions,
     from: &PeerKey,
@@ -87,6 +94,50 @@ async fn best_role(
         }
     }
     Ok(best)
+}
+
+/// `key`'s live role on `app`, or its best role across the hosted apps when the put names none.
+async fn role_for(
+    ctx: &Context,
+    options: &PeerRelayOptions,
+    key: &PeerKey,
+    app: Option<&str>,
+    now: UnixMillis,
+) -> Result<Result<Role, RelayAckReason>, PeerError> {
+    Ok(match app {
+        Some(app) => app_role(ctx, options, key, app, now).await?,
+        None => best_role(ctx, options, key, now)
+            .await?
+            .ok_or(RelayAckReason::NotAMember),
+    })
+}
+
+/// the role a put is held under and the person it is charged to: the handing key's own role,
+/// else, for a key with none, the role of the person it is an active linked device of,
+/// placed by the held signed device history the way a pull is. a removed, suspended or
+/// contested device, or one this hub holds no history for, keeps `not_a_member`.
+async fn put_role(
+    ctx: &Context,
+    options: &PeerRelayOptions,
+    from: &PeerKey,
+    app: Option<&str>,
+    now: UnixMillis,
+) -> Result<Result<(Role, PeerKey), RelayAckReason>, PeerError> {
+    use super::super::devices::{AppDeviceIdentity, Sender};
+    match role_for(ctx, options, from, app, now).await? {
+        Err(RelayAckReason::NotAMember) => {}
+        found => return Ok(found.map(|role| (role, from.clone()))),
+    }
+    let person = match ctx.resolve_device(from).await? {
+        Sender::Unknown if hosts_apps(ctx) => match ctx.app_device_identity(from, None).await? {
+            AppDeviceIdentity::Active(identity) if &identity != from => identity,
+            _ => return Ok(Err(RelayAckReason::NotAMember)),
+        },
+        _ => return Ok(Err(RelayAckReason::NotAMember)),
+    };
+    Ok(role_for(ctx, options, &person, app, now)
+        .await?
+        .map(|role| (role, person)))
 }
 
 fn kind_policy(options: &PeerRelayOptions, row: &RelayKindRow, role: Option<Role>) -> RelayPolicy {
@@ -284,6 +335,8 @@ pub(in crate::peer::core) async fn hold(
             reason,
             granted_ttl_ms: granted_ttl_ms.filter(|_| v >= 2),
             retry_after_ms: retry_after_ms.filter(|_| v >= 2),
+            stored_seq: None,
+            taken_down: None,
         })
     };
     let refuse = |reason| ack(RelayAckResult::Refused, Some(reason), None, None);
@@ -388,24 +441,68 @@ pub(in crate::peer::core) async fn hold(
     // a write-key kind (backup slots) names no app: it is held for someone with a live role on
     // at least one hosted app that still holds, under that best role's caps and the hub's floor.
     // every other put needs a named hosted app and the sender's live role on it.
+    let answer_back = match (&app, &target) {
+        (None, RelayTarget::Peer(peer)) if kind == "haruspex:friend-outcome" => {
+            options.policy.hold_for != RelayHoldFor::Nobody
+                && best_role(ctx, options, peer, now).await?.is_some()
+        }
+        _ => false,
+    };
+    let mut charged = from.clone();
     let policy = match app {
         None if row.hand_over.requires_write_key() => {
             if options.policy.hold_for == RelayHoldFor::Nobody {
                 return Ok(refuse(RelayAckReason::PolicyOff));
             }
-            match best_role(ctx, options, from, now).await? {
-                Some(role) => kind_policy(options, row, Some(role)),
-                None => return Ok(refuse(RelayAckReason::NotAMember)),
+            match put_role(ctx, options, from, None, now).await? {
+                Ok((role, person)) => {
+                    charged = person;
+                    kind_policy(options, row, Some(role))
+                }
+                Err(reason) => return Ok(refuse(reason)),
             }
+        }
+        None if answer_back => {
+            // an answer handed back to the hub that delivered its request names no app: it is
+            // held for a requester with a role here.
+            let mut policy = kind_policy(options, row, None);
+            policy.max_ttl_ms = policy.max_ttl_ms.min(FRIEND_HOLD_MEMBER_MS);
+            policy
         }
         app => {
             let Some(app) = app.filter(|app| options.hosted_apps().contains(app)) else {
                 return Ok(refuse(RelayAckReason::AppNotAllowed));
             };
-            match app_role(ctx, options, from, &app, now).await? {
-                Ok(role) => kind_policy(options, row, Some(role)),
+            // a friend statement is held 30 days for a target with a role on this hub and 7
+            // days for anyone else.
+            let target_member = match (&target, friend) {
+                (RelayTarget::Peer(peer), true) => {
+                    best_role(ctx, options, peer, now).await?.is_some()
+                }
+                _ => false,
+            };
+            let mut policy = match put_role(ctx, options, from, Some(&app), now).await? {
+                Ok((role, person)) => {
+                    charged = person;
+                    kind_policy(options, row, Some(role))
+                }
+                // an answer goes back the way its request came: it is held for a target
+                // with a role here even when the answering device has none.
+                Err(RelayAckReason::NotAMember)
+                    if kind == "haruspex:friend-outcome" && target_member =>
+                {
+                    kind_policy(options, row, None)
+                }
                 Err(reason) => return Ok(refuse(reason)),
+            };
+            if friend {
+                policy.max_ttl_ms = policy.max_ttl_ms.min(if target_member {
+                    FRIEND_HOLD_MEMBER_MS
+                } else {
+                    FRIEND_HOLD_STRANGER_MS
+                });
             }
+            policy
         }
     };
     let mut verified = None;
@@ -413,7 +510,7 @@ pub(in crate::peer::core) async fn hold(
         let Some(proof) = &proof else {
             return Ok(refuse(RelayAckReason::BadProof));
         };
-        // assumption (CHAT): a write-key put names its slot; one without is `invalid`.
+        // assumption: a write-key put names its slot; one without is `invalid`.
         let (Some(slot), RelayTarget::Locator(locator)) = (&slot, &target) else {
             return Ok(refuse(RelayAckReason::Invalid));
         };
@@ -458,9 +555,16 @@ pub(in crate::peer::core) async fn hold(
             }
         }
     }
+    // a linked device's put is held as its person's: the person is the author of a
+    // non-friend item and its caps count against the person, while `handed_by` stays the device,
+    // so a retract, a purge and the hub push check still see who handed it over.
+    if !friend {
+        author = charged.clone();
+    }
     let mut item = RelayItem::new(kind, target, author, payload, expires_at, from.clone(), now);
     item.suite = suite;
     item.slot = slot;
+    item.charged_to = (&charged != from).then_some(charged);
     let granted = item
         .expires_at
         .get()
@@ -478,6 +582,30 @@ pub(in crate::peer::core) async fn hold(
             None,
         ),
         RelayPutResult::Duplicate => ack(RelayAckResult::Duplicate, None, None, None),
+        // the stored sequence lets the writer retry above it; a bound slot holding nothing
+        // was taken down, which a retry must not undo.
+        RelayPutResult::Refused {
+            reason: RelayRefusal::SlotConflict,
+        } if v >= 2 => {
+            let stored_seq = verified
+                .as_ref()
+                .and_then(|(_, bound)| bound.as_ref())
+                .map(|bound| bound.seq);
+            let held = options.store.for_target(&item.target, usize::MAX).await?;
+            let taken_down = !held
+                .iter()
+                .any(|other| other.kind == item.kind && other.slot == item.slot);
+            Some(RelayMessage::Ack {
+                v,
+                id: id.clone(),
+                result: RelayAckResult::Refused,
+                reason: Some(RelayAckReason::SlotConflict),
+                granted_ttl_ms: None,
+                retry_after_ms: None,
+                stored_seq,
+                taken_down: stored_seq.map(|_| taken_down),
+            })
+        }
         RelayPutResult::Refused {
             reason: RelayRefusal::RateLimited,
         } => ack(
@@ -750,8 +878,9 @@ mod tests {
         },
     };
 
+    /// `.0`: the app's hold setting is off. `.1`: the only identities with a role (everyone when none).
     #[derive(Default)]
-    struct Host(AtomicBool);
+    struct Host(AtomicBool, Option<Vec<PeerKey>>);
 
     #[async_trait::async_trait]
     impl ResourceHost for Host {
@@ -768,8 +897,15 @@ mod tests {
         async fn standing(
             &self,
             resource: &Resource,
-            _: &PeerKey,
+            identity: &PeerKey,
         ) -> Result<Option<RoleGrant>, StoreError> {
+            if self
+                .1
+                .as_ref()
+                .is_some_and(|members| !members.contains(identity))
+            {
+                return Ok(None);
+            }
             Ok(Some(RoleGrant {
                 subject: Subject::Identity {
                     identity_id: uuid::Uuid::nil(),
@@ -919,6 +1055,97 @@ mod tests {
                 serve(&peer.inner, target.key(), target.key(), get()).await.unwrap(),
                 Some(RelayMessage::Items { items, .. }) if items.len() == 1 && items[0].id == id
             ));
+        }
+    }
+
+    /// a signed friend statement from `signer` to `to`, put for app garden.
+    fn friend_put(
+        signer: &Ed25519Signer,
+        to: &PeerKey,
+        mut message: serde_json::Value,
+    ) -> RelayMessage {
+        message["fromNodeId"] = signer.key().canonical_text().unwrap().into();
+        let crate::protocol::FriendzMessage::Core(mut core) =
+            serde_json::from_value(message).unwrap()
+        else {
+            panic!("expected a core message");
+        };
+        let now = crate::peer::Clock::now(&ManualClock::default());
+        let binding = crate::peer::sign_fixture_message(signer, to, &mut core, now)
+            .unwrap()
+            .unwrap();
+        let signature = core.friend_signature().unwrap();
+        let payload = super::super::friend_payload(&binding, signature, None, &[]).unwrap();
+        RelayMessage::Put {
+            v: 2,
+            kind: super::super::friend_kind(&binding).into(),
+            target: to.canonical_text().unwrap(),
+            payload: crate::identity::signing::base64url_encode(&payload),
+            suite: None,
+            ttl_ms: None,
+            slot: None,
+            app: Some("garden".into()),
+            proof: None,
+            admission: None,
+        }
+    }
+
+    fn granted(ack: Option<RelayMessage>) -> Result<Option<u64>, Option<RelayAckReason>> {
+        match ack {
+            Some(RelayMessage::Ack {
+                result: RelayAckResult::Stored,
+                granted_ttl_ms,
+                ..
+            }) => Ok(granted_ttl_ms),
+            Some(RelayMessage::Ack { reason, .. }) => Err(reason),
+            other => panic!("expected an ack, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn friend_statements_are_held_30_days_for_a_member_and_7_for_anyone_else() {
+        let day = 24 * 60 * 60 * 1000;
+        let requester = Ed25519Signer::from_seed(&[2; 32]);
+        let target = Ed25519Signer::from_seed(&[3; 32]);
+        let request = serde_json::json!({
+            "v": 1, "type": "friend-request", "fromUsername": "nancy", "requestId": "req-1",
+            "sentAt": 1_700_000_000_000_i64, "expiresAt": 1_700_000_000_000_i64 + 60 * day,
+        });
+        for (members, expected) in [
+            (
+                vec![requester.key().clone(), target.key().clone()],
+                30 * day,
+            ),
+            (vec![requester.key().clone()], 7 * day),
+        ] {
+            let mut relay = PeerRelayOptions::new(Arc::new(MemoryRelayStore::default()));
+            relay.hosted_apps = Some(vec!["garden".into()]);
+            let peer = open_relay(relay, Arc::new(Host(AtomicBool::new(false), Some(members))));
+            let put = friend_put(&requester, target.key(), request.clone());
+            let ack = hold(&peer.inner, requester.key(), put).await.unwrap();
+            assert_eq!(granted(ack), Ok(Some(expected as u64)));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_from_a_device_without_a_role_is_held_only_for_a_member_requester() {
+        let requester = Ed25519Signer::from_seed(&[2; 32]);
+        let resolver = Ed25519Signer::from_seed(&[3; 32]);
+        let outcome = serde_json::json!({
+            "v": 1, "type": "friend-accept", "fromUsername": "sluggo", "requestId": "req-1",
+            "resolvedAt": 1_700_000_000_000_i64, "requestDeadline": 1_700_600_000_000_i64,
+        });
+        for (members, expected) in [(vec![requester.key().clone()], true), (vec![], false)] {
+            let mut relay = PeerRelayOptions::new(Arc::new(MemoryRelayStore::default()));
+            relay.hosted_apps = Some(vec!["garden".into()]);
+            let peer = open_relay(relay, Arc::new(Host(AtomicBool::new(false), Some(members))));
+            let put = friend_put(&resolver, requester.key(), outcome.clone());
+            let ack = granted(hold(&peer.inner, resolver.key(), put).await.unwrap());
+            if expected {
+                assert!(ack.is_ok(), "{ack:?}");
+            } else {
+                assert_eq!(ack, Err(Some(RelayAckReason::NotAMember)));
+            }
         }
     }
 

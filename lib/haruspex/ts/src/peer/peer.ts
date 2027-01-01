@@ -32,8 +32,7 @@ export type {
 } from "./chat.js";
 export type { PeerShares, ShareCounts, ShareDraft, ShareFailure, ShareFilter, ShareSendResult } from "./shares.js";
 export {
-  backupCatalogKey, type BackupEnabled, type BackupReason, type BackupReasonCode, type BackupRestored, type BackupResult,
-  type BackupDatasetUsage, type BackupHubUsage, type BackupState, type BackupStatus, type BackupUsage, type PeerBackup,
+  backupCatalogKey, type BackupReason, type BackupReasonCode, type BackupResult, type PeerBackup,
   type PrfUnavailable, type BackupExportSummary, type BackupFile, type BackupImported, type BackupScope, type RecoveryCodeState,
 } from "./backup.js";
 export type {
@@ -43,8 +42,9 @@ export type {
 export type { GroupResult, PeerGroups, PeerGroupsSnapshot } from "./groups.js";
 export type {
   OutboxChanged, OutboxCounts, OutboxDelivery, OutboxDraft, OutboxFailure, OutboxFilter, OutboxItem,
-  OutboxKind, OutboxPage, OutboxResult, PeerOutbox,
+  OutboxKind, OutboxPage, OutboxResult, PeerOutbox, RetryPhase, RetrySchedule,
 } from "./outbox.js";
+export { DEFAULT_RETRY_SCHEDULE } from "./outbox.js";
 export type { LinkApprovalGate } from "../devices/link/existing.js";
 export type { DeviceNotice, DeviceSnapshot } from "../panel/view-models/devices.js";
 export type { DevicePlatform } from "../sync/records.js";

@@ -1,5 +1,5 @@
 //! app copies of the backup file (docs/haruspex-backup-file-spec.md, "saving copies and choosing
-//! apps"; decisions D32 to D37): each app offering a relay hub gets its own off-by-default
+//! apps"): each app offering a relay hub gets its own off-by-default
 //! switch. switching on puts exactly the sealed bytes of one small snapshot at the recovery
 //! code's locator in that app's relay hub; switching off retracts that copy and shows "removing"
 //! until the hub answers. a new code moves every copy to its new locator and write key, and the
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use zod_gen_derive::ZodSchema;
 
 use crate::{
-    backup::{parse_recovery_string, BackupScope, ControlRecord, Unlock},
+    backup::{parse_recovery_string, BackupScope, WriteKey},
     devices::BackupKeyStatus,
     identity::{
         signing::{base64url_decode, base64url_encode},
@@ -29,17 +29,74 @@ use super::{
 
 const CHECK_MS: i64 = 60 * 60 * 1000;
 
-/// one app's switch as stored: `on` is the person's choice; `placed` are the copies still held
-/// (or maybe held) at a relay hub, the current code's first.
+/// one app's switch as stored: `on` is the person's choice and `switched_at` when it last changed,
+/// so a later change wins on every device; `placed` are the copies still held (or maybe
+/// held) at a relay hub, the current code's first. a switched-off copy stays listed after its
+/// copies are removed, so an older "on" from a stale device cannot bring it back.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct StoredCopy {
     app: String,
     hub: PeerKey,
     on: bool,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    switched_at: i64,
+    #[serde(default)]
     placed: Vec<Placed>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reason: Option<BackupReason>,
+}
+
+impl StoredCopy {
+    /// the copy as the shared record carries it: the reason stays on this device.
+    pub(super) fn shared(&self) -> Self {
+        Self {
+            reason: None,
+            ..self.clone()
+        }
+    }
+
+    /// records the person's switch at `now`, after any change this device already knows of.
+    fn switch(&mut self, on: bool, now: i64) {
+        if self.on != on {
+            self.on = on;
+            self.switched_at = now.max(self.switched_at.saturating_add(1));
+        }
+    }
+
+    /// switched off with nothing left to remove.
+    fn spent(&self) -> bool {
+        !self.on && self.placed.is_empty()
+    }
+}
+
+/// keeps this device's last reason for each app the shared record still lists.
+pub(super) fn keep_reasons(copies: &mut [StoredCopy], local: &[StoredCopy]) {
+    for copy in copies {
+        copy.reason = local
+            .iter()
+            .find(|held| held.app == copy.app)
+            .and_then(|held| held.reason.clone());
+    }
+}
+
+/// takes every copy down for good (deleting the account): each switch goes off now, then every
+/// copy still held is retracted; one entry per placement, with the reason it did not answer.
+pub(super) async fn retract_every(
+    ctx: &Context,
+    copies: &mut [StoredCopy],
+) -> Vec<(PeerKey, Option<BackupReason>)> {
+    let now = ctx.options.clock.now().get();
+    let mut results = Vec::new();
+    for copy in copies {
+        copy.switch(false, now);
+        for placed in &mut copy.placed {
+            let failed = retract(ctx, &copy.hub, placed, copy.switched_at)
+                .await
+                .err();
+            results.push((copy.hub.clone(), failed));
+        }
+        copy.placed.clear();
+    }
+    results
 }
 
 /// a copy at `locator`, signed by `write_seed` (base64url); `seq` is the last one used, so a
@@ -52,8 +109,13 @@ struct Placed {
     bound: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saved_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    fingerprint: Option<String>,
+    /// the saved snapshot's content digest; older stored rows called it `fingerprint`.
+    #[serde(
+        default,
+        alias = "fingerprint",
+        skip_serializing_if = "Option::is_none"
+    )]
+    digest: Option<String>,
 }
 
 impl std::fmt::Debug for Placed {
@@ -67,12 +129,10 @@ impl std::fmt::Debug for Placed {
 }
 
 impl Placed {
-    /// the write key as a control record, which signs put and retract proofs.
-    fn signer(&self) -> Option<ControlRecord> {
+    /// the copy's write key, which signs put and retract proofs.
+    fn signer(&self) -> Option<WriteKey> {
         let seed: [u8; 32] = base64url_decode(&self.write_seed)?.try_into().ok()?;
-        let mut control = ControlRecord::new(&mut crate::backup::BackupRng::Os);
-        control.write_seed = seed;
-        Some(control)
+        Some(WriteKey::from_seed(seed))
     }
 }
 
@@ -160,18 +220,31 @@ impl PeerBackup<'_> {
         let _gate = ctx.backup_gate.lock().await;
         let offered = offered(ctx).await?;
         let (mut stored, revision) = load(ctx).await?;
+        let now = ctx.options.clock.now().get();
         let known = stored.copies.iter().position(|copy| copy.app == app);
-        match (known, offered.iter().find(|(name, _)| name == app)) {
-            (Some(index), _) => stored.copies[index].on = on,
-            (None, Some((_, hub))) if on => stored.copies.push(StoredCopy {
+        let hub = offered
+            .iter()
+            .find(|(name, _)| name == app)
+            .map(|(_, hub)| hub);
+        match (known, hub) {
+            // a copy switched off with nothing left to remove starts again at the app's hub.
+            (Some(index), Some(hub)) if on && stored.copies[index].spent() => {
+                stored.copies[index].hub = hub.clone();
+                stored.copies[index].switch(on, now);
+            }
+            (Some(index), _) if !(on && stored.copies[index].spent()) => {
+                stored.copies[index].switch(on, now)
+            }
+            (None, Some(hub)) if on => stored.copies.push(StoredCopy {
                 app: app.to_owned(),
                 hub: hub.clone(),
                 on,
+                switched_at: now,
                 placed: Vec::new(),
                 reason: None,
             }),
             (None, Some(_)) => return changed(ctx, &stored, None).await,
-            (None, None) => {
+            _ => {
                 return Err(PeerBackupError::refused(
                     BackupReason::NoHub,
                     "this app does not offer to keep a backup",
@@ -211,7 +284,7 @@ impl PeerBackup<'_> {
             v: 2,
             by: RelayGetBy::Locator {
                 kind: RELAY_LOCATOR_KIND.to_owned(),
-                target: Unlock::RecoveryCode(parsed).locator(),
+                target: parsed.locator(),
             },
         };
         let mut reached = false;
@@ -346,7 +419,7 @@ async fn offered(ctx: &Context) -> Result<Vec<(String, PeerKey)>, PeerError> {
 }
 
 /// the stored maintenance when its backup key is still armed.
-async fn armed(ctx: &Context, stored: &Stored) -> Option<StoredMaintenance> {
+pub(super) async fn armed(ctx: &Context, stored: &Stored) -> Option<StoredMaintenance> {
     let maintenance = stored.maintenance.clone()?;
     let set = ctx.device_set(ctx.key()).await.ok().flatten()?;
     set.backup
@@ -451,7 +524,7 @@ pub(super) async fn reconcile(ctx: &Arc<Context>) -> Result<(), PeerBackupError>
                 kept.push(placed);
                 continue;
             }
-            match retract(ctx, &copy.hub, &mut placed).await {
+            match retract(ctx, &copy.hub, &mut placed, copy.switched_at).await {
                 Ok(()) => copy.reason = None,
                 Err(reason) => {
                     copy.reason = Some(reason);
@@ -461,9 +534,6 @@ pub(super) async fn reconcile(ctx: &Arc<Context>) -> Result<(), PeerBackupError>
         }
         copy.placed = kept;
     }
-    stored
-        .copies
-        .retain(|copy| copy.on || !copy.placed.is_empty());
     if let (Some(maintenance), Some((locator, seed))) = (&maintenance, &current) {
         if stored.copies.iter().any(|copy| copy.on) {
             let selected: Vec<PeerKey> = stored
@@ -504,8 +574,7 @@ pub(super) async fn reconcile(ctx: &Arc<Context>) -> Result<(), PeerBackupError>
                         placed.saved_at.is_none_or(|saved| {
                             let age = now.saturating_sub(saved);
                             age >= super::REFRESH_MS
-                                || (age >= CHECK_MS
-                                    && placed.fingerprint.as_ref() != Some(fingerprint))
+                                || (age >= CHECK_MS && placed.digest.as_ref() != Some(fingerprint))
                         })
                     });
                 if !due {
@@ -520,20 +589,29 @@ pub(super) async fn reconcile(ctx: &Arc<Context>) -> Result<(), PeerBackupError>
                             seq: 0,
                             bound: false,
                             saved_at: None,
-                            fingerprint: None,
+                            digest: None,
                         },
                     );
                 }
                 let hub = copy.hub.clone();
                 let app = copy.app.clone();
+                let switched_at = copy.switched_at;
                 let placed = copy
                     .placed
                     .iter_mut()
                     .find(|placed| &placed.locator == locator)
                     .expect("inserted above");
-                match put(ctx, &hub, &app, placed, bytes, now).await {
-                    Ok(()) => {
-                        placed.fingerprint = Some(fingerprint.clone());
+                match put(ctx, &hub, &app, placed, bytes, now, switched_at).await {
+                    Ok(Put::Saved) => {
+                        placed.digest = Some(fingerprint.clone());
+                        copy.reason = None;
+                    }
+                    Ok(Put::Quiet) => copy.reason = None,
+                    Ok(Put::TakenDown) => {
+                        // another device took this copy down after this switch went on; it
+                        // stays off until switched on again.
+                        copy.on = false;
+                        copy.placed.retain(|placed| &placed.locator != locator);
                         copy.reason = None;
                     }
                     Err(reason) => copy.reason = Some(reason),
@@ -546,6 +624,26 @@ pub(super) async fn reconcile(ctx: &Arc<Context>) -> Result<(), PeerBackupError>
     Ok(())
 }
 
+/// how one put ended when the hub answered.
+enum Put {
+    Saved,
+    /// another device saved this copy just before; the next hourly check puts it if it differs.
+    Quiet,
+    /// the hub holds nothing at a slot already written above this switch's time: another device
+    /// took the copy down after this "on".
+    TakenDown,
+}
+
+/// the first sequence a put or retract may use: past the placement's last one and no earlier
+/// than the switch's change time, so a slot's sequence tells when its last change was made. a
+/// takedown after a switch-on then sits above every put that "on" signs.
+fn next_seq(placed: &Placed, switched_at: i64) -> u64 {
+    (placed.seq + 1).max(u64::try_from(switched_at).unwrap_or(0))
+}
+
+/// puts `bytes` at `placed`. a slot conflict naming a higher stored sequence is retried once
+/// above it; a conflict with the copy taken down is never put back: the takedown
+/// came after this switch went on, or the put would have been above it.
 async fn put(
     ctx: &Context,
     hub: &PeerKey,
@@ -553,53 +651,83 @@ async fn put(
     placed: &mut Placed,
     bytes: &[u8],
     now: i64,
-) -> Result<(), BackupReason> {
+    switched_at: i64,
+) -> Result<Put, BackupReason> {
     let control = placed.signer().ok_or(BackupReason::Failed)?;
-    let seq = placed.seq + 1;
-    placed.seq = seq;
-    let header = relay_header_aad(SUITE, RELAY_LOCATOR_KIND, &placed.locator, Some(SLOT));
-    let proof = control
-        .put_proof(hub, &header, bytes, seq, !placed.bound)
-        .ok_or(BackupReason::Failed)?;
-    let message = RelayMessage::Put {
-        v: 2,
-        kind: RELAY_LOCATOR_KIND.to_owned(),
-        target: placed.locator.clone(),
-        payload: base64url_encode(bytes),
-        suite: Some(SUITE.to_owned()),
-        ttl_ms: Some(TTL_MS),
-        slot: Some(SLOT.to_owned()),
-        app: Some(app.to_owned()),
-        proof: Some(proof),
-        admission: None,
-    };
-    match exchange(ctx, hub, &message).await? {
-        RelayMessage::Ack {
-            result: RelayAckResult::Stored | RelayAckResult::Duplicate,
+    let mut retried = false;
+    loop {
+        let before = placed.seq;
+        let seq = next_seq(placed, switched_at);
+        placed.seq = seq;
+        let header = relay_header_aad(SUITE, RELAY_LOCATOR_KIND, &placed.locator, Some(SLOT));
+        let proof = control
+            .put_proof(hub, &header, bytes, seq, !placed.bound)
+            .ok_or(BackupReason::Failed)?;
+        let message = RelayMessage::Put {
+            v: 2,
+            kind: RELAY_LOCATOR_KIND.to_owned(),
+            target: placed.locator.clone(),
+            payload: base64url_encode(bytes),
+            suite: Some(SUITE.to_owned()),
+            ttl_ms: Some(TTL_MS),
+            slot: Some(SLOT.to_owned()),
+            app: Some(app.to_owned()),
+            proof: Some(proof),
+            admission: None,
+        };
+        let reply = exchange(ctx, hub, &message).await;
+        let Ok(RelayMessage::Ack {
+            result,
+            reason,
+            stored_seq,
+            taken_down,
             ..
-        } => {
+        }) = reply
+        else {
+            placed.seq = before;
+            return Err(reply.err().unwrap_or(BackupReason::HubUnreachable));
+        };
+        if let RelayAckResult::Stored | RelayAckResult::Duplicate = result {
             placed.bound = true;
             placed.saved_at = Some(now);
-            Ok(())
+            return Ok(Put::Saved);
         }
-        RelayMessage::Ack {
-            reason: Some(RelayAckReason::TooLarge | RelayAckReason::QuotaBytes),
-            ..
-        } => Err(BackupReason::BundleTooLarge),
-        RelayMessage::Ack { reason, .. } => {
-            ctx.finding(
-                "backup_refused",
-                format!("a hub refused the backup copy: {reason:?}"),
-            );
-            Err(BackupReason::HubUnreachable)
+        // a sequence the hub did not take is not kept, so a later retry cannot outrun a
+        // sibling's takedown and put the copy back.
+        placed.seq = before;
+        match (reason, stored_seq) {
+            (Some(RelayAckReason::TooLarge | RelayAckReason::QuotaBytes), _) => {
+                return Err(BackupReason::BundleTooLarge)
+            }
+            (Some(RelayAckReason::SlotConflict), Some(stored)) => {
+                if taken_down == Some(true) {
+                    return Ok(Put::TakenDown);
+                }
+                if !retried && stored >= seq {
+                    placed.seq = stored;
+                    retried = true;
+                    continue;
+                }
+            }
+            (Some(RelayAckReason::RateLimited), _) if retried => return Ok(Put::Quiet),
+            _ => {}
         }
-        _ => Err(BackupReason::HubUnreachable),
+        ctx.finding(
+            "backup_refused",
+            format!("a hub refused the backup copy: {reason:?}"),
+        );
+        return Err(BackupReason::HubUnreachable);
     }
 }
 
-async fn retract(ctx: &Context, hub: &PeerKey, placed: &mut Placed) -> Result<(), BackupReason> {
+async fn retract(
+    ctx: &Context,
+    hub: &PeerKey,
+    placed: &mut Placed,
+    switched_at: i64,
+) -> Result<(), BackupReason> {
     let control = placed.signer().ok_or(BackupReason::Failed)?;
-    let seq = placed.seq + 1;
+    let seq = next_seq(placed, switched_at);
     placed.seq = seq;
     let proof = control
         .retract_proof(hub, &placed.locator, seq)

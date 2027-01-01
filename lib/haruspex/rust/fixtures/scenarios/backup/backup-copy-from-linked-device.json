@@ -1,0 +1,30 @@
+{
+  "name": "backup-copy-from-linked-device",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": {
+    "nancy": { "apps": { "wall": { "name": "wall", "relay": "sluggo" } } },
+    "nancy.phone": { "identity": "nancy", "device": "phone", "apps": { "wall": { "name": "wall", "relay": "sluggo" } } },
+    "sluggo": {
+      "knows": ["nancy"],
+      "resourcePolicies": { "wall": { "v": 1, "knock": "anyone", "memberInvites": false } }
+    }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "knock", "args": { "to": "sluggo", "app": "wall", "scope": { "kind": "resource", "resourceId": "wall" } } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "answerKnock", "args": { "app": "wall", "from": "nancy", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "do": "probeAppData", "args": { "to": "sluggo", "app": "wall", "body": "phone" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "friends": { "$length": 0 }, "deviceSets": { "nancy": { "active": ["nancy", "nancy.phone"] } } } },
+    { "offline": "nancy" },
+    { "advance": "1m" },
+    { "peer": "nancy.phone", "do": "setBackupCopy", "args": { "app": "wall", "on": true } },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "backup": { "copies": [{ "app": "wall", "hub": "sluggo", "state": "saved" }] } } },
+    { "online": "nancy" },
+    { "settle": true },
+    { "peer": "nancy", "do": "findBackupCopy", "args": { "codeFrom": "nancy.phone" } },
+    { "peer": "nancy", "expect": { "backup": { "found": { "hub": "sluggo", "identity": "nancy" } } } }
+  ]
+}

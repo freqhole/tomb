@@ -1,5 +1,5 @@
 {
-  "comment": "the signed statement of a friend request and accept is byte-identical with and without the optional `tickets` field (plan 2.3), read by rust and ts. keys are the rfc 8032 test 1 and 2 seeds of signing/statements.json. each case signs `message` from `signer` to `to` at `now`, once as is and once with `tickets` added: the statement bytes (`statement`, canonical json) and the signature must match. the relay friend payload built with the tickets reads back to the same binding and carries them.",
+  "comment": "the signed statement of a friend request and accept is byte-identical with and without the optional `tickets` field, read by rust and ts. keys are the rfc 8032 test 1 and 2 seeds of signing/statements.json. each case signs `message` from `signer` to `to` at `now`, once as is and once with `tickets` added: the statement bytes (`statement`, canonical json) and the signature must match. the relay friend payload built with the tickets reads back to the same binding and carries them.",
   "now": 1700000000000,
   "keys": {
     "requester": {

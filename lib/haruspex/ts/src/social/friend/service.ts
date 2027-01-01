@@ -13,6 +13,8 @@ import {
   type SocialSnapshot,
   type SocialStore,
 } from "../core/contracts.js";
+import { claimlessDecision } from "../core/decide-shared.js";
+import { upsertEdge } from "./edge.js";
 import {
   decideContactCard,
   decideFriendLabel,
@@ -67,6 +69,18 @@ export class FriendEdgeService {
   /** records that a heartbeat from the friend was accepted now (stored at most once a minute). */
   recordLastSeen(peer: PeerKey, scope: SocialScope, now: UnixMillis) {
     return this.run(peer, scope, now, (snapshot) => decideLastSeen(snapshot, { peer }, now));
+  }
+
+  /** creates a local friend edge after a verified recovery confirmation, without sending a request. */
+  restoreConfirmed(peer: PeerKey, newId: string, scope: SocialScope, now: UnixMillis) {
+    return this.run(peer, scope, now, (snapshot) => {
+      const existing = snapshot.edges.find((edge) => edge.peer_key === peer);
+      if (existing && (existing.deleted_at !== null || existing.status === "blocked")) {
+        return { ok: true, value: claimlessDecision() };
+      }
+      const operations = upsertEdge(snapshot, peer, "accepted", "outbound", now, newId);
+      return operations.ok ? { ok: true, value: claimlessDecision(operations.value) } : operations;
+    });
   }
 
   private async run(

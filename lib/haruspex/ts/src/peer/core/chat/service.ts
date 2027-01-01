@@ -23,7 +23,7 @@ import {
   CHAT_OUTBOX, clearHistory, clearMarks, cursorOf, findRecord, latestVisible, listThreads, loadThread, pageMessages,
   putFriendshipLine, replaceMessage,
 } from "./records.js";
-import { carrierOf, carry, detail, failed, friendCheck, invalidText, queueLocalRead, reading, sendMutation, sendText, threadWith, writing } from "./send.js";
+import { carrierOf, carry, detail, failed, friendCheck, invalidText, pendingTo, queueLocalRead, reading, sendMutation, sendText, threadWith, waitingFriend, writing } from "./send.js";
 import { sendReaction } from "./reaction.js";
 
 const noThread = chatFailure("not_found", "no such chat thread");
@@ -173,7 +173,7 @@ export function createChat(ctx: () => Promise<CoreContext>, clearNotices?: (thre
       const friend = parsed.peer_key;
       try {
         const current = await ctx();
-        const refused = await friendCheck(current, friend);
+        const refused = await friendCheck(current, friend, true);
         if (refused) return refused;
         return current.options.chat ? await threadWith(current, friend) : CHAT_UNAVAILABLE;
       } catch (error) {
@@ -239,6 +239,8 @@ export function createChat(ctx: () => Promise<CoreContext>, clearNotices?: (thre
       const chat = current.options.chat;
       if (chat) {
         current.outbox.register(CHAT_OUTBOX, { send: async (item: OutboxItem) => {
+          // nothing for a restored friend leaves before they confirm; promotion sweeps the queue.
+          if (await waitingFriend(current, item.target)) return { status: "retry", reason: "waiting for confirmation" };
           await current.sealed?.sync(item.target);
           try {
             return await carry(current, emit, chat, item);
@@ -277,6 +279,12 @@ export function createChat(ctx: () => Promise<CoreContext>, clearNotices?: (thre
       if (next && current.sync) current.track(current.sync.push([next]));
     },
     friendshipLine,
+    /** a restored friend dropped before confirming: cancels what was queued for them, unsent, and marks each text discarded. */
+    async discardQueued(current: CoreContext, peer: PeerKey): Promise<void> {
+      for (const item of await pendingTo(current, peer)) {
+        if ((await current.outbox.api.cancel(item.id)).ok) await failed(current, emit, item, "discarded");
+      }
+    },
     /** marks an own message failed when its outbox item gives up (or expires). */
     outboxChanged(current: CoreContext, item: OutboxItem): void {
       if (item.kind === CHAT_OUTBOX && item.status === "failed") current.track(failed(current, emit, item));

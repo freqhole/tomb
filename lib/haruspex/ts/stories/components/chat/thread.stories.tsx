@@ -99,6 +99,36 @@ export const FriendshipLines: Story = {
   }),
 };
 
+const waitingThread = byDay([
+  theirs("w1", people.sluggo, at(2, 19, 5), "see you at the swap"),
+  own("w2", at(9, 10, 12), "back on a new phone, are we still on for saturday?", { status: "pending" }),
+  own("w3", at(9, 10, 13), "i kept the blue tape for you", { status: "pending" }),
+]);
+
+export const WaitingToConfirm: Story = {
+  name: "waiting for them to confirm",
+  args: { conversationId: "sluggo-waiting", groups: waitingThread },
+  parameters: about("after a restore, sluggo has not confirmed nancy's new device yet. the conversation opens from the restored history; new messages stay queued on this device and send once he confirms, so each shows the pending mark. the composer says so quietly."),
+  render: args => <div style={{ display: "grid", gap: "var(--hx-space-2)" }}>
+    <ChatThread {...args} />
+    <ChatComposer draft="" state="ready" sealStatus="confirming" onDraftChange={fn()} onSend={fn()} />
+  </div>,
+  play: autoplay(async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText(t("chat-confirming-note"))).toBeVisible();
+    await expect(canvas.getByRole("textbox", { name: t("chat-message") })).toBeEnabled();
+    for (const id of ["w2", "w3"]) {
+      const row = await waitFor(() => {
+        const element = canvasElement.querySelector(`[data-message-id="${id}"] [data-status]`);
+        if (!element) throw new Error(`message ${id} missing`);
+        return element;
+      });
+      await expect(row).toHaveAttribute("data-status", "pending");
+    }
+  }),
+};
+
 const LONG_PAGE = 50;
 const longHistory = longThread();
 
@@ -255,6 +285,17 @@ const states = {
     caption: "each reader shows once, under the latest message they read. fritzi stopped early; six others read the last message, so the stack ends in an overflow count.",
     args: { conversationId: "record-club-receipts", groups: receiptsThread },
   },
+  "not sent": {
+    caption: "sluggo did not confirm nancy after her restore, so the messages she queued for him were dropped; each says it was not sent.",
+    args: {
+      conversationId: "sluggo-not-sent",
+      groups: byDay([
+        theirs("n1", people.sluggo, at(2, 19, 5), "see you at the swap"),
+        own("n2", at(9, 10, 12), "back on a new phone, are we still on for saturday?", { status: "discarded" }),
+        own("n3", at(9, 10, 13), "i kept the blue tape for you", { status: "discarded" }),
+      ]),
+    },
+  },
   "held by a relay": {
     caption: "sluggo is offline, so the freqhole app holds the latest message; its icon follows the arrow until a delivery receipt replaces it.",
     args: {
@@ -287,6 +328,7 @@ export const States: Story = {
     await expect(inState(canvasElement, "held by a relay").queryAllByRole("img", { name: /freqhole/ })).toHaveLength(1);
 
     const held = await inState(canvasElement, "group delivery states").findByRole("img", { name: t("chat-held-by", { name: "freqhole, skein" }) });
+    await expect(inState(canvasElement, "not sent").getAllByText(t("chat-discarded"))).toHaveLength(2);
     const line = held.closest(".hx-chat-messages__readers")!;
     await expect(line.getAttribute("data-receipt")).toBe("read");
     await expect(line.querySelectorAll(".hx-avatar-stack__member").length).toBe(4);

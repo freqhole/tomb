@@ -9,5 +9,10 @@
   { "name": "removed identity key", "history": "removed-main", "peer": "main", "device": "main", "allowed": false },
   { "name": "removed secondary", "history": "removed-phone", "peer": "main", "device": "phone", "allowed": false },
   { "name": "suspended identity key", "history": "suspended", "peer": "main", "device": "main", "allowed": false },
-  { "name": "suspended secondary", "history": "suspended", "peer": "main", "device": "phone", "allowed": false }
+  { "name": "suspended secondary", "history": "suspended", "peer": "main", "device": "phone", "allowed": false },
+  { "name": "secondary collects with carried history", "history": "none", "carried": "active", "peer": "main", "device": "phone", "allowed": true },
+  { "name": "carried history cannot undo a held removal", "history": "removed-phone", "carried": "active", "peer": "main", "device": "phone", "allowed": false },
+  { "name": "carried history that removes the device", "history": "none", "carried": "removed-phone", "peer": "main", "device": "phone", "allowed": false },
+  { "name": "carried history cannot claim another identity", "history": "none", "carried": "active", "peer": "other", "device": "phone", "allowed": false },
+  { "name": "carried history does not bind another device", "history": "none", "carried": "active", "peer": "main", "device": "other", "allowed": false }
 ]

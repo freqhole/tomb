@@ -43,7 +43,7 @@ export interface Rules {
   readonly vouched: boolean;
   /** nothing is sealed in a tree that holds a device the sender no longer allows. */
   readonly holdSend: boolean;
-  /** a message sealed again goes only to devices it was first sealed for (D48: no earlier history). */
+  /** a message sealed again goes only to devices it was first sealed for (no earlier history). */
   readonly lateNone: boolean;
 }
 
@@ -141,7 +141,7 @@ interface Msg {
   n: string;
   /** the members that must be able to read it. */
   to: string[];
-  /** the members it was first sealed for: nobody added later may read it (D48). */
+  /** the members it was first sealed for: nobody added later may read it. */
   first?: string[];
 }
 
@@ -226,7 +226,7 @@ export class Model {
     return this.retained(s, h).includes(n) && chain.indexOf(n) >= chain.indexOf(h.kept);
   }
 
-  /** the thread sends go to: the smallest id held (D9). */
+  /** the thread sends go to: the smallest id held. */
   primary(s: State, d: string): string | undefined {
     return Object.entries(s.dev[d].t)
       .filter(([, h]) => !h.removed && !h.old)
@@ -307,7 +307,7 @@ export class Model {
     });
   }
 
-  /** a new thread with every allowed device (D8): the creator is alone, so it merges at once. */
+  /** a new thread with every allowed device: the creator is alone, so it merges at once. */
   private create(s: State, d: string): State[] {
     const out: State[] = [];
     for (const { s: genesis, id: t } of this.grow(s, null, d, [d], "new")) {

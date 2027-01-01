@@ -1796,3 +1796,30 @@ async fn settlement_retries_conflicts_without_sending_twice() {
     assert_eq!(carrier.0.conflicts.load(Ordering::SeqCst), 0);
     core.shutdown().await.unwrap();
 }
+
+#[test]
+fn default_retry_schedule_steps_then_quarter_hours_then_hourly() {
+    let schedule = RetrySchedule::default();
+    let minute = 60_000;
+    let delays: Vec<_> = (0..5).map(|index| schedule.delay(index, 0)).collect();
+    assert_eq!(
+        delays,
+        [30_000, minute, 2 * minute, 5 * minute, 10 * minute]
+    );
+    assert_eq!(schedule.delay(5, 20 * minute), 15 * minute);
+    assert_eq!(schedule.delay(99, DAY - 1), 15 * minute);
+    assert_eq!(schedule.delay(99, DAY), 60 * minute);
+    // the closed-form count matches a walk over attempts that each run on time.
+    for range in [1, 30_001, 20 * minute, DAY, DAY + 1, 7 * DAY, 30 * DAY] {
+        let (mut at, mut index, mut count) = (0, 0, 1);
+        loop {
+            at += schedule.delay(index, at);
+            index += 1;
+            if at >= range {
+                break;
+            }
+            count += 1;
+        }
+        assert_eq!(schedule.attempts(range), count, "range {range}");
+    }
+}

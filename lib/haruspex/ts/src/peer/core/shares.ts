@@ -166,6 +166,7 @@ async function deliverDirect(ctx: CoreContext, item: InboxItemDelivery, recipien
   }
   let stream: Stream | undefined;
   let expired = false;
+  let awaitingReply = false;
   const unavailable = (condition: UnavailableCondition, kind: "unsupported-feature" | "transport-unavailable" = "transport-unavailable") => {
     logUnavailable(condition);
     return deliveryError(kind);
@@ -174,7 +175,8 @@ async function deliverDirect(ctx: CoreContext, item: InboxItemDelivery, recipien
   const timeout = new Promise<ReturnType<typeof deliveryError>>((resolve) => {
     cancel = ctx.clock.schedule(UnixMillisSchema.parse(Math.min(ctx.clock.now() + 30_000, MAX_UNIX_MILLIS)), () => {
       expired = true;
-      stream?.close();
+      if (awaitingReply && stream?.closeStale) stream.closeStale();
+      else stream?.close();
       resolve(unavailable("deadline"));
     });
   });
@@ -189,7 +191,8 @@ async function deliverDirect(ctx: CoreContext, item: InboxItemDelivery, recipien
     }
     const frames = connection.frames()[Symbol.asyncIterator]();
     async function next() {
-      const frame = await frames.next();
+      awaitingReply = true;
+      const frame = await frames.next().finally(() => { awaitingReply = false; });
       if (frame.done || expired) return "closed";
       if (ctx.reachability === "nobody") return "offline";
       // a dialed exchange reads only two bounded replies from the authenticated device.

@@ -84,7 +84,7 @@ export async function exchangeInvite(ctx: CoreContext, input: InviteInput, op: "
   }
   let answer: InviteResult;
   try {
-    // JOIN-OUTBOX: direct-only. the opened invite (including relay holding hints) stays with the caller.
+    // direct-only: the opened invite (including relay holding hints) stays with the caller.
     answer = await Promise.race([direct(), timeout]);
   } catch {
     log.warn("exchange-failed", "invite exchange failed");

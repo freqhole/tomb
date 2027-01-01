@@ -519,6 +519,23 @@ impl OpenedBackup {
         (payload.friends.iter().map(|friend| &friend.peer))
             .chain(payload.apps.iter().map(|app| &app.authority))
     }
+
+    /// the saved friends, which come back only as waiting rows.
+    pub(crate) fn saved_friends(&self) -> impl Iterator<Item = &PeerKey> {
+        self.payload.friends.iter().map(|friend| &friend.peer)
+    }
+
+    /// the saved joined apps, which come back only as waiting rows.
+    pub(crate) fn saved_apps(&self) -> impl Iterator<Item = crate::peer::JoinedApp> + '_ {
+        self.payload.apps.iter().filter_map(|app| {
+            Some(crate::peer::JoinedApp {
+                authority: app.authority.clone(),
+                app: app.app.clone(),
+                joined_at: UnixMillis::new(i64::try_from(app.joined_at).ok()?).ok()?,
+                title: app.title.clone(),
+            })
+        })
+    }
 }
 
 /// opens and validates a file with a recovery string or bare code; contacts nobody.

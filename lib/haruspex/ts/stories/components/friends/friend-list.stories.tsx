@@ -140,6 +140,24 @@ const pending: OutgoingFriendRequestView[] = [
 ];
 
 const openPending = fn();
+const openWaiting = fn();
+const waiting: PersonView[] = [pendingPerson("zed", "violet"), pendingPerson("uma", "orange")]
+  .map(person => ({ ...person, id: person.id.replace("pending-", "waiting-") }));
+
+export const WaitingToConfirm: Story = {
+  name: "waiting to confirm after a restore",
+  args: { count: 4, onOpen: openWaiting },
+  parameters: { docs: { description: { story: "after a restore onto a new device, friends from the backup show in their own section until they confirm the new device. they are muted like pending requests and are not friends yet: no presence, no sharing. opening one shows the conversation, where messages wait until they confirm. a friend who says no, or whom you remove or block, leaves this section." } } },
+  render: args => <div style={{ "max-inline-size": "28rem" }}><FriendsMixed {...args} model={generated(args.count)} waiting={waiting} /></div>,
+  play: autoplay(async ({ canvasElement, globals }) => {
+    const t = storyTranslator(globals.locale);
+    const list = within(await within(canvasElement).findByRole("list", { name: "friends" }));
+    await expect(list.getByRole("button", { name: new RegExp(`^${t("friends-list-waiting")}`) })).toBeVisible();
+    await expect(list.getAllByText(t("friends-waiting-confirm"))).toHaveLength(2);
+    await userEvent.click(list.getAllByRole("button", { name: /^zed/ })[0]!);
+    await expect(openWaiting).toHaveBeenCalledWith("waiting-zed");
+  }),
+};
 export const PendingRequests: Story = {
   name: "pending requests",
   args: { count: 3 },

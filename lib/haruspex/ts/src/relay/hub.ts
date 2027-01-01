@@ -1,4 +1,4 @@
-// a relay's hub policy (plan 3.14), as rust's `relay::hub`: whether it answers as a friend relay
+// a relay's hub policy, as rust's `relay::hub`: whether it answers as a friend relay
 // or a hub, the floor between two replacements of one backup slot, and the class table a
 // write-key kind is held under. policy data only, applied when the relay can name the storing
 // identity's class; the class comes from the app's `classify` hook, never from the wire.
@@ -27,7 +27,7 @@ export interface RelayHubPolicy {
   readonly classes: readonly RelayClassRule[];
 }
 
-// assumption (CHAT): the owner's class defaults (admin unlimited for a year, member 250 MB for a
+// assumption: the owner's class defaults (admin unlimited for a year, member 250 MB for a
 // year, visitor 25 MB for 30 days, a friend relay 250 MB for 3 months, unknown none) override the
 // plan card's numbers; the floor is the plan's 10 minutes.
 export const DEFAULT_RELAY_HUB_POLICY: RelayHubPolicy = {
@@ -55,7 +55,7 @@ export const relayClass = (policy: RelayHubPolicy, name: string): RelayClassRule
 
 /**
  * the store policy for a kind held under its registry row alone.
- * assumption (CHAT): the relay policy is shaped for the friend kinds and has no per-kind
+ * assumption: the relay policy is shaped for the friend kinds and has no per-kind
  * overrides yet, so a sealed kind is held under its row's caps; the store counts per peer and per
  * target over every kind, so the per-kind counts are the caller's and the store's are lifted.
  */

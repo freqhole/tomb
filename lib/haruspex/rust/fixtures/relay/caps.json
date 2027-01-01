@@ -104,6 +104,19 @@
       ]
     },
     {
+      "name": "a linked device's puts count against its person",
+      "policy": { "maxPerPeer": 2, "maxBytesPerPeer": 3 },
+      "steps": [
+        { "put": { "payload": "a", "target": "alice", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "b", "target": "bob", "handedBy": "p2", "chargedTo": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } },
+        { "put": { "payload": "c", "target": "carol", "handedBy": "p2", "chargedTo": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "too_many_from_peer" } },
+        { "put": { "payload": "d", "target": "carol", "handedBy": "p1", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "too_many_from_peer" } },
+        { "forTarget": "bob", "limit": 10, "expect": [{ "payload": "b", "handedBy": "p2", "chargedTo": "p1" }] },
+        { "put": { "payload": "eeee", "target": "carol", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "refused", "reason": "quota_bytes" } },
+        { "put": { "payload": "e", "target": "carol", "handedBy": "p2", "expiresAt": 10000, "receivedAt": 1000 }, "expect": { "kind": "stored" } }
+      ]
+    },
+    {
       "name": "too many for one target until one is removed",
       "policy": { "maxPerTarget": 2 },
       "steps": [

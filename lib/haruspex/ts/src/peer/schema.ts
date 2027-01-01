@@ -217,8 +217,7 @@ export const sendShareOutputSchema = z.object({
 // area: backup (backup-remote.ts)
 // imports for this area sit here so concurrent area edits do not touch the shared import block.
 import {
-  BackupCopiesSchema, BackupCopyChangedSchema, BackupDatasetUsageSchema, BackupEnabledSchema, BackupHubUsageSchema,
-  BackupStatusSchema, BackupUsageSchema, BridgeBackupCopyFoundSchema, BridgeBackupFileSchema, BridgeBackupRestoredSchema,
+  BackupCopiesSchema, BackupCopyChangedSchema, BridgeBackupCopyFoundSchema, BridgeBackupFileSchema,
   BackupImportedSchema, RecoveryCodeStateSchema,
 } from "./codegen/schema.js";
 import { fromBase64url } from "../identity/foundation/base64url.js";
@@ -233,33 +232,6 @@ const backupHubKey = z.string().transform((text, ctx) => {
   return z.NEVER;
 });
 
-// rust sends `hub`, `lastOkAt` and `reason` as null rather than omitting them.
-export const backupStatusSchema = BackupStatusSchema.extend({
-  hub: backupHubKey.nullable(),
-  lastOkAt: backupCount.nullable(),
-  seq: backupCount,
-  generation: backupCount,
-  reason: BackupStatusSchema.shape.reason.unwrap().unwrap().nullable(),
-});
-export const backupEnabledSchema = BackupEnabledSchema.extend({
-  recoveryCode: z.string().nullable(),
-  status: backupStatusSchema,
-});
-export const backupRestoredSchema = BridgeBackupRestoredSchema.extend({
-  createdAt: backupCount,
-  generation: backupCount,
-  friends: backupCount,
-  datasets: z.record(z.string(), z.unknown()),
-});
-export const backupDatasetUsageSchema = BackupDatasetUsageSchema.extend({ bytes: backupCount });
-export const backupHubUsageSchema = BackupHubUsageSchema.extend({
-  hub: backupHubKey,
-  used: backupCount,
-  allowed: backupCount.optional(),
-  bundleCap: backupCount.optional(),
-  datasets: z.array(backupDatasetUsageSchema),
-});
-export const backupUsageSchema = BackupUsageSchema.extend({ hubs: z.array(backupHubUsageSchema) });
 // the on-disk caps of docs/haruspex-backup-file-spec.md: 6 MiB small, 44 MiB full.
 const backupFileCap = { small: 6 * 1_048_576, full: 44 * 1_048_576 } as const;
 export const backupFileSchema = BridgeBackupFileSchema.extend({
@@ -626,6 +598,7 @@ export const snapshotBaseSchema = BridgeSnapshotSchema.omit({
   groupAvatars: z.record(z.string(), groupAvatarSchema),
   devices: devicesSchema,
   registeredApps: z.array(registeredAppSchema),
+  waiting: z.object({ friends: z.array(z.string()), apps: z.array(joinedAppSchema) }).nullish(),
 }).partial({
   // a bridge from before each feature omits its fields.
   deviceKey: true, connection: true, settings: true, access: true, limits: true, outbox: true, inbox: true,

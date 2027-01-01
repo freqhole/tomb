@@ -66,6 +66,51 @@ fn options(
     )
 }
 
+#[tokio::test(start_paused = true)]
+async fn inbound_silence_limit_resets_when_a_frame_arrives() {
+    use std::{
+        future::pending,
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
+
+    #[derive(Default)]
+    struct LateFrame(AtomicBool, AtomicBool);
+
+    #[async_trait::async_trait]
+    impl super::super::Stream for LateFrame {
+        async fn send(&self, _: Vec<u8>) -> std::io::Result<()> {
+            unreachable!()
+        }
+        async fn next_frame(&self) -> std::io::Result<Option<Vec<u8>>> {
+            if self.0.swap(true, Ordering::Relaxed) {
+                pending().await
+            } else {
+                tokio::time::sleep(Duration::from_secs(179)).await;
+                Ok(Some(b"{".to_vec()))
+            }
+        }
+        fn close(&self) {
+            self.1.store(true, Ordering::Relaxed);
+        }
+    }
+
+    let signer = Arc::new(Ed25519Signer::from_seed(&[6; 32]));
+    let peer = PeerCore::open(options(
+        Arc::new(crate::social::MemorySocialStore::new(signer.key().clone()).unwrap()),
+        &LoopbackNetwork::default(),
+        signer,
+        ManualClock::default(),
+    ))
+    .unwrap();
+    let device = Ed25519Signer::from_seed(&[7; 32]);
+    let stream = LateFrame::default();
+    let start = tokio::time::Instant::now();
+    peer.inner.inbound(device.key(), &stream).await;
+    assert_eq!(start.elapsed(), Duration::from_secs(359));
+    assert!(stream.1.load(Ordering::Relaxed));
+}
+
 #[tokio::test]
 async fn relay_use_concurrent_choices_are_preserved() {
     let network = LoopbackNetwork::default();
@@ -782,8 +827,12 @@ async fn outbox_retries_on_schedule_while_another_send_is_stalled() {
     struct Delivery(Arc<Notify>);
     #[async_trait::async_trait]
     impl OutboxKind for Delivery {
-        fn schedule(&self) -> &[i64] {
-            &[2_000]
+        fn schedule(&self) -> Option<RetrySchedule> {
+            Some(RetrySchedule {
+                steps: vec![2_000],
+                phases: Vec::new(),
+                then: 86_400_000,
+            })
         }
 
         async fn send(&self, item: &OutboxItem) -> OutboxDelivery {

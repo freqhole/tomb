@@ -39,11 +39,10 @@ pub(crate) use core::{chat_id, pair_thread, write_chat_history, ThreadRecord};
 #[cfg(feature = "backup")]
 pub use core::{
     open_backup, preview_backup, recover_from_backup, BackupCopies, BackupCopy, BackupCopyChanged,
-    BackupCopyFound, BackupCopyState, BackupDatasetUsage, BackupEnabled, BackupExportSummary,
-    BackupFile, BackupHubUsage, BackupImported, BackupPreview, BackupReason, BackupRestored,
-    BackupState, BackupStatus, BackupUsage, ChatImport, ExportAvatar, OpenedBackup, PeerBackup,
+    BackupCopyFound, BackupCopyState, BackupExportSummary, BackupFile, BackupImported,
+    BackupPreview, BackupReason, ChatImport, ExportAvatar, OpenedBackup, PeerBackup,
     PeerBackupError, PrfUnavailable, Recovered, RecoveryCodeState, RecoveryCodeStatus,
-    RestoreRefusal, RestoreRefused,
+    RestoreRefusal, RestoreRefused, WaitingPeople,
 };
 pub use core::{
     AppData, AppDataListener, AppSend, APP_DATA_MAX_BYTES, APP_DATA_PER_SENDER_PER_MINUTE,
@@ -74,7 +73,7 @@ pub use core::{
 pub use core::{
     GroupInviteResult, OutboxChangeHook, OutboxChanged, OutboxCounts, OutboxDelivery, OutboxDraft,
     OutboxError, OutboxFailure, OutboxFailureHook, OutboxFilter, OutboxItem, OutboxKind,
-    OutboxPage, OutboxStatus, PeerOutbox,
+    OutboxPage, OutboxStatus, PeerOutbox, RetryPhase, RetrySchedule,
 };
 pub use core::{InboxUndo, PeerInbox, PeerNotifications};
 pub use core::{JoinedApp, PreparedItem, RelayUse};

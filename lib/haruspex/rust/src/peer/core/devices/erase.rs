@@ -222,7 +222,7 @@ impl PeerCore {
                 },
                 async {
                     #[cfg(feature = "backup")]
-                    match super::super::backup::retract_for_erase(ctx).await {
+                    match super::super::backup::retract_for_erase(ctx, destroy).await {
                         Ok(results) => {
                             backup = results
                                 .into_iter()
@@ -469,11 +469,14 @@ async fn announce(
         .collect())
 }
 
-#[cfg(all(test, feature = "test-utils"))]
+#[cfg(test)]
 mod tests {
+    #[cfg(feature = "test-utils")]
     use super::*;
+    #[cfg(feature = "test-utils")]
     use crate::testing::peer::ManualClock;
 
+    #[cfg(feature = "test-utils")]
     #[tokio::test]
     async fn erase_window_stops_waiting_for_an_unresponsive_hub() {
         let clock = ManualClock::default();

@@ -1,4 +1,4 @@
-//! `send`: the primary thread with a friend (D9), or a new one (D8, D10), and one sealed message
+//! `send`: the primary thread with a friend, or a new one, and one sealed message
 //! put to every other member.
 
 use std::collections::BTreeSet;
@@ -19,7 +19,7 @@ impl Seal {
         opts: SendOptions,
         now: u64,
     ) -> Effects {
-        // assumption (CHAT): group threads are CHAT-2's; until then a group audience names no
+        // assumption: group threads are not supported yet, so a group audience names no
         // thread this manager knows.
         let Audience::Person(peer) = to else {
             return Effects::fail(SealError::UnknownThread);
@@ -154,7 +154,7 @@ impl Seal {
             let Ok(members) = self.device.members(&thread_id) else {
                 continue;
             };
-            // D48: only the devices that were in the thread (or the one it moves from) when the
+            // only the devices that were in the thread (or the one it moves from) when the
             // message was last sealed get it again; one added since gets no earlier history
             let sealed = message.sealed_at.unwrap_or(message.at);
             let was_in = |thread: &str, device: &str| {
@@ -205,7 +205,7 @@ impl Seal {
 
     /// R5 with R8: a device added again lost what was sealed to it before (it fell behind or lost
     /// its state), so the thread's retained messages are sealed again for it alone, after the
-    /// re-add merged. D48: only those sealed at or after the device first joined the thread; a
+    /// re-add merged. only those sealed at or after the device first joined the thread; a
     /// device with no join time gets none. a copy it already read is a duplicate the chat layer
     /// drops by id.
     pub(super) fn resend_to(&mut self, thread: &str, device: &str, effects: &mut Effects) {
@@ -255,7 +255,7 @@ impl Seal {
         }
     }
 
-    /// D8: the leaves are the active devices of both identities with a ticket for the chosen
+    /// the leaves are the active devices of both identities with a ticket for the chosen
     /// suite; the suite is the first preferred one every ticket holder has, else the one most of
     /// them have (`SuiteDowngraded` when it is not the current one, refused under `require_suite`).
     fn create(&mut self, peer: &str, now: u64, effects: &mut Effects) -> Option<String> {

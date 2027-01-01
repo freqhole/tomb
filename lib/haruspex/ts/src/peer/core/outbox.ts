@@ -7,8 +7,10 @@ import { DEFAULT_RECORD_LIMITS } from "../../record/extra.js";
 import type { OpaqueSocialRecord, SocialStore, SocialTransaction } from "../../social/core/contracts.js";
 import { checkLimit, REQUEST_DAY_MS, type SocialLimits } from "../../social/core/limits.js";
 import { RecordIdSchema, UnixMillisSchema } from "../../social/core/primitives.js";
-import type {
-  OutboxChanged, OutboxCounts, OutboxDelivery, OutboxDraft, OutboxFailure, OutboxItem, OutboxKind, OutboxResult, PeerOutbox,
+import {
+  DEFAULT_RETRY_SCHEDULE,
+  type OutboxChanged, type OutboxCounts, type OutboxDelivery, type OutboxDraft, type OutboxFailure, type OutboxItem,
+  type OutboxKind, type OutboxResult, type PeerOutbox, type RetrySchedule,
 } from "../outbox.js";
 import type { Cancel, Clock } from "../ports.js";
 
@@ -16,7 +18,6 @@ export const OUTBOX_UNREACHABLE = "unreachable";
 const kind = "peer_outbox";
 const log = logger("peer.chat.outbox");
 const recordLimits = DEFAULT_RECORD_LIMITS;
-const schedule = [60_000, 300_000, 1_800_000, 7_200_000, 43_200_000];
 const integer = z.number().int().safe().nonnegative();
 const stored = z.strictObject({
   id: RecordIdSchema, target: peerKeyText, kind: z.string().min(1), payloadRef: z.string().min(1),
@@ -34,8 +35,33 @@ const detail = (error: unknown) => error instanceof Error ? error.message : Stri
 const error = (reason: "not_found" | "invalid" | "expired" | "failed", detail: string) =>
   ({ ok: false, reason, detail } as const);
 const ok = ({ automatic: _, ...value }: Stored) => ({ ok: true, value } as const);
-const delay = (handler: OutboxKind, index: number) => (handler.schedule ?? schedule)[index] ?? REQUEST_DAY_MS;
 const compare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+
+export const validRetrySchedule = ({ steps, phases, then }: RetrySchedule) =>
+  [...steps, ...phases.map(({ every }) => every), then].every((value) => Number.isSafeInteger(value) && value > 0) &&
+  phases.every(({ until }) => Number.isSafeInteger(until));
+
+/** the wait after scheduled attempt `index` (0 for the first), made `age` ms after the first. */
+export function retryDelay(schedule: RetrySchedule, index: number, age: number): number {
+  return schedule.steps[index] ?? schedule.phases.find(({ until }) => age < until)?.every ?? schedule.then;
+}
+
+/** how many attempts fit in `range` ms when each runs on time; closed form, no loop per attempt. */
+export function retryAttempts(schedule: RetrySchedule, range: number): number {
+  let offset = 0;
+  let count = 1;
+  for (const ms of schedule.steps) {
+    offset += ms;
+    if (offset < range) count++;
+  }
+  for (const { every, until } of schedule.phases) {
+    // attempts at offset + k * every while the one before ran before `until` and this one runs before `range`.
+    const runs = Math.min(Math.ceil(Math.max(0, until - offset) / every), Math.floor(Math.max(0, range - offset - 1) / every));
+    count += runs;
+    offset += runs * every;
+  }
+  return count + Math.floor(Math.max(0, range - offset - 1) / schedule.then);
+}
 
 function parse(row: OpaqueSocialRecord): Row {
   const body = stored.parse(row.value);
@@ -47,6 +73,8 @@ export function createOutbox(options: {
   store: SocialStore;
   clock: Clock;
   limits: SocialLimits;
+  /** the peer's retry schedule; defaults to the outbox's standard one. */
+  retry?: RetrySchedule;
   friend(tx: SocialTransaction, peer: PeerKey): Promise<boolean>;
   track(work: Promise<unknown>): Promise<void>;
   changed(event: OutboxChanged): void;
@@ -54,6 +82,8 @@ export function createOutbox(options: {
   attempted(item: OutboxItem): void;
 }) {
   const { store, clock, limits } = options;
+  const scheduleOf = (handler: OutboxKind) => handler.schedule ?? options.retry ?? DEFAULT_RETRY_SCHEDULE;
+  if (options.retry !== undefined && !validRetrySchedule(options.retry)) throw new Error("invalid retry schedule");
   const handlers = new Map<string, Handler>();
   const inFlight = new Map<string, Promise<OutboxResult>>();
   const stopSends = new Map<string, () => void>();
@@ -101,13 +131,7 @@ export function createOutbox(options: {
     const now = clock.now();
     const expiresAt = draft.expiresAt ?? now + (handler.expiresAfter ?? 30 * REQUEST_DAY_MS);
     const range = expiresAt - now;
-    let first = 0;
-    let maxAttempts = 1;
-    for (const ms of handler.schedule ?? schedule) {
-      first += ms;
-      if (first < range) maxAttempts++;
-    }
-    maxAttempts += Math.max(0, Math.ceil((range - first) / REQUEST_DAY_MS) - 1);
+    const maxAttempts = retryAttempts(scheduleOf(handler), range);
     const body = stored.safeParse({
       ...draft, target: target.peer_key, firstSentAt: now, attempts: 0, automatic: 0, expiresAt,
       maxAttempts: handler.maxAttempts ?? maxAttempts, nextAttemptAt: now, status: "pending",
@@ -183,7 +207,9 @@ export function createOutbox(options: {
     const status = sent.status === "accepted" ? "delivered" : sent.status === "cancelled" ? "cancelled"
       : sent.status === "fail" || expired || exhausted ? "failed" : "waiting";
     const due = automatic !== body.automatic
-      ? UnixMillisSchema.parse(Math.min(body.expiresAt, clock.now() + delay(handler, automatic - 1))) : body.nextAttemptAt;
+      ? UnixMillisSchema.parse(Math.min(body.expiresAt,
+        clock.now() + retryDelay(scheduleOf(handler), automatic - 1, clock.now() - body.firstSentAt)))
+      : body.nextAttemptAt;
     return finish(started, {
       automatic, status, nextAttemptAt: status === "waiting" ? due : null,
       lastError: expired && sent.status === "retry" ? "expired" : "reason" in sent ? sent.reason.slice(0, 512) : undefined,
@@ -342,8 +368,8 @@ export function createOutbox(options: {
     },
     register(name: string, handler: Handler) {
       if (!name || handlers.has(name)) throw new Error(`invalid or duplicate outbox kind: ${name}`);
-      if (![...(handler.schedule ?? []), handler.expiresAfter ?? 1, handler.maxAttempts ?? 1]
-        .every((value) => Number.isSafeInteger(value) && value > 0)) throw new Error("invalid outbox policy");
+      if (![handler.expiresAfter ?? 1, handler.maxAttempts ?? 1].every((value) => Number.isSafeInteger(value) && value > 0) ||
+        (handler.schedule !== undefined && !validRetrySchedule(handler.schedule))) throw new Error("invalid outbox policy");
       handlers.set(name, handler);
       if (running) options.track(sweep("opportunistic", undefined, name));
     },

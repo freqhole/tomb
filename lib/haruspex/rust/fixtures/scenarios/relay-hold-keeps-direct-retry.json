@@ -1,6 +1,5 @@
 {
-  "name": "relay-stops-retry-after-ack",
-  "knownBug": "first-request-relay: a sender learns a person's apps only as a friend, so a first request is not relayed",
+  "name": "relay-hold-keeps-direct-retry",
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": {
     "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
@@ -19,8 +18,12 @@
     { "offline": "sluggo" },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
     { "settle": true },
-    { "peer": "nancy", "expect": { "dials": { "sluggo": 1 } } },
-    { "advance": "2h" },
-    { "peer": "nancy", "expect": { "dials": { "sluggo": 1 }, "requests": { "outgoing": [{ "to": "sluggo", "status": "pending" }] } } }
+    { "peer": "nancy", "expect": { "dials": { "sluggo": 1 }, "relayPuts": [{ "app": "garden", "target": "sluggo" }] } },
+    { "advance": "30s" },
+    { "peer": "nancy", "expect": { "dials": { "sluggo": 2 }, "requests": { "outgoing": [{ "to": "sluggo", "status": "pending", "delivery": "held" }] } } },
+    { "online": "sluggo" },
+    { "advance": "1m" },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "nancy", "expect": { "dials": { "sluggo": 3 } } }
   ]
 }

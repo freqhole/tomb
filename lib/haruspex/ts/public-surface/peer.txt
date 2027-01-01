@@ -23,20 +23,13 @@ AppResult
 AppSend
 AppSubscription
 AvatarStore
-BackupDatasetUsage
-BackupEnabled
 BackupExportSummary
 BackupFile
-BackupHubUsage
 BackupImported
 BackupReason
 BackupReasonCode
-BackupRestored
 BackupResult
 BackupScope
-BackupState
-BackupStatus
-BackupUsage
 BridgeEvent
 BridgeReply
 BridgeRequest
@@ -45,6 +38,7 @@ Channel
 ChatCarrierEnvelope
 Ciphertext
 CiphertextCarrier
+DEFAULT_RETRY_SCHEDULE
 DeviceAppearance
 DeviceNotice
 DevicePlatform
@@ -132,6 +126,8 @@ Reachability
 RecoveryCodeState
 RemoteBootstrap
 RemotePeer
+RetryPhase
+RetrySchedule
 ScopedPeer
 ScopedResult
 SealPort

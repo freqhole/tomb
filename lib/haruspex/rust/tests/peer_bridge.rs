@@ -10,21 +10,6 @@ use haruspex::{
 };
 use serde_json::{json, Value};
 
-#[cfg(feature = "backup")]
-#[tokio::test]
-async fn backup_usage_is_exposed_by_the_rust_bridge() {
-    let scenario =
-        parse_scenario(r#"{"name":"backup-usage-bridge","cast":["nancy"],"steps":[]}"#).unwrap();
-    let world = build_peer_world(&scenario).await.unwrap();
-    let nancy = world.peer(CastName::Nancy).unwrap();
-    let response = nancy
-        .bridge(json!({"method": "backup_usage", "params": {}}))
-        .await
-        .unwrap();
-    assert_eq!(response["ok"], true, "{response}");
-    assert!(response["value"]["hubs"].is_array(), "{response}");
-}
-
 #[cfg(all(feature = "iroh", feature = "seal"))]
 #[tokio::test]
 async fn bridge_reports_waiting_when_the_friend_is_offline() {
@@ -1241,19 +1226,22 @@ async fn configured_device_calls_use_the_device_directory() {
 
 #[cfg(feature = "backup")]
 #[tokio::test]
-async fn bridge_exports_a_backup_file_and_retracts_the_slot_on_destroy() {
+async fn bridge_exports_a_backup_file_and_takes_the_copy_down_on_destroy() {
     use haruspex::backup::{open_file, parse_recovery_string, BackupScope};
     let base64url_decode = |text: &str| data_encoding::BASE64URL_NOPAD.decode(text.as_bytes()).ok();
 
     let scenario = parse_scenario(
             r#"{"name":"destroy-backup","cast":["nancy","nancy.phone","rollo"],
-                "peers":{"nancy":{"apps":{"garden":{"name":"garden","relay":"rollo"}}},"nancy.phone":{"identity":"nancy","device":"phone"}},
+                "peers":{"nancy":{"apps":{"garden":{"name":"garden","relay":"rollo"}}},"nancy.phone":{"identity":"nancy","device":"phone"},
+                         "rollo":{"resourcePolicies":{"garden":{"v":1,"knock":"friends","memberInvites":false}}}},
                 "steps":[
                     {"peer":"nancy","do":"addFriend","args":{"to":"rollo"}},
                     {"settle":true},
                     {"peer":"rollo","do":"acceptRequest","args":{"from":"nancy"}},
                     {"settle":true},
-                    {"peer":"nancy","do":"enableBackup"},
+                    {"peer":"nancy","do":"knock","args":{"to":"rollo","app":"garden","scope":{"kind":"resource","resourceId":"garden"}}},
+                    {"settle":true},
+                    {"peer":"rollo","do":"answerKnock","args":{"app":"garden","decision":"accept","role":"member"}},
                     {"settle":true}
                 ]}"#,
         ).unwrap();
@@ -1300,6 +1288,14 @@ async fn bridge_exports_a_backup_file_and_retracts_the_slot_on_destroy() {
     for field in ["device_ops", "apps", "groups", "chat"] {
         assert!(payload[field].is_array(), "{field}");
     }
+    world.clock.advance(60_000).unwrap();
+    let copy = nancy
+        .bridge(json!({"method":"backup_set_copy","params":{"app":"garden","on":true}}))
+        .await
+        .unwrap();
+    assert_eq!(copy["ok"], true, "{copy}");
+    world.settle().await.unwrap();
+    // destroying in the same clock millisecond as the put still takes the copy down.
     assert_eq!(
         phone.bridge(json!({"method":"wipeLocal"})).await.unwrap()["error"]["code"],
         "not_active"

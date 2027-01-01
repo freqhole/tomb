@@ -38,6 +38,8 @@ export interface LoopbackNetwork {
    * timer firing. timers do not fire during settle; the clock decides when they do.
    */
   settle(): Promise<void>;
+  /** inbound handler tasks still running, for settle-limit failures. */
+  pendingHandlers(): number;
 }
 
 export type CastName =

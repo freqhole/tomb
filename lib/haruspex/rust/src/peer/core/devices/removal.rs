@@ -57,6 +57,23 @@ impl Context {
         self.queue_witnesses(removal, targets).await
     }
 
+    /// this device's recovery, when the file's backup key signed it.
+    #[cfg(feature = "backup")]
+    pub(in crate::peer::core) async fn own_recovery(
+        &self,
+        file_ops: &[DeviceOp],
+    ) -> Option<DeviceOp> {
+        let (_, history) = self.own_device_history_with_set().await.ok()?;
+        history.into_iter().find(|op| {
+            op.statement.kind == DeviceOpKind::RecoverKey
+                && &op.statement.key == self.options.signer.key()
+                && file_ops.iter().any(|arm| {
+                    arm.statement.kind == DeviceOpKind::AddBackupKey
+                        && arm.statement.key == op.statement.by
+                })
+        })
+    }
+
     /// after a restore, sends this device's recovery to the file's witnesses once.
     #[cfg(feature = "backup")]
     pub(in crate::peer::core) async fn queue_recovery(
@@ -64,17 +81,7 @@ impl Context {
         file_ops: &[DeviceOp],
         witnesses: HashSet<PeerKey>,
     ) -> Result<(), PeerError> {
-        let Ok((_, history)) = self.own_device_history_with_set().await else {
-            return Ok(());
-        };
-        let Some(recovery) = history.iter().find(|op| {
-            op.statement.kind == DeviceOpKind::RecoverKey
-                && &op.statement.key == self.options.signer.key()
-                && file_ops.iter().any(|arm| {
-                    arm.statement.kind == DeviceOpKind::AddBackupKey
-                        && arm.statement.key == op.statement.by
-                })
-        }) else {
+        let Some(recovery) = self.own_recovery(file_ops).await else {
             return Ok(());
         };
         let queued = self.outbox_items(REMOVAL_OUTBOX).await?;
@@ -85,7 +92,7 @@ impl Context {
             .into_iter()
             .filter(|peer| peer != self.key())
             .collect();
-        self.queue_witnesses(recovery, targets).await
+        self.queue_witnesses(&recovery, targets).await
     }
 
     /// `None` with no witness asked, else whether one echoed the recovery of this device.
@@ -200,7 +207,18 @@ impl OutboxHandler for RemovalOutbox {
             .await;
         stream.close();
         match result {
-            Ok(Some(ops)) if ops.as_slice() == std::slice::from_ref(op) => OutboxDelivery::Accepted,
+            Ok(Some(ops)) if ops.as_slice() == std::slice::from_ref(op) => {
+                // the unchanged echo verifies this device to the witness; only then ask it.
+                #[cfg(feature = "backup")]
+                if op.statement.kind == DeviceOpKind::RecoverKey {
+                    if let Some(ctx) = ctx.weak.upgrade() {
+                        if let Err(error) = ctx.reconcile_people(&item.target).await {
+                            ctx.finding("restore_people_check_failed", error);
+                        }
+                    }
+                }
+                OutboxDelivery::Accepted
+            }
             // a refusal carries what defeats the recovery; replay decides, the witness isn't trusted.
             Ok(Some(ops)) if op.statement.kind == DeviceOpKind::RecoverKey => {
                 let _gate = ctx.directory.gate.lock().await;

@@ -37,7 +37,7 @@ pub enum SealError {
     /// the persisted state would grow past the configured cap; the change was not made.
     StateTooLarge,
     /// a commit of this device was refused, or its retries ran out (R4): the change it carried
-    /// was not made. assumption (CHAT): the ui catalog key is CHAT-1c's, as for `state_too_large`.
+    /// was not made. assumption: the ui owns the catalog key, as for `state_too_large`.
     CommitFailed,
 }
 

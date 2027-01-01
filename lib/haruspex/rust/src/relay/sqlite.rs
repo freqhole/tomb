@@ -1,5 +1,5 @@
 //! the relay store over sqlite (`relay_items`, `relay_slots` and `relay_forgotten`, migrations
-//! 0017, 0023, 0024, 0025 and 0031).
+//! 0017, 0023, 0024, 0025, 0031 and 0032).
 
 use async_trait::async_trait;
 use sqlx::query::Query;
@@ -19,7 +19,7 @@ use crate::identity::PeerKey;
 use crate::social::UnixMillis;
 
 const COLUMNS: &str =
-    "id, kind, target, author, payload, expires_at, handed_by, received_at, suite, slot";
+    "id, kind, target, author, payload, expires_at, handed_by, charged_to, received_at, suite, slot";
 
 #[derive(Debug, Clone)]
 pub struct SqliteRelayStore {
@@ -88,6 +88,11 @@ fn item_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<RelayItem, StoreError>
         payload: row.get("payload"),
         expires_at: millis("expires_at")?,
         handed_by: peer("handed_by")?,
+        charged_to: row
+            .get::<Option<&str>, _>("charged_to")
+            .map(PeerKey::parse)
+            .transpose()
+            .map_err(corrupt)?,
         received_at: millis("received_at")?,
         suite: row.get("suite"),
         slot: row.get("slot"),
@@ -158,15 +163,18 @@ async fn put_in(
 ) -> Result<RelayPutResult, StoreError> {
     let target = item.target.to_string();
     let handed_by = peer_text(&item.handed_by)?;
+    let charged = peer_text(item.charged())?;
+    let charged_to = item.charged_to.as_ref().map(peer_text).transpose()?;
     let counted = format!(
-        "WITH kept AS (SELECT target, handed_by, length(payload) AS size FROM relay_items
+        "WITH kept AS (SELECT target, COALESCE(charged_to, handed_by) AS charged,
+                              length(payload) AS size FROM relay_items
                        WHERE NOT ({REPLACED}))
          SELECT
            EXISTS (SELECT 1 FROM relay_items WHERE target = ? AND id = ?) AS duplicate,
            COUNT(*) AS total,
            COALESCE(SUM(size), 0) AS bytes,
-           COALESCE(SUM(handed_by = ?), 0) AS from_peer,
-           COALESCE(SUM(CASE WHEN handed_by = ? THEN size END), 0) AS bytes_from_peer,
+           COALESCE(SUM(charged = ?), 0) AS from_peer,
+           COALESCE(SUM(CASE WHEN charged = ? THEN size END), 0) AS bytes_from_peer,
            COALESCE(SUM(target = ?), 0) AS for_target,
            COALESCE(SUM(CASE WHEN target = ? THEN size END), 0) AS bytes_for_target
          FROM kept"
@@ -179,8 +187,8 @@ async fn put_in(
     )
     .bind(&target)
     .bind(&item.id)
-    .bind(&handed_by)
-    .bind(&handed_by)
+    .bind(&charged)
+    .bind(&charged)
     .bind(&target)
     .bind(&target)
     .fetch_one(&mut *conn)
@@ -207,7 +215,7 @@ async fn put_in(
         .execute(&mut *conn)
         .await?;
         sqlx::query(AssertSqlSafe(format!(
-            "INSERT INTO relay_items ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            "INSERT INTO relay_items ({COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         )))
         .bind(&item.id)
         .bind(&item.kind)
@@ -216,6 +224,7 @@ async fn put_in(
         .bind(&item.payload)
         .bind(held_expiry(item, policy).get())
         .bind(&handed_by)
+        .bind(&charged_to)
         .bind(item.received_at.get())
         .bind(&item.suite)
         .bind(&item.slot)
@@ -323,6 +332,28 @@ impl RelayStore for SqliteRelayStore {
     ) -> Result<Vec<RelayItem>, StoreError> {
         self.select(target, |query| push_ids(query, ids), ids.len())
             .await
+    }
+
+    async fn of_kinds(&self, kinds: &[&str], limit: usize) -> Result<Vec<RelayItem>, StoreError> {
+        if kinds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut query =
+            QueryBuilder::new(format!("SELECT {COLUMNS} FROM relay_items WHERE kind IN ("));
+        let mut list = query.separated(", ");
+        for kind in kinds {
+            list.push_bind(kind.to_string());
+        }
+        query
+            .push(") ORDER BY received_at, id LIMIT ")
+            .push_bind(i64::try_from(limit).unwrap_or(i64::MAX));
+        query
+            .build()
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(item_from_row)
+            .collect()
     }
 
     async fn list(

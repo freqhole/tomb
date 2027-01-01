@@ -310,6 +310,11 @@ function ConnectedPanel(props: SocialPanelProps & {
     const canEdit = () => profile !== undefined && peer.capabilities?.().has("setProfile");
     const friends = createMemo(() => new Map(view.snapshot.friends.groups
       .flatMap(group => group.friends.map(friend => [friend.person.id, friend] as const))));
+    // a restored friend waiting to confirm opens a queued chat only; it never joins `friends`.
+    const chatFriend = (id: string): FriendView | undefined => friends().get(id) ?? (() => {
+      const person = view.snapshot.waiting?.friends.find(entry => entry.id === id);
+      return person && { person, presence: "unknown" as const };
+    })();
     const invitePeer = "admin" in peer && "shares" in peer ? peer as LocalPeer | RemotePeer : undefined;
     const current = () => !snapshot.loading && !snapshot.error;
     const shareConfig = () => props.hostShareConfig;
@@ -422,7 +427,7 @@ function ConnectedPanel(props: SocialPanelProps & {
     const activeConversation = createMemo(() => {
       const target = routeTarget();
       if (route().tab !== "conversations" || target?.screen !== "conversation") return routeControlsConversation() ? undefined : conversation();
-      const friend = friends().get(target.id);
+      const friend = chatFriend(target.id);
       return { id: target.id, ...(friend ? { friend } : {}) };
     }, undefined, { equals: (a, b) => a?.id === b?.id });
     const openConversation = (next?: { id: string; friend?: FriendView }) => {
@@ -528,6 +533,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             get inviteSource() { return props.inviteSource; },
             manage: (id, action, value) => run(() => peer.manageFriend(id, action, value)),
             get pending() { return view.snapshot.requests.outgoing.filter(request => request.status === "pending"); },
+            get waiting() { return view.snapshot.waiting?.friends; },
             get resend() {
               const outbox = peer.outbox;
               return outbox ? (id: string) => run(async () => {
@@ -538,7 +544,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             get startConversation() {
               return props.chat === "tab" && (!props.conversations || props.onStartConversation)
                 ? (id: string) => {
-                  const friend = friends().get(id);
+                  const friend = chatFriend(id);
                   if (friend && !props.conversations) openConversation({ id, friend });
                   if (!routeControlsConversation() || !friend || props.conversations) choose("conversations");
                   props.onStartConversation?.(id);
@@ -548,7 +554,7 @@ function ConnectedPanel(props: SocialPanelProps & {
             get activeFriend() {
               const id = activeConversation()?.id;
               if (!id) return undefined;
-              return friends().has(id) ? id : view.snapshot.chat.threads.find(thread => thread.id === id && thread.members.length === 1)?.members[0]?.id;
+              return chatFriend(id) ? id : view.snapshot.chat.threads.find(thread => thread.id === id && thread.members.length === 1)?.members[0]?.id;
             },
             onProfileOpened: () => setRequestedProfile(undefined),
             unreadOf: props.chat === "tab" && !props.conversations ? id => directThread(id)?.unread ?? 0 : undefined,

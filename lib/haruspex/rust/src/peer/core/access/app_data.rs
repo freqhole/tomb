@@ -373,7 +373,12 @@ impl Context {
                 continue;
             }
             if let Ok(stream) = self.dial_friend(&device, to).await {
-                delivered |= stream.send(frame.clone()).await.is_ok();
+                let state = self.state.lock().await;
+                let announced = self.announce_devices(&state, to, stream.as_ref()).await;
+                drop(state);
+                if announced.is_ok() {
+                    delivered |= stream.send(frame.clone()).await.is_ok();
+                }
                 stream.close();
             }
         }

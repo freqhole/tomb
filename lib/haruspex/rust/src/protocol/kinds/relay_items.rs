@@ -87,6 +87,14 @@ pub enum RelayMessage {
         granted_ttl_ms: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         retry_after_ms: Option<u64>,
+        /// a `slot_conflict`: the sequence the slot is bound at, so a writer can retry above it.
+        /// older peers ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stored_seq: Option<u64>,
+        /// a `slot_conflict` on a slot that holds nothing: its copy was taken down, and a retry
+        /// must not bring it back.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        taken_down: Option<bool>,
     },
     #[serde(rename = "haruspex:relay-items")]
     Items {
@@ -437,8 +445,11 @@ impl RelayMessage {
                 id,
                 granted_ttl_ms,
                 retry_after_ms,
+                stored_seq,
                 ..
-            } => text(id, MAX_ID) && safe(granted_ttl_ms) && safe(retry_after_ms),
+            } => {
+                text(id, MAX_ID) && safe(granted_ttl_ms) && safe(retry_after_ms) && safe(stored_seq)
+            }
             Self::Items { v, items } => {
                 items.len() <= MAX_RELAY_BATCH && items.iter().all(|item| item.within_bounds(*v))
             }

@@ -2,7 +2,7 @@ import { expect, it, vi } from "vitest";
 import { parsePeerKey } from "../../identity/index.js";
 import type { Stream, Transport } from "../../transport/ports.js";
 import { createManualClock } from "./clock.js";
-import { createLoopbackNetwork } from "./loopback.js";
+import { createLoopbackNetwork, withinWallTime } from "./loopback.js";
 
 function key(char: string) {
   const parsed = parsePeerKey(`ed25519-v1:${char.repeat(64)}`);
@@ -140,4 +140,17 @@ it("reports async failures from handlers spawned by a handler", async () => {
   await dial(a, b);
   await expect(network.settle()).rejects.toBe(failure);
   await expect(network.settle()).resolves.toBeUndefined();
+});
+
+it("bounds settle by wall time even when the test fakes timers", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const started = performance.now();
+    const replied = new Promise<string>((resolve) => process.nextTick(resolve, "reply"));
+    await expect(withinWallTime(1_000, replied, () => "late")).resolves.toBe("reply");
+    await expect(withinWallTime(30, new Promise(() => {}), () => "still waiting")).rejects.toThrow("still waiting");
+    expect(performance.now() - started).toBeGreaterThanOrEqual(25);
+  } finally {
+    vi.useRealTimers();
+  }
 });

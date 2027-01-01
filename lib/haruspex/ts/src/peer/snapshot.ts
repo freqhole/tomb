@@ -87,7 +87,7 @@ function validHostedApps(apps: NonNullable<PeerSnapshot["friendHostedApps"]>[Pee
 }
 
 export function projectSnapshot(
-  { snapshot, avatars, profiles, identity, online, groups, groupAvatars, chat, sealed, sealStatus, registeredApps = [], audience, reachability, settings, limits, findings, devices, versionNotices, connection, requestOutbox = [], mutualFriends }: ProjectionInput,
+  { snapshot, avatars, profiles, identity, online, groups, groupAvatars, chat, sealed, sealStatus, registeredApps = [], audience, reachability, settings, limits, findings, devices, versionNotices, connection, requestOutbox = [], mutualFriends, waiting }: ProjectionInput,
   directory?: PeerDirectory,
 ): PeerSnapshot {
   const cards = new Map<PeerKey, string>();
@@ -195,6 +195,10 @@ export function projectSnapshot(
   }
 
   const friendCards = new Map(friends.map(({ person }) => [person.id, person]));
+  // a waiting row stays apart from friends and joined apps, so nothing that reads those sees it.
+  const waitingFriends = (waiting?.friends ?? []).filter((key) => !friendCards.has(key))
+    .map((key) => ({ ...person(key), ...avatars.get(key) }));
+  const waitingApps = waiting?.apps ?? [];
   return {
     connection: connection ?? "online",
     self: { ...personView(identity.key, profiles.own.name), ...cardDetails(profiles.own, extVersions(profiles.own.ext), profiles.own.status),
@@ -207,6 +211,7 @@ export function projectSnapshot(
     }] },
     ...(Object.keys(friendHostedApps).length ? { friendHostedApps } : {}),
     requests: { incoming, outgoing, pendingCount: incoming.filter((request) => request.status === "pending").length },
+    ...(waitingFriends.length || waitingApps.length ? { waiting: { friends: waitingFriends, apps: waitingApps } } : {}),
     groups: projectGroups(groups, identity.key, (key) => friendCards.get(key) ?? person(key), groupAvatars),
     chat: projectChat(chat, (key) => friendCards.get(key) ?? person(key), sealed, sealStatus),
     blocked: blocked.sort((a, b) => b.at - a.at).map((entry) => entry.person),

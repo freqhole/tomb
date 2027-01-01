@@ -63,6 +63,12 @@ pub trait Stream: Send + Sync {
 
     /// closes both directions; queued frames may still be read.
     fn close(&self);
+
+    /// closes the underlying outbound connection after a reply deadline expires.
+    /// adapters without pooled connections only close this stream.
+    fn close_stale(&self) {
+        self.close();
+    }
 }
 
 /// an inbound handler that can be awaited until it finishes processing the stream.

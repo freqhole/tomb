@@ -1,10 +1,10 @@
-//! R4: every handshake this device originates is an intent (D6). it is staged in the library
+//! R4: every handshake this device originates is an intent. it is staged in the library
 //! (not merged), persisted with the state, and put to the other members; the first successful ack
 //! or an item built on the commit merges it and releases its welcomes. a put that fails, or is
 //! refused as rate limited, is put again with backoff; one refused for any other reason is given
 //! up, and an intent whose every put was given up fails (`commit_failed`).
 //!
-//! assumption (CHAT): pending CHAT-ORDER (HP-1): the whole intent life cycle of R4.
+//! assumption: pending a decision on chat ordering (HP-1): the whole intent life cycle of R4.
 
 use super::book::{Gated, Intent, IntentOut, IntentState, Op, StoredTicket, ThreadUndo};
 use super::types::{
@@ -16,7 +16,7 @@ use crate::seal::model::{unhex, DeviceRef, Envelope, Ticket};
 
 impl Seal {
     /// a commit in flight in the thread (one at a time, R4): staged or waiting to be rebuilt.
-    /// assumption (CHAT): a thread behind (items waiting for a missed commit) commits nothing
+    /// assumption: a thread behind (items waiting for a missed commit) commits nothing
     /// either: a commit built on the stale epoch could only lose, or fork (R3, R5).
     pub(super) fn busy(&self, thread: &str) -> bool {
         self.book
@@ -208,7 +208,7 @@ impl Seal {
     }
 
     /// R5 with R8: each device added again gets the thread's retained messages, sealed again.
-    /// D48: the re-add is counted for the device's daily limit.
+    /// the re-add is counted for the device's daily limit.
     pub(super) fn resend_to_readded(
         &mut self,
         thread: &str,

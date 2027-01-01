@@ -1,0 +1,16 @@
+{
+  "name": "hub-delivery-blocked-sender-rejected",
+  "cast": ["nancy", "irma", "rollo"],
+  "use": ["nancy-joins-orchard-on-irma"],
+  "steps": [
+    { "peer": "rollo", "do": "block", "args": { "peer": "nancy" } },
+    { "offline": "rollo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "orchard", "target": "rollo" }] } },
+    { "offline": "nancy" },
+    { "online": "rollo" },
+    { "advance": "30m" },
+    { "peer": "rollo", "expect": { "requests": { "incoming": { "$length": 0 }, "handled": { "$length": 0 } } } }
+  ]
+}

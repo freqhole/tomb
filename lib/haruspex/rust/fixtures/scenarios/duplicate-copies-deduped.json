@@ -1,6 +1,5 @@
 {
   "name": "duplicate-copies-deduped",
-  "knownBug": "first-request-relay: a sender learns a person's apps only as a friend, so a first request is not relayed",
   "cast": ["nancy", "sluggo", "rollo", "fritzi"],
   "peers": {
     "nancy": { "disclosedApps": ["garden", "books"], "apps": { "garden": { "name": "garden", "relay": "rollo" }, "books": { "name": "books", "relay": "fritzi" } } },

@@ -24,6 +24,8 @@ use super::{
 };
 
 pub(super) const FRIEND_OUTBOX: &str = "friend-request";
+/// the retry reason of a friend request a relay hub holds while direct delivery goes on.
+pub(crate) const RELAYED: &str = "relayed";
 pub(super) struct FriendOutbox;
 pub(super) const REMOVE_OUTBOX: &str = "friend-remove";
 pub(super) struct RemoveOutbox;
@@ -117,10 +119,12 @@ impl PeerCore {
         drop(state);
         if let Some(item) = queued {
             let sent = ctx.outbox_committed(item).await?;
-            if let Some(error) = sent
-                .last_error
-                .filter(|error| !matches!(error.as_str(), OUTBOX_UNREACHABLE | "awaiting_outcome"))
-            {
+            if let Some(error) = sent.last_error.filter(|error| {
+                !matches!(
+                    error.as_str(),
+                    OUTBOX_UNREACHABLE | "awaiting_outcome" | RELAYED
+                )
+            }) {
                 ctx.finding("send_failed", error);
             }
         }
@@ -218,6 +222,8 @@ impl PeerCore {
         ctx.outbox_start().await?;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
+        #[cfg(feature = "backup")]
+        ctx.drop_waiting_friend(peer).await?;
         let mut state = ctx.state.lock().await;
         let was_friend = ctx.removal_time(peer).await?;
         let event_key = ctx.options.ids.next("event");
@@ -282,6 +288,14 @@ impl PeerCore {
         ctx.outbox_start().await?;
         let _changed = ctx.changed_on_return();
         ctx.ensure_hydrated().await?;
+        #[cfg(feature = "backup")]
+        if ctx.drop_waiting_friend(peer).await?
+            && !(ctx.read(ctx.scope([peer])).await?.edges.iter())
+                .any(|edge| edge.peer_key.as_ref() == Some(peer))
+        {
+            // a waiting row alone has no edge to remove.
+            return Ok(());
+        }
         let mut state = ctx.state.lock().await;
         let was_friend = ctx.removal_time(peer).await?;
         let decision = ctx
@@ -593,13 +607,20 @@ impl OutboxHandler for FriendOutbox {
                 .await?;
             body["ext"] = serde_json::json!({ crate::social::mutuals::MUTUALS_TICKET_KEY: ticket });
             Ok::<_, PeerError>(match ctx.send_delivery(&item.target, body).await {
-                Ok(SendDelivery::Relayed) => Accepted,
+                // a hub holding it does not end delivery: keep dialing until the device
+                // answers or the request expires.
+                Ok(SendDelivery::Relayed) => Retry(RELAYED.into()),
                 Ok(SendDelivery::Direct) => Retry("awaiting_outcome".into()),
                 Err(error @ (PeerError::Dial(_) | PeerError::Io(_))) => {
                     if item.attempts == 1 {
                         ctx.finding("send_failed", error);
                     }
-                    Retry(OUTBOX_UNREACHABLE.into())
+                    // a hub that took an earlier copy still holds it when a re-put fails.
+                    if item.last_error.as_deref() == Some(RELAYED) {
+                        Retry(RELAYED.into())
+                    } else {
+                        Retry(OUTBOX_UNREACHABLE.into())
+                    }
                 }
                 Err(error) => Retry(error.to_string()),
             })
@@ -763,7 +784,8 @@ impl Context {
         let mut error = PeerError::Invalid("identity has no active devices");
         for device in self.active_devices(to).await? {
             match self.dial_friend(&device, to).await {
-                Ok(mut stream) => {
+                Ok(stream) => {
+                    let mut stream = super::ClosingStream(stream);
                     if self.versions.needs_observation(to) {
                         let hello = CoreMessage::Hello {
                             v: 1,
@@ -808,7 +830,7 @@ impl Context {
                         } else {
                             stream.close();
                             stream = match self.dial_friend(&device, to).await {
-                                Ok(stream) => stream,
+                                Ok(stream) => super::ClosingStream(stream),
                                 Err(failed) => {
                                     error = failed.into();
                                     continue;
@@ -852,11 +874,9 @@ impl Context {
         if delivered {
             return Ok(SendDelivery::Direct);
         }
-        if let (Some(binding), Some(signature)) =
-            (binding, super::relay::remote_signature(&message))
-        {
+        if let Some(binding) = binding {
             let authority = super::relay::remote_authority(&message);
-            if super::relay::hand_off(self, to, &binding, &signature, authority).await? {
+            if super::relay::hand_off(self, to, &binding, authority).await? {
                 return Ok(SendDelivery::Relayed);
             }
         }

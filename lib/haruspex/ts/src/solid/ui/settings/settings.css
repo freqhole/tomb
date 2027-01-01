@@ -22,6 +22,11 @@
 .hx-segmented__option[aria-checked="true"] { background: var(--hx-accent); color: var(--hx-accent-contrast); font-weight: 700; }
 .hx-segmented__option:disabled { opacity: 0.6; cursor: not-allowed; }
 .hx-segmented__option:focus-visible { outline: var(--hx-border-focus) solid var(--hx-accent); outline-offset: calc(-1 * var(--hx-border-emphasis)); }
+/* options with a detail line read as small cards: the label on top, the detail below it in a lighter weight. */
+.hx-segmented__group:where(:has(.hx-segmented__option-detail)) { display: flex; justify-self: stretch; }
+.hx-segmented__option:where(:has(.hx-segmented__option-detail)) { flex: 1 1 0; display: grid; align-content: start; gap: var(--hx-space-1); padding: var(--hx-space-3) var(--hx-space-4); text-align: start; }
+.hx-segmented__option-detail { display: block; color: var(--hx-text-muted); font-size: var(--hx-type-small); font-weight: normal; line-height: 1.4; }
+.hx-segmented__option[aria-checked="true"] .hx-segmented__option-detail { color: inherit; }
 
 .hx-toggle-row { display: flex; align-items: center; justify-content: space-between; gap: var(--hx-space-4); font: var(--hx-type-body)/1.5 var(--hx-font); color: var(--hx-text); }
 .hx-toggle-row__copy { display: grid; gap: var(--hx-space-1); }

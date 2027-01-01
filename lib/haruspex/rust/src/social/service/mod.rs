@@ -145,6 +145,30 @@ impl SocialServiceImpl {
             .into())
         }
     }
+
+    pub(crate) fn restore_confirmed_friend(
+        &self,
+        snapshot: &SocialSnapshot,
+        peer: &crate::identity::PeerKey,
+        now: UnixMillis,
+        id: crate::social::RecordId,
+    ) -> Result<Decision, SocialError> {
+        if snapshot.edges.iter().any(|edge| {
+            edge.peer_key.as_ref() == Some(peer)
+                && (edge.deleted_at.is_some() || edge.status == FriendStatus::Blocked)
+        }) {
+            return Ok(claimless(Vec::new()));
+        }
+        Ok(claimless(upsert_edge(
+            snapshot,
+            peer,
+            FriendStatus::Accepted,
+            FriendDirection::Outbound,
+            now,
+            Some(id.into_string()),
+            None,
+        )?))
+    }
 }
 
 impl SocialServiceImpl {

@@ -43,19 +43,33 @@ export type MergeResult =
     /** friend tags the merge dropped past the per-friend bound; the caller reports them. */
     readonly dropped?: number };
 
+type BackupCopyValue = {
+  app: string;
+  hub: string;
+  on: boolean;
+  switched_at: number;
+  placed: { locator: string; write_seed: string; seq: number; bound: boolean; saved_at?: number; digest?: string }[];
+};
+
 type BackupMaintenanceValue = {
   record_version: number;
   generation: number;
   backup_key: string;
   maintenance: unknown | null;
-  copies: {
-    app: string;
-    hub: string;
-    on: boolean;
-    placed: { locator: string; write_seed: string; seq: number; bound: boolean; saved_at?: number; digest?: string }[];
-  }[];
+  copies: BackupCopyValue[];
 };
 
+/** the most app copies the backup maintenance record holds, switched-off ones included. */
+export const MAX_BACKUP_COPIES = 24;
+
+/**
+ * the backup maintenance record's rule: a higher generation wins; at the same
+ * generation a null maintenance (the sticky revocation) wins; otherwise the newer write. the app
+ * copies merge one by one whatever the generation: the later on/off change (`switched_at`) wins, an
+ * off wins a tie, and a copy only one side lists is kept, so a stale device's older "on" never
+ * brings back a copy switched off elsewhere. a placement keeps the higher sequence either side spent
+ * and the later saved copy's fields.
+ */
 function mergeBackupMaintenance(local: SyncRecord, remote: SyncRecord): MergeResult {
   const held = local.record.value as BackupMaintenanceValue;
   const incoming = remote.record.value as BackupMaintenanceValue;
@@ -66,7 +80,7 @@ function mergeBackupMaintenance(local: SyncRecord, remote: SyncRecord): MergeRes
   }
   const winnerValue = winner.record.value as BackupMaintenanceValue;
   const otherValue = winner === remote ? held : incoming;
-  const value = preserveBackupCopySequences(winnerValue, otherValue);
+  const value = { ...winnerValue, copies: mergeBackupCopies(winnerValue.copies, otherValue.copies) };
   if (JSON.stringify(value) === JSON.stringify(winnerValue)) return winner === remote
     ? { action: "take", record: remote }
     : { action: "keep" };
@@ -77,28 +91,65 @@ function mergeBackupMaintenance(local: SyncRecord, remote: SyncRecord): MergeRes
   };
 }
 
-function preserveBackupCopySequences(
-  winner: BackupMaintenanceValue, other: BackupMaintenanceValue,
-): BackupMaintenanceValue {
-  const copies = winner.copies.map((copy) => {
-    const previous = other.copies.find((candidate) => candidate.app === copy.app && candidate.hub === copy.hub);
+/** orders app names by code point, as the Rust runtime orders them. */
+function byApp(left: { app: string }, right: { app: string }): number {
+  const a = Array.from(left.app, (char) => char.codePointAt(0)!);
+  const b = Array.from(right.app, (char) => char.codePointAt(0)!);
+  for (let at = 0; at < Math.min(a.length, b.length); at += 1) if (a[at] !== b[at]) return a[at]! - b[at]!;
+  return a.length - b.length;
+}
+
+/** `ours` and `theirs` merged one by one, in the record's order and bound. */
+function mergeBackupCopies(ours: BackupCopyValue[], theirs: BackupCopyValue[]): BackupCopyValue[] {
+  const merged = ours.map((copy) => {
+    const previous = theirs.find((other) => other.app === copy.app);
     if (!previous) return copy;
-    const placed = copy.placed.map((current) => {
-      const old = previous.placed.find((candidate) => candidate.locator === current.locator);
-      if (!old || old.seq < current.seq) return current;
-      if (old.seq > current.seq) return old;
-      const oldSavedAt = old.saved_at ?? -1;
-      const currentSavedAt = current.saved_at ?? -1;
-      return {
-        ...(oldSavedAt > currentSavedAt ? old : current),
-        bound: current.bound || old.bound,
-      };
-    });
-    return { ...copy, placed };
+    return laterSwitch(previous, copy) ? preserveBackupSequences(previous, copy) : preserveBackupSequences(copy, previous);
   });
-  return copies.every((copy, index) => copy === winner.copies[index])
-    ? winner
-    : { ...winner, copies };
+  merged.push(...theirs.filter((copy) => !ours.some((other) => other.app === copy.app)));
+  return orderBackupCopies(merged);
+}
+
+/** whether `candidate`'s on/off change beats `current`'s: the later one, an off on a tie. */
+const laterSwitch = (candidate: BackupCopyValue, current: BackupCopyValue) =>
+  candidate.switched_at > current.switched_at ||
+  (candidate.switched_at === current.switched_at && current.on && !candidate.on);
+
+/**
+ * sorts the record's copies by app and keeps them within [`MAX_BACKUP_COPIES`]: a switched-off
+ * copy with nothing left to remove stays only to outvote an older "on", so the oldest such copies
+ * go first.
+ */
+export function orderBackupCopies<T extends { app: string; on: boolean; switched_at: number; placed: readonly unknown[] }>(
+  copies: T[],
+): T[] {
+  copies.sort(byApp);
+  while (copies.length > MAX_BACKUP_COPIES) {
+    let oldest = -1;
+    copies.forEach((copy, index) => {
+      if (copy.on || copy.placed.length > 0) return;
+      if (oldest === -1 || copy.switched_at < copies[oldest]!.switched_at) oldest = index;
+    });
+    if (oldest === -1) break;
+    copies.splice(oldest, 1);
+  }
+  return copies;
+}
+
+/** `copy` with each placement's higher sequence from `other`, the same app's copy elsewhere. */
+function preserveBackupSequences(copy: BackupCopyValue, other: BackupCopyValue): BackupCopyValue {
+  if (copy.hub !== other.hub) return copy;
+  const placed = copy.placed.map((current) => {
+    const old = other.placed.find((candidate) => candidate.locator === current.locator);
+    if (!old) return current;
+    // a sequence is spent even by a refused put, so the higher one is kept apart from the
+    // last saved copy's fields.
+    const saved = (old.saved_at ?? -1) > (current.saved_at ?? -1) ? old : current;
+    const seq = Math.max(old.seq, current.seq);
+    const bound = current.bound || old.bound;
+    return saved === current && seq === current.seq && bound === current.bound ? current : { ...saved, seq, bound };
+  });
+  return placed.every((one, index) => one === copy.placed[index]) ? copy : { ...copy, placed };
 }
 
 export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, now: number): MergeResult {

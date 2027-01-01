@@ -16,7 +16,10 @@ pub const DEVICE_SYNC_FEATURE: &str = "device-sync";
 /// 9 adds per-thread chat clears (`chat_clear`), so a removal's deleted conversation follows.
 /// 10 adds group memberships and owned groups (`peer_group_membership`, `peer_group`), so an
 /// invite answered on one device is answered on all of them.
-pub const DEVICE_SYNC_VERSION: u32 = GROUP_VERSION;
+/// 11 adds the private sibling-only backup maintenance record (`backup_maintenance`), under
+/// the same whole-row rule with its own merge.
+pub const DEVICE_SYNC_VERSION: u32 = BACKUP_MAINTENANCE_VERSION;
+const BACKUP_MAINTENANCE_VERSION: u32 = 11;
 const GROUP_VERSION: u32 = 10;
 const CHAT_CLEAR_VERSION: u32 = 9;
 pub(crate) const JOINED_APP_VERSION: u32 = 8;
@@ -25,10 +28,15 @@ pub(crate) const DEVICE_APPEARANCE: &str = "device_appearance";
 pub(crate) const JOINED_APP_KIND: &str = "peer_joined_app";
 pub(crate) const GROUP_KIND: &str = "peer_group";
 pub(crate) const MEMBERSHIP_KIND: &str = "peer_group_membership";
+pub(crate) const BACKUP_MAINTENANCE_KIND: &str = "backup_maintenance";
 
-/// stored opaque rows that sync whole: the value travels as is and the latest HLC wins.
+/// stored opaque rows that sync whole: the value travels as is and the latest HLC wins, except
+/// the backup maintenance record, which merges by generation first.
 pub(crate) fn opaque_sync_kind(kind: &str) -> bool {
-    matches!(kind, JOINED_APP_KIND | GROUP_KIND | MEMBERSHIP_KIND)
+    matches!(
+        kind,
+        JOINED_APP_KIND | GROUP_KIND | MEMBERSHIP_KIND | BACKUP_MAINTENANCE_KIND
+    )
 }
 pub(crate) const LABEL_CLOCKS_VERSION: u32 = 3;
 pub(crate) const MAX_BYTES: usize = 256 * 1024;
@@ -68,6 +76,7 @@ pub enum SyncKind {
     PeerJoinedApp,
     PeerGroupMembership,
     PeerGroup,
+    BackupMaintenance,
 }
 
 impl SyncKind {
@@ -82,6 +91,7 @@ impl SyncKind {
             Self::InboxEntryState => version >= 6,
             Self::PeerJoinedApp => version >= JOINED_APP_VERSION,
             Self::PeerGroupMembership | Self::PeerGroup => version >= GROUP_VERSION,
+            Self::BackupMaintenance => version >= BACKUP_MAINTENANCE_VERSION,
             _ => true,
         }
     }
@@ -315,6 +325,8 @@ pub(crate) static SYNC_MESSAGE_KINDS_V8: &[KindEntry<SyncMessage>] =
 pub(crate) static SYNC_MESSAGE_KINDS_V9: &[KindEntry<SyncMessage>] =
     &registry::<CHAT_CLEAR_VERSION>();
 pub(crate) static SYNC_MESSAGE_KINDS_V10: &[KindEntry<SyncMessage>] = &registry::<GROUP_VERSION>();
+pub(crate) static SYNC_MESSAGE_KINDS_V11: &[KindEntry<SyncMessage>] =
+    &registry::<BACKUP_MAINTENANCE_VERSION>();
 
 #[cfg(test)]
 #[test]

@@ -1,6 +1,7 @@
 import { importLinkBundle, linkedProfile } from "../../devices/link/bundle.js";
 import { createMemoryDeviceOpStore } from "../../devices/memory.js";
 import type { BootstrapMaterial, BootstrapPorts, BootstrapStore } from "../../peer/bootstrap/bootstrap.js";
+import type { PeerChatOptions } from "../../peer/chat.js";
 import { createPeerCoreStore } from "../../peer/core/ids.js";
 import { createPeer, type PeerFromLinkOptions } from "../../peer/peer.js";
 import { castAddressSigner, createSeqIds } from "../peer/cast.js";
@@ -25,11 +26,14 @@ export function createBootstrapTestPorts(address: CastAddress, options?: {
   clock?: ReturnType<typeof createManualClock>;
   network?: ReturnType<typeof createLoopbackNetwork>;
   store?: BootstrapStore<CastAddress>;
+  /** a chat seal and carrier for the started peer; chat stays off without one. */
+  chat?: PeerChatOptions;
 }) {
   const clock = options?.clock ?? createManualClock();
   const network = options?.network ?? createLoopbackNetwork({ clock });
   const store = options?.store ?? createMemoryBootstrapStore<CastAddress>();
   const ops = createMemoryDeviceOpStore();
+  const chat = options?.chat;
   let social: ReturnType<typeof createPeerCoreStore> | undefined;
   let card: PeerFromLinkOptions["card"] | undefined;
   const ids = createSeqIds(address);
@@ -63,6 +67,7 @@ export function createBootstrapTestPorts(address: CastAddress, options?: {
         ...settings, identity: { key: material.identity, card },
         transport: network.transportFor(signer.key), signer, clock, ids,
         devices: { identity: material.identity, ops },
+        ...(chat && { chat }),
       });
     },
     link: {
@@ -74,5 +79,6 @@ export function createBootstrapTestPorts(address: CastAddress, options?: {
       options: linkedOptions,
     },
   } satisfies BootstrapPorts<CastAddress>;
-  return { ports, network };
+  /** the social store once started, for tests that read local-only records. */
+  return { ports, network, social: () => social };
 }

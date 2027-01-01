@@ -1,4 +1,4 @@
-// reference model of the group log rules (GROUP-LOG-SPEC). not production code.
+// reference model of the group log rules. not production code.
 // ops are abstract (no crypto). the group's state is a pure function of the set of ops.
 
 export const NONE = 0, MEMBER = 1, ADMIN = 2, OWNER = 3;

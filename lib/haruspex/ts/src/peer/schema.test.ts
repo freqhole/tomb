@@ -82,28 +82,22 @@ describe("bootstrap state schema", () => {
 });
 
 // area: backup
-type _BackupState = Expect<Equal<import("./backup.js").BackupState, z.infer<typeof import("./schema.js").backupStatusSchema>["state"]>>;
-type _BackupDatasetUsage = Expect<Equal<import("./backup.js").BackupDatasetUsage, Readonly<z.infer<typeof import("./schema.js").backupDatasetUsageSchema>>>>;
-type _BackupRestored = Expect<Equal<import("./backup.js").BackupRestored, Readonly<z.infer<typeof import("./schema.js").backupRestoredSchema>>>>;
 type _PrfUnavailable = Expect<Equal<import("./backup.js").PrfUnavailable, z.infer<typeof import("./codegen/schema.js").PrfUnavailableSchema>>>;
-type _BackupReasonCode = Expect<Equal<import("./backup.js").BackupReasonCode, NonNullable<z.infer<typeof import("./schema.js").backupStatusSchema>["reason"]>["code"]>>;
+type _BackupReasonCode = Expect<Equal<import("./backup.js").BackupReasonCode, NonNullable<z.infer<typeof import("./schema.js").backupCopiesSchema>["copies"][number]["reason"]>["code"]>>;
 
 describe("backup schemas", () => {
   it("keep null where rust sends null and reject null where it omits", async () => {
-    const { backupStatusSchema, backupUsageSchema } = await import("./schema.js");
-    const status = { state: "off", hub: null, lastOkAt: null, seq: 0, generation: 0, pending: false, reason: null };
-    expect(backupStatusSchema.parse({ ...status, future: 1 })).toEqual(status);
-    for (const field of ["hub", "lastOkAt", "reason"] as const) {
-      const { [field]: _, ...missing } = status;
-      expect(backupStatusSchema.safeParse(missing).success).toBe(false);
+    const { backupCopiesSchema } = await import("./schema.js");
+    const copy = { app: "garden", hub: `ed25519-v1:${"ab".repeat(32)}`, state: "off", savedAt: null, reason: null };
+    const copies = { copies: [copy], codeStale: false };
+    expect(backupCopiesSchema.parse({ ...copies, future: 1 })).toEqual(copies);
+    for (const field of ["savedAt", "reason"] as const) {
+      const { [field]: _, ...missing } = copy;
+      expect(backupCopiesSchema.safeParse({ ...copies, copies: [missing] }).success).toBe(false);
     }
-    expect(backupStatusSchema.safeParse({ ...status, seq: -1 }).success).toBe(false);
-    expect(backupStatusSchema.safeParse({ ...status, hub: "nope" }).error?.issues[0]?.message).toBe("invalid backup hub peer key");
-    const hub = { hub: `ed25519-v1:${"ab".repeat(32)}`, used: 1, datasets: [] };
-    expect(backupUsageSchema.parse({ hubs: [hub] }).hubs[0]).toEqual(hub);
-    for (const field of ["allowed", "bundleCap"]) {
-      expect(backupUsageSchema.safeParse({ hubs: [{ ...hub, [field]: null }] }).success).toBe(false);
-    }
+    expect(backupCopiesSchema.safeParse({ ...copies, copies: [{ ...copy, savedAt: -1 }] }).success).toBe(false);
+    expect(backupCopiesSchema.safeParse({ ...copies, copies: [{ ...copy, hub: "nope" }] }).error?.issues[0]?.message)
+      .toBe("invalid backup hub peer key");
   });
 });
 
@@ -216,7 +210,7 @@ describe("snapshot schema", () => {
     const { snapshotBaseSchema } = await import("./schema.js");
     expect(Object.keys(snapshotBaseSchema.shape)).toEqual([
       "key", "deviceKey", "connection", "name", "edges", "pendingRequests", "outboundRequests", "online", "audience", "reachability",
-      "settings", "access", "localAppHosts", "limits", "outbox", "inbox", "shares", "findings", "groups", "chat", "sealStatus", "sealed", "groupAvatars",
+      "settings", "access", "waiting", "localAppHosts", "limits", "outbox", "inbox", "shares", "findings", "groups", "chat", "sealStatus", "sealed", "groupAvatars",
       "appVisibility", "reactions", "deviceOps", "deviceLink", "wipe", "devices", "registeredApps", "mutualFriends", "friendHostedApps",
     ]);
     const parsed = snapshotBaseSchema.safeParse({ ...minimal, name: 1, findings: 1 });

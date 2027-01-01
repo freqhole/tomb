@@ -113,12 +113,18 @@ mod tests {
             ChatMessageStatus::Delivered,
             ChatMessageStatus::Read,
             ChatMessageStatus::Failed,
+            ChatMessageStatus::Discarded,
         ];
-        assert_eq!(
-            serde_json::to_value(statuses).unwrap(),
-            json!(["pending", "sent", "delivered", "read", "failed"])
-        );
-        for status in ["pending", "sent", "delivered", "read", "failed"] {
+        let names = [
+            "pending",
+            "sent",
+            "delivered",
+            "read",
+            "failed",
+            "discarded",
+        ];
+        assert_eq!(serde_json::to_value(statuses).unwrap(), json!(names));
+        for status in names {
             let parsed: ChatMessageStatus = serde_json::from_value(json!(status)).unwrap();
             assert_eq!(serde_json::to_value(parsed).unwrap(), json!(status));
         }

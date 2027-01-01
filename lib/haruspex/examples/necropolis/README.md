@@ -83,6 +83,11 @@ reopening an endpoint restores runtime persona defaults but keeps friendships an
 wall commands depend on the wall integration registering its actions.
 use `necropolis` as the app argument to `/redeem-invite <authority> <app> <code>` and
 `/ask-access <authority> <app>`. the feature command remains `/share-wall`.
+configured owners can also use `/link-device <bot> <device>` to add a device through the real
+two-sided compare-and-confirm ceremony, `/devices <bot>` to list signed device keys and status,
+and `/remove-device <bot> <device>` to remove an active device. device labels remain private
+and are not shown by `/devices`; linking does not pre-register a device or accept a typed device
+key.
 
 to check owner permissions, try `/help` from both listed hello identities and from an unlisted
 friend. only the listed identities should get nancy's command list. restart with `OWNER=any`

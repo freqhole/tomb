@@ -547,7 +547,7 @@ fn request_delivery(status: &str, item: Option<&OutboxItem>) -> String {
         .to_owned();
     };
     match (&item.status, item.last_error.as_deref()) {
-        (OutboxStatus::Delivered, _) => "held",
+        (OutboxStatus::Delivered, _) | (_, Some("relayed")) => "held",
         (_, Some("awaiting_outcome" | "expired")) => "waiting",
         (OutboxStatus::Pending | OutboxStatus::Waiting, None) => "sent",
         (OutboxStatus::Pending | OutboxStatus::Waiting | OutboxStatus::Failed, _) => "queued",

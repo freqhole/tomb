@@ -1,6 +1,5 @@
 {
   "name": "friend-request-apps-direct-only",
-  "knownBug": "first-request-relay: a sender learns a person's apps only as a friend, so a first request is not relayed",
   "cast": ["nancy", "sluggo", "rollo", "fritzi"],
   "peers": {
     "nancy": { "apps": { "a": { "name": "nancy a", "relay": "rollo" } } },

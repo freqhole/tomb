@@ -2,7 +2,7 @@
 //! to the current suite, the tie-break of concurrent commits (R3), resync (R5), takeover of a
 //! silent committer (R1), and ticket expiry. every lifetime and wait is the scenario's `now`.
 //!
-//! assumption (CHAT): pending CHAT-ORDER (HP-1): these pin the rules as written, not as checked.
+//! assumption: pending a decision on chat ordering (HP-1): these pin the rules as written, not as checked.
 
 use super::*;
 use crate::seal::manager::Effects;
@@ -1228,7 +1228,7 @@ fn a_device_added_again_gets_no_earlier_messages() {
     );
     world.ack_all("b1", &added);
     // b1 still held the tickets b2 had before it was reset: the welcome cannot be opened, and
-    // b2 (with no record of that ticket) does not ask for anything (D49)
+    // b2 (with no record of that ticket) does not ask for anything
     let stale = world.deliver("b2");
     assert_eq!(codes(&stale), ["no_ticket"]);
     assert!(texts(&stale).is_empty());
@@ -1330,7 +1330,7 @@ fn forged_welcomes_cannot_grow_the_resync_list() {
         .find(|put| envelope_kind(&put["payload"]) == "welcome")
         .unwrap()
         .clone();
-    // the used welcome replayed under new thread ids: each looks like D46's unknown thread
+    // the used welcome replayed under new thread ids: each looks like a welcome for an unknown thread
     let forge = |world: &World, put: &Value, n: u8| {
         let mut envelope =
             Envelope::from_bytes(&base64url_decode(put["payload"].as_str().unwrap()).unwrap())

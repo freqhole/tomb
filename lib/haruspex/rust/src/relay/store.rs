@@ -38,6 +38,9 @@ pub struct RelayItem {
     pub expires_at: UnixMillis,
     /// the authenticated peer that handed it over (not necessarily the author).
     pub handed_by: PeerKey,
+    /// the person a linked device handed it over for: the per-peer caps count it against
+    /// this person's other puts. `None`: it counts against `handed_by`.
+    pub charged_to: Option<PeerKey>,
     pub received_at: UnixMillis,
     /// the seal suite the header names; `none` for a version 1 item.
     pub suite: String,
@@ -66,10 +69,16 @@ impl RelayItem {
             payload,
             expires_at,
             handed_by,
+            charged_to: None,
             received_at,
             suite: "none".to_owned(),
             slot: None,
         }
+    }
+
+    /// the peer the per-peer caps count this item against.
+    pub fn charged(&self) -> &PeerKey {
+        self.charged_to.as_ref().unwrap_or(&self.handed_by)
     }
 }
 
@@ -234,7 +243,7 @@ pub trait RelayStore: Send + Sync {
         -> Result<Vec<RelayItem>, StoreError>;
     /// a page in `(received_at, id)` order after the item `after`; when `after` is no longer
     /// held the page starts at the beginning.
-    // assumption (CHAT): the cursor is an item id, not an opaque token; contract 2.4 names none.
+    // assumption: the cursor is an item id, not an opaque token; contract 2.4 names none.
     async fn list(
         &self,
         target: &RelayTarget,
@@ -242,6 +251,9 @@ pub trait RelayStore: Send + Sync {
         limit: usize,
     ) -> Result<Vec<RelayItem>, StoreError>;
     async fn remove(&self, target: &RelayTarget, ids: &[String]) -> Result<(), StoreError>;
+    /// the held items of any of `kinds`, for every target, oldest first (ties by id); a hub
+    /// walks these to retry delivery.
+    async fn of_kinds(&self, kinds: &[&str], limit: usize) -> Result<Vec<RelayItem>, StoreError>;
     /// deletes the items among `ids` that `handed_by` handed over, for any target; returns how many.
     async fn retract(&self, handed_by: &PeerKey, ids: &[String]) -> Result<u64, StoreError>;
     async fn purge(&self, scope: PurgeScope) -> Result<u64, StoreError>;

@@ -5,7 +5,7 @@ use tokio::task::JoinSet;
 
 use crate::{
     acl::Resource,
-    devices::DeviceStatus,
+    devices::{DeviceOpKind, DeviceStatus},
     error::StoreError,
     identity::PeerKey,
     lychgate_admin::resource::{AdminResource, AdminResourceKind},
@@ -68,6 +68,13 @@ impl PeerCore {
 }
 
 impl Context {
+    async fn own_device_active(&self) -> Result<bool, PeerError> {
+        Ok(self
+            .active_devices(self.key())
+            .await?
+            .contains(self.options.signer.key()))
+    }
+
     async fn may_check_app_authority(&self, authority: &PeerKey) -> Result<bool, PeerError> {
         Ok(self.app_peer_allowed(authority).await?
             && self.active_devices(authority).await?.contains(authority)
@@ -87,6 +94,7 @@ impl Context {
         authority: &PeerKey,
         request: MembershipMessage,
     ) -> Result<MembershipMessage, PeerError> {
+        let friend_status = matches!(&request, MembershipMessage::FriendStatusRequest { .. });
         let frame = frame::encode_app_membership(&request)?;
         let deadline =
             UnixMillis::new(self.options.clock.now().get() + 5_000).map_err(PeerError::Invalid)?;
@@ -107,22 +115,49 @@ impl Context {
             _ = expired => Err(UNREACHABLE),
             result = async {
                 self.ensure_hydrated().await?;
-                if !self.may_check_app_authority(authority).await? {
+                if (friend_status && !self.own_device_active().await?)
+                    || (!friend_status && !self.may_check_app_authority(authority).await?)
+                {
                     return Err(UNREACHABLE);
                 }
                 let stream = self.dial(authority).await.map_err(|_| UNREACHABLE)?;
                 let _close = CloseStream(stream.as_ref());
+                let state = self.state.lock().await;
+                self.announce_devices(&state, authority, stream.as_ref()).await?;
+                drop(state);
                 stream.send(frame).await.map_err(|_| UNREACHABLE)?;
                 let bytes = stream.next_frame().await.map_err(|_| UNREACHABLE)?.ok_or(UNCONFIRMED)?;
                 // one bounded, correlated reply on the caller-opened stream is not unsolicited traffic.
-                if bytes.len() > MAX_REPLY_BYTES || !self.may_check_app_authority(authority).await? {
+                if bytes.len() > MAX_REPLY_BYTES
+                    || (!friend_status && !self.may_check_app_authority(authority).await?)
+                    || (friend_status && !self.own_device_active().await?)
+                {
                     return Err(UNCONFIRMED);
                 }
+
                 match frame::decode_wire(&bytes) {
                     Ok(frame::WireMessage::AppMembership(reply)) if reply.route() == request.route() => Ok(reply),
                     _ => Err(UNCONFIRMED),
                 }
             } => result,
+        }
+    }
+
+    #[cfg(feature = "backup")]
+    pub(in crate::peer::core) async fn check_restored_friend(
+        &self,
+        authority: &PeerKey,
+    ) -> Result<Option<bool>, PeerError> {
+        let request = MembershipMessage::FriendStatusRequest {
+            v: VERSION,
+            request_id: self.options.ids.next("restore-friend-status"),
+        };
+        match self.exchange_membership(authority, request).await {
+            Ok(MembershipMessage::FriendStatusReply { still_friends, .. }) => {
+                Ok(Some(still_friends))
+            }
+            Ok(_) | Err(PeerError::Invalid(_)) => Ok(None),
+            Err(error) => Err(error),
         }
     }
 
@@ -245,10 +280,48 @@ impl Context {
                     has_access,
                 }
             }
+            MembershipMessage::FriendStatusRequest { request_id, .. } => {
+                let Some(identity) = self.verified_recovered_identity(device).await? else {
+                    return Ok(());
+                };
+                let snapshot = self.read(self.scope([&identity])).await?;
+                let still_friends = snapshot.edges.iter().any(|edge| {
+                    edge.peer_key.as_ref() == Some(&identity)
+                        && edge.deleted_at.is_none()
+                        && matches!(
+                            edge.status,
+                            crate::friend::FriendStatus::Accepted
+                                | crate::friend::FriendStatus::Allowed
+                        )
+                });
+                MembershipMessage::FriendStatusReply {
+                    v: VERSION,
+                    request_id,
+                    still_friends,
+                }
+            }
             _ => return Ok(()),
         };
         stream.send(frame::encode_app_membership(&reply)?).await?;
         Ok(())
+    }
+
+    async fn verified_recovered_identity(
+        &self,
+        device: &PeerKey,
+    ) -> Result<Option<PeerKey>, PeerError> {
+        let Some(options) = &self.options.devices else {
+            return Ok(None);
+        };
+        let identity = match self.app_device_identity(device, None).await? {
+            AppDeviceIdentity::Active(identity) => identity,
+            AppDeviceIdentity::Unproven | AppDeviceIdentity::Refused => return Ok(None),
+        };
+        let history = options.ops.list(&identity).await?;
+        let recovered = history
+            .iter()
+            .any(|op| op.statement.kind == DeviceOpKind::RecoverKey && &op.statement.key == device);
+        Ok(recovered.then_some(identity))
     }
 
     async fn app_access_grant(
@@ -273,6 +346,8 @@ impl Context {
         let _directory = self.directory.gate.lock().await;
         let identity = match self.app_device_identity(device, None).await? {
             AppDeviceIdentity::Active(identity) => identity,
+            // a friend's linked device announced its history first and resolves above; any other
+            // unproven key is asked about as itself, so a stranger hears no rather than nothing.
             AppDeviceIdentity::Unproven => device.clone(),
             AppDeviceIdentity::Refused => return Ok(Some(false)),
         };

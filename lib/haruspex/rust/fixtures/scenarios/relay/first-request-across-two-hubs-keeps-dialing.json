@@ -1,0 +1,22 @@
+{
+  "name": "first-request-across-two-hubs-keeps-dialing",
+  "cast": ["nancy", "sluggo", "rollo", "butch"],
+  "use": ["nancy-joins-garden-on-rollo"],
+  "peers": {
+    "nancy": { "disclosedApps": ["garden"] },
+    "sluggo": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "butch" } } }
+  },
+  "steps": [
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "garden", "target": "sluggo" }], "requests": { "outgoing": [{ "to": "sluggo", "status": "pending", "delivery": "held" }] } } },
+    { "online": "sluggo" },
+    { "advance": "2m" },
+    { "peer": "nancy", "expect": { "requests": { "outgoing": [{ "to": "sluggo", "status": "pending", "delivery": "waiting" }] } } },
+    { "peer": "sluggo", "expect": { "requests": { "incoming": [{ "from": "nancy", "status": "pending" }] } } },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "friends": [{ "peer": "sluggo", "status": "accepted" }], "requests": { "outgoing": [{ "to": "sluggo", "status": "accepted" }] } } }
+  ]
+}

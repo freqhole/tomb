@@ -1,6 +1,5 @@
 {
   "name": "two-hubs-deliver-a-request-once",
-  "knownBug": "first-request-relay: a sender learns a person's apps only as a friend, so a first request is not relayed",
   "cast": ["nancy", "sluggo", "rollo", "irma"],
   "use": ["nancy-joins-garden-on-rollo", "nancy-joins-orchard-on-irma", "sluggo-and-rollo-are-friends", "sluggo-and-irma-are-friends"],
   "peers": {

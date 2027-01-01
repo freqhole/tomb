@@ -110,9 +110,7 @@ pub(super) async fn refresh(ctx: &Arc<Context>) -> Result<(), PeerError> {
             }
         }
     }
-    for hub in hubs {
-        super::pull(ctx, &hub, true).await?;
-    }
+    super::pull_hubs(ctx, hubs, true).await?;
     Ok(())
 }
 

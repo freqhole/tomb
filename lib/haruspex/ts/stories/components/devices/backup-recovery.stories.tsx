@@ -36,7 +36,10 @@ export const Default: Story = {
 
 const states = {
   "show once": { caption: "a new recovery code, shown once to copy, scan or write down.", args: { model: { status: "show-code", code: demoCode } } },
-  restore: { caption: "choose a backup file and enter the recovery code.", args: {} },
+  restore: {
+    caption: "the backup file is optional when looking up by recovery code.",
+    args: { onLookup: fn(), fileOptional: true },
+  },
   opening: { caption: "the file is being opened.", args: { model: { status: "restoring" } } },
   "wrong code": { caption: "the code or file was refused; try again.", args: { model: { status: "restore-failed", detail: "that code does not open this file." } } },
   import: { caption: "import history into this identity.", args: { purpose: "import" } },
@@ -51,6 +54,8 @@ export const States: Story = {
     await expect(once.getByText(t("devices-backup-once"))).toBeVisible();
     await userEvent.click(once.getByRole("button", { name: t("devices-backup-saved-it") }));
     await expect(args.onAction).toHaveBeenCalledWith("saved");
+    const restore = inState(canvasElement, "restore");
+    await expect(restore.getByLabelText(t("devices-backup-file-optional"))).not.toBeRequired();
     const opening = inState(canvasElement, "opening");
     await expect(opening.getByRole("status")).toHaveTextContent(t("devices-backup-opening"));
     await expect(opening.getByRole("button", { name: t("devices-backup-open") })).toBeDisabled();

@@ -1,4 +1,4 @@
-//! live (RELAY-APP-10): necropolis runs as a relay hub in its own process, apart from the app
+//! live: necropolis runs as a relay hub in its own process, apart from the app
 //! host, and holds (1) a sealed message for a friend who is away and (2) a join request for an
 //! app host who is away, which the host decides once it is back. real iroh with the defaults the
 //! necropolis cast uses (n0 iroh relays and discovery, plus local mdns).

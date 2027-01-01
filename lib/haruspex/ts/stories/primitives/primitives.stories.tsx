@@ -145,6 +145,9 @@ export const TextFields: StoryObj = {
     await userEvent.keyboard("{Enter}");
     await expect(search).toHaveValue("");
     await expect(search).toHaveFocus();
+    await userEvent.keyboard("abcdef{ArrowLeft}{ArrowLeft}{ArrowLeft}XY{Backspace}");
+    await expect(search).toHaveValue("abcXdef");
+    await expect(search).toHaveProperty("selectionStart", 4);
   }),
 };
 

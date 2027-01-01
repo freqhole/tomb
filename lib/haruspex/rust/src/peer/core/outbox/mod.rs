@@ -33,8 +33,86 @@ use super::{
 
 const STORAGE: &str = "peer_outbox";
 const DAY: i64 = 86_400_000;
-const SCHEDULE: &[i64] = &[60_000, 300_000, 1_800_000, 7_200_000, 43_200_000];
+const MINUTE: i64 = 60_000;
 const MAX_WRITE_ATTEMPTS: usize = 16;
+
+/// `every` ms between attempts while the last attempt was less than `until` ms after the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetryPhase {
+    pub every: i64,
+    pub until: i64,
+}
+
+/// when an outbox item is tried again: the `steps` delays in order, then each phase in turn,
+/// then every `then` ms until the item expires. a relay hub retries held friend
+/// statements on the same schedule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetrySchedule {
+    pub steps: Vec<i64>,
+    pub phases: Vec<RetryPhase>,
+    pub then: i64,
+}
+
+impl Default for RetrySchedule {
+    /// 30 s, 1, 2, 5 and 10 min, then every 15 min for the first day, then hourly.
+    fn default() -> Self {
+        Self {
+            steps: vec![30_000, MINUTE, 2 * MINUTE, 5 * MINUTE, 10 * MINUTE],
+            phases: vec![RetryPhase {
+                every: 15 * MINUTE,
+                until: DAY,
+            }],
+            then: 60 * MINUTE,
+        }
+    }
+}
+
+impl RetrySchedule {
+    pub fn valid(&self) -> bool {
+        self.then > 0
+            && self.steps.iter().all(|delay| *delay > 0)
+            && self.phases.iter().all(|phase| phase.every > 0)
+    }
+
+    /// the wait after scheduled attempt `index` (0 for the first), made `age` ms after the first.
+    pub fn delay(&self, index: u64, age: i64) -> i64 {
+        if let Some(delay) = usize::try_from(index)
+            .ok()
+            .and_then(|index| self.steps.get(index))
+        {
+            return *delay;
+        }
+        self.phases
+            .iter()
+            .find(|phase| age < phase.until)
+            .map_or(self.then, |phase| phase.every)
+    }
+
+    /// how many attempts fit in `range` ms when each runs on time; closed form, no loop per attempt.
+    pub fn attempts(&self, range: i64) -> u64 {
+        let mut offset = 0_i64;
+        let mut count = 1_u64;
+        for delay in &self.steps {
+            offset = offset.saturating_add(*delay);
+            count += u64::from(offset < range);
+        }
+        for phase in &self.phases {
+            // attempts at offset + k * every while the one before ran before `until` and this one
+            // runs before `range`.
+            let by_phase = phase
+                .until
+                .saturating_sub(offset)
+                .max(0)
+                .saturating_add(phase.every - 1)
+                / phase.every;
+            let by_range = (range - offset - 1).max(0) / phase.every;
+            let runs = by_phase.min(by_range);
+            count += runs as u64;
+            offset = offset.saturating_add(runs.saturating_mul(phase.every));
+        }
+        count + ((range - offset - 1).max(0) / self.then) as u64
+    }
+}
 pub(super) const OUTBOX_UNREACHABLE: &str = "unreachable";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
@@ -138,8 +216,9 @@ pub trait OutboxKind: Send + Sync {
     fn expires_after(&self) -> i64 {
         30 * DAY
     }
-    fn schedule(&self) -> &[i64] {
-        SCHEDULE
+    /// this kind's own retry schedule; `None` uses the peer's `PeerOptions::retry`.
+    fn schedule(&self) -> Option<RetrySchedule> {
+        None
     }
     fn max_attempts(&self) -> Option<u64> {
         None
@@ -353,7 +432,7 @@ impl PeerCore {
     ) -> Result<(), PeerError> {
         if name.is_empty()
             || handler.expires_after() <= 0
-            || handler.schedule().iter().any(|delay| *delay <= 0)
+            || handler.schedule().is_some_and(|schedule| !schedule.valid())
             || handler.max_attempts() == Some(0)
         {
             return Err(OutboxError::Invalid("invalid outbox kind or policy").into());
@@ -454,6 +533,13 @@ impl PeerOutbox<'_> {
 }
 
 impl Context {
+    /// `policy`'s own schedule, or the peer's.
+    pub(super) fn retry_schedule(&self, policy: Option<&dyn OutboxKind>) -> RetrySchedule {
+        policy
+            .and_then(OutboxKind::schedule)
+            .unwrap_or_else(|| self.options.retry.clone())
+    }
+
     pub(super) async fn outbox_start(self: &Arc<Self>) -> Result<(), PeerError> {
         if self.outbox.started.load(Relaxed) {
             return Ok(());
@@ -566,15 +652,9 @@ impl Context {
         }
         self.check_limit(SocialLimitName::OutboxPerTarget, mine)?;
         let range = expires_at.get() - now.get();
-        let max_attempts = policy.and_then(|h| h.max_attempts()).unwrap_or_else(|| {
-            let mut offset = 0_i64;
-            let mut max = 1;
-            for delay in policy.map_or(SCHEDULE, |h| h.schedule()) {
-                offset = offset.saturating_add(*delay);
-                max += u64::from(offset < range);
-            }
-            max + ((range - offset - 1).max(0) / DAY) as u64
-        });
+        let max_attempts = policy
+            .and_then(|h| h.max_attempts())
+            .unwrap_or_else(|| self.retry_schedule(policy).attempts(range));
         let item = OutboxItem {
             id: draft.id,
             kind: draft.kind,
@@ -870,11 +950,9 @@ impl Context {
                 if status != Waiting {
                     item.next_attempt_at = None;
                 } else if consume {
-                    let schedule = policy.map_or(SCHEDULE, |h| h.schedule());
-                    let delay = schedule
-                        .get((stored.automatic - 1) as usize)
-                        .copied()
-                        .unwrap_or(DAY);
+                    let delay = self
+                        .retry_schedule(policy)
+                        .delay(stored.automatic - 1, now.get() - item.first_sent_at.get());
                     item.next_attempt_at = Some(add_time(now, delay).min(item.expires_at));
                 }
                 if permanent {

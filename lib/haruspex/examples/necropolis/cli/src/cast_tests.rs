@@ -205,13 +205,20 @@ async fn cast_wall_invite_from_owner_admits_a_non_owner_bridge_client() -> Resul
         keys: [owner.clone()].into(),
         any: true,
     };
+    let peers = Arc::new(RwLock::new(BTreeMap::new()));
+    let device_peers = Arc::new(RwLock::new(BTreeMap::new()));
     let routes = CommandRoutes {
         wall: Some(Arc::new(CastWallInvites {
             host: apps.wall.clone(),
             peer: apps.wall_peer.clone(),
             owners: owner_keys.clone(),
             cast: PersonaRoster::default(),
+            root: root.0.clone(),
+            peers: peers.clone(),
+            device_peers: device_peers.clone(),
         })),
+        peers,
+        device_peers,
         ..Default::default()
     };
     let world: Value = serde_json::from_str(WORLD)?;
@@ -300,6 +307,138 @@ async fn cast_wall_invite_from_owner_admits_a_non_owner_bridge_client() -> Resul
     drop(_stop);
     nancy.run(stopping).await?;
     apps.wall_peer.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn owner_device_commands_link_list_and_remove_only_through_the_real_ceremony(
+) -> Result<(), Error> {
+    let root = Scratch::new();
+    let apps = CastApps::open(&root.0, None).await?;
+    let owner = cast_key(CastName::Nancy).clone();
+    let owners = Owners {
+        keys: [owner.clone()].into(),
+        any: true,
+    };
+    let cast = PersonaRoster::default();
+    let peers = Arc::new(RwLock::new(BTreeMap::new()));
+    let device_peers = Arc::new(RwLock::new(BTreeMap::new()));
+    let routes = CommandRoutes {
+        wall: Some(Arc::new(CastWallInvites {
+            host: apps.wall.clone(),
+            peer: apps.wall_peer.clone(),
+            owners: owners.clone(),
+            cast: cast.clone(),
+            root: root.0.clone(),
+            peers: peers.clone(),
+            device_peers: device_peers.clone(),
+        })),
+        peers,
+        device_peers,
+        ..Default::default()
+    };
+    let world: Value = serde_json::from_str(WORLD)?;
+    let (mut member, _) = Member::new(
+        "nancy",
+        &world["people"]["nancy"],
+        &root.0,
+        owners,
+        &apps.app_actions,
+        cast,
+        routes,
+    )
+    .await?;
+    let peer = member
+        .peer
+        .as_ref()
+        .ok_or("cast member has no peer")?
+        .clone();
+    let command = member
+        .engine
+        .as_ref()
+        .ok_or("cast member has no persona engine")?
+        .command_handle();
+
+    let guest_options = BootstrapOptions::new(root.0.join("guest"));
+    let guest = open_peer(guest_options, CreateIdentityInput::new("guest")).await?;
+    let guest_key = wait_online(&guest).await?.social.local_peer;
+    let denied = command.run_command(guest_key, "/devices nancy").await?;
+    assert!(
+        denied.contains("only a configured cast owner"),
+        "unexpected non-owner reply: {denied}"
+    );
+
+    assert!(command
+        .run_command(owner.clone(), "/devices")
+        .await?
+        .contains("use /devices <bot>"));
+    assert!(command
+        .run_command(owner.clone(), "/devices unknown")
+        .await?
+        .contains("unknown or offline bot"));
+    assert!(command
+        .run_command(owner.clone(), "/link-device nancy bad.label")
+        .await?
+        .contains("device label"));
+    assert!(command
+        .run_command(owner.clone(), "/remove-device nancy not-a-key")
+        .await?
+        .contains("listed device key"));
+
+    let current_device = peer.snapshot().await?.device_key;
+    let current_text = current_device.canonical_text()?;
+    let linked = command
+        .run_command(owner.clone(), "/link-device nancy phone")
+        .await?;
+    assert!(
+        linked.contains("both devices confirmed the matching words"),
+        "{linked}"
+    );
+    let listed = command.run_command(owner.clone(), "/devices nancy").await?;
+    assert!(
+        !listed.contains("phone"),
+        "private device label leaked: {listed}"
+    );
+    let linked_key = listed
+        .lines()
+        .filter_map(|line| line.strip_prefix("active\t"))
+        .map(PeerKey::parse)
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .find(|key| key != &current_device)
+        .ok_or("the linked device was not listed")?;
+    let linked_text = linked_key.canonical_text()?;
+    assert!(listed.contains(&linked_text));
+
+    let refused = command
+        .run_command(
+            owner.clone(),
+            &format!("/remove-device nancy {current_text}"),
+        )
+        .await?;
+    assert!(refused.contains("can't remove the device handling this command"));
+    let removed = command
+        .run_command(
+            owner.clone(),
+            &format!("/remove-device nancy {linked_text}"),
+        )
+        .await?;
+    assert!(removed.contains("removed device"));
+    let listed = command.run_command(owner.clone(), "/devices nancy").await?;
+    assert!(listed.contains(&format!("removed\t{linked_text}")));
+    let repeat = command
+        .run_command(owner, &format!("/remove-device nancy {linked_text}"))
+        .await?;
+    assert!(repeat.contains("that device isn't active"));
+
+    member
+        .engine
+        .take()
+        .ok_or("cast member has no persona engine")?
+        .close()
+        .await?;
+    peer.shutdown().await?;
+    guest.shutdown().await?;
     Ok(())
 }
 
@@ -921,13 +1060,20 @@ async fn real_iroh_yard_bots_ask_and_the_owner_approves_all() -> Result<(), Erro
     let owners = Owners::load(&root.0, Some(&owner.canonical_text()?))?;
     let world: Value = serde_json::from_str(WORLD)?;
     let cast = PersonaRoster::default();
+    let peers = Arc::new(RwLock::new(BTreeMap::new()));
+    let device_peers = Arc::new(RwLock::new(BTreeMap::new()));
     let routes = CommandRoutes {
         wall: Some(Arc::new(CastWallInvites {
             host: apps.wall.clone(),
             peer: apps.wall_peer.clone(),
             owners: owners.clone(),
             cast: cast.clone(),
+            root: root.0.clone(),
+            peers: peers.clone(),
+            device_peers: device_peers.clone(),
         })),
+        peers,
+        device_peers,
         ..Default::default()
     };
     let (stop, _) = watch::channel(());

@@ -18,6 +18,13 @@ async fn sealed_chat_scenarios() {
         .flat_map(|folder| fs::read_dir(dir.join(folder)).unwrap())
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .filter(|path| {
+            // `HARUSPEX_SCENARIO=<part of a name>` runs only the matching scenarios.
+            std::env::var("HARUSPEX_SCENARIO").map_or(true, |only| {
+                path.file_stem()
+                    .is_some_and(|stem| stem.to_string_lossy().contains(only.as_str()))
+            })
+        })
         .collect();
     paths.sort();
     assert!(!paths.is_empty(), "no sealed chat scenarios");

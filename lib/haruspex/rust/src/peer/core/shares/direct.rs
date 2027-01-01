@@ -32,10 +32,30 @@ impl InboxDeliveryPort for DirectInboxDelivery<'_> {
         item: &InboxItemDelivery,
         recipient: &PeerKey,
     ) -> Result<DeliveryStatus, InboxDeliveryError> {
-        self.0
-            .with_deadline(async { Ok(deliver(self.0, item, recipient).await) })
+        let mut connection = None;
+        let mut awaiting_reply = false;
+        match self
+            .0
+            .with_deadline(async {
+                Ok(deliver(
+                    self.0,
+                    item,
+                    recipient,
+                    &mut connection,
+                    &mut awaiting_reply,
+                )
+                .await)
+            })
             .await
-            .map_err(|_| InboxDeliveryError::TransportUnavailable)?
+        {
+            Ok(result) => result,
+            Err(_) => {
+                if let (true, Some(stream)) = (awaiting_reply, &connection) {
+                    stream.0.close_stale();
+                }
+                Err(InboxDeliveryError::TransportUnavailable)
+            }
+        }
     }
 }
 
@@ -43,6 +63,8 @@ async fn deliver(
     ctx: &Context,
     item: &InboxItemDelivery,
     recipient: &PeerKey,
+    connection: &mut Option<Close>,
+    awaiting_reply: &mut bool,
 ) -> Result<DeliveryStatus, InboxDeliveryError> {
     use InboxDeliveryError::*;
     if !matches!(item.to.as_slice(), [to] if to == recipient) || &item.from != ctx.key() {
@@ -81,17 +103,18 @@ async fn deliver(
         capabilities: capabilities.clone(),
     })
     .map_err(|_| Serialization)?;
-    let stream = Close(
+    let stream = connection.insert(Close(
         ctx.dial_identity(recipient)
             .await
             .map_err(|_| TransportUnavailable)?,
-    );
+    ));
     stream
         .0
         .send(hello)
         .await
         .map_err(|_| TransportUnavailable)?;
-    let frame::WireMessage::Core(reply) = next_reply(stream.0.as_ref()).await? else {
+    let frame::WireMessage::Core(reply) = next_reply(stream.0.as_ref(), awaiting_reply).await?
+    else {
         return Err(UnsupportedFeature);
     };
     let CoreMessage::HelloOk {
@@ -121,7 +144,7 @@ async fn deliver(
         .send(payload)
         .await
         .map_err(|_| TransportUnavailable)?;
-    match next_reply(stream.0.as_ref()).await? {
+    match next_reply(stream.0.as_ref(), awaiting_reply).await? {
         frame::WireMessage::Relay(RelayMessage::Taken { v: 1, ids }) if ids == [id] => {
             Ok(DeliveryStatus::Delivered)
         }
@@ -139,10 +162,14 @@ async fn deliver(
     }
 }
 
-async fn next_reply(stream: &dyn Stream) -> Result<frame::WireMessage, InboxDeliveryError> {
-    let bytes = stream
-        .next_frame()
-        .await
+async fn next_reply(
+    stream: &dyn Stream,
+    awaiting_reply: &mut bool,
+) -> Result<frame::WireMessage, InboxDeliveryError> {
+    *awaiting_reply = true;
+    let result = stream.next_frame().await;
+    *awaiting_reply = false;
+    let bytes = result
         .map_err(|_| InboxDeliveryError::TransportUnavailable)?
         .ok_or(InboxDeliveryError::TransportUnavailable)?;
     frame::decode_wire(&bytes).map_err(|_| InboxDeliveryError::TransportUnavailable)

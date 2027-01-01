@@ -5,6 +5,7 @@
 .hx-app-row :is(.hx-app-row__name, .hx-app-row__detail) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hx-app-row__name { font-weight: 600; }
 .hx-app-row__shared { color: var(--hx-accent); font-size: var(--hx-type-small); }
+.hx-app-row__waiting { color: var(--hx-text-muted); font-size: var(--hx-type-small); }
 .hx-app-detail { display: grid; gap: var(--hx-gap-lg); padding: var(--hx-space-4); --hx-back-inset: var(--hx-space-4); min-inline-size: 0; container-type: inline-size; }
 .hx-app-detail__status, .hx-app-detail__empty { margin: 0; color: var(--hx-text-muted); font-size: var(--hx-type-small); }
 .hx-app-detail__empty { list-style: none; }

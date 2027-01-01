@@ -81,4 +81,20 @@ impl SocialRuntime<'_> {
         })
         .await
     }
+
+    /// restores a local friend edge only after the peer confirmed it over an authenticated query.
+    pub async fn restore_confirmed_friend(
+        &self,
+        peer: &PeerKey,
+        id: crate::social::RecordId,
+        scope: &SocialScope,
+        now: UnixMillis,
+    ) -> Result<Decision, SocialError> {
+        Self::require_scope(scope, peer, &LOCAL_KINDS)?;
+        self.apply_local(scope, now, |snapshot, _policy| {
+            self.decisions
+                .restore_confirmed_friend(snapshot, peer, now, id)
+        })
+        .await
+    }
 }

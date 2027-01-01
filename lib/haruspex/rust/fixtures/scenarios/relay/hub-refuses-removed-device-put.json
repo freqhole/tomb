@@ -1,0 +1,36 @@
+{
+  "name": "hub-refuses-removed-device-put",
+  "cast": ["nancy", "nancy.phone", "sluggo", "rollo"],
+  "peers": {
+    "nancy": { "apps": { "wall": { "name": "wall", "relay": "sluggo" } } },
+    "nancy.phone": { "identity": "nancy", "device": "phone", "apps": { "wall": { "name": "wall", "relay": "sluggo" } } },
+    "rollo": { "knows": ["sluggo"] },
+    "sluggo": {
+      "knows": ["nancy", "rollo"],
+      "resourcePolicies": { "wall": { "v": 1, "knock": "anyone", "memberInvites": false } }
+    }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "knock", "args": { "to": "sluggo", "app": "wall", "scope": { "kind": "resource", "resourceId": "wall" } } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "answerKnock", "args": { "app": "wall", "from": "nancy", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "peer": "rollo", "do": "knock", "args": { "to": "sluggo", "app": "wall", "scope": { "kind": "resource", "resourceId": "wall" } } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "answerKnock", "args": { "app": "wall", "from": "rollo", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "peer": "nancy.phone", "do": "probeAppData", "args": { "to": "sluggo", "app": "wall", "body": "phone" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "friends": { "$length": 0 }, "deviceSets": { "nancy": { "active": ["nancy", "nancy.phone"] } } } },
+    { "offline": "nancy.phone" },
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "deviceSets": { "nancy": { "removed": ["nancy.phone"] } } } },
+    { "offline": "nancy" },
+    { "offline": "rollo" },
+    { "online": "nancy.phone" },
+    { "peer": "nancy.phone", "do": "addFriend", "args": { "to": "rollo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "relayHeldFor": { "$length": 0 } } }
+  ]
+}

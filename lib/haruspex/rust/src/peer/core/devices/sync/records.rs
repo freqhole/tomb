@@ -15,8 +15,8 @@ use crate::{
         labels,
         merge::{SyncBody, SyncRecord},
         messages::{
-            opaque_sync_kind, SyncItem, SyncKind, DEVICE_APPEARANCE, GROUP_KIND, JOINED_APP_KIND,
-            MAX_BYTES, MEMBERSHIP_KIND,
+            opaque_sync_kind, SyncItem, SyncKind, BACKUP_MAINTENANCE_KIND, DEVICE_APPEARANCE,
+            GROUP_KIND, JOINED_APP_KIND, MAX_BYTES, MEMBERSHIP_KIND,
         },
     },
 };
@@ -59,7 +59,7 @@ fn fields(kind: &str) -> &'static [&'static str] {
         "chat_read" => &["upTo"],
         "chat_mute" => &["muted"],
         "chat_clear" => &["at"],
-        JOINED_APP_KIND | GROUP_KIND | MEMBERSHIP_KIND => &["value"],
+        JOINED_APP_KIND | GROUP_KIND | MEMBERSHIP_KIND | BACKUP_MAINTENANCE_KIND => &["value"],
         _ => &[],
     }
 }
@@ -250,6 +250,14 @@ pub(super) fn project_opaque(row: &OpaqueSocialRecord) -> Result<SyncRecord, Pee
 
 fn valid_opaque(row: &SyncRecord) -> bool {
     let body = &row.record;
+    if row.kind == BACKUP_MAINTENANCE_KIND {
+        return body.field_hlc.is_empty()
+            && body.envelope.id == BACKUP_MAINTENANCE_KIND
+            && !body.envelope.is_deleted()
+            && body.fields.get("value").is_some_and(|value| {
+                RecordLimits::DEFAULT.contains(value) && valid_backup_maintenance(value)
+            });
+    }
     if row.kind != JOINED_APP_KIND {
         return body.field_hlc.is_empty()
             && body.fields.get("value").is_some_and(|value| {
@@ -271,6 +279,153 @@ fn valid_opaque(row: &SyncRecord) -> bool {
                     && joined_apps::checked_value(&body.envelope.id, value).is_some()
             }
         })
+}
+
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+/// exactly `required` plus any of `optional`, as the TypeScript strict schema reads it.
+fn exact<'a>(
+    value: &'a Value,
+    required: &[&str],
+    optional: &[&str],
+) -> Option<&'a serde_json::Map<String, Value>> {
+    let object = value.as_object()?;
+    (required.iter().all(|key| object.contains_key(*key))
+        && object
+            .keys()
+            .all(|key| required.contains(&key.as_str()) || optional.contains(&key.as_str())))
+    .then_some(object)
+}
+
+fn canonical_key(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| {
+        PeerKey::parse(text)
+            .and_then(|key| key.canonical_text())
+            .is_ok_and(|key| key == text)
+    })
+}
+
+fn fixed_bytes(value: &Value, length: usize) -> bool {
+    use crate::identity::signing::{base64url_decode, base64url_encode};
+    value.as_str().is_some_and(|text| {
+        base64url_decode(text)
+            .is_some_and(|bytes| bytes.len() == length && base64url_encode(&bytes) == text)
+    })
+}
+
+fn lower_hex(text: &str) -> bool {
+    text.len() == 64 && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn locator(value: &Value) -> bool {
+    value
+        .as_str()
+        .and_then(|text| text.strip_prefix("locator:"))
+        .is_some_and(lower_hex)
+}
+
+fn safe_uint(value: &Value) -> bool {
+    value.as_u64().is_some_and(|n| n <= MAX_SAFE_INTEGER)
+}
+
+fn backup_placed(value: &Value) -> bool {
+    exact(
+        value,
+        &["locator", "write_seed", "seq", "bound"],
+        &["saved_at", "digest"],
+    )
+    .is_some_and(|placed| {
+        locator(&placed["locator"])
+            && fixed_bytes(&placed["write_seed"], 32)
+            && safe_uint(&placed["seq"])
+            && placed["bound"].is_boolean()
+            && placed.get("saved_at").is_none_or(safe_uint)
+            && placed
+                .get("digest")
+                .is_none_or(|digest| digest.as_str().is_some_and(lower_hex))
+    })
+}
+
+fn backup_copy(value: &Value) -> bool {
+    exact(value, &["app", "hub", "on", "switched_at", "placed"], &[]).is_some_and(|copy| {
+        copy["app"]
+            .as_str()
+            .is_some_and(|app| (1..=256).contains(&app.chars().count()))
+            && canonical_key(&copy["hub"])
+            && copy["on"].is_boolean()
+            && safe_uint(&copy["switched_at"])
+            && copy["placed"].as_array().is_some_and(|placed| {
+                placed.len() <= 8
+                    && placed.iter().all(backup_placed)
+                    && placed.iter().enumerate().all(|(index, one)| {
+                        placed[..index]
+                            .iter()
+                            .all(|other| other["locator"] != one["locator"])
+                    })
+            })
+    })
+}
+
+fn backup_maintenance_material(value: &Value, backup_key: &Value) -> bool {
+    let Some(maintenance) = exact(
+        value,
+        &["backup_key", "wrap_key", "locator", "hubs", "write_seed"],
+        &[],
+    ) else {
+        return false;
+    };
+    let sealed = exact(&maintenance["backup_key"], &["key", "wrapped"], &[]);
+    let wrapped =
+        sealed.and_then(|sealed| exact(&sealed["wrapped"], &["suite", "nonce", "ciphertext"], &[]));
+    let suite = wrapped.and_then(|wrapped| exact(&wrapped["suite"], &["id", "version"], &[]));
+    sealed.is_some_and(|sealed| canonical_key(&sealed["key"]) && &sealed["key"] == backup_key)
+        && wrapped.is_some_and(|wrapped| {
+            fixed_bytes(&wrapped["nonce"], 12) && fixed_bytes(&wrapped["ciphertext"], 48)
+        })
+        && suite.is_some_and(|suite| suite["id"] == "aes-256-gcm-v1" && suite["version"] == 1)
+        && fixed_bytes(&maintenance["wrap_key"], 32)
+        && locator(&maintenance["locator"])
+        && maintenance["hubs"].as_array().is_some_and(|hubs| {
+            hubs.len() <= 8
+                && hubs.iter().all(canonical_key)
+                && hubs
+                    .windows(2)
+                    .all(|pair| pair[0].as_str() < pair[1].as_str())
+        })
+        && fixed_bytes(&maintenance["write_seed"], 32)
+}
+
+/// the private sibling-only backup maintenance record, the twin of the TypeScript
+/// `backupMaintenanceValue` schema.
+pub(crate) fn valid_backup_maintenance(value: &Value) -> bool {
+    exact(
+        value,
+        &[
+            "record_version",
+            "generation",
+            "backup_key",
+            "maintenance",
+            "copies",
+        ],
+        &[],
+    )
+    .is_some_and(|record| {
+        record["record_version"] == 1
+            && safe_uint(&record["generation"])
+            && record["generation"].as_u64() != Some(0)
+            && canonical_key(&record["backup_key"])
+            && (record["maintenance"].is_null()
+                || backup_maintenance_material(&record["maintenance"], &record["backup_key"]))
+            && record["copies"].as_array().is_some_and(|copies| {
+                copies.len() <= crate::sync::merge::MAX_BACKUP_COPIES
+                    && copies.iter().all(backup_copy)
+                    && copies.iter().enumerate().all(|(index, one)| {
+                        copies[..index]
+                            .iter()
+                            .all(|other| other["app"] != one["app"])
+                    })
+            })
+    })
 }
 
 pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
@@ -402,9 +557,10 @@ pub(super) fn parse(value: Value, version: u32) -> Option<SyncRecord> {
                 && parse_hlc(&envelope.hlc).is_some()
                 && entry_status(&row).is_some()
         }
-        SyncKind::PeerJoinedApp | SyncKind::PeerGroupMembership | SyncKind::PeerGroup => {
-            valid_opaque(&row) && parse_hlc(&envelope.hlc).is_some()
-        }
+        SyncKind::PeerJoinedApp
+        | SyncKind::PeerGroupMembership
+        | SyncKind::PeerGroup
+        | SyncKind::BackupMaintenance => valid_opaque(&row) && parse_hlc(&envelope.hlc).is_some(),
         SyncKind::FriendEdge | SyncKind::PendingRequest | SyncKind::OutboundRequest => {
             ["from", "to"].iter().all(|&party| {
                 body.fields.get(party).is_none_or(|value| {
@@ -582,5 +738,110 @@ mod tests {
 
         assert!(parse(record("allowed"), 1).is_some());
         assert!(parse(record("invalid"), 1).is_none());
+    }
+
+    #[test]
+    fn backup_maintenance_is_v11_strict_and_merges_by_generation_then_revocation() {
+        use crate::{
+            identity::Ed25519Signer,
+            sync::merge::{merge_record, MergeResult},
+        };
+        use serde_json::{json, Value};
+        let key = Ed25519Signer::from_seed(&[5; 32])
+            .key()
+            .canonical_text()
+            .unwrap();
+        let locator = format!("locator:{}", "a".repeat(64));
+        let seed = "A".repeat(43);
+        // the same shape as the TypeScript sample in ts/src/sync/session.test.ts.
+        let value = |generation: u64, live: bool, seq: u64| {
+            let maintenance = json!({
+                "backup_key": { "key": key, "wrapped": {
+                    "suite": { "id": "aes-256-gcm-v1", "version": 1 },
+                    "nonce": "A".repeat(16), "ciphertext": "A".repeat(64) } },
+                "wrap_key": seed, "locator": locator, "hubs": [key], "write_seed": seed,
+            });
+            json!({
+                "record_version": 1, "generation": generation, "backup_key": key,
+                "maintenance": if live { maintenance } else { Value::Null },
+                "copies": [{ "app": "freqhole", "hub": key, "on": true, "switched_at": 1,
+                    "placed": [{ "locator": locator, "write_seed": seed, "seq": seq, "bound": true }] }],
+            })
+        };
+        let record = |at: u64, value: Value| {
+            json!({ "kind": "backup_maintenance", "record": {
+                "id": "backup_maintenance", "v": 1, "rev": 1, "updated_at": at,
+                "deleted_at": null, "origin": key,
+                "hlc": format!("{at:016}:0000000000000000:{key}"), "value": value,
+            } })
+        };
+        assert!(parse(record(1000, value(2, true, 0)), 10).is_none());
+        let held = parse(record(1000, value(2, true, 4)), 11).unwrap();
+        let mut unknown = value(2, true, 0);
+        unknown["extra"] = json!(true);
+        assert!(parse(record(1000, unknown), 11).is_none());
+        let mut wrong_suite = value(2, true, 0);
+        wrong_suite["maintenance"]["backup_key"]["wrapped"]["suite"]["version"] = json!(2);
+        assert!(parse(record(1000, wrong_suite), 11).is_none());
+        assert!(parse(record(1000, value(0, true, 0)), 11).is_none());
+
+        let winner = |merged: MergeResult| match merged {
+            MergeResult::Merge(row) | MergeResult::Restamp(row) => {
+                Some(row.record.fields["value"].clone())
+            }
+            _ => None,
+        };
+        // a newer write at a lower generation loses.
+        let older_generation = parse(record(2000, value(1, true, 1)), 11).unwrap();
+        assert!(winner(merge_record(Some(&held), &older_generation, 2000))
+            .is_none_or(|merged| merged["generation"] == 2));
+        // the sticky revocation wins at the same generation even against a newer live write,
+        // and keeps the higher sequence the live side spent.
+        let revoked = parse(record(900, value(2, false, 2)), 11).unwrap();
+        let merged = winner(merge_record(Some(&held), &revoked, 2000)).unwrap();
+        assert!(merged["maintenance"].is_null());
+        assert_eq!(merged["copies"][0]["placed"][0]["seq"], 4);
+        let live_again = parse(record(3000, value(2, true, 9)), 11).unwrap();
+        let revoked_held = parse(record(900, merged), 11).unwrap();
+        assert!(winner(merge_record(Some(&revoked_held), &live_again, 3000))
+            .is_none_or(|merged| merged["maintenance"].is_null()));
+        // a higher generation (a new code) brings maintenance back.
+        let next = parse(record(3000, value(3, true, 0)), 11).unwrap();
+        let merged = winner(merge_record(Some(&revoked_held), &next, 3000)).unwrap();
+        assert_eq!(merged["generation"], 3);
+        assert!(!merged["maintenance"].is_null());
+
+        // each copy keeps its later on/off change, whichever write is newer. a stale device
+        // holding freqhole "on" (unbound) writes after another device switched it off.
+        let mut off = value(2, true, 4);
+        off["copies"][0] = json!({ "app": "freqhole", "hub": key, "on": false,
+            "switched_at": 2000, "placed": [] });
+        let mut stale = value(2, true, 0);
+        stale["copies"][0]["placed"][0]["bound"] = json!(false);
+        stale["copies"].as_array_mut().unwrap().push(
+            json!({ "app": "garden", "hub": key, "on": true, "switched_at": 2500,
+                "placed": [] }),
+        );
+        let off_held = parse(record(2000, off.clone()), 11).unwrap();
+        let stale_row = parse(record(3000, stale.clone()), 11).unwrap();
+        let merged = winner(merge_record(Some(&off_held), &stale_row, 3000)).unwrap();
+        assert_eq!(merged["copies"][0]["app"], "freqhole");
+        assert_eq!(merged["copies"][0]["on"], false);
+        assert_eq!(merged["copies"][0]["placed"], json!([]));
+        assert_eq!(merged["copies"][1]["app"], "garden");
+        // the same merge from the other side converges on the same value.
+        let stale_held = parse(record(3000, stale), 11).unwrap();
+        let off_row = parse(record(2000, off.clone()), 11).unwrap();
+        let other_side = winner(merge_record(Some(&stale_held), &off_row, 3000)).unwrap();
+        assert_eq!(other_side, merged);
+        // a later "on" beats the older off; an off wins a tie.
+        let mut on_again = off.clone();
+        on_again["copies"][0]["on"] = json!(true);
+        on_again["copies"][0]["switched_at"] = json!(2001);
+        let (_, merged) = crate::sync::merge::merge_backup_maintenance(&off, &on_again, false);
+        assert_eq!(merged["copies"][0]["on"], true);
+        on_again["copies"][0]["switched_at"] = json!(2000);
+        let (_, merged) = crate::sync::merge::merge_backup_maintenance(&off, &on_again, true);
+        assert_eq!(merged["copies"][0]["on"], false);
     }
 }

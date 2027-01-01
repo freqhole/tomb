@@ -43,7 +43,6 @@ describe("settings hub", () => {
 
   it("downloads a file, shows a first recovery code once, and sends a file of another account to erase", async () => {
     const backup = {
-      status: unavailable, enable: unavailable, rotate: unavailable, disable: unavailable, restore: unavailable, usage: unavailable,
       exportFile: vi.fn(async (scope: BackupScope) => ({ ok: true, value: {
         bytes: new Uint8Array([1]), recoveryCode: "sample-only", scope,
         summary: { deviceOps: 1, friends: 0, apps: 0, groups: 0, threads: 0, messages: 0, avatar: "none" },

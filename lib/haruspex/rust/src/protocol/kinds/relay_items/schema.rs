@@ -103,6 +103,8 @@ fn ack() -> String {
             ("reason", &format!("{}.optional()", zod_enum(&reasons))),
             ("granted_ttl_ms", &opt(UINT)),
             ("retry_after_ms", &opt(UINT)),
+            ("stored_seq", &opt(UINT)),
+            ("taken_down", &opt("z.boolean()")),
         ],
     )
 }

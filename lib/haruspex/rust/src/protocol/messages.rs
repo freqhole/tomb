@@ -406,7 +406,7 @@ define_core_messages! {
             /// optional unsigned display hint; malformed values cannot invalidate the signed request.
             #[serde(skip_serializing_if = "Option::is_none")]
             apps: Option<serde_json::Value> => ("apps", "z.unknown().optional()"),
-            /// optional seal ticket bundles, outside the signed statement (plan 2.3); a malformed
+            /// optional seal ticket bundles, outside the signed statement; a malformed
             /// value cannot invalidate the signed request.
             #[serde(skip_serializing_if = "Option::is_none")]
             tickets: Option<serde_json::Value> => ("tickets", "z.unknown().optional()"),
@@ -444,7 +444,7 @@ define_core_messages! {
             resolved_at: Option<i64> => ("resolvedAt", ZOD_OPTIONAL_I64),
             #[serde(skip_serializing_if = "Option::is_none")]
             request_deadline: Option<i64> => ("requestDeadline", ZOD_OPTIONAL_I64),
-            /// optional seal ticket bundles, outside the signed statement (plan 2.3).
+            /// optional seal ticket bundles, outside the signed statement.
             #[serde(skip_serializing_if = "Option::is_none")]
             tickets: Option<serde_json::Value> => ("tickets", "z.unknown().optional()"),
             #[serde(default, skip_serializing_if = "Option::is_none")]

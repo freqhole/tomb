@@ -1,7 +1,7 @@
 // exhaustive small-scope checker for the seal committer rules (HP-1). not production code.
 // every interleaving of deliveries, acks, log sync, timers, self-updates, sends and every order of
 // sibling commit hashes, for up to four identities (two devices for each of the first two), within
-// each scenario's budget. the `group-*` scenarios are the group thread cases of GROUP-LOG-SPEC
+// each scenario's budget. the `group-*` scenarios are the group thread cases of the group log spec
 // (the group log itself is checked by group-check.ts). a state with no protocol step left must
 // have one epoch, every live allowed device in it, no removed one, and every message read, never
 // sealed where a removed device can read it. where a fork can stay silent (a commit lost for good,
@@ -31,7 +31,7 @@ export const SCENARIOS: readonly Scenario[] = [
   { name: "lost-commit", devices: ["a1", "b1"], before: ["a1", "b1"], after: ["a1", "b1"], rotations: 1, messages: 1, drops: 1, probe: true },
   { name: "rekey", devices: ["a1", "b1", "b2"], before: ["a1", "b1", "b2"], after: ["a1", "b1", "b2"], rotations: 0, messages: 1, rekey: true },
   { name: "expired-keep", devices: ["a1", "b1", "b2"], before: ["a1", "b1", "b2"], after: ["a1", "b1", "b2"], rotations: 2, messages: 1, expiry: true },
-  // groups (GROUP-LOG-SPEC): three or four identities, the change comes from the group log
+  // groups (the group log spec): three or four identities, the change comes from the group log
   { name: "group-add", devices: ["a1", "b1", "c1"], before: ["a1", "b1"], after: ["a1", "b1", "c1"], rotations: 1, messages: 1 },
   { name: "group-remove", devices: ["a1", "b1", "c1"], before: ["a1", "b1", "c1"], after: ["a1", "b1"], rotations: 2, messages: 1 },
   { name: "group-remove-admin-offline", devices: ["a1", "b1", "c1"], before: ["a1", "b1", "c1"], after: ["a1", "b1"], dead: ["a1"], rotations: 1, messages: 1 },

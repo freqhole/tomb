@@ -226,7 +226,7 @@ async fn a_full_request_replaces_the_shortened_text_a_relay_hub_held() {
     world.network.settle().await.unwrap();
 
     // the held copy as a request too big to seal whole would be: the bio, then the message, cut
-    // and marked shortened (D22). the test world's proofs are small, so the cut is made here.
+    // and marked shortened. the test world's proofs are small, so the cut is made here.
     let item = with_core(&world, CastName::Rollo, async |core| {
         let store = &core.inner.options.relay.as_ref().unwrap().store;
         store

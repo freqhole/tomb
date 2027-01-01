@@ -1,4 +1,4 @@
-// exhaustive small-scope checker for the device authority rule (AUTH-DESIGN). not production code.
+// exhaustive small-scope checker for the device authority rule. not production code.
 // enumerates every op dag with up to --max ops (default 5) over 3 keys (kinds, signers, targets and dependency
 // antichains; cases that differ only by the order of independent ops are pruned), derives each in several delivery
 // orders and checks P1 to P8. flags: --max=N --workers=N --only=P1,P5 --exact=N, and for larger random cases

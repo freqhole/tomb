@@ -137,7 +137,7 @@ export function createFixtureResourceHost(
     if (offer !== undefined) sealing.set(app, { keyPair, generation, createdAt, validUntil, relay, offer });
   }
 
-  /** the full text of a request first taken in shortened (D22) replaces the cut text and card. */
+  /** the full text of a request first taken in shortened replaces the cut text and card. */
   async function fillShortened(
     existing: KnockRecord, claim: AdmissionClaim, held: { readonly full: boolean } | undefined,
     message: string, card: unknown,

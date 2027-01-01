@@ -15,7 +15,7 @@ export interface AppRowView {
   description?: string;
   shared?: boolean;
   authority?: string;
-  access?: "member" | "pending";
+  access?: "member" | "pending" | "waiting";
 }
 
 export const appDescription = (description: string | undefined) => {
@@ -28,6 +28,8 @@ export const appCard = (app: { name: string; icon?: string; description?: string
   ...(app.icon && app.icon.length <= APP_ICON_MAX_CHARS ? { picture: app.icon } : {}),
   ...(app.description ? { bio: appDescription(app.description) } : {}),
 });
+
+const accessLabels = { member: "apps-row-joined", pending: "requests-status-pending", waiting: "apps-row-waiting" } as const;
 
 export function AppRow(props: { app: AppRowView; onOpen?: () => void; selected?: boolean }) {
   const t = useT();
@@ -42,7 +44,7 @@ export function AppRow(props: { app: AppRowView; onOpen?: () => void; selected?:
         : props.app.description
         ? <span class="hx-app-row__detail" title={props.app.description}>{appDescription(props.app.description)}</span>
         : undefined}
-      detail={props.app.access ? <span>{t(props.app.access === "member" ? "apps-row-joined" : "requests-status-pending")}</span>
+      detail={props.app.access ? <span class={props.app.access === "waiting" ? "hx-app-row__waiting" : undefined}>{t(accessLabels[props.app.access])}</span>
         : props.app.shared ? <span class="hx-app-row__shared">{t("friends-detail-app-shared")}</span> : undefined}
       trailing={props.onOpen ? <Icon name="chevron-right" /> : undefined}
       selected={props.selected} disabled={!props.onOpen}

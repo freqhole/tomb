@@ -200,14 +200,13 @@ async fn first_run_lookup_uses_fresh_unstored_keys() {
         .handle(json!({"method":"bootstrap_find_backup_copy","params":{"code":"invalid"}}))
         .await;
     assert_eq!(invalid["error"]["code"], "recovery_code_invalid");
-    let keys = runtime.keys.lock().unwrap();
+    let keys = runtime.keys.lock().unwrap().clone();
     assert_eq!(keys.len(), 2);
     assert_ne!(keys[0], keys[1]);
     for key in keys.iter() {
-        assert_eq!(world.network.dial_count(key, &cast_key(CastName::Rollo)), 1);
-        assert_eq!(world.network.dial_count(key, &cast_key(CastName::Nancy)), 0);
+        assert_eq!(world.network.dial_count(key, cast_key(CastName::Rollo)), 1);
+        assert_eq!(world.network.dial_count(key, cast_key(CastName::Nancy)), 0);
     }
-    drop(keys);
     assert!(matches!(bootstrap.state(), BootstrapState::Empty));
     assert!(store.find().await.unwrap().is_none());
 
@@ -241,7 +240,7 @@ async fn first_run_lookup_uses_fresh_unstored_keys() {
     );
     let stranger = Ed25519Signer::from_seed(&[83; 32]);
     let transport = world.network.transport_for(stranger.key().clone());
-    let stream = transport.dial(&cast_key(CastName::Rollo)).await.unwrap();
+    let stream = transport.dial(cast_key(CastName::Rollo)).await.unwrap();
     let hello = CoreMessage::Hello {
         v: 1,
         node_id: stranger.key().canonical_text().unwrap(),
@@ -553,7 +552,7 @@ async fn shared_backup_scenarios() {
         .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
         .collect();
     paths.sort();
-    assert_eq!(paths.len(), 6);
+    assert_eq!(paths.len(), 7);
     let mut failures = Vec::new();
     for path in paths {
         let scenario = parse_scenario(&fs::read_to_string(&path).unwrap())

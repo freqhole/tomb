@@ -49,7 +49,7 @@ impl Seal {
                 continue;
             }
             if active.is_empty() {
-                // assumption (CHAT): a friend with no devices left (removed or blocked) retires
+                // assumption: a friend with no devices left (removed or blocked) retires
                 // the thread here; nothing is committed, the thread is only archived.
                 if let Some(book) = self.book.threads.get_mut(&thread) {
                     book.archived = true;
@@ -156,7 +156,7 @@ impl Seal {
             let (asks, readd_cleared) = {
                 let book = self.book.threads.get_mut(&thread).expect("listed above");
                 if listed {
-                    // R5: the device lost the thread and asks to be added again; D48: a few
+                    // R5: the device lost the thread and asks to be added again; a few
                     // times a day at most, a later ask waits for the day to pass
                     let recent = book.readds.get(&bundle.device).map_or(0, |times| {
                         times
@@ -488,7 +488,7 @@ impl Seal {
     }
 
     /// the tickets for `device` alone, refilled below the refill mark: the unused ones issued to
-    /// it before are handed out again, never another device's. D50: past `MAX_ISSUED_DEVICES`
+    /// it before are handed out again, never another device's. past `MAX_ISSUED_DEVICES`
     /// devices with a live ticket, a new device gets the shared bundle only (the last resort);
     /// expired tickets in their grace take no place, and the oldest of them is dropped to make
     /// room when the normal tickets would pass the cap. asks to publish the bundle for it.
@@ -573,7 +573,7 @@ impl Seal {
         }
     }
 
-    /// D50: keeps the normal tickets under `room`, dropping the oldest expired one if needed;
+    /// keeps the normal tickets under `room`, dropping the oldest expired one if needed;
     /// false when every normal ticket is still live, so nothing more may be minted.
     fn make_room(&mut self, room: usize, now: u64) -> bool {
         let normal = |ticket: &StoredTicket| !ticket.last_resort;

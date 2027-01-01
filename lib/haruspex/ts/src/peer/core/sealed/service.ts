@@ -74,14 +74,19 @@ export function createSealed(
   async function greet(identity: PeerKey, device: PeerKey): Promise<Greeted | undefined> {
     const stream = await dialDevice(ctx, identity, device);
     if (!stream) return;
-    const cancel = ctx.clock.schedule((ctx.clock.now() + PULL_TIMEOUT_MS) as UnixMillis, () => stream.close());
+    let waiting = false;
+    const cancel = ctx.clock.schedule((ctx.clock.now() + PULL_TIMEOUT_MS) as UnixMillis, () => {
+      if (waiting && stream.closeStale) stream.closeStale();
+      else stream.close();
+    });
     const frames = stream.frames()[Symbol.asyncIterator]();
     const close = () => {
       cancel();
       stream.close();
     };
     const next = async () => {
-      const frame = await frames.next();
+      waiting = true;
+      const frame = await frames.next().finally(() => { waiting = false; });
       if (frame.done) return;
       try {
         return decodeWire(frame.value);

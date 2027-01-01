@@ -27,6 +27,7 @@ interface FixtureItem {
   readonly target: string;
   readonly from?: string;
   readonly handedBy: string;
+  readonly chargedTo?: string;
   readonly expiresAt: number;
   readonly receivedAt: number;
 }
@@ -38,6 +39,7 @@ type Step =
   | { readonly bindAndPut: FixtureItem; readonly proof: { readonly writePub?: string; readonly seq: number };
     readonly expect: RelayPutResult }
   | { readonly forTarget: string; readonly limit: number; readonly expect: Expected }
+  | { readonly ofKinds: readonly string[]; readonly limit: number; readonly expect: Expected }
   | { readonly get: string; readonly ids: readonly string[]; readonly expect: Expected }
   | { readonly list: string; readonly after?: string; readonly limit: number; readonly expect: Expected }
   | { readonly remove: readonly string[]; readonly target?: string }
@@ -82,6 +84,7 @@ function relayItem(item: FixtureItem, peers: Record<string, RelayTarget> = fixtu
     receivedAt: item.receivedAt as UnixMillis,
     suite: item.suite ?? "none",
     ...(item.slot !== undefined && { slot: item.slot }),
+    ...(item.chargedTo !== undefined && { chargedTo: peers[item.chargedTo] as PeerKey }),
   };
 }
 
@@ -175,6 +178,7 @@ async function runCase(store: RelayStore, { peers }: Fixture, policy: RelayPolic
     target: name.get(item.target),
     from: name.get(item.from),
     handedBy: name.get(item.handedBy),
+    chargedTo: item.chargedTo === undefined ? null : name.get(item.chargedTo),
     expiresAt: item.expiresAt,
     receivedAt: item.receivedAt,
   });
@@ -193,6 +197,8 @@ async function runCase(store: RelayStore, { peers }: Fixture, policy: RelayPolic
       expect(await store.bindAndPut(record(step.bindAndPut), proof, policy), at).toEqual(step.expect);
     } else if ("forTarget" in step) {
       compare(await store.forTarget(peers[step.forTarget]!, step.limit), step.expect, at);
+    } else if ("ofKinds" in step) {
+      compare(await store.ofKinds(step.ofKinds, step.limit), step.expect, at);
     } else if ("get" in step) {
       compare(await store.get(peers[step.get]!, step.ids.map(idOf)), step.expect, at);
     } else if ("list" in step) {

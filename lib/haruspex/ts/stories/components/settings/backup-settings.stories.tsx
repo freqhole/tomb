@@ -28,7 +28,6 @@ function fakeBackup(fake: Fake = {}): PeerBackup {
     return ok({ recoveryCode: null, copies: copyView(copyOn ? "saving" : "off") });
   });
   return {
-    status: unavailable, enable: unavailable, disable: unavailable, rotate: unavailable, restore: unavailable, usage: unavailable,
     copies: async () => ok(copyView(copyOn ? "saving" : "off")),
     setCopy,
     refreshCopies: unavailable, findCopy: unavailable,

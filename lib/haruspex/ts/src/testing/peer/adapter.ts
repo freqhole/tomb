@@ -50,7 +50,7 @@ export function createScenarioPeer<Name extends CastAddress>(
   resourceHost?: ReturnType<typeof createFixtureResourceHost>,
 ): ScenarioPeer<Name> {
   const chat = createChatScenario(peer, keyOf, nameOf, seedChat, sealedChat, castAddressSigner(name).key, deviceName);
-  const backup = createBackupScenario(name, peer, keyOf, nameOf, backupStash);
+  const backup = createBackupScenario(name, peer, nameOf, backupStash);
   const appData = createAppDataScenario(peer, keyOf, nameOf, probe, resourceHost);
   // set by every change notice; `markNotified` clears it so a step can ask whether subscribers heard.
   let notified = false;

@@ -43,7 +43,12 @@ function cases(list: string[]): string[] {
 }
 const retry = "devices/unverified-duplicate-gets-no-reply.json";
 const groupDevices = "groups/group-device-authority.json";
-const backupDevices = ["backup/erase-device-retracts-backup.json", "backup/backup-app-copies.json"];
+const backupDevices = [
+  "backup/erase-device-keeps-copies.json", "backup/backup-app-copies.json",
+  "backup/backup-copy-off-stays-off.json", "backup/destroy-identity-takes-copies-down.json",
+  "backup/backup-copy-restore-with-code.json", "backup/backup-copy-stale-on-stays-off.json",
+  "backup/backup-copy-from-linked-device.json",
+];
 const needsDeviceWorld = ({ cast, peers }: DeclaredScenario<CastAddress>) =>
   cast.some(name => name.includes(".") || hasResourceSetup(peers?.[name]));
 
@@ -151,28 +156,6 @@ describe("shared scenarios through the peer facade", () => {
         .toEqual({ ok: false, error: "no recovery code shown for that peer" });
     } finally {
       await Promise.all([...Object.values(first.peers), ...Object.values(second.peers)].map(peer => peer.close()));
-    }
-  });
-
-  it("uses a bare hub key when enabling backup", async () => {
-    const scenario = parseScenario(JSON.parse(readFileSync(new URL("backup/backup-opt-out.json", scenarioDir), "utf8")));
-    const world: any = buildWorld(
-      scenario.cast as readonly CastName[],
-      previousPeers(scenario as DeclaredScenario<CastName>),
-      scenario.peers as never,
-    );
-    const { nancy, rollo } = world.peers;
-    try {
-      expect(await nancy.addFriend(rollo.key)).toMatchObject({ ok: true });
-      await settleScenario(world.env);
-      expect(await rollo.respondToRequest((await rollo.snapshot()).requests.incoming[0].id, "accept")).toMatchObject({ ok: true });
-      await settleScenario(world.env);
-      expect(await nancy.backup.enable("invalid")).toMatchObject({ ok: false, detail: "invalid hub peer key" });
-      const bare = ` ${rollo.key.split(":")[1].toUpperCase()} `;
-      expect(await nancy.backup.enable(bare)).toMatchObject({ ok: true, value: { status: { hub: rollo.key } } });
-      expect(await nancy.backup.enable("invalid")).toMatchObject({ ok: false, detail: "invalid hub peer key" });
-    } finally {
-      await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
     }
   });
   it.each(cases([...files("."), ...files("relay"), ...files("groups").filter((name) => name !== groupDevices), ...files("limits"), ...files("peer-finish"), ...files("apps"), ...files("app-data"), ...files("outbox"), ...files("chat"), ...files("mutuals"), ...files("backup").filter((name) => !backupDevices.includes(name)), retry]))("%s", async (file) => {

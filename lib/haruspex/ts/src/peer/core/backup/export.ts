@@ -19,6 +19,8 @@ import { groupRecords } from "../../../social/group/records.js";
 import type { BackupExportSummary, BackupReason, BackupScope } from "../../backup.js";
 import { CHAT_CONTENT_TYPE } from "../../chat.js";
 import { listThreads, pageMessages } from "../chat/records.js";
+import { waitingPeople } from "./people.js";
+import type { JoinedApp } from "../../joined-apps/schema.js";
 import type { CoreContext } from "../context.js";
 import { listJoinedApps } from "../joined-apps.js";
 import { textLength } from "../../schema.js";
@@ -89,21 +91,29 @@ function bounded<T>(items: T[], most: number, what: string): T[] {
   return items;
 }
 
-async function friends(ctx: CoreContext) {
+async function friends(ctx: CoreContext, waiting: readonly PeerKey[]) {
   const { edges } = await ctx.read();
-  return bounded(unique(edges
+  const live = edges
     .filter((edge) => edge.deleted_at == null && (edge.status === "accepted" || edge.status === "allowed") &&
       edge.peer_key != null && edge.peer_key !== ctx.key)
-    .map((edge) => ({ peer: edge.peer_key as PeerKey, status: edge.status as "accepted" | "allowed" })),
-  ({ peer }) => peer, "live edges"), FILE_LIMITS.friends, "friends");
+    .map((edge) => ({ peer: edge.peer_key as PeerKey, status: edge.status as "accepted" | "allowed" }));
+  // unresolved waiting rows ride along with the live ones, so a later file keeps them.
+  const held = new Set(live.map(({ peer }) => peer));
+  for (const peer of waiting) {
+    if (peer !== ctx.key && !held.has(peer)) live.push({ peer, status: "accepted" });
+  }
+  return bounded(unique(live, ({ peer }) => peer, "live edges"), FILE_LIMITS.friends, "friends");
 }
 
-async function apps(tx: SocialTransaction) {
+async function apps(tx: SocialTransaction, waiting: readonly JoinedApp[]) {
   const chars = (text: string) => textLength(text) >= 1 && textLength(text) <= 256;
-  const list = (await listJoinedApps(tx)).map(({ authority, app, joined_at, title }) => {
-    if (!chars(app) || (title !== undefined && !chars(title))) throw notPortable("joined app is not portable");
-    return { authority, app, joined_at, ...(title !== undefined && { title }) };
-  });
+  const joined = await listJoinedApps(tx);
+  const held = new Set(joined.map(({ authority, app }) => JSON.stringify([authority, app])));
+  const list = [...joined, ...waiting.filter(({ authority, app }) => !held.has(JSON.stringify([authority, app])))]
+    .map(({ authority, app, joined_at, title }) => {
+      if (!chars(app) || (title !== undefined && !chars(title))) throw notPortable("joined app is not portable");
+      return { authority, app, joined_at, ...(title !== undefined && { title }) };
+    });
   return bounded(unique(list, ({ authority, app }) => [authority, app], "joined apps"), FILE_LIMITS.apps, "joined apps");
 }
 
@@ -175,11 +185,12 @@ async function chat(ctx: CoreContext, tx: SocialTransaction): Promise<{ chat: Fi
 /** the social part of the payload: everything but the device history and the time. */
 async function snapshot(ctx: CoreContext, scope: BackupScope) {
   const summary = { friends: 0, apps: 0, groups: 0, threads: 0, messages: 0 };
-  const saved = await friends(ctx);
+  const waiting = await waitingPeople(ctx.store);
+  const saved = await friends(ctx, waiting.friends);
   summary.friends = saved.length;
   const tx = await ctx.store.begin();
   try {
-    const joined = await apps(tx);
+    const joined = await apps(tx, waiting.apps);
     summary.apps = joined.length;
     if (scope === "small") return { summary, rest: { friends: saved, apps: joined } };
     const owned = await groups(ctx, tx);

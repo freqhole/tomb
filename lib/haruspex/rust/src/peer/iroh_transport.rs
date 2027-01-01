@@ -52,7 +52,8 @@ use crate::{
 use super::iroh_key_map::{node_id_from_peer_key, peer_key_from_node_id};
 
 const HARUSPEX_ALPN: &[u8] = b"haruspex/1";
-const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
+const DIAL_TIMEOUT: Duration = Duration::from_secs(30);
+const STREAM_CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
 const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_INBOUND_STREAMS: usize = 32;
 
@@ -213,6 +214,7 @@ pub struct IrohTransport {
     endpoint: Endpoint,
     self_key: PeerKey,
     address_book: Option<Arc<dyn IrohAddressBook>>,
+    dial_timeout: Duration,
     handler: Arc<Mutex<Option<(u64, StreamHandler)>>>,
     next_handler_id: AtomicU64,
     unmapped_node_id_count: Arc<AtomicU64>,
@@ -320,6 +322,16 @@ impl IrohTransport {
         self_key: PeerKey,
         address_book: Option<Arc<dyn IrohAddressBook>>,
     ) -> Result<Self, DialError> {
+        Self::new_with_dial_timeout(endpoint, self_key, address_book, DIAL_TIMEOUT)
+    }
+
+    /// registers the handler with a custom timeout for connecting and opening an outgoing stream.
+    pub fn new_with_dial_timeout(
+        endpoint: Endpoint,
+        self_key: PeerKey,
+        address_book: Option<Arc<dyn IrohAddressBook>>,
+        dial_timeout: Duration,
+    ) -> Result<Self, DialError> {
         let endpoint_key = peer_key_from_node_id(&endpoint.id().to_string()).ok_or_else(|| {
             DialError::new(
                 DialErrorKind::Refused,
@@ -344,7 +356,7 @@ impl IrohTransport {
             .add(hints.clone());
         let mut options = Options::default();
         options.idle_timeout = POOL_IDLE_TIMEOUT;
-        options.connect_timeout = DIAL_TIMEOUT;
+        options.connect_timeout = dial_timeout;
         options = options.with_on_connected({
             let meter = Arc::clone(&connection_meter);
             move |_endpoint, connection| {
@@ -371,6 +383,7 @@ impl IrohTransport {
             endpoint,
             self_key,
             address_book,
+            dial_timeout,
             handler,
             next_handler_id: AtomicU64::new(0),
             unmapped_node_id_count,
@@ -396,7 +409,7 @@ impl IrohTransport {
         self.stopped.store(true, Ordering::Release);
         let pool = self.pool.lock().unwrap().take();
         let closing = std::mem::take(&mut *self.closing.lock().unwrap());
-        let _ = tokio::time::timeout(DIAL_TIMEOUT, closing.join_all()).await;
+        let _ = tokio::time::timeout(STREAM_CLOSE_TIMEOUT, closing.join_all()).await;
         drop(pool);
         let result = self.router.shutdown().await.map_err(io::Error::other);
         self.endpoint.close().await;
@@ -480,17 +493,17 @@ impl IrohTransport {
                 ));
             }
             let connection = (**pooled).clone();
-            let (send, recv) = match tokio::time::timeout(DIAL_TIMEOUT, connection.open_bi()).await
-            {
-                Ok(Ok(streams)) => streams,
-                Ok(Err(error)) => return Err(connection_error(error)),
-                Err(_) => {
-                    return Err(DialError::new(
-                        DialErrorKind::Timeout,
-                        Some("iroh stream open timed out".to_owned()),
-                    ));
-                }
-            };
+            let (send, recv) =
+                match tokio::time::timeout(self.dial_timeout, connection.open_bi()).await {
+                    Ok(Ok(streams)) => streams,
+                    Ok(Err(error)) => return Err(connection_error(error)),
+                    Err(_) => {
+                        return Err(DialError::new(
+                            DialErrorKind::Timeout,
+                            Some("iroh stream open timed out".to_owned()),
+                        ));
+                    }
+                };
 
             Ok::<Box<dyn Stream>, DialError>(Box::new(IrohStream::new(
                 connection,
@@ -659,7 +672,7 @@ impl ProtocolHandler for IrohProtocolHandler {
                 }
             }
         }
-        if tokio::time::timeout(DIAL_TIMEOUT, async {
+        if tokio::time::timeout(STREAM_CLOSE_TIMEOUT, async {
             while let Some(result) = handlers.join_next().await {
                 if result.is_err() {
                     tracing::warn!(
@@ -732,6 +745,15 @@ impl Stream for IrohStream {
         }
     }
 
+    fn close_stale(&self) {
+        if self.pool_ref.is_some() {
+            self.connection
+                .close(0u32.into(), b"reply deadline expired");
+        } else {
+            self.close();
+        }
+    }
+
     fn close(&self) {
         let send = Arc::clone(&self.send);
         let recv = Arc::clone(&self.recv);
@@ -766,7 +788,7 @@ async fn close_stream(
     }
     // dropping the last handle closes the connection at once and discards
     // whatever the peer has not acknowledged, so hold it until then.
-    let _ = tokio::time::timeout(DIAL_TIMEOUT, stopped).await;
+    let _ = tokio::time::timeout(STREAM_CLOSE_TIMEOUT, stopped).await;
     drop(connection);
 }
 

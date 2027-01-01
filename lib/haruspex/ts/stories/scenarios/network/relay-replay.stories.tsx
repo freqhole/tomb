@@ -42,7 +42,11 @@ export const RelayRefusesStranger = replay(stranger, root => {
   expect(trace(root, "held")).toHaveLength(0);
 }, true);
 export const RelayCannotForge = replay(cannotForge, root => {
-  expect(trace(root, "dropped", `${emittedBy("sluggo")}[data-result="friend_proof_invalid"]`)).toHaveLength(1);
+  // the hub's own delivery and sluggo's pull can both offer the one forged item; each is dropped.
+  const drops = Array.from(trace(root, "dropped", `${emittedBy("sluggo")}[data-result="friend_proof_invalid"]`));
+  expect(drops.length).toBeGreaterThan(0);
+  const items = new Set(drops.map(drop => drop.querySelector("[data-item]")?.getAttribute("data-item")));
+  expect([...items]).toEqual([expect.any(String)]);
 }, true);
 export const SecondRelayDelivers = replay(secondRelay, root => {
   expect(trace(root, "taken", emittedBy("fritzi"))).toHaveLength(1);

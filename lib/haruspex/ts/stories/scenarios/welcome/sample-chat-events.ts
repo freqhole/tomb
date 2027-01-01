@@ -6,8 +6,8 @@ type ChatPage = Awaited<ReturnType<ChatHistory["before"]>>;
 const HEART = String.fromCodePoint(0x2764, 0xfe0f);
 
 /*
- * a stand-in for read receipts and reactions (docs/haruspex-chat-events.md sections 11 and 13, card CHAT-EVENTS-2)
- * and relay holds (docs/haruspex-relay-app-spec.md section 2.7, card RELAY-APP-8) until the core fills `readBy`,
+ * a stand-in for read receipts and reactions (docs/haruspex-chat-events.md sections 11 and 13)
+ * and relay holds (docs/haruspex-relay-app-spec.md section 2.7) until the core fills `readBy`,
  * `reactions` and `heldBy` and implements `chat.react`; delete it then. a friend who answered or reacted has read
  * everything before that message, a message to an offline friend that has not arrived is
  * held by nancy's freqhole relay (status `sent`, as the core will report it), and nancy's reactions live in memory.

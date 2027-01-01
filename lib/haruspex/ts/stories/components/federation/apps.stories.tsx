@@ -26,6 +26,8 @@ interface AppDetailDemoProps {
   onCreateInvite?: NonNullable<AppDetailActions["onCreateInvite"]>;
   onRevokeInvite?: NonNullable<AppDetailActions["onRevokeInvite"]>;
   onSendInvite?: NonNullable<AppDetailActions["onSendInvite"]>;
+  /** how nancy relates to the app, over the sample directory's value. */
+  access?: AppView["access"];
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -58,6 +60,7 @@ function AppDetailDemo(props: AppDetailDemoProps) {
     const found = directory.apps.find(current => current.id === props.appId);
     const entry = found && {
       ...found,
+      ...props.access ? { access: props.access } : {},
       ...found.knocks ? { knocks: found.knocks.map(knock => ({ ...knock, trust: trust[knock.person.id] })) } : {},
       ...found.access === "admin" ? { invites: invites() } : {},
     };
@@ -192,6 +195,10 @@ export const Default: Story = {
 
 const states = {
   member: { caption: "an app nancy is a member of; no admin sections.", args: { appId: "skein" } },
+  "waiting after a restore": {
+    caption: "nancy restored onto a new device and was in skein before. the app shows as hers again, but grants nothing until skein's host confirms her.",
+    args: { appId: "skein", access: "waiting" },
+  },
   "two requests": { caption: "two people asking: the requests stay a plain section, with ignore all for a burst of spam.", args: { appId: "freqhole", knocks: 2 } },
   "no requests": { caption: "nobody is asking to get in.", args: { appId: "freqhole", knocks: 0 } },
   "request access": { caption: "an app nancy cannot get into yet; she asks with a message.", args: { appId: "playlistz" } },
@@ -227,6 +234,10 @@ export const States: Story = {
     const member = inState(canvasElement, "member");
     await expect(member.getByText(t("apps-access-member"))).toBeVisible();
     await expect(member.queryByRole("region", { name: new RegExp(t("apps-members")) })).toBeNull();
+
+    const waiting = inState(canvasElement, "waiting after a restore");
+    await expect(waiting.getByText(t("apps-access-waiting"))).toBeVisible();
+    await expect(waiting.queryByText(t("apps-access-member"))).toBeNull();
 
     const two = inState(canvasElement, "two requests");
     const twoRequests = within(two.getByRole("region", { name: new RegExp(t("apps-requests")) }));

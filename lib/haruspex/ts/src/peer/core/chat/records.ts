@@ -108,8 +108,27 @@ export async function pageMessages(
   tx: SocialTransaction, thread: string, page: OrderedPage,
 ): Promise<StoredChatMessage[]> {
   const read = await recipientRead(tx, thread);
-  const entries = await tx.pageOrdered(MESSAGE_KIND, thread, page);
-  return Promise.all(entries.map((entry) => projectMessage(tx, readHistory(entry, thread).message, read)));
+  const messages: StoredChatMessage[] = [];
+  let cursor = page;
+  while (messages.length < page.limit) {
+    const remaining = page.limit - messages.length;
+    const query: OrderedPage = cursor.after === undefined
+      ? { before: cursor.before, limit: remaining }
+      : { after: cursor.after, limit: remaining };
+    const entries = await tx.pageOrdered(MESSAGE_KIND, thread, query);
+    if (entries.length === 0) break;
+    const hasMore = entries.length === remaining;
+    const boundary = query.after === undefined ? entries.at(-1)! : entries[0]!;
+    const projected = await Promise.all(entries.map((entry) => projectMessage(tx, readHistory(entry, thread).message, read)));
+    // a cleared friendship line is not chat content and should not consume a page slot.
+    messages.push(...projected.filter((message) => message.contentType !== FRIENDSHIP_CONTENT_TYPE || !message.deleted));
+    if (messages.length === page.limit || !hasMore) break;
+    const next = { at: boundary.at, id: boundary.id };
+    cursor = query.after === undefined
+      ? { before: next, limit: remaining }
+      : { after: next, limit: remaining };
+  }
+  return messages;
 }
 
 async function projectMessage(tx: SocialTransaction, message: StoredChatMessage, read: ChatCursor | undefined): Promise<StoredChatMessage> {

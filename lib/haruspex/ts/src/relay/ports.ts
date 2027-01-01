@@ -34,6 +34,9 @@ export interface RelayItem {
   readonly suite: string;
   /** replace-the-latest key: a put with the same target, kind, slot and handing peer replaces the held item. */
   readonly slot?: string;
+  /** the person a linked device's put counts against: the per-peer caps tally by this, or by
+   * `handedBy` when absent. */
+  readonly chargedTo?: PeerKey;
 }
 
 export type RelayRefusal =
@@ -96,6 +99,8 @@ export interface RelayStore {
   /** a page in (receivedAt, id) order after the item `after`; when it is no longer held the page starts at the beginning. */
   list(target: RelayTarget, after: string | undefined, limit: number): Promise<readonly RelayItem[]>;
   remove(target: RelayTarget, ids: readonly string[]): Promise<void>;
+  /** the held items of any of `kinds`, for every target, oldest first (ties by id); a hub walks these to retry delivery. */
+  ofKinds(kinds: readonly RelayKind[], limit: number): Promise<readonly RelayItem[]>;
   /** deletes the items among `ids` that `handedBy` handed over, for any target; returns how many. */
   retract(handedBy: PeerKey, ids: readonly string[]): Promise<number>;
   purge(scope: RelayPurgeScope): Promise<number>;

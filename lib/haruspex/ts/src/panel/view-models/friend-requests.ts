@@ -57,7 +57,7 @@ export type RequestDelivery = "queued" | "sent" | "held" | "waiting";
 /** the delivery state of a pending request from its outbox item; mirrors the rust scenario view. */
 export function requestDelivery(item: { readonly status: string; readonly lastError?: string } | undefined): RequestDelivery {
   if (item === undefined) return "sent";
-  if (item.status === "delivered") return "held";
+  if (item.status === "delivered" || item.lastError === "relayed") return "held";
   if (item.lastError === "awaiting_outcome" || item.lastError === "expired") return "waiting";
   if (item.status === "cancelled" || (item.lastError === undefined && item.status !== "failed")) return "sent";
   return "queued";

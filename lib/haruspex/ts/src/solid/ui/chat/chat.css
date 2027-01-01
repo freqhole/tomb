@@ -129,6 +129,7 @@
 .hx-chat-messages__status[data-settled="true"] { opacity: 0; }
 .hx-chat-messages__status[data-status="delivered"] { color: var(--hx-accent); }
 .hx-chat-messages__status[data-status="failed"] { color: var(--hx-danger); }
+.hx-chat-messages__status[data-status="discarded"] { color: var(--hx-text-muted); }
 .hx-chat-messages__status-icon { inline-size: var(--hx-chat-status); block-size: var(--hx-chat-status); }
 .hx-chat-messages__readers {
   grid-column: 1 / -1;

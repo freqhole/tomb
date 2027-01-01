@@ -21,7 +21,7 @@ export interface RelayHeld {
   readonly bytesForTarget: number;
 }
 
-// assumption (CHAT): contract 2.1 says "(target, slot)"; plan 1.3 keys a plain slot put by the
+// assumption: contract 2.1 says "(target, slot)"; this also keys a plain slot put by the
 // handing peer too, and contract 2.5 replaces a bound slot whoever hands it over (`anySender`).
 /** whether storing `item` replaces `held`: the same target, kind and slot, and (unless anySender) handing peer. */
 export const replaces = (item: RelayItem, held: RelayItem, anySender: boolean): boolean =>
@@ -37,7 +37,7 @@ export function tallyRelayHeld(held: Iterable<RelayItem>, item: RelayItem, anySe
     const size = other.payload.length;
     total += 1;
     bytes += size;
-    if (other.handedBy === item.handedBy) {
+    if ((other.chargedTo ?? other.handedBy) === (item.chargedTo ?? item.handedBy)) {
       fromPeer += 1;
       bytesFromPeer += size;
     }

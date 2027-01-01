@@ -3,6 +3,8 @@
 // online and after a long gap so relays push what waits for it. every exchange is one negotiated session.
 
 import { base64url, fromBase64url } from "../../../identity/foundation/base64url.js";
+import { replayAuthority } from "../../../devices/authority.js";
+import type { DeviceOp } from "../../../devices/ops.js";
 import type { PeerKey } from "../../../identity/index.js";
 import { parseRelayTarget, relayItemId } from "../../../relay/id.js";
 import { createMemoryRelayStore } from "../../../relay/memory.js";
@@ -18,18 +20,19 @@ import { relayKind } from "../../../seal/kinds.js";
 import { RecordIdSchema, type UnixMillis } from "../../../social/core/primitives.js";
 import type { SocialTransaction } from "../../../social/core/contracts.js";
 import { liveEdge } from "../../../social/friend/edge.js";
-import type { SocialOriginBinding } from "../../../social/request/origin.js";
+import { statementBytes, type SocialOriginBinding } from "../../../social/request/origin.js";
 import type { OutboxItem } from "../../outbox.js";
 import type { Cancel } from "../../ports.js";
 import type { CoreContext, PreparedItem, Relay, RelayExchange } from "../context.js";
 import { targets } from "../devices/dial.js";
 import { receiveRelayItems } from "../inbound.js";
 import type { FriendProof } from "../proof.js";
-import { friendKind, friendPayload } from "./payload.js";
+import { FRIEND_OUTCOME_KIND, FRIEND_REQUEST_KIND, friendKind, friendPayload } from "./payload.js";
 import { extVersions } from "../profile/rules.js";
 import { appRelaysInUse, friendRelayHubs } from "../profile/relay-hubs.js";
 import { FREQHOLE_ROLE_HIERARCHY, hasAtLeastRole } from "../../../permissions/index.js";
 import { openSession } from "./session.js";
+import { createHubDelivery } from "./deliver.js";
 
 /** at most three distinct app relays are tried for one item. */
 const MAX_RELAYS = 3;
@@ -40,6 +43,11 @@ export const RELAY_OUTBOX = "relay-item";
 const PREPARED = "relay_prepared";
 /** a prepared payload is up to 1 MiB, so its record is larger than the default. */
 const PREPARED_LIMITS: RecordLimits = { maxBytes: 2 * 1024 * 1024, maxDepth: 8 };
+
+async function finishAll(work: readonly Promise<unknown>[]): Promise<void> {
+  const failed = (await Promise.allSettled(work)).find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
 
 /** the put for a relay that agreed on `version`, or undefined when version 1 cannot carry it. */
 export function preparedPut(item: PreparedItem, version: number): RelayPut | undefined {
@@ -54,6 +62,16 @@ export function preparedPut(item: PreparedItem, version: number): RelayPut | und
     ...(item.slot !== undefined && { slot: item.slot }), ...(item.app !== undefined && { app: item.app }),
     ...(item.proof !== undefined && { proof: item.proof }),
   };
+}
+
+/** the statement as a hub holds it: the name and short message only, no picture or bio. */
+function hubCopy(binding: SocialOriginBinding): SocialOriginBinding {
+  if (binding.kind === "incoming_friend_request") {
+    const { introduction } = binding.event;
+    return { ...binding, event: { ...binding.event, introduction: { ...introduction, bio: null, avatar: null, accent: null } } };
+  }
+  const { profile } = binding.event;
+  return profile == null ? binding : { ...binding, event: { ...binding.event, profile: { ...profile, bio: null, accent: null } } };
 }
 
 /** a refusal that will not change for this kind while the relay runs: never ask it again. */
@@ -104,6 +122,7 @@ const INERT: Relay = {
   features: {},
   arrived: async () => undefined,
   servePull: async () => undefined,
+  provesCarried: async () => false,
   serveAdmission: async () => undefined,
   refresh: async () => undefined,
   refreshAppsForRelay: async () => undefined,
@@ -132,6 +151,9 @@ export function createRelay(ctx: CoreContext): Relay {
   let refreshing: Promise<void> | undefined;
   const visible = () => !closed && ctx.reachability !== "nobody";
   const usedAppRelays = () => appRelaysInUse(ctx);
+  const hubDelivery = createHubDelivery(
+    ctx, store, () => hostsApps(), (identity, device) => provesTarget(identity, device), WATCH_MS,
+  );
 
   async function adminKnowsMember(app: string, person: PeerKey): Promise<boolean> {
     const authority = ctx.options.adminAuthority;
@@ -145,7 +167,12 @@ export function createRelay(ctx: CoreContext): Relay {
     }) ?? false;
   }
 
-  async function candidates(target: RelayTarget, boundApp?: string): Promise<{ readonly app: string; readonly key: PeerKey }[]> {
+  /** the hubs to hand an item for `target` to. a friend statement (`ownHubs`) goes to every own hub,
+   * since its target is not a friend yet and shares no known app; anything else goes only to
+   * hubs of apps the target person is known to use. */
+  async function candidates(
+    target: RelayTarget, boundApp: string | undefined, ownHubs: boolean,
+  ): Promise<{ readonly app: string; readonly key: PeerKey }[]> {
     let person = target.startsWith("locator:") || target === ctx.key ? undefined : target as PeerKey;
     if (person !== undefined) {
       const sender = await ctx.devices?.resolve(person);
@@ -153,6 +180,7 @@ export function createRelay(ctx: CoreContext): Relay {
       if (sender?.kind === "own_sibling") person = undefined;
       else if (sender?.kind === "friend") person = sender.identity;
     }
+    if (ownHubs) person = undefined;
     let shared: Readonly<Record<string, number>> = {};
     if (person !== undefined) {
       const tx = await ctx.store.begin();
@@ -186,9 +214,14 @@ export function createRelay(ctx: CoreContext): Relay {
     const key = `${name}:${peer}`;
     if (!visible() || pushing.has(key)) return false;
     pushing.add(key);
-    const batch = async () => admission === undefined ? await store.forTarget(target, MAX_RELAY_BATCH)
+    // a device-form item (a sealed copy) goes only to the key it names, so another device of the
+    // person gets the person's identity-form items and its own copies, never a sibling's.
+    const sibling = target !== (device ?? peer);
+    const batch = async () => admission === undefined && !sibling ? await store.forTarget(target, MAX_RELAY_BATCH)
       : (await store.forTarget(target, Number.MAX_SAFE_INTEGER))
-        .filter(({ kind }) => (kind === ADMISSION_KIND) === admission).slice(0, MAX_RELAY_BATCH);
+        .filter(({ kind }) => admission === undefined || (kind === ADMISSION_KIND) === admission)
+        .filter(({ kind }) => !sibling || relayKind(kind)?.target !== "device")
+        .slice(0, MAX_RELAY_BATCH);
     try {
       if (ctx.trace.active && store.expireIds !== undefined) {
         for (const item of await store.expireIds(ctx.clock.now())) ctx.trace.emit({ kind: "expired", item });
@@ -313,24 +346,34 @@ export function createRelay(ctx: CoreContext): Relay {
   async function discover(strangersOnly = false): Promise<void> {
     const mine = await usedAppRelays();
     // a friend on another relay hub for the same app holds there for this peer.
-    const configured = [...new Set(mine.map(({ key }) => key)), ...await friendRelayHubs(ctx, mine)];
-    if (!visible()) {
-      for (const peer of configured) {
-        if (closed || visible()) return;
-        if (peer === ctx.key) continue;
+    const configured = [...new Set(mine.map(({ key }) => key)), ...await friendRelayHubs(ctx, mine)]
+      .filter(peer => peer !== ctx.key);
+    const announcing = visible();
+    let announcements = Promise.resolve();
+    for (let offset = 0; offset < configured.length; offset += MAX_RELAYS) {
+      if (closed || visible() !== announcing) return;
+      await finishAll(configured.slice(offset, offset + MAX_RELAYS).map(async peer => {
         const status = liveEdge(await ctx.readSender(peer), peer)?.status;
-        if (!closed && !visible() && status !== "blocked") await pull(peer);
-      }
-      return;
-    }
-    for (const peer of configured) {
-      if (!visible()) break;
-      if (peer === ctx.key) continue;
-      if (strangersOnly && liveEdge(await ctx.readSender(peer), peer)?.status === "accepted") continue;
-      const session = await openSession(ctx, peer);
-      if (session === "silent") silent.add(peer);
-      if (typeof session === "string") continue;
-      session.close();
+        if (closed || visible() !== announcing) return;
+        if (!announcing) {
+          if (status !== "blocked") await pull(peer);
+          return;
+        }
+        const friend = status === "accepted";
+        if (strangersOnly && friend) return;
+        // a linked device proves itself to a non-friend hub with the history a pull carries.
+        if (!friend && ctx.options.transport.self !== ctx.key) {
+          await pull(peer);
+          return;
+        }
+        announcements = announcements.then(async () => {
+          if (!visible()) return;
+          const session = await openSession(ctx, peer);
+          if (session === "silent") silent.add(peer);
+          if (typeof session !== "string") session.close();
+        });
+        await announcements;
+      }));
     }
   }
 
@@ -360,17 +403,19 @@ export function createRelay(ctx: CoreContext): Relay {
     const admission = ctx.options.relay?.admission;
     // only the identity's own signer holds the sealing keys.
     if (admission === undefined || ctx.options.transport.self !== ctx.key) return;
-    for (const hub of await admission.refresh(await usedAppRelays())) {
-      if (closed) return;
-      if (hub !== ctx.key) await pullAdmission(hub, (from, item) => admission.receive(from, item));
+    const hubs = (await admission.refresh(await usedAppRelays())).filter(hub => hub !== ctx.key);
+    for (let offset = 0; !closed && offset < hubs.length; offset += MAX_RELAYS) {
+      await finishAll(hubs.slice(offset, offset + MAX_RELAYS).map(hub =>
+        pullAdmission(hub, (from, item) => admission.receive(from, item))));
     }
   }
 
   function refresh(): Promise<void> {
     void retry();
+    ctx.track(hubDelivery.retry());
     // an applicant hands off again the requests its relay hub missed.
-    return refreshing ??= Promise.all([discover(), refreshRegisteredAppProviders(), refreshAdmission(), retryHandOffs(ctx)])
-      .then(() => undefined).finally(() => { refreshing = undefined; });
+    return refreshing ??= finishAll([discover(), refreshRegisteredAppProviders(), refreshAdmission(), retryHandOffs(ctx)])
+      .finally(() => { refreshing = undefined; });
   }
 
   function watch(): void {
@@ -384,6 +429,7 @@ export function createRelay(ctx: CoreContext): Relay {
         rejoined = false;
         if (ctx.clock.now() - due > LONG_GAP_MS) await refresh();
         else {
+          ctx.track(hubDelivery.retry());
           if (announce) await discover(true);
           await refreshRegisteredAppProviders();
         }
@@ -392,8 +438,14 @@ export function createRelay(ctx: CoreContext): Relay {
     });
   }
 
-  async function handOff(binding: SocialOriginBinding, { signature, authority }: FriendProof): Promise<boolean> {
+  async function handOff(binding: SocialOriginBinding, authority?: FriendProof["authority"]): Promise<boolean> {
     if (!visible()) return false;
+    // the hub copy is unsealed, so it carries the name and short message only: this
+    // device signs that trimmed statement again for it.
+    binding = hubCopy(binding);
+    const { signer } = ctx.options;
+    const signed = await signer.sign(statementBytes(binding));
+    const signature = signer.key !== ctx.key ? { ...signed, by: signer.key } : signed;
     const kind = friendKind(binding);
     const payload = friendPayload(binding, signature, authority);
     const target = binding.target;
@@ -421,15 +473,26 @@ export function createRelay(ctx: CoreContext): Relay {
     })).length > 0;
   }
 
-  /** hands `item` to up to MAX_RELAYS relays; returns the apps whose relay stored it (or held it already), each once. */
+  /** hands `item` to up to MAX_RELAYS relays; returns the apps whose relay stored it (or held it already), each once;
+   * an empty name for the hub that delivered the request an answer is for. */
   async function handOffItem(item: PreparedItem): Promise<string[]> {
     if (!visible()) return [];
     const id = relayItemId(item.kind, item.payload);
     const accepted: string[] = [];
-    for (const candidate of await candidates(item.target, item.app)) {
+    const ownHubs = item.kind === FRIEND_REQUEST_KIND || item.kind === FRIEND_OUTCOME_KIND;
+    const relays: { readonly app?: string; readonly key: PeerKey }[] = await candidates(item.target, item.app, ownHubs);
+    // an answer also goes back to the hub that delivered its request, which holds it for a
+    // requester with a role there whether or not this peer has one.
+    if (item.kind === FRIEND_OUTCOME_KIND && !item.target.startsWith("locator:")) {
+      const via = (await ctx.read([item.target as PeerKey])).pendingRequests
+        .filter(request => request.deleted_at == null && request.from.key === item.target)
+        .flatMap(request => request.relayed_by == null ? [] : [request.relayed_by as PeerKey])
+        .at(-1);
+      if (via !== undefined && via !== ctx.key && !relays.some(({ key }) => key === via)) relays.push({ key: via });
+    }
+    for (const candidate of relays.filter(({ key }) => !refused.has(`${key} ${item.kind}`)).slice(0, MAX_RELAYS)) {
       const relay = candidate.key;
       if (!visible()) break;
-      if (refused.has(`${relay} ${item.kind}`)) continue;
       let anyAccepted = false;
       for (const device of await targets(ctx, relay)) {
         if (!visible()) break;
@@ -458,7 +521,7 @@ export function createRelay(ctx: CoreContext): Relay {
           ctx.emergent("relay_device_failed", error instanceof Error ? error.message : String(error), relay);
         }
       }
-      if (anyAccepted && !accepted.includes(candidate.app)) accepted.push(candidate.app);
+      if (anyAccepted && !accepted.includes(candidate.app ?? "")) accepted.push(candidate.app ?? "");
     }
     return accepted;
   }
@@ -468,7 +531,7 @@ export function createRelay(ctx: CoreContext): Relay {
     const id = relayItemId(item.kind, item.payload);
     const now = ctx.clock.now();
     const { payload, target, ...rest } = item;
-    // assumption (CHAT): a locator names no peer, so its outbox row is filed under this peer.
+    // assumption: a locator names no peer, so its outbox row is filed under this peer.
     return ctx.outbox.enqueue({
       id, kind: RELAY_OUTBOX, target: target.startsWith("locator:") ? ctx.key : target as PeerKey,
       payloadRef: id, expiresAt: now + item.ttlMs,
@@ -508,9 +571,10 @@ export function createRelay(ctx: CoreContext): Relay {
       void retry();
       return deliver(peer, undefined, device);
     },
-    servePull(peer, device, session) {
-      return deliver(peer, session, device);
+    servePull(peer, device, session, carried) {
+      return deliver(peer, session, device, carried);
     },
+    provesCarried: carriedProves,
     async serveAdmission(device, session) {
       await push(store, "admission", device, session, device, device, true);
     },
@@ -534,36 +598,71 @@ export function createRelay(ctx: CoreContext): Relay {
     },
   };
 
-  async function deliver(peer: PeerKey, session?: RelayExchange, device?: PeerKey): Promise<void> {
+  /** a device that is not the identity key proves it is a live device of `identity` with signed
+   * history it carried itself, checked against held revocations. nothing is kept. the twin of
+   * rust `carried_proves`. */
+  async function carriedProves(identity: PeerKey, device: PeerKey, carried: readonly DeviceOp[]): Promise<boolean> {
+    const directory = ctx.devices;
+    const options = ctx.options.devices;
+    if (directory === undefined || options === undefined || identity === device || !carried.length ||
+        !await hostsApps()) return false;
+    try {
+      const held = await directory.held(identity);
+      if (held.length) {
+        const known = await replayAuthority(identity, held, [], options);
+        if (!known || known.set.retired ||
+            known.set.devices.some(({ key, status }) => key === device && status === "removed")) return false;
+      }
+      const replayed = await replayAuthority(identity, held, carried, options);
+      if (!replayed || replayed.set.retired ||
+          !replayed.set.devices.some(({ key, status }) => key === device && status === "active")) return false;
+      for (const other of await options.ops.identities()) {
+        if (other === identity) continue;
+        const set = await directory.setFor(other);
+        if (other === device || set?.devices.some(({ key }) => key === device || key === identity)) return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function hostsApps(): Promise<boolean> {
+    const hosted = ctx.options.relay?.hostedApps;
+    if (hosted !== undefined) return hosted.length > 0;
+    const registered = await ctx.inbox.listApps();
+    return registered.ok && registered.value.some(app => app.relay?.key === ctx.key && app.relay.provides);
+  }
+
+  /** the pulling key proves itself as `peer`, or has active device evidence binding it to `peer`:
+   * held history, or the signed history the device carried on this session. the hub's
+   * delivery pass checks each handing device the same way. the twin of rust `proves_target`. */
+  async function provesTarget(peer: PeerKey, device: PeerKey, carried?: readonly DeviceOp[]): Promise<boolean> {
+    const directory = ctx.devices;
+    if (directory === undefined) return device === peer;
+    const sender = await directory.resolve(device);
+    if (sender.kind === "friend") return sender.identity === peer;
+    if (sender.kind !== "unknown" || !await hostsApps()) return false;
+    if (carried !== undefined) return await carriedProves(peer, device, carried);
+    const appDevice = await directory.resolve(device, true);
+    if (appDevice.kind === "friend") return appDevice.identity === peer;
+    if (appDevice.kind !== "unknown" || device !== peer) return false;
+    for (const identity of await ctx.options.devices!.ops.identities()) {
+      const set = await directory.setFor(identity);
+      if (identity === device || set?.devices.some(({ key }) => key === device)) return false;
+    }
+    return true;
+  }
+
+  async function deliver(peer: PeerKey, session?: RelayExchange, device?: PeerKey, carried?: readonly DeviceOp[]): Promise<void> {
     const complete = await push(outbox, "outbox", peer, session, device);
     if (session !== undefined && !complete) return;
-    const hosted = ctx.options.relay?.hostedApps;
-    let isHostedRelay = hosted !== undefined ? hosted.length > 0 : false;
-    if (hosted === undefined) {
-      const registered = await ctx.inbox.listApps();
-      isHostedRelay = registered.ok
-        && registered.value.some(app => app.relay?.key === ctx.key && app.relay.provides);
-    }
-    if (visible() && isHostedRelay) {
+    if (visible() && await hostsApps()) {
       const currentDevice = device ?? peer;
-      const provesTarget = async () => {
-        const directory = ctx.devices;
-        if (directory === undefined) return currentDevice === peer;
-        const sender = await directory.resolve(currentDevice);
-        if (sender.kind === "friend") return sender.identity === peer;
-        if (sender.kind !== "unknown") return false;
-        const appDevice = await directory.resolve(currentDevice, true);
-        if (appDevice.kind === "friend") return appDevice.identity === peer;
-        if (appDevice.kind !== "unknown" || currentDevice !== peer) return false;
-        for (const identity of await ctx.options.devices!.ops.identities()) {
-          const set = await directory.setFor(identity);
-          if (identity === currentDevice || set?.devices.some(({ key }) => key === currentDevice)) return false;
-        }
-        return true;
-      };
       const targets = currentDevice === peer ? [peer] : [peer, currentDevice];
       for (const target of targets) {
-        if (!await push(store, "held", peer, session, device, target, false, provesTarget)) return;
+        const proves = () => provesTarget(peer, currentDevice, carried);
+        if (!await push(store, "held", peer, session, device, target, false, proves)) return;
       }
     }
   }

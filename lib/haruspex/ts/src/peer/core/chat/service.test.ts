@@ -14,7 +14,7 @@ import { createMemorySocialStore } from "../../../social/store/memory.js";
 import { settleScenario } from "../../../testing/peer/scenario.js";
 import { cast } from "../../../testing/peer/cast.js";
 import { buildAddressWorld, buildWorld } from "../../../testing/peer/world.js";
-import { CHAT_CONTENT_TYPE, ciphertextFromSealed, type ChatCursor, type PeerChatOptions } from "../../chat.js";
+import { CHAT_CONTENT_TYPE, FRIENDSHIP_CONTENT_TYPE, ciphertextFromSealed, type ChatCursor, type PeerChatOptions } from "../../chat.js";
 import { peerCoreSnapshot } from "../ids.js";
 import { decodeWire, encodeWire } from "../relay/session.js";
 import { MLS_KIND } from "../sealed/service.js";
@@ -133,6 +133,40 @@ it.each(stores)("orders shared receipt permutations by stored cursor, not event 
         await tx.rollback();
       }
     }
+  }
+});
+
+it.each(stores)("fills history pages after cleared friendship lines (%s)", async (_, createStore) => {
+  const me = cast.nancy.key;
+  const store = createStore(peerCoreSnapshot(me));
+  const tx = await store.begin();
+  const add = (
+    id: string, sentAt: number, contentType: typeof CHAT_CONTENT_TYPE | typeof FRIENDSHIP_CONTENT_TYPE, cleared = false,
+  ) => putMessage(tx, {
+    nonce: id,
+    message: {
+      id,
+      threadId: "thread",
+      sentAt,
+      author: me,
+      text: cleared ? "" : id,
+      contentType,
+      ...(cleared && { deleted: { at: sentAt, scope: "me" as const } }),
+    },
+  });
+  try {
+    await add("hidden-before", 50, FRIENDSHIP_CONTENT_TYPE, true);
+    await add("visible-before", 40, CHAT_CONTENT_TYPE);
+    await add("visible-after", 30, CHAT_CONTENT_TYPE);
+    await add("hidden-after", 20, FRIENDSHIP_CONTENT_TYPE, true);
+
+    const before = await pageMessages(tx, "thread", { limit: 1 });
+    expect(before.map(({ id }) => id)).toEqual(["visible-before"]);
+
+    const after = await pageMessages(tx, "thread", { after: { at: 10, id: "cursor" }, limit: 1 });
+    expect(after.map(({ id }) => id)).toEqual(["visible-after"]);
+  } finally {
+    await tx.rollback();
   }
 });
 

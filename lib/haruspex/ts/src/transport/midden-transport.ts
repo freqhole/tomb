@@ -31,6 +31,7 @@ function asStream(stream: MiddenStream): Stream {
       }
     },
     close: () => stream.close(),
+    closeStale: () => stream.closeStale(),
   };
 }
 

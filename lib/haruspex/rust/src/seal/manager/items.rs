@@ -1,5 +1,5 @@
 //! `on_items`: the batch algorithm of contracts 6.5 and the ack table of 6.4. dedupe by item id
-//! before any crypto (D13), welcomes first, then per thread by `(epoch, handshake first, hash)`;
+//! before any crypto, welcomes first, then per thread by `(epoch, handshake first, hash)`;
 //! items that cannot be read yet wait in `orphans` and are retried until nothing moves. commits
 //! unknown state ids wait in `orphans` until the missing state arrives.
 
@@ -88,7 +88,7 @@ impl Seal {
             if let Fate::Orphan(wait_for) =
                 self.open_item(&item, &envelope, &allowed, now, &mut effects)
             {
-                // behind on a thread it holds: a state, not an error (plan 2.11)
+                // behind on a thread it holds: a state, not an error
                 if wait_for.is_none()
                     && envelope.kind != EnvelopeKind::Welcome
                     && self.device.epoch(&envelope.thread).is_some()
@@ -235,7 +235,7 @@ impl Seal {
             // a welcome naming a ticket this device no longer holds: ask to be added again at
             // once (R5), so the sender re-adds this device from a fresh ticket. the ask is kept
             // only when the welcome names a ticket issued to an allowed device, and counts
-            // against that device's identity (D49); the thread may be unknown here (D46).
+            // against that device's identity; the thread may be unknown here.
             Err(SealError::NoTicket)
                 if envelope.kind == EnvelopeKind::Welcome
                     && self.device.epoch(&envelope.thread).is_none() =>

@@ -15,6 +15,7 @@ import { friendOutcomeBody, friendRequestBody, outboundIntroduction } from "../.
 import type { SyncRecord } from "../../sync/merge.js";
 import type { OutboxItem, OutboxResult } from "../outbox.js";
 import { queueRemoval } from "./devices/removal.js";
+import { dropWaitingFriend } from "./backup/people.js";
 import type { CoreContext } from "./context.js";
 import { isFriend, type DeviceChangeResult } from "./devices/directory.js";
 import { decisionIds, scopeFor } from "./ids.js";
@@ -48,6 +49,8 @@ export type CoreCommand =
   | { kind: "editDeviceAppearance"; key: PeerKey; appearance: DeviceAppearance };
 
 const refused = (detail: string): CommandResult => ({ ok: false, reason: "refused", detail });
+/** the retry reason of a friend request a relay hub holds while direct delivery goes on. */
+const RELAYED = "relayed";
 
 function commandError(ctx: CoreContext, error: SocialError): CommandResult {
   return { ok: false, reason: error.code === "store" ? "failed" : "refused", detail: ctx.describe(error) };
@@ -95,7 +98,7 @@ async function addFriend(ctx: CoreContext, to: PeerKey, introduction?: string): 
     const result = await ctx.outbox.committed(staged.value);
     if (!result.ok) return { ok: false, reason: "failed", detail: result.detail };
     const reason = result.value.lastError;
-    if (reason && reason !== "unreachable" && reason !== "awaiting_outcome") {
+    if (reason && reason !== "unreachable" && reason !== "awaiting_outcome" && reason !== RELAYED) {
       return { ok: false, reason: "failed", detail: reason };
     }
   }
@@ -124,8 +127,12 @@ export function registerFriendOutbox(ctx: CoreContext): void {
         ext: await mutualsTicketExt(ctx, item.target, request.expires_at),
       }, item.attempts === 1);
       // a direct v1 stream acknowledges bytes, not admission; the signed outcome ends retries.
-      return delivery === "relayed" ? { status: "accepted" } : {
-        status: "retry", reason: delivery === "direct" ? "awaiting_outcome" : OUTBOX_UNREACHABLE,
+      // a hub holding it does not end delivery: keep dialing until the device answers or it expires.
+      // a hub that took an earlier copy still holds it when a re-put fails.
+      const held = item.lastError === RELAYED ? RELAYED : OUTBOX_UNREACHABLE;
+      return {
+        status: "retry",
+        reason: delivery === "relayed" ? RELAYED : delivery === "direct" ? "awaiting_outcome" : held,
       };
     },
     async cancel(tx, item) {
@@ -251,6 +258,7 @@ async function editFriend(
 }
 
 async function blockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult> {
+  await dropWaitingFriend(ctx, peer);
   const removedAt = await removalTime(ctx, peer);
   const eventKey = ctx.ids.next("event");
   const blocked = await ctx.service.blockPeer(
@@ -270,6 +278,10 @@ async function blockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult
 }
 
 async function removeFriend(ctx: CoreContext, peer: PeerKey, keepChat = false): Promise<CommandResult> {
+  // a waiting row alone has no edge to remove.
+  if (await dropWaitingFriend(ctx, peer) && !(await ctx.readSender(peer)).edges.some(({ peer_key }) => peer_key === peer)) {
+    return { ok: true };
+  }
   const removedAt = await removalTime(ctx, peer);
   const removed = await ctx.service.removeFriend(peer, scopeFor(ctx.key, [peer]), removedAt ?? ctx.clock.now());
   if (!removed.ok) return commandError(ctx, removed.error);

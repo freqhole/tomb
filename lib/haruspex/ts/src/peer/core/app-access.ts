@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { isBarred } from "../../devices/resolve.js";
 import { parsePeerKey, type PeerKey } from "../../identity/index.js";
 import { logger } from "../../log.js";
@@ -9,6 +10,8 @@ import {
 } from "../../protocol/codegen/schema.js";
 import type { KindEntry } from "../../protocol/messages.js";
 import { reserveHaruspexKinds } from "../../protocol/registry.js";
+import { liveEdge } from "../../social/friend/edge.js";
+import { isFriend } from "./devices/directory.js";
 import { UnixMillisSchema } from "../../social/core/primitives.js";
 import type { Stream } from "../../transport/ports.js";
 import type { PeerResult } from "../api.js";
@@ -27,13 +30,25 @@ export async function acceptAppAccess(ctx: CoreContext, app: string, authority: 
   ctx.options.onChange?.();
 }
 
-type Request = AppLeaveRequest | AppAccessRequest;
-type Reply = AppLeaveReply | AppAccessReply;
+const FriendStatusRequestSchema = z.strictObject({
+  type: z.literal("haruspex:friend-status-request"), v: z.literal(1),
+  requestId: z.string().min(1).max(128),
+});
+const FriendStatusReplySchema = z.strictObject({
+  type: z.literal("haruspex:friend-status-reply"), v: z.literal(1),
+  requestId: z.string().min(1).max(128), stillFriends: z.boolean(),
+});
+type FriendStatusRequest = z.infer<typeof FriendStatusRequestSchema>;
+type FriendStatusReply = z.infer<typeof FriendStatusReplySchema>;
+type Request = AppLeaveRequest | AppAccessRequest | FriendStatusRequest;
+type Reply = AppLeaveReply | AppAccessReply | FriendStatusReply;
 const appAccessKinds = reserveHaruspexKinds<KindEntry<Request | Reply>>([
   { ty: "haruspex:app-access-request", request: true, max_v: 1, encode: AppAccessRequestSchema.parse, decode: AppAccessRequestSchema.parse },
   { ty: "haruspex:app-access-reply", request: false, max_v: 1, encode: AppAccessReplySchema.parse, decode: AppAccessReplySchema.parse },
   { ty: "haruspex:app-leave-request", request: true, max_v: 1, encode: AppLeaveRequestSchema.parse, decode: AppLeaveRequestSchema.parse },
   { ty: "haruspex:app-leave-reply", request: false, max_v: 1, encode: AppLeaveReplySchema.parse, decode: AppLeaveReplySchema.parse },
+  { ty: "haruspex:friend-status-request", request: true, max_v: 1, encode: FriendStatusRequestSchema.parse, decode: FriendStatusRequestSchema.parse },
+  { ty: "haruspex:friend-status-reply", request: false, max_v: 1, encode: FriendStatusReplySchema.parse, decode: FriendStatusReplySchema.parse },
 ]);
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const MAX_REPLY_BYTES = 4096;
@@ -44,10 +59,11 @@ const log = logger("peer.app-access");
 
 async function exchange(ctx: CoreContext, authority: PeerKey, request: Request, pending?: Set<() => void>) {
   const check = request.type === "haruspex:app-access-request";
+  const friendStatus = request.type === "haruspex:friend-status-request";
   async function allowed() {
-    if (await ctx.freezeIfRetired() || !await appPeerAllowed(ctx, authority) ||
-        !(await targets(ctx, authority)).includes(authority) ||
-        !(await targets(ctx, ctx.key)).includes(ctx.options.transport.self)) return false;
+    if (await ctx.freezeIfRetired() || !(await targets(ctx, ctx.key)).includes(ctx.options.transport.self)) return false;
+    if (friendStatus) return true;
+    if (!await appPeerAllowed(ctx, authority) || !(await targets(ctx, authority)).includes(authority)) return false;
     if (!check) return true;
     const endpoint = await ctx.devices?.resolve(authority, true);
     return !isBarred(endpoint) && endpoint?.kind !== "own_sibling" &&
@@ -75,6 +91,11 @@ async function exchange(ctx: CoreContext, authority: PeerKey, request: Request, 
       return { failure: unreachable };
     }
     stream = opened;
+    await ctx.deviceExchange?.announce(authority, authority, opened);
+    if (expired) {
+      opened.close();
+      return { failure: unreachable };
+    }
     await opened.send(encodeMessageWithRegistry({ kind: "core", message: request }, appAccessKinds));
     const next = await opened.frames()[Symbol.asyncIterator]().next();
     if (next.done) {
@@ -93,8 +114,11 @@ async function exchange(ctx: CoreContext, authority: PeerKey, request: Request, 
     try {
       const decoded = decodeWithRegistry(JSON.parse(decoder.decode(next.value)), appAccessKinds);
       const reply = decoded.kind === "message" && decoded.message.kind === "core" && decoded.message.message;
-      const replyType = check ? "haruspex:app-access-reply" : "haruspex:app-leave-reply";
-      if (reply && reply.type === replyType && reply.requestId === request.requestId && reply.app === request.app) return { reply };
+      if (reply && "requestId" in reply && reply.requestId === request.requestId) {
+        if (friendStatus && reply.type === "haruspex:friend-status-reply") return { reply };
+        if (check && reply.type === "haruspex:app-access-reply" && reply.app === request.app) return { reply };
+        if (!friendStatus && !check && reply.type === "haruspex:app-leave-reply" && reply.app === request.app) return { reply };
+      }
     } catch {
       log.debug("malformed-reply", "app authority reply could not be decoded");
       return { failure: unconfirmed };
@@ -112,6 +136,16 @@ async function exchange(ctx: CoreContext, authority: PeerKey, request: Request, 
     pending?.delete(abort);
     stream?.close();
   }
+}
+
+/** asks the saved friend directly; unconfirmed stays waiting and a negative answer is terminal. */
+export async function checkRestoredFriend(ctx: CoreContext, authority: PeerKey): Promise<boolean | undefined> {
+  const request = FriendStatusRequestSchema.parse({
+    type: "haruspex:friend-status-request", v: 1, requestId: ctx.ids.next("restore-friend-status"),
+  });
+  const result = await exchange(ctx, authority, request);
+  if ("failure" in result || result.reply.type !== "haruspex:friend-status-reply") return undefined;
+  return result.reply.stillFriends;
 }
 
 export async function leaveApp(ctx: CoreContext, to: string, app: string): Promise<PeerResult> {
@@ -157,6 +191,31 @@ export async function replyAppAccess(
   }
 }
 
+/** answers only a device whose signed history proves it was recovered for this identity. */
+export async function answerFriendStatus(
+  ctx: CoreContext, device: PeerKey, from: PeerKey | undefined, frame: Uint8Array, stream: Stream,
+) {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(decoder.decode(frame));
+  } catch {
+    return;
+  }
+  const parsed = FriendStatusRequestSchema.safeParse(raw);
+  if (!parsed.success || from === undefined || device === ctx.key) return;
+  const resolved = await ctx.devices?.resolve(device, true);
+  if (resolved?.kind !== "friend" || resolved.identity !== from) return;
+  const set = await ctx.devices?.setFor(from);
+  const history = await ctx.options.devices?.ops.list(from);
+  if (!set?.devices.some(({ key, status }) => key === device && status === "active") ||
+      !history?.some(({ statement }) => statement.kind === "recover_key" && statement.key === device)) return;
+  const edge = liveEdge(await ctx.readSender(from), from);
+  await stream.send(encodeMessageWithRegistry({ kind: "core", message: {
+    type: "haruspex:friend-status-reply", v: 1, requestId: parsed.data.requestId,
+    stillFriends: isFriend(edge?.status),
+  } }, appAccessKinds));
+}
+
 /** a bare direct request names only the app; the transport/directory supplies the person. */
 export async function answerAppAccess(
   ctx: CoreContext, device: PeerKey, from: PeerKey | undefined, frame: Uint8Array, stream: Stream,
@@ -166,8 +225,9 @@ export async function answerAppAccess(
   await replyAppAccess(frame, stream, async app => {
     const hasAccess = await adminAuthority.withResource({ kind: "app", id: app }, async session => {
       if (session.identity !== ctx.key) return undefined;
-      if (from === undefined || !await appPeerAllowed(ctx, device) ||
-          (device !== from && !await appPeerAllowed(ctx, from))) return false;
+      if (from === undefined) return false;
+      if (!(await targets(ctx, from)).includes(device)) return undefined;
+      if (!await appPeerAllowed(ctx, from)) return false;
       const role = await session.roleOf(from);
       return role !== null && hasAtLeastRole(FREQHOLE_ROLE_HIERARCHY, role, "viewer");
     });
@@ -175,7 +235,7 @@ export async function answerAppAccess(
   });
 }
 
-export function createAppAccess(ctx: CoreContext) {
+export function createAppAccess(ctx: CoreContext, reached?: (authority?: PeerKey) => Promise<void>) {
   const pending = new Map<string, Promise<AppAccessStatus>>();
   const exchanges = new Set<() => void>();
   let closed = false;
@@ -222,6 +282,7 @@ export function createAppAccess(ctx: CoreContext) {
       const work = readJoinedApps(ctx.store)
         .then(apps => Promise.all(apps.filter(row => authority === undefined || row.authority === authority)
           .map(row => check(row.authority, row.app, true))))
+        .then(() => reached?.(authority))
         .then(() => undefined, () => { log.warn("list-failed", "could not read joined apps for access reconciliation"); })
         .finally(() => running.delete(work));
       running.add(work);

@@ -219,7 +219,7 @@ impl Context {
 
     /// replay against held revocations, accepting only a proved live transport
     /// device. the caller holds the directory gate through the admission write.
-    pub(super) async fn verified_app_request(
+    pub(in crate::peer::core) async fn verified_app_request(
         &self,
         identity: &PeerKey,
         device: &PeerKey,
@@ -283,7 +283,9 @@ impl Context {
         Ok((admission.invalid.is_empty() && admission.refused.is_empty()).then_some(held))
     }
 
-    pub(super) async fn app_request_proof(&self) -> Result<Option<Vec<DeviceOp>>, PeerError> {
+    pub(in crate::peer::core) async fn app_request_proof(
+        &self,
+    ) -> Result<Option<Vec<DeviceOp>>, PeerError> {
         let ops = self.own_device_history().await?;
         Ok((!ops.is_empty() && ops.len() <= MAX_FRIEND_AUTHORITY).then_some(ops))
     }
@@ -336,7 +338,7 @@ impl Context {
         {
             return Ok(InviteResult::Unreachable);
         }
-        // JOIN-OUTBOX: unreachable is a direct-only result; nothing is queued or persisted.
+        // unreachable is a direct-only result; nothing is queued or persisted.
         let (expired, timeout) = tokio::sync::oneshot::channel();
         let at =
             UnixMillis::new(self.options.clock.now().get() + 5_000).map_err(PeerError::Invalid)?;

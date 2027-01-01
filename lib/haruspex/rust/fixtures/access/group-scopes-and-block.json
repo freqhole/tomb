@@ -1,5 +1,5 @@
 {
-  "description": "ACCESS-1-FINISH row 1 decision vectors: block and removal precedence, role and action-scope union, access groups as bounded scope sets on one resource. each case seeds grants and groups, then runs its steps in order against real stores. identities and groups are names; a null role means no access; a scope name in groups and expectations means that declared action with its declared verb.",
+  "description": "access decision vectors: block and removal precedence, role and action-scope union, access groups as bounded scope sets on one resource. each case seeds grants and groups, then runs its steps in order against real stores. identities and groups are names; a null role means no access; a scope name in groups and expectations means that declared action with its declared verb.",
   "actions": [
     {
       "scope": { "scope": { "kind": "action", "name": "wall:view" }, "verb": "read" },

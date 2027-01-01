@@ -14,7 +14,7 @@ import { validateBio, validateDisplayName, validateStatus, type ProfileStatus } 
 import { isAgentName } from "../version/agent.js";
 import { parseSemver } from "../version/semver.js";
 import { MAX_CLOCK_SKEW_MS, parseHlc } from "./hlc.js";
-import { SYNC_KINDS, type SyncKind } from "./merge.js";
+import { MAX_BACKUP_COPIES, SYNC_KINDS, type SyncKind } from "./merge.js";
 import type { SyncNotice } from "./notices.js";
 
 const syncId = z.string().min(1).max(256);
@@ -145,6 +145,7 @@ const backupCopy = z.strictObject({
   app: joinedAppName,
   hub: peerKeyCanonical,
   on: z.boolean(),
+  switched_at: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   placed: z.array(backupPlaced).max(8).refine((placed) =>
     new Set(placed.map(({ locator }) => locator)).size === placed.length),
 });
@@ -160,7 +161,7 @@ export const backupMaintenanceValue = z.strictObject({
       new Set(hubs).size === hubs.length && hubs.every((hub, index) => index === 0 || hubs[index - 1]! < hub)),
     write_seed: fixedBytes(32),
   }).nullable(),
-  copies: z.array(backupCopy).max(24).refine((copies) =>
+  copies: z.array(backupCopy).max(MAX_BACKUP_COPIES).refine((copies) =>
     new Set(copies.map(({ app }) => app)).size === copies.length),
 }).refine(({ backup_key, maintenance }) => maintenance === null || maintenance.backup_key.key === backup_key);
 export type BackupMaintenanceValue = z.output<typeof backupMaintenanceValue>;

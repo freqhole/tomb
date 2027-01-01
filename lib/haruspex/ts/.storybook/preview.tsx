@@ -10,6 +10,26 @@ import { CastFrame } from "../stories/_stage/stage";
 import { StageSteps } from "../stories/_stage/stage-steps";
 import { storyTranslator } from "../stories/_support/pseudo";
 
+const guardedFields = new WeakSet<HTMLInputElement | HTMLTextAreaElement>();
+function preserveCaret({ target }: Event) {
+  if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) || guardedFields.has(target)) return;
+  const value = Object.getOwnPropertyDescriptor(target, "value");
+  const setValue = value?.set;
+  if (!value?.configurable || !setValue || target.selectionStart === null) return;
+
+  // Storybook's user-event setter moves the caret even on a same-text Solid update.
+  // Leave real changes and user-event's boxed values to the original setter.
+  Object.defineProperty(target, "value", {
+    ...value,
+    set(next: unknown) {
+      if (typeof next !== "string" || next !== target.value) setValue.call(target, next);
+    },
+  });
+  guardedFields.add(target);
+}
+document.addEventListener("input", preserveCaret, true);
+import.meta.hot?.dispose(() => document.removeEventListener("input", preserveCaret, true));
+
 export default definePreview({
   addons: [addonDocs(), addonA11y()],
   globalTypes: {

@@ -1,6 +1,5 @@
 {
   "name": "nobody-pull-without-feature-advertisement",
-  "knownBug": "first-request-relay: a sender learns a person's apps only as a friend, so a first request is not relayed",
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": { "nancy": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } }, "sluggo": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } }, "rollo": { "reachability": "friends", "hostedRelayApps": ["garden"], "resourcePolicies": { "garden": { "v": 1, "knock": "friends", "memberInvites": false } } } },
   "steps": [

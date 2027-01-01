@@ -14,7 +14,7 @@ use zod_gen_derive::ZodSchema;
 
 use super::bundle::{is_suite, open, seal, suite, tuple, DatasetKey, KeySlot, AES_GCM};
 use super::slots::{add_recovery_slot, open_slot};
-use super::{BackupError, BackupRng, BundleInvalid, RecoveryCode, Unlock};
+use super::{BackupError, BackupRng, BundleInvalid, RecoveryCode};
 use crate::identity::signing::{base64url_decode, base64url_encode};
 use crate::record::canonical_json;
 
@@ -63,7 +63,7 @@ impl BackupScope {
 }
 
 /// the depth of `value`, root at 1; stops counting past `FILE_MAX_DEPTH`.
-pub fn json_depth(value: &Value) -> usize {
+pub(crate) fn json_depth(value: &Value) -> usize {
     fn depth(value: &Value, at: usize) -> usize {
         if at > FILE_MAX_DEPTH {
             return at;
@@ -79,11 +79,7 @@ pub fn json_depth(value: &Value) -> usize {
 }
 
 fn too_large(bytes: usize, cap: usize) -> BackupError {
-    BackupError::TooLarge {
-        dataset: None,
-        bytes,
-        cap,
-    }
+    BackupError::TooLarge { bytes, cap }
 }
 
 fn header_aad(header: &Value) -> Result<Vec<u8>, BackupError> {
@@ -223,10 +219,7 @@ pub fn open_file(bytes: &[u8], code: &RecoveryCode) -> Result<(BackupScope, Valu
     if !(TAG..=outer.scope.max_plaintext_bytes() + TAG).contains(&ciphertext.len()) {
         return Err(BundleInvalid::Malformed.into());
     }
-    let key = open_slot(
-        std::slice::from_ref(&outer.slot),
-        &Unlock::RecoveryCode(code.clone()),
-    )?;
+    let key = open_slot(&outer.slot, code)?;
     let nonce: [u8; 12] = base64url_decode(&outer.nonce)
         .and_then(|nonce| nonce.try_into().ok())
         .ok_or(BundleInvalid::Malformed)?;

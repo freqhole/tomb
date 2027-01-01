@@ -1,5 +1,5 @@
 import {
-  boundLocator, checkAdmission, checkBinding, checkRelayPut, heldExpiry, replaces, tallyRelayHeld,
+  boundLocator, checkAdmission, checkBinding, checkRelayPut, heldExpiry, oldestFirst, replaces, tallyRelayHeld,
 } from "./policy.js";
 import type { PeerKey } from "../identity/index.js";
 import type { UnixMillis } from "../social/core/primitives.js";
@@ -135,7 +135,7 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
     return result(keys);
   });
 
-  // assumption (CHAT): the caps need every held item's size, so a put reads the whole store; fine
+  // assumption: the caps need every held item's size, so a put reads the whole store; fine
   // at the default caps (1000 items), an index of running totals is the fix if that grows.
   async function putIn(
     items: IDBObjectStore, item: RelayItem, policy: RelayPolicy, proof: RelayRefusal | undefined, anySender: boolean,
@@ -171,6 +171,12 @@ export function createIndexedDbRelayStore(databaseName: string): RelayStore {
     remove: (target, ids) => write(async (items) => {
       drop(items, ids.map((id): ItemKey => [target, id]));
     }),
+    async ofKinds(kinds, limit) {
+      if (limit <= 0 || kinds.length === 0) return [];
+      const tx = (await open()).transaction(ITEMS, "readonly");
+      const held = await request<RelayItem[]>(tx.objectStore(ITEMS).getAll());
+      return held.filter((item) => kinds.includes(item.kind)).sort(oldestFirst).slice(0, limit);
+    },
     retract: (handedBy, ids) => dropWhere("handedBy", handedBy, (held) => ids.includes(held.id)),
     purge: ({ target, handedBy }) =>
       dropWhere("target", targetRange(target), (held) => handedBy === undefined || held.handedBy === handedBy),

@@ -82,10 +82,10 @@ export function ChatMessageRow(props: ChatMessageRowProps) {
     const render = props.renderExtras;
     return render && untrack(() => render(message));
   });
-  // failed (it carries retry) and pending show on any row; sent and delivered only on the newest, then fade.
+  // failed (it carries retry), discarded and pending show on any row; sent and delivered only on the newest, then fade.
   const status = (): IndicatorStatus | undefined => {
     const current = message.direction === "own" ? message.status : undefined;
-    return current === "failed" || current === "pending" || props.newestOwn ? current : undefined;
+    return current === "failed" || current === "discarded" || current === "pending" || props.newestOwn ? current : undefined;
   };
   const [settled, setSettled] = createSignal(false);
   createEffect(on(status, current => {
@@ -114,7 +114,7 @@ export function ChatMessageRow(props: ChatMessageRowProps) {
   });
   // relay apps hold it for members who are offline; the host drops a relay once everyone it held for has it.
   const heldBy = () => {
-    if (message.direction !== "own" || message.status === "pending" || message.status === "failed") return undefined;
+    if (message.direction !== "own" || message.status === "pending" || message.status === "failed" || message.status === "discarded") return undefined;
     return message.heldBy?.length ? message.heldBy : undefined;
   };
   // held, delivered and read share one line, held first since it is the furthest from read.
@@ -333,6 +333,7 @@ const STATUS_ICONS: Record<IndicatorStatus, () => JSX.Element> = {
   sent: () => <path d="M3.5 8.5l3 3 6-6.5" />,
   delivered: () => <><path d="M1.5 8.5l3 3 6-6.5" /><path d="M7.5 11.5l6-6.5" /></>,
   failed: () => <><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3.5" /><path d="M8 11h.01" /></>,
+  discarded: () => <><circle cx="8" cy="8" r="5.5" /><path d="M4.2 11.8l7.6-7.6" /></>,
 };
 
 // the delivery state of an outgoing message, in the gutter lane under the avatar or next to the time.

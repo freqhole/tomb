@@ -301,7 +301,17 @@ it("acknowledges only an exact durable share or its immutable retry on an inbox-
 it.each(["unsupported", "wrong identity", "missing", "wrong id", "extra id", "wrong version", "custody", "refused", "failed"] as const)(
   "does not report delivery for a %s response",
   async (mode) => {
-    const { peers, env, network, clock } = buildAddressWorld(["nancy", "sluggo"]);
+    const closeStale = vi.fn();
+    const { peers, env, network, clock } = buildAddressWorld(["nancy", "sluggo"], (transport, name) =>
+      name !== "sluggo" ? transport : {
+        ...transport,
+        async dial(to) {
+          const result = await transport.dial(to);
+          if (!result.ok) return result;
+          const { stream } = result;
+          return { ok: true, stream: { ...stream, closeStale() { closeStale(); stream.close(); } } };
+        },
+      });
     const { nancy, sluggo } = peers;
     const observed: WireMessage[] = [];
     let stop = () => {};
@@ -349,6 +359,7 @@ it.each(["unsupported", "wrong identity", "missing", "wrong id", "extra id", "wr
       expect(await send).toMatchObject(mode === "refused" ? { ok: false, reason: "not_a_friend", detail: "shares require active friends" }
         : mode === "failed" ? { ok: false, reason: "failed", detail: "could not prepare or receive share" }
           : { ok: false, reason: "unreachable" });
+      expect(closeStale).toHaveBeenCalledTimes(mode === "missing" ? 1 : 0);
       expect(observed.some(message => message.type === "hello" &&
         Object.keys(message.capabilities.features ?? {}).join() === "inbox")).toBe(true);
       expect(observed.some(message => message.type === "haruspex:relay-items"))

@@ -1,72 +1,36 @@
-// the foundation's bundle format (wire shapes, binary fields as base64url), the typed failure,
-// the backup rng, the strict bundle parser, and the aes-256-gcm-v1 seal and open plus the
-// length-prefixed tuple they use.
+// the file's key slot shape (binary fields as base64url), the typed failure, the backup rng, and
+// the aes-256-gcm-v1 seal and open plus the length-prefixed tuple they use.
 
 import { blake3 } from "@noble/hashes/blake3.js";
 
 import { fromBase64url } from "../identity/foundation/base64url.js";
 import { hexEncode } from "../identity/foundation/hex.js";
-import { parsePeerKey, type PeerKey, type SuiteRef } from "../identity/foundation/index.js";
+import type { SuiteRef } from "../identity/foundation/index.js";
 import { canonicalJson } from "../record/canonical.js";
 
-export const BUNDLE_V = 1;
 export const AES_GCM = "aes-256-gcm-v1";
 export const HKDF_SHA256 = "hkdf-sha256-v1";
 
 export const suite = (id: string): SuiteRef => ({ id, version: 1 });
 export const isSuite = (ref: SuiteRef, id: string) => ref.id === id && ref.version === 1;
 
-export interface EncryptedRecord {
-  record_id: string;
-  dataset: string;
-  generation: number;
-  suite: SuiteRef;
-  nonce: string;
-  ciphertext: string;
+/** the file's one slot shape: the dataset key wrapped under the recovery code's wrap key. */
+export interface KeySlot {
+  kind: "recovery_code"; slot_id: string; generation: number; kdf_suite: SuiteRef; wrap_suite: SuiteRef;
+  salt: string; nonce: string; wrapped_key: string;
 }
 
-/** the foundation's slot shapes, unchanged; a device slot is carried, never made or opened here. */
-export type KeySlot =
-  | {
-    kind: "device"; slot_id: string; generation: number; recipient_key: PeerKey; wrap_suite: SuiteRef;
-    ephemeral_public: string; salt: string; nonce: string; wrapped_key: string;
-  }
-  | {
-    kind: "passkey"; slot_id: string; generation: number; credential_id: string; rp_id: string;
-    prf_suite: SuiteRef; wrap_suite: SuiteRef; prf_salt: string; nonce: string; wrapped_key: string;
-  }
-  | {
-    kind: "recovery_code"; slot_id: string; generation: number; kdf_suite: SuiteRef; wrap_suite: SuiteRef;
-    salt: string; nonce: string; wrapped_key: string;
-  };
-
-export interface EncryptedBundle {
-  v: number;
-  bundle_id: string;
-  identity_id: string;
-  /** unix milliseconds; metadata shown before an import, not proof of anything. */
-  created_at: number;
-  generation: number;
-  ciphertext_suite: SuiteRef;
-  slots: KeySlot[];
-  records: EncryptedRecord[];
-  ext: unknown;
-  extra: unknown;
-}
-
-/** why a bundle failed to open. */
+/** why a file failed to open. */
 export type BundleInvalid =
-  | "malformed" | "unsupported_version" | "unknown_suite" | "no_slot" | "wrong_key" | "tampered"
-  | "dataset_invalid" | "duplicate_dataset";
+  | "malformed" | "unsupported_version" | "unknown_suite" | "wrong_key" | "tampered" | "dataset_invalid";
 
 export type BackupFailure =
   | { code: "recovery_code_invalid" }
   /** a recovery string of a version this build does not read: "this recovery code needs a newer version". */
   | { code: "recovery_code_unsupported" }
   | { code: "bundle_invalid"; reason: BundleInvalid }
-  /** a dataset (named) or the whole serialized bundle (`null`) is over its cap. */
-  | { code: "bundle_too_large"; dataset: string | null; bytes: number; cap: number }
-  | { code: "unknown_dataset"; dataset: string };
+  /** the file or its plaintext is over its scope's cap. */
+  | { code: "bundle_too_large"; bytes: number; cap: number };
 
 export class BackupError extends Error {
   constructor(readonly failure: BackupFailure) {
@@ -108,7 +72,7 @@ const uuidText = (hex: string) =>
   `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 
 /**
- * assumption (CHAT): as rust's `tuple`: each element as utf-8 preceded by its byte length as a
+ * assumption: as rust's `tuple`: each element as utf-8 preceded by its byte length as a
  * big-endian u32 (integers in decimal, uuids lowercase hyphenated, a suite as canonical json).
  */
 export function tuple(parts: readonly string[]): Uint8Array<ArrayBuffer> {
@@ -157,8 +121,20 @@ export function bytes(text: string, length?: number): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(decoded);
 }
 
-// the strict parser: what serde accepts for `EncryptedBundle`, normalized as rust re-serializes
-// it (unknown fields dropped except inside the closed `SuiteRef`, uuids lowercase hyphenated).
+/**
+ * assumption: json the platform parses but serde_json refuses (a lone surrogate escape,
+ * nesting past 128, a duplicate key, `1.0` for an integer) is not refused here.
+ */
+export function parseJson(input: Uint8Array, failure: BackupError): unknown {
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(input));
+  } catch {
+    throw failure;
+  }
+}
+
+// the strict slot parser: what serde accepts for `KeySlot`, normalized as rust re-serializes it
+// (unknown fields dropped except inside the closed `SuiteRef`, uuids lowercase hyphenated).
 
 type Fields = Record<string, unknown>;
 
@@ -169,18 +145,16 @@ function fail(): never {
 const fields = (value: unknown): Fields =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? value as Fields : fail();
 const text = (value: unknown) => typeof value === "string" ? value : fail();
-const list = (value: unknown) => Array.isArray(value) ? value : fail();
-const present = (value: unknown) => value === undefined ? fail() : value;
 
-/** assumption (CHAT): a json integer is a safe non-negative integer (above 2^53 cannot round-trip in js). */
-export const isUint = (value: unknown, max = Number.MAX_SAFE_INTEGER): value is number =>
+/** assumption: a json integer is a safe non-negative integer (above 2^53 cannot round-trip in js). */
+const isUint = (value: unknown, max = Number.MAX_SAFE_INTEGER): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= max;
 const uint = (value: unknown, max?: number) => isUint(value, max) ? value : fail();
 
 const HYPHENATED = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** the forms rust's `Uuid::parse_str` takes (simple, hyphenated, urn, braced), as lowercase hyphenated text. */
-export function parseUuid(value: unknown): string | undefined {
+function parseUuid(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const inner = value.startsWith("urn:uuid:") ? value.slice(9) : /^\{.*\}$/s.test(value) ? value.slice(1, -1) : value;
   const ok = HYPHENATED.test(inner) || (inner === value && /^[0-9a-f]{32}$/i.test(value));
@@ -199,47 +173,9 @@ const b64 = (value: unknown, length?: number) => (bytes(text(value), length), va
 
 export function keySlot(value: unknown): KeySlot {
   const f = fields(value);
-  const common = { slot_id: uuid(f.slot_id), generation: uint(f.generation), wrap_suite: suiteRef(f.wrap_suite) };
-  const sealed = { nonce: b64(f.nonce, 12), wrapped_key: b64(f.wrapped_key) };
-  switch (f.kind) {
-    case "device": {
-      const key = parsePeerKey(text(f.recipient_key));
-      if (!key.ok) fail();
-      return {
-        kind: "device", ...common, recipient_key: key.peer_key, ephemeral_public: b64(f.ephemeral_public),
-        salt: b64(f.salt, 32), ...sealed,
-      };
-    }
-    case "passkey":
-      return {
-        kind: "passkey", ...common, credential_id: text(f.credential_id), rp_id: text(f.rp_id),
-        prf_suite: suiteRef(f.prf_suite), prf_salt: b64(f.prf_salt, 32), ...sealed,
-      };
-    case "recovery_code":
-      return { kind: "recovery_code", ...common, kdf_suite: suiteRef(f.kdf_suite), salt: b64(f.salt, 32), ...sealed };
-    default:
-      return fail();
-  }
-}
-
-function encryptedRecord(value: unknown): EncryptedRecord {
-  const f = fields(value);
+  if (f.kind !== "recovery_code") fail();
   return {
-    record_id: text(f.record_id), dataset: text(f.dataset), generation: uint(f.generation),
-    suite: suiteRef(f.suite), nonce: b64(f.nonce, 12), ciphertext: b64(f.ciphertext),
-  };
-}
-
-/** checks `v` first (`unsupported_version` before any other field), then the whole shape. */
-export function parseBundle(value: unknown): EncryptedBundle {
-  const v = value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Fields).v : undefined;
-  if (typeof v !== "number" || !Number.isInteger(v) || v < 0) fail();
-  if (v !== BUNDLE_V) throw invalid("unsupported_version");
-  const f = fields(value);
-  return {
-    v, bundle_id: uuid(f.bundle_id), identity_id: uuid(f.identity_id), created_at: uint(f.created_at),
-    generation: uint(f.generation), ciphertext_suite: suiteRef(f.ciphertext_suite),
-    slots: list(f.slots).map(keySlot), records: list(f.records).map(encryptedRecord),
-    ext: present(f.ext), extra: present(f.extra),
+    kind: "recovery_code", slot_id: uuid(f.slot_id), generation: uint(f.generation), kdf_suite: suiteRef(f.kdf_suite),
+    wrap_suite: suiteRef(f.wrap_suite), salt: b64(f.salt, 32), nonce: b64(f.nonce, 12), wrapped_key: b64(f.wrapped_key),
   };
 }

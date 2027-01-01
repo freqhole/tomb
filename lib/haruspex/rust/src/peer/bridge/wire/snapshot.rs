@@ -55,6 +55,10 @@ pub(crate) struct BridgeSnapshot {
     pub(crate) reachability: Reachability,
     pub(crate) settings: PeerSettings,
     pub(crate) access: BridgeAccess,
+    /// restored friends and joined apps still waiting for their own confirmation; absent while
+    /// none wait. never part of `edges` or `access.joinedApps`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting: Option<BridgeWaiting>,
     /// apps explicitly attached to this local bridge for the active peer.
     #[serde(rename = "localAppHosts", skip_serializing_if = "Option::is_none")]
     pub(crate) local_app_hosts: Option<Vec<String>>,
@@ -97,6 +101,13 @@ pub(crate) struct BridgeSnapshot {
     pub(crate) friend_status: PeerMap<ProfileStatus>,
     #[serde(rename = "versionNotices")]
     pub(crate) version_notices: PeerMap<VersionNotice>,
+}
+
+/// `snapshot.waiting`: the waiting friends by key and the waiting joined apps.
+#[derive(Serialize, ZodSchema)]
+pub(crate) struct BridgeWaiting {
+    pub(crate) friends: Vec<PeerKey>,
+    pub(crate) apps: Vec<crate::peer::JoinedApp>,
 }
 
 /// social records the ts social codecs decode (and own the peer-key policy and error text of),
@@ -343,6 +354,7 @@ pub(crate) fn register_types(generator: &mut ZodGenerator) {
     generator.add_schema::<SocialLimitName>("SocialLimitName");
     generator.add_schema::<LimitReached>("LimitReached");
     generator.add_schema::<SocialLimits>("SocialLimits");
+    generator.add_schema::<BridgeWaiting>("BridgeWaiting");
     generator.add_schema::<BridgeSnapshot>("BridgeSnapshot");
 }
 

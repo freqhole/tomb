@@ -6,8 +6,8 @@
     { "peer": "nancy", "do": "enqueueOutbox", "args": { "id": "one", "to": "sluggo" } },
     { "advance": "10s" },
     { "peer": "nancy", "do": "retryOutbox", "args": { "id": "one" } },
-    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 2, "nextInMs": 50000 }] } } },
-    { "advance": "50s" },
-    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 3, "nextInMs": 300000 }] } } }
+    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 2, "nextInMs": 20000 }] } } },
+    { "advance": "20s" },
+    { "peer": "nancy", "expect": { "outbox": { "items": [{ "attempts": 3, "nextInMs": 60000 }] } } }
   ]
 }

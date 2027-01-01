@@ -59,6 +59,20 @@ impl iroh::protocol::ProtocolHandler for CountingEcho {
                 .map_err(std::io::Error::other)?;
             let message: FriendzMessage =
                 serde_json::from_slice(&payload).map_err(std::io::Error::other)?;
+            if let FriendzMessage::Core(CoreMessage::Hello {
+                username: Some(name),
+                ..
+            }) = &message
+            {
+                if name == "silent" {
+                    let _ = connection.closed().await;
+                    return Ok(());
+                }
+                if name == "eof" {
+                    send.finish()?;
+                    continue;
+                }
+            }
             send.write_all(
                 &crate::protocol::codec::encode_message(&message).map_err(std::io::Error::other)?,
             )
@@ -99,20 +113,35 @@ async fn repeated_exchanges_reuse_one_connection() {
         Some(Arc::new(book)),
     )
     .unwrap();
-    let frame = serde_json::to_vec(&FriendzMessage::Core(CoreMessage::Hello {
-        v: 1,
-        node_id: transport.self_key().canonical_text().unwrap(),
-        username: None,
-        avatar_blob_id: None,
-        capabilities: Capabilities::new(BrowseCapability::Knock),
-    }))
-    .unwrap();
+    let frame = |username| {
+        serde_json::to_vec(&FriendzMessage::Core(CoreMessage::Hello {
+            v: 1,
+            node_id: transport.self_key().canonical_text().unwrap(),
+            username,
+            avatar_blob_id: None,
+            capabilities: Capabilities::new(BrowseCapability::Knock),
+        }))
+        .unwrap()
+    };
+    let ordinary = transport
+        .dial_for_identity(signer.key(), friend.key())
+        .await
+        .unwrap();
+    ordinary.send(frame(Some("eof".into()))).await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), ordinary.next_frame())
+            .await
+            .unwrap()
+            .unwrap()
+            .is_none()
+    );
+    ordinary.close();
     for _ in 0..3 {
         let stream = transport
             .dial_for_identity(signer.key(), friend.key())
             .await
             .unwrap();
-        stream.send(frame.clone()).await.unwrap();
+        stream.send(frame(None)).await.unwrap();
         tokio::time::timeout(Duration::from_secs(2), stream.next_frame())
             .await
             .unwrap()
@@ -130,13 +159,20 @@ async fn repeated_exchanges_reuse_one_connection() {
             .get(friend.key()),
         Some(&1)
     );
-    let pool = transport.pool.lock().unwrap().clone().unwrap();
-    pool.close(receiver.id()).await.unwrap();
+    let stale = transport.dial(signer.key()).await.unwrap();
+    stale.send(frame(Some("silent".into()))).await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), stale.next_frame())
+            .await
+            .is_err()
+    );
+    stale.close_stale();
     let stream = transport
         .dial_for_identity(signer.key(), friend.key())
         .await
         .unwrap();
-    stream.send(frame).await.unwrap();
+    stale.close_stale();
+    stream.send(frame(None)).await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), stream.next_frame())
         .await
         .unwrap()
@@ -553,10 +589,13 @@ async fn excess_streams_are_refused_and_connection_close_stops_handlers() {
 
     connection.close(0u32.into(), b"done");
     for _ in 0..super::MAX_INBOUND_STREAMS {
-        tokio::time::timeout(super::DIAL_TIMEOUT + Duration::from_secs(2), drops.recv())
-            .await
-            .expect("closing the connection should stop handlers")
-            .unwrap();
+        tokio::time::timeout(
+            super::STREAM_CLOSE_TIMEOUT + Duration::from_secs(2),
+            drops.recv(),
+        )
+        .await
+        .expect("closing the connection should stop handlers")
+        .unwrap();
     }
     drop(streams);
     transport.shutdown().await.unwrap();

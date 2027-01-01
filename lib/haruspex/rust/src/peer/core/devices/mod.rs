@@ -125,6 +125,21 @@ impl PeerCore {
         self.inner.options.devices.is_some()
     }
 
+    /// reads the signed device set for this identity from its active local device.
+    pub async fn own_device_set(&self) -> Result<Option<DeviceSet>, PeerError> {
+        let ctx = &self.inner;
+        ctx.ensure_hydrated().await?;
+        let _gate = ctx.directory.gate.lock().await;
+        let (set, _) = ctx.own_device_set().await?;
+        if set
+            .as_ref()
+            .is_some_and(|set| !own_active(set, ctx.options.signer.key()))
+        {
+            return Err(DeviceChangeRefusal::NotActive.into());
+        }
+        Ok(set)
+    }
+
     pub(in crate::peer) async fn bridge_device_snapshot(
         &self,
     ) -> Result<Option<BridgeDeviceSnapshot>, PeerError> {

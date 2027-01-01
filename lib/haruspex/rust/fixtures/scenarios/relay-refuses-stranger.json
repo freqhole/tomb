@@ -1,6 +1,5 @@
 {
   "name": "relay-refuses-stranger",
-  "knownBug": "first-request-relay: a sender learns a person's apps only as a friend, so a first request is not relayed",
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": {
     "nancy": { "apps": { "garden": { "name": "garden", "relay": "rollo" } } },

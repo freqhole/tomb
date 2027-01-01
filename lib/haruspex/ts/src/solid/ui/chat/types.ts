@@ -28,7 +28,8 @@ export interface ChatHeldBy {
   icon?: string;
 }
 
-export type ChatMessageStatus = "pending" | "failed" | "sent" | "delivered";
+// `discarded`: dropped unsent, for a restored friend who never confirmed.
+export type ChatMessageStatus = "pending" | "failed" | "discarded" | "sent" | "delivered";
 
 // one reaction key on a message, already counted by the host. `mine` says whether the reader added it.
 export interface ChatReaction {

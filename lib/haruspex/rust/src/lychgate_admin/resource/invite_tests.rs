@@ -231,7 +231,7 @@ async fn remote_admin_uses_live_app_authority_on_the_authenticated_stream() {
         .any(|row| row["id"] == nancy && row["role"] == "admin"));
     let rows = result(stream.as_ref(), json!({ "kind": "list_requests" })).await;
     assert_eq!(rows[0]["id"], pending.to_string());
-    // a second admin sees only "new" or "also uses another app" (d45).
+    // a second admin sees only "new" or "also uses another app".
     assert_eq!(
         rows[0]["trust"],
         json!({

@@ -124,7 +124,7 @@ pub struct RelayHub {
 }
 
 /// the store policy for a kind held under its registry row alone.
-// assumption (CHAT): the relay policy is shaped for the friend kinds and has no per-kind
+// assumption: the relay policy is shaped for the friend kinds and has no per-kind
 // overrides yet, so a sealed kind is held under its row's caps; the store counts per peer and per
 // target over every kind, so the per-kind counts are the caller's and the store's are lifted.
 pub fn row_policy(policy: &RelayPolicy, row: &RelayKindRow) -> RelayPolicy {

@@ -13,8 +13,9 @@ use crate::{
     identity::PeerKey,
     record::RecordLimits,
     social::{
-        OpaqueSocialRecord, OrderedEntry, OrderedPage, RecordId, SocialLimitName, SocialStore,
-        SocialStoreError, SocialTransaction, UnixMillis, MAX_GROUP_MEMBERS, ORDERED_PAGE_MAX,
+        OpaqueSocialRecord, OrderedCursor, OrderedEntry, OrderedPage, RecordId, SocialLimitName,
+        SocialStore, SocialStoreError, SocialTransaction, UnixMillis, MAX_GROUP_MEMBERS,
+        ORDERED_PAGE_MAX,
     },
 };
 
@@ -170,9 +171,47 @@ pub(super) async fn page_messages(
 ) -> Result<Vec<StoredChatMessage>, PeerError> {
     let mut messages = Vec::new();
     let read = recipient_read(tx, thread).await?;
-    for entry in tx.page_ordered(MESSAGE_KIND, thread, page).await? {
-        let record = read_record(entry, thread)?;
-        messages.push(project_message(tx, record.message, read.as_ref()).await?);
+    let mut cursor = page.clone();
+    loop {
+        let remaining = page.limit().saturating_sub(messages.len());
+        if remaining == 0 {
+            break;
+        }
+        match &mut cursor {
+            OrderedPage::Before { limit, .. } | OrderedPage::After { limit, .. } => {
+                *limit = remaining;
+            }
+        }
+        let batch_limit = cursor.limit();
+        let entries = tx.page_ordered(MESSAGE_KIND, thread, &cursor).await?;
+        if entries.is_empty() {
+            break;
+        }
+        let has_more = entries.len() == batch_limit;
+        let boundary = match &cursor {
+            OrderedPage::Before { .. } => entries.last().expect("non-empty batch"),
+            OrderedPage::After { .. } => entries.first().expect("non-empty batch"),
+        };
+        let next = OrderedCursor {
+            at: boundary.at,
+            id: boundary.id.clone(),
+        };
+        for entry in entries {
+            let record = read_record(entry, thread)?;
+            let message = project_message(tx, record.message, read.as_ref()).await?;
+            if message.content_type == FRIENDSHIP_CONTENT_TYPE && message.deleted.is_some() {
+                // a cleared friendship line is not chat content and should not consume a page slot.
+                continue;
+            }
+            messages.push(message);
+        }
+        if messages.len() == page.limit() || !has_more {
+            break;
+        }
+        match &mut cursor {
+            OrderedPage::Before { cursor, .. } => *cursor = Some(next),
+            OrderedPage::After { cursor, .. } => *cursor = next,
+        }
     }
     Ok(messages)
 }

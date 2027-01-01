@@ -6,8 +6,8 @@ import type { StorageUsage } from "../relays/storage-usage.jsx";
 import type { ShareFailure } from "../../../peer/shares.js";
 import type { LinkedHostedApp } from "../../../peer/schema.js";
 
-/** how the person using the panel relates to an app. */
-export type AppAccess = "admin" | "member" | "pending" | "none";
+/** how the person using the panel relates to an app; `waiting` is a restored joined app its host has not confirmed yet, granting nothing. */
+export type AppAccess = "admin" | "member" | "pending" | "waiting" | "none";
 /** a role on the app's own ladder (`AppView.roles`); haruspex's viewer, member and admin when it names none. */
 export type AppRole = string;
 export type AppKnockDecision = "approve" | "decline" | "ignore";

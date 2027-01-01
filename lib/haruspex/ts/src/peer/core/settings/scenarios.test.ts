@@ -21,8 +21,7 @@ describe("shared settings scenarios", () => {
   });
 });
 
-// knownBug first-request-relay: a first request to a non-friend is never relayed (HUB-VARIETY bug 2).
-it.fails("does not hand off to an opted-out relay even if it is a friend", async () => {
+it("does not hand off to an opted-out relay even if it is a friend", async () => {
   const joinsGarden = parseScenario(JSON.parse(readFileSync(new URL("blocks/nancy-joins-garden-on-rollo.json", dir), "utf8")));
   const world = buildWorld(["nancy", "rollo", "sluggo", "fritzi"], undefined, {
     nancy: joinsGarden.peers?.nancy,

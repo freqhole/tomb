@@ -165,7 +165,7 @@ function PeerConversations(props: TabContext) {
 export const directoryRows = (directory: AppDirectory | undefined, needle = "") => directory?.apps
   .filter(app => app.name.toLowerCase().includes(needle) || app.authority?.toLowerCase().includes(needle))
   .map(app => ({ app: app.name, id: app.id, icon: app.icon, description: app.description, authority: app.authority,
-    access: app.access === "member" || app.access === "pending" ? app.access : undefined })) ?? [];
+    access: app.access === "member" || app.access === "pending" || app.access === "waiting" ? app.access : undefined })) ?? [];
 
 function AppsTab(props: TabContext) {
   const t = useT();

@@ -58,7 +58,8 @@ function extendingExpiry(store: RelayStore): RelayStore {
     ...store,
     put: (item, policy) => store.put(
       { ...item, expiresAt: item.expiresAt + MONTH_MS as typeof item.expiresAt },
-      { ...policy, maxTtlMs: policy.maxTtlMs + MONTH_MS },
+      // the faulty hub ignores its own hold limit too, so the copy outlives the signed deadline.
+      { ...policy, maxTtlMs: Number.MAX_SAFE_INTEGER },
     ),
   };
 }

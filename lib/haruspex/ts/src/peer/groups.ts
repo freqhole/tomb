@@ -36,7 +36,7 @@ export interface PeerGroups {
   create(name: string, options?: GroupCardInput): Promise<GroupResult<string>>;
   rename(groupId: string, name: string): Promise<GroupResult>;
   /** the owner sets or clears (`null`) the group picture; current members fetch it from the owner.
-   * optional only until the ui lane's PeerGroups mocks gain it (GROUPS-2 open point); every peer provides it. */
+   * optional only until the ui lane's PeerGroups mocks gain it; every peer provides it. */
   setAvatar?(groupId: string, picture: string | null): Promise<GroupResult>;
   invite(groupId: string, friend: string): Promise<GroupResult<string>>;
   removeMember(groupId: string, friend: string): Promise<GroupResult>;

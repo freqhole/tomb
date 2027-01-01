@@ -332,7 +332,7 @@ impl Seal {
         self.settle(now, &mut Effects::default());
     }
 
-    /// D48: when each current member of `thread` was first seen in it; a device that left and
+    /// when each current member of `thread` was first seen in it; a device that left and
     /// came back is seen again from now, so it is never sent what was sealed before.
     pub(super) fn track_joined(&mut self, thread: &str, now: u64) {
         let Some(members) = unhex(thread).and_then(|id| self.device.members(&id).ok()) else {

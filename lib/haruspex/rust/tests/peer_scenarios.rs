@@ -22,13 +22,7 @@ async fn new_device_uses_joined_app() {
     ))
     .unwrap();
     let failure = run(&scenario, false).await;
-    assert!(
-        failure.as_deref().is_some_and(
-            |error| error.starts_with("step 23: expected") && error.contains("linked phone")
-        ),
-        "{}: {failure:?}",
-        scenario.name
-    );
+    assert!(failure.is_none(), "{}: {failure:?}", scenario.name,);
     assert_eq!(scenario.judge(failure), None);
 }
 
@@ -122,6 +116,10 @@ async fn shared_peer_scenarios() {
         assert_eq!(stem, name);
         if let Some(reason) = skipped.remove(stem) {
             println!("{stem} | skipped | {reason}");
+            continue;
+        }
+        // `HARUSPEX_SCENARIO=<part of a name>` runs only the matching scenarios.
+        if std::env::var("HARUSPEX_SCENARIO").is_ok_and(|only| !stem.contains(only.as_str())) {
             continue;
         }
         let access = path

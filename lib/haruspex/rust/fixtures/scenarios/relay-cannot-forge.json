@@ -1,6 +1,5 @@
 {
   "name": "relay-cannot-forge",
-  "knownBug": "first-request-relay: a sender learns a person's apps only as a friend, so a first request is not relayed",
   "cast": ["nancy", "sluggo", "rollo"],
   "peers": {
     "nancy": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
@@ -24,6 +23,7 @@
     { "offline": "sluggo" },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
     { "settle": true },
+    { "offline": "nancy" },
     { "online": "sluggo" },
     { "advance": "2m" },
     { "peer": "sluggo", "expect": { "requests": { "incoming": { "$length": 0 } }, "findings": ["friend_proof_invalid"] } }

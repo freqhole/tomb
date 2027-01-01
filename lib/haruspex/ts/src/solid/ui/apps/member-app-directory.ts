@@ -18,7 +18,7 @@ function memberAppRoute(id: string) {
 export const isMemberAppRowId = (id: string): boolean => memberAppRoute(id) !== undefined;
 
 export function createMemberAppDirectory(
-  snapshot: Accessor<Pick<PeerSnapshot, "access" | "friendHostedApps">>,
+  snapshot: Accessor<Pick<PeerSnapshot, "access" | "friendHostedApps" | "waiting">>,
   peer: { apps?: PeerApps; access?: LocalPeer["access"]; inbox?: PeerInbox },
   nameOf: (authority: string) => string | undefined,
   run: (command: () => Promise<PeerResult>) => Promise<boolean>,
@@ -53,7 +53,11 @@ export function createMemberAppDirectory(
     return rows;
   });
   const entries = createMemo(() => {
-    const rows = new Map<string, { app: string; authority: string; title?: string; access: "member" | "pending" }>();
+    const rows = new Map<string, { app: string; authority: string; title?: string | null; access: "member" | "pending" | "waiting" }>();
+    // a restored app waits for its host's confirmation; it is shown only and grants nothing.
+    for (const waiting of snapshot().waiting?.apps ?? []) {
+      rows.set(memberAppRowId(waiting.authority, waiting.app), { ...waiting, access: "waiting" });
+    }
     for (const knock of access()?.knocksOut ?? []) {
       const app = knock.metadata?.app;
       if (knock.status !== "pending" || typeof app !== "string" || knock.scope.kind !== "resource" || knock.scope.resourceId !== app) continue;

@@ -15,7 +15,7 @@ import { createTrace } from "../trace.js";
 import { chooseFriendHubs } from "../profile/relay-hubs.js";
 import { readRelayHubs } from "../profile/schema.js";
 import { createRelay } from "./relay.js";
-import { encodeWire, openSession } from "./session.js";
+import { decodeWire, encodeWire, openSession, RELAY_PULL_FEATURE } from "./session.js";
 
 function attachOutbox(ctx: CoreContext) {
   ctx.outbox = createOutbox({
@@ -23,6 +23,59 @@ function attachOutbox(ctx: CoreContext) {
     changed() {}, failed() {}, attempted() {},
   });
 }
+
+it("overlaps pulls without running more than three at once or dropping configured hubs", async () => {
+  const signer = ed25519Signer(new Uint8Array(32).fill(21));
+  const hubs = [22, 23, 24, 25].map(n => ed25519Signer(new Uint8Array(32).fill(n)).key);
+  const clock = createManualClock();
+  const network = createLoopbackNetwork({ clock });
+  const ctx = new CoreContext({
+    identity: { key: signer.key, card: { displayName: "sender", bio: "" } },
+    store: createPeerCoreStore(signer.key), transport: network.transportFor(signer.key),
+    signer, clock, ids: createSeqIds("pull-overlap"), relay: { store: createMemoryRelayStore() },
+  }, createTrace(clock));
+  attachOutbox(ctx);
+  ctx.relay = createRelay(ctx);
+  ctx.avatars = { advertisement: async () => ({}) } as unknown as typeof ctx.avatars;
+  ctx.reachability = "nobody";
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const arrived: string[] = [];
+  const handlers = hubs.map(hub => network.transportFor(hub).onStream(async (_peer, stream) => {
+    try {
+      for await (const frame of stream.frames()) {
+        const hello = decodeWire(frame);
+        if (hello?.type === "hello" && hello.capabilities.features?.[RELAY_PULL_FEATURE] === 1) {
+          arrived.push(hub);
+          await gate;
+        }
+        return;
+      }
+    } finally {
+      stream.close();
+    }
+  }));
+  try {
+    for (const [index, key] of hubs.entries()) {
+      const app = `app-${index}`;
+      expect(await ctx.inbox.registerApp({
+        app, name: app, kinds: [], version: 1, relay: { key, provides: true },
+      })).toMatchObject({ ok: true });
+    }
+    const refresh = ctx.relay.refresh();
+    try {
+      await vi.waitFor(() => expect(arrived).toHaveLength(3));
+      expect(new Set(arrived)).toEqual(new Set(hubs.slice(0, 3)));
+    } finally {
+      release();
+      await refresh;
+    }
+    expect(new Set(arrived)).toEqual(new Set(hubs));
+  } finally {
+    for (const stop of handlers) stop();
+    ctx.relay.close();
+  }
+});
 
 it("filters shared apps before key deduplication and caps failed attempts at three", async () => {
   const signer = ed25519Signer(new Uint8Array(32).fill(21));
@@ -58,7 +111,7 @@ it("filters shared apps before key deduplication and caps failed attempts at thr
       value: Object.fromEntries(apps.slice(1).map(app => [app, { v: 1 }])),
     }, DEFAULT_RECORD_LIMITS);
     await tx.commit();
-    const item = { kind: "haruspex:friend-request", suite: "none", target, ttlMs: 60_000, payload: new Uint8Array() };
+    const item = { kind: "haruspex:mls", suite: "none", target, ttlMs: 60_000, payload: new Uint8Array() };
     expect(await relay.handOffItem(item)).toEqual([]);
     expect(dial.mock.calls.map(([to]) => to)).toEqual([first, key(35), key(36)]);
     dial.mockClear();
@@ -67,6 +120,10 @@ it("filters shared apps before key deduplication and caps failed attempts at thr
     dial.mockClear();
     expect(await relay.handOffItem({ ...item, target: key(24) })).toEqual([]);
     expect(dial).not.toHaveBeenCalled();
+    // a friend statement goes to every own hub, whatever the target is known to use.
+    await relay.handOffItem({ ...item, kind: "haruspex:friend-request", target: key(24) });
+    expect(dial.mock.calls.map(([to]) => to)).toEqual([first, key(35), key(36)]);
+    dial.mockClear();
     await relay.handOffItem({ ...item, target: signer.key });
     expect(dial.mock.calls.map(([to]) => to)).toEqual([first, key(35), key(36)]);
     dial.mockClear();

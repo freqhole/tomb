@@ -15,7 +15,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 async-trait = { workspace = true }
 getrandom = { workspace = true }
-haruspex = { path = "../../../rust", features = ["augur", "seal"] }
+haruspex = { path = "../../../rust", features = ["augur", "backup", "seal"] }
 iroh = { workspace = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true, features = ["sqlite"] }

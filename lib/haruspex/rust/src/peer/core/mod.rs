@@ -46,7 +46,7 @@ pub use groups::GroupInviteResult;
 pub use outbox::{
     OutboxChangeHook, OutboxChanged, OutboxCounts, OutboxDelivery, OutboxDraft, OutboxError,
     OutboxFailure, OutboxFailureHook, OutboxFilter, OutboxItem, OutboxKind, OutboxPage,
-    OutboxStatus, PeerOutbox,
+    OutboxStatus, PeerOutbox, RetryPhase, RetrySchedule,
 };
 
 use std::{
@@ -90,11 +90,10 @@ pub use apps::{AppError, AppRegistration, PeerApps};
 #[cfg(feature = "backup")]
 pub use backup::{
     open_backup, preview_backup, recover_from_backup, BackupCopies, BackupCopy, BackupCopyChanged,
-    BackupCopyFound, BackupCopyState, BackupDatasetUsage, BackupEnabled, BackupExportSummary,
-    BackupFile, BackupHubUsage, BackupImported, BackupPreview, BackupReason, BackupRestored,
-    BackupState, BackupStatus, BackupUsage, ChatImport, ExportAvatar, OpenedBackup, PeerBackup,
+    BackupCopyFound, BackupCopyState, BackupExportSummary, BackupFile, BackupImported,
+    BackupPreview, BackupReason, ChatImport, ExportAvatar, OpenedBackup, PeerBackup,
     PeerBackupError, PrfUnavailable, Recovered, RecoveryCodeState, RecoveryCodeStatus,
-    RestoreRefusal, RestoreRefused,
+    RestoreRefusal, RestoreRefused, WaitingPeople,
 };
 #[cfg(feature = "test-utils")]
 pub(crate) use chat::chat_id;
@@ -187,6 +186,9 @@ pub struct PeerOptions {
     /// the app's limits over the defaults, built with `SocialLimits::resolve` so each value is
     /// kept within its policy floor and ceiling. the effective limits are in `snapshot.limits`.
     pub limits: SocialLimits,
+    /// when outbox items are tried again, unless a kind sets its own; a relay hub retries held
+    /// friend statements on it too. defaults to the outbox's standard schedule.
+    pub retry: RetrySchedule,
     /// the seal and carrier chat sends through; without one, chat answers `unavailable`.
     pub chat: Option<PeerChatOptions>,
     pub app_extensions: Option<Arc<dyn AppExtensions>>,
@@ -258,6 +260,7 @@ impl PeerOptions {
             notify_policy: None,
             on_outbox_failure: None,
             limits: SocialLimits::default(),
+            retry: RetrySchedule::default(),
             chat: None,
             app_extensions: None,
             unlisted_apps: crate::social::UnlistedAppPolicy::Prompt,
@@ -341,6 +344,10 @@ pub struct PeerSnapshot {
     pub knocks_in: Vec<crate::knock::KnockRecord>,
     pub knocks_out: Vec<crate::knock::KnockRecord>,
     pub joined_apps: Vec<JoinedApp>,
+    /// restored friends and joined apps still waiting for their own confirmation; they
+    /// are not friends or joined apps and grant nothing.
+    #[cfg(feature = "backup")]
+    pub waiting: WaitingPeople,
     pub online: HashSet<PeerKey>,
     pub avatars: HashMap<PeerKey, AvatarView>,
     /// the pictures of owned and joined groups by hash.
@@ -400,6 +407,8 @@ pub(super) struct Context {
     outbox: outbox::Outbox,
     inbox_events: notifications::Events,
     relay_pushes: Mutex<HashSet<PeerKey>>,
+    /// the hub's delivery retry: whether a pass is running, and when the last one began.
+    hub_retry: Mutex<(bool, Option<i64>)>,
     /// relays that refused a kind for good this run: (relay, kind).
     relay_refused: Mutex<HashSet<(PeerKey, String)>>,
     relay_watch: Mutex<Option<Cancel>>,
@@ -499,6 +508,9 @@ impl PeerCore {
         {
             return Err(PeerError::Invalid("invalid hosted relay apps"));
         }
+        if !options.retry.valid() {
+            return Err(PeerError::Invalid("invalid retry schedule"));
+        }
         let runtime = Handle::try_current()
             .map_err(|_| PeerError::Invalid("peer requires a Tokio runtime"))?;
         let reachability = options.reachability;
@@ -540,6 +552,7 @@ impl PeerCore {
                 ),
             ]),
             relay_pushes: Mutex::default(),
+            hub_retry: Mutex::default(),
             relay_refused: Mutex::default(),
             relay_watch: Mutex::default(),
             avatar_exchanges: Mutex::default(),
@@ -731,6 +744,8 @@ impl PeerCore {
             knocks_in,
             knocks_out,
             joined_apps: self.joined_apps().await?,
+            #[cfg(feature = "backup")]
+            waiting: self.inner.waiting_people().await?,
             online: state.presence.online(),
             #[cfg(feature = "test-utils")]
             presence_transitions: state.presence.transitions.clone(),
@@ -793,6 +808,24 @@ impl Drop for PeerCore {
     fn drop(&mut self) {
         self.inner.stop_network();
         self.inner.tasks.lock().unwrap().abort_all();
+    }
+}
+
+/// closes a dialled stream when dropped: an exchange cancelled mid-way (an outbox attempt
+/// stopped because its item settled another way) must not leave the other side waiting.
+pub(super) struct ClosingStream(pub(super) Box<dyn super::Stream>);
+
+impl Drop for ClosingStream {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+impl std::ops::Deref for ClosingStream {
+    type Target = dyn super::Stream;
+
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref()
     }
 }
 

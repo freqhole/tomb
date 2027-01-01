@@ -10,6 +10,8 @@ mod tests;
 pub(in crate::peer::core) use storage::ignored_since;
 pub(crate) use storage::write_chat_read;
 pub(crate) use storage::write_ignored_identity;
+#[cfg(feature = "backup")]
+pub(crate) use storage::{backup_maintenance, write_backup_maintenance};
 
 use std::{
     collections::HashSet,
@@ -304,6 +306,27 @@ impl Context {
                         Ok(rows) if rows.is_empty() => {}
                         Ok(rows) => ctx.push_sync(rows).await,
                         Err(error) => ctx.finding("sync_failed", error),
+                    }
+                }
+            },
+            &self.runtime,
+        );
+    }
+
+    /// runs a full session with every sibling once the caller's locks are released, so device
+    /// operations travel with the records that depend on them (a recovery code's armed key
+    /// before the shared backup record naming it).
+    #[cfg(feature = "backup")]
+    pub(in crate::peer::core) fn queue_refresh(&self) {
+        if self.sync_options().is_none() {
+            return;
+        }
+        let weak = self.weak.clone();
+        self.tasks.lock().unwrap().spawn_on(
+            async move {
+                if let Some(ctx) = weak.upgrade() {
+                    if let Err(error) = ctx.refresh_sync().await {
+                        ctx.finding("sync_failed", error);
                     }
                 }
             },

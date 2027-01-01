@@ -101,7 +101,7 @@ export async function send(ctx: CoreContext, to: PeerKey, body: WireBody, explic
     }
     return "direct";
   }
-  return binding !== undefined && proof !== undefined && await ctx.relay.handOff(binding, proof) ? "relayed" : "failed";
+  return binding !== undefined && proof !== undefined && await ctx.relay.handOff(binding, proof.authority) ? "relayed" : "failed";
 }
 
 const encoder = new TextEncoder();
@@ -128,6 +128,7 @@ export async function sendAppData(ctx: CoreContext, app: string, to: PeerKey, bo
     const stream = await dialDevice(ctx, to, device).catch(() => undefined);
     if (stream === undefined) continue;
     try {
+      await ctx.deviceExchange?.announce(to, device, stream);
       await stream.send(frame);
       delivered = true;
     } catch {

@@ -100,6 +100,7 @@ const SOCIAL_KINDS: &[(&str, StorageKind)] = &[
     ("relay_prepared", StorageKind::Relay),
     ("peer_outbox", StorageKind::Relay),
     ("backup_state", StorageKind::Backup),
+    ("restore_people", StorageKind::Backup),
 ];
 
 const ORDER: [StorageKind; 6] = [

@@ -94,24 +94,19 @@ impl BridgeBootstrapState {
 }
 
 #[cfg(feature = "backup")]
-pub(crate) use models::{BridgeBackupCopyFound, BridgeBackupFile, BridgeBackupRestored};
+pub(crate) use models::{BridgeBackupCopyFound, BridgeBackupFile};
 
 #[cfg(feature = "backup")]
 mod models {
-    use std::collections::HashMap;
-
     use serde::Serialize;
-    use serde_json::Value;
     use zod_gen::ZodGenerator;
     use zod_gen_derive::ZodSchema;
 
     use crate::backup::BackupScope;
     use crate::peer::{
         BackupCopies, BackupCopy, BackupCopyChanged, BackupCopyFound, BackupCopyState,
-        BackupDatasetUsage, BackupEnabled, BackupExportSummary, BackupFile, BackupHubUsage,
-        BackupImported, BackupPreview, BackupReason, BackupRestored, BackupState, BackupStatus,
-        BackupUsage, ExportAvatar, PrfUnavailable, RecoveryCodeState, RecoveryCodeStatus,
-        RestoreRefusal,
+        BackupExportSummary, BackupFile, BackupImported, BackupPreview, BackupReason, ExportAvatar,
+        PrfUnavailable, RecoveryCodeState, RecoveryCodeStatus, RestoreRefusal,
     };
 
     /// a copy found with a recovery code: the sealed file as unpadded base64url text, as
@@ -127,32 +122,6 @@ mod models {
             Self {
                 file: crate::identity::signing::base64url_encode(&found.bytes),
                 hub: found.hub,
-            }
-        }
-    }
-
-    /// an opened bundle; `BackupRestored` counts friends in `usize` and keeps datasets in a
-    /// `BTreeMap`, neither of which has a zod schema. `serde_json` maps are sorted, so the
-    /// dataset keys keep their order.
-    #[derive(Serialize, ZodSchema)]
-    pub(crate) struct BridgeBackupRestored {
-        #[serde(rename = "identityId")]
-        identity_id: String,
-        #[serde(rename = "createdAt")]
-        created_at: u64,
-        generation: u64,
-        friends: u64,
-        datasets: HashMap<String, Value>,
-    }
-
-    impl From<BackupRestored> for BridgeBackupRestored {
-        fn from(restored: BackupRestored) -> Self {
-            Self {
-                identity_id: restored.identity_id,
-                created_at: restored.created_at,
-                generation: restored.generation,
-                friends: restored.friends as u64,
-                datasets: restored.datasets.into_iter().collect(),
             }
         }
     }
@@ -183,13 +152,6 @@ mod models {
     pub(super) fn register_types(generator: &mut ZodGenerator) {
         generator.add_schema::<PrfUnavailable>("PrfUnavailable");
         generator.add_schema::<BackupReason>("BackupReason");
-        generator.add_schema::<BackupState>("BackupState");
-        generator.add_schema::<BackupStatus>("BackupStatus");
-        generator.add_schema::<BackupEnabled>("BackupEnabled");
-        generator.add_schema::<BackupDatasetUsage>("BackupDatasetUsage");
-        generator.add_schema::<BackupHubUsage>("BackupHubUsage");
-        generator.add_schema::<BackupUsage>("BackupUsage");
-        generator.add_schema::<BridgeBackupRestored>("BridgeBackupRestored");
         generator.add_schema::<BackupScope>("BackupScope");
         generator.add_schema::<ExportAvatar>("ExportAvatar");
         generator.add_schema::<BackupExportSummary>("BackupExportSummary");
@@ -211,102 +173,16 @@ mod models {
         use serde_json::json;
 
         use super::*;
-        use crate::identity::PeerKey;
 
         #[test]
-        fn backup_bodies_keep_their_json() {
-            let hub = PeerKey::parse(&format!("ed25519-v1:{}", "ab".repeat(32))).unwrap();
-            let status = BackupStatus {
-                state: BackupState::OptedOut,
-                hub: Some(hub.clone()),
-                last_ok_at: Some(5),
-                seq: 2,
-                generation: 3,
-                pending: true,
-                reason: Some(BackupReason::PrfUnavailable {
+        fn backup_reasons_keep_their_json() {
+            assert_eq!(
+                serde_json::to_value(BackupReason::PrfUnavailable {
                     reason: PrfUnavailable::CeremonyDenied,
-                }),
-            };
-            assert_eq!(
-                serde_json::to_value(&status).unwrap(),
-                json!({
-                    "state": "opted_out", "hub": hub, "lastOkAt": 5, "seq": 2, "generation": 3,
-                    "pending": true, "reason": { "code": "prf_unavailable", "reason": "ceremony_denied" },
                 })
-            );
-            let enabled = BackupEnabled {
-                recovery_code: None,
-                status: BackupStatus {
-                    state: BackupState::NoHub,
-                    hub: None,
-                    last_ok_at: None,
-                    reason: Some(BackupReason::NoHub),
-                    ..status
-                },
-            };
-            assert_eq!(
-                serde_json::to_value(&enabled).unwrap(),
-                json!({ "recoveryCode": null, "status": {
-                    "state": "no_hub", "hub": null, "lastOkAt": null, "seq": 2, "generation": 3,
-                    "pending": true, "reason": { "code": "no_hub" },
-                } })
-            );
-            let usage = BackupUsage {
-                hubs: vec![
-                    BackupHubUsage {
-                        hub: hub.clone(),
-                        used: 10,
-                        allowed: Some(20),
-                        bundle_cap: Some(30),
-                        datasets: vec![BackupDatasetUsage {
-                            name: "profile".into(),
-                            bytes: 4,
-                        }],
-                    },
-                    BackupHubUsage {
-                        hub: hub.clone(),
-                        used: 0,
-                        allowed: None,
-                        bundle_cap: None,
-                        datasets: vec![],
-                    },
-                ],
-            };
-            assert_eq!(
-                serde_json::to_value(&usage).unwrap(),
-                json!({ "hubs": [
-                    { "hub": hub, "used": 10, "allowed": 20, "bundleCap": 30,
-                      "datasets": [{ "name": "profile", "bytes": 4 }] },
-                    { "hub": hub, "used": 0, "datasets": [] },
-                ] })
-            );
-            let restored = BackupRestored {
-                identity_id: "id".into(),
-                created_at: 9,
-                generation: 1,
-                friends: 2,
-                datasets: [
-                    ("b".to_string(), json!(1)),
-                    ("a".to_string(), json!({ "x": [] })),
-                ]
-                .into_iter()
-                .collect(),
-            };
-            assert_eq!(
-                serde_json::to_string(
-                    &serde_json::to_value(BridgeBackupRestored::from(restored.clone())).unwrap()
-                )
                 .unwrap(),
-                serde_json::to_string(&serde_json::to_value(&restored).unwrap()).unwrap(),
+                json!({ "code": "prf_unavailable", "reason": "ceremony_denied" })
             );
-            for (state, name) in [
-                (BackupState::Off, "off"),
-                (BackupState::On, "on"),
-                (BackupState::OptedOut, "opted_out"),
-                (BackupState::NoHub, "no_hub"),
-            ] {
-                assert_eq!(serde_json::to_value(state).unwrap(), json!(name));
-            }
             for reason in [
                 BackupReason::BackupNotFound,
                 BackupReason::BundleInvalid,

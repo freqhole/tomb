@@ -69,7 +69,7 @@ impl Default for TicketPolicy {
     fn default() -> Self {
         Self {
             suites: vec!["mls-pq-1".into(), "mls-1".into()],
-            // D50: one normal ticket per suite and friend device, refilled once it is used
+            // one normal ticket per suite and friend device, refilled once it is used
             per_suite: 1,
             last_resort: 1,
             refill_below: 1,
@@ -166,7 +166,7 @@ impl Default for SealOptions {
 #[serde(tag = "type", content = "id", rename_all = "snake_case")]
 pub enum Audience {
     Person(IdentityKey),
-    /// a group thread (CHAT-2); refused here.
+    /// a group thread; refused here.
     Group(String),
 }
 
@@ -271,7 +271,7 @@ pub struct TicketBundle {
     #[serde(default)]
     pub key_statements: Vec<serde_json::Value>,
     /// R5: threads (hex) this device lost and asks to be added to again with these tickets.
-    /// assumption (CHAT): pending CHAT-ORDER (HP-1); the field is this card's (HP-7).
+    /// assumption: pending a decision on chat ordering (HP-1); the field itself is new here (HP-7).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resync: Vec<String>,
 }
@@ -412,13 +412,13 @@ pub struct SealView {
     pub gated: usize,
     /// this device's commits not merged yet (R4).
     pub intents: usize,
-    /// retained for the peer-core API until its coordinated ORDER-5 update.
+    /// retained for the peer-core API until its coordinated ordering update.
     pub held_commits: usize,
 }
 
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
-/// base64url without padding. assumption (CHAT): a copy of the crate's identity helper, because
+/// base64url without padding. assumption: a copy of the crate's identity helper, because
 /// this module compiles alone in `seal-wasm` and may not reach the rest of the crate.
 pub(crate) fn base64url_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);

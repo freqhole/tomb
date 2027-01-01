@@ -73,7 +73,6 @@ use super::{
 pub(super) use backlog::expire;
 #[cfg(feature = "world")]
 pub(crate) use content::id as chat_id;
-#[cfg(any(test, feature = "world"))]
 pub(crate) use content::pair_thread;
 pub use history::{ChatReaction, ChatReply, ChatReplyState, ChatSendInput};
 pub(super) use receive::receive;
@@ -91,6 +90,8 @@ pub use seal::ManagedSeal;
 pub(super) use seal::{unframe, wire_item};
 #[cfg(feature = "seal")]
 pub(super) use send::carry_all;
+#[cfg(feature = "backup")]
+pub(super) use send::discard_queued;
 pub(super) use send::{watch, ChatOutbox, CHAT_OUTBOX};
 
 pub const CHAT_CONTENT_TYPE: &str = "haruspex:chat";
@@ -115,6 +116,9 @@ pub enum ChatMessageStatus {
     Read,
     #[serde(rename = "failed")]
     Failed,
+    /// queued for a restored friend who dropped before confirming; never sent.
+    #[serde(rename = "discarded")]
+    Discarded,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ZodSchema)]
@@ -602,7 +606,7 @@ impl PeerChat<'_> {
     /// the thread with this friend, made if there is none; `unavailable` without a seal.
     pub async fn open(&self, friend: &PeerKey) -> Result<String, ChatError> {
         let ctx = self.0;
-        friend_check(ctx, friend).await?;
+        friend_or_waiting(ctx, friend).await?;
         if ctx.options.chat.is_none() {
             return Err(ChatError::unavailable());
         }
@@ -661,6 +665,20 @@ async fn friend_check(ctx: &Context, friend: &PeerKey) -> Result<(), ChatError> 
             ChatErrorCode::NotAFriend,
             "chat opens only with a friend",
         )),
+    }
+}
+
+/// `friend_check`, also admitting a restored friend still waiting to confirm, whose chat only queues.
+async fn friend_or_waiting(ctx: &Context, friend: &PeerKey) -> Result<(), ChatError> {
+    match friend_check(ctx, friend).await {
+        Err(error) if error.code == ChatErrorCode::NotAFriend => {
+            if send::waiting_friend(ctx, friend).await? {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        }
+        result => result,
     }
 }
 
@@ -763,7 +781,7 @@ async fn mutate(
     if content::pair_thread(ctx.key(), &friend)? != thread {
         return Err(ChatError::not_found());
     }
-    friend_check(ctx, &friend).await?;
+    friend_or_waiting(ctx, &friend).await?;
 
     let existing = in_tx!(ctx, |tx| records::find_record(tx, thread, message).await)?
         .ok_or_else(|| ChatError::new(ChatErrorCode::NotFound, "no such chat message"))?;

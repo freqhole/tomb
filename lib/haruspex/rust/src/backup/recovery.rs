@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::bundle::{open, seal, suite, tuple, AES_GCM};
-use super::{BackupError, BackupRng, BundleInvalid, RecoveryCode, Unlock};
+use super::{BackupError, BackupRng, BundleInvalid, RecoveryCode};
 use crate::identity::foundation::{KeyScheme, SuiteRef};
 use crate::identity::signing::{base64url_decode, base64url_encode};
 use crate::identity::{Ed25519Signer, PeerKey};
@@ -125,7 +125,7 @@ pub fn arm_backup_key(
             },
         },
         wrap_key: code.wrap_key(),
-        locator: Unlock::RecoveryCode(code.clone()).locator(),
+        locator: code.locator(),
         hubs,
     };
     Ok(ArmedBackupKey {

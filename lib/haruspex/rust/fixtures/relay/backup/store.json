@@ -1,5 +1,5 @@
 {
-  "about": "write-key slots held under a hub class (plan 3.14, contract 2.5), read by the rust and ts conformance suites with the grammar of ../v2/store.json. a case with `hub` (a RelayHubPolicy, camelCase, missing fields at their defaults) holds the haruspex:backup row under the class named by `class`, or the row alone when `class` is absent: the class's bytes cap everything one handing peer has held, its retention caps an item's life, and the hub's floor spaces two replacements of one bound slot. the key and seq checks come before the floor.",
+  "about": "write-key slots held under a hub class (contract 2.5), read by the rust and ts conformance suites with the grammar of ../v2/store.json. a case with `hub` (a RelayHubPolicy, camelCase, missing fields at their defaults) holds the haruspex:backup row under the class named by `class`, or the row alone when `class` is absent: the class's bytes cap everything one handing peer has held, its retention caps an item's life, and the hub's floor spaces two replacements of one bound slot. the key and seq checks come before the floor.",
   "peers": {
     "carol": "ed25519-v1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "p1": "ed25519-v1:1111111111111111111111111111111111111111111111111111111111111111",

@@ -1,6 +1,5 @@
 {
   "name": "two-apps-two-hubs-request-reaches-each-friend",
-  "knownBug": "first-request-relay: a sender learns a person's apps only as a friend, so a first request is not relayed",
   "cast": ["nancy", "rollo", "irma", "fritzi", "oona"],
   "use": ["nancy-joins-garden-on-rollo", "nancy-joins-orchard-on-irma"],
   "peers": {
@@ -17,10 +16,11 @@
     { "settle": true },
     { "offline": "fritzi" },
     { "offline": "oona" },
+    { "advance": "1m" },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "fritzi" } },
     { "peer": "nancy", "do": "addFriend", "args": { "to": "oona" } },
     { "settle": true },
-    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "orchard", "target": "fritzi" }, { "app": "garden", "target": "oona" }] } },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "garden", "target": "fritzi" }, { "app": "orchard", "target": "fritzi" }, { "app": "garden", "target": "oona" }, { "app": "orchard", "target": "oona" }] } },
     { "offline": "nancy" },
     { "online": "fritzi" },
     { "online": "oona" },

@@ -55,11 +55,13 @@ export function PeerChatThread(props: PeerChatBinding & {
   const seal = () => props.snapshot.chat.sealed.find(entry => entry.peer === other()?.id);
   const group = () => !!props.thread && props.thread.members.length !== 1;
   const isFriend = () => props.snapshot.friends.groups.some(section => section.friends.some(friend => friend.person.id === other()?.id));
+  // a restored friend still waiting to confirm: the chat opens and queues, nothing leaves until they do.
+  const waitingFriend = () => !isFriend() && !!props.snapshot.waiting?.friends.some(person => person.id === other()?.id);
   // older bridges do not project seal status. opening a direct thread is their fail-closed capability check.
   const [remoteOpen] = createResource(() => {
     const person = key();
     return props.snapshot.chat.sealStatus === "ready" && !props.peer.key && !seal() && !group()
-      && isFriend() && person.ok && person.peer_key;
+      && (isFriend() || waitingFriend()) && person.ok && person.peer_key;
   }, async person => {
     try {
       log.debug("open-stage", "opening chat");
@@ -98,6 +100,10 @@ export function PeerChatThread(props: PeerChatBinding & {
     if (refused() || props.snapshot.chat.sealStatus === "unavailable") return "unavailable";
     if (props.snapshot.chat.sealStatus === "loading") return "checking";
     if (group() || !other()) return "group-unavailable";
+    if (waitingFriend() && key().ok) {
+      if (props.peer.key || remoteOpen()?.ok) return "confirming";
+      return remoteOpen.loading ? "checking" : "unavailable";
+    }
     if (!isFriend() || !key().ok) return "not-friends";
     const current = seal();
     if (!props.peer.key && !current) {

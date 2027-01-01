@@ -6,6 +6,25 @@ import type { LoopbackNetwork } from "./types.js";
 
 type Handler = Parameters<Transport["onStream"]>[0];
 
+/** how long one settle may take; passing scenarios settle in well under a second, so reaching this means a handler waits for a reply that never comes. */
+export const SETTLE_LIMIT_MS = 20_000;
+
+// captured at load so tests that fake timers later still measure real time.
+const { setTimeout: wallTimeout, clearTimeout: clearWallTimeout } = globalThis;
+
+/** rejects with `describe()` once `limitMs` of wall time passed before `work` did. */
+export async function withinWallTime<T>(limitMs: number, work: Promise<T>, describe: () => string): Promise<T> {
+  let timer: ReturnType<typeof wallTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = wallTimeout(() => reject(new Error(describe())), limitMs);
+  });
+  try {
+    return await Promise.race([work, expired]);
+  } finally {
+    clearWallTimeout(timer);
+  }
+}
+
 function inbox() {
   const queued: Uint8Array[] = [];
   let closed = false;
@@ -167,21 +186,27 @@ export function createLoopbackNetwork(_options: { clock: Clock }): LoopbackNetwo
       };
     },
     async settle() {
-      // readers that wait for end of stream must finish or be closed before settling.
-      for (let idle = 0; idle < 4;) {
-        const previous = activity;
-        if (pending.size) {
-          await Promise.all(pending);
-          idle = 0;
-        } else {
-          await Promise.resolve();
-          idle = activity === previous ? idle + 1 : 0;
-        }
-      }
-
-      const failures = errors.splice(0);
-      if (failures.length === 1) throw failures[0];
-      if (failures.length > 1) throw new AggregateError(failures, "loopback stream handlers failed");
+      await withinWallTime(SETTLE_LIMIT_MS, settleTasks(), () =>
+        `loopback settle exceeded ${SETTLE_LIMIT_MS}ms; ${pending.size} handler tasks unfinished`);
     },
+    pendingHandlers: () => pending.size,
   };
+
+  async function settleTasks(): Promise<void> {
+    // readers that wait for end of stream must finish or be closed before settling.
+    for (let idle = 0; idle < 4;) {
+      const previous = activity;
+      if (pending.size) {
+        await Promise.all(pending);
+        idle = 0;
+      } else {
+        await Promise.resolve();
+        idle = activity === previous ? idle + 1 : 0;
+      }
+    }
+
+    const failures = errors.splice(0);
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) throw new AggregateError(failures, "loopback stream handlers failed");
+  }
 }

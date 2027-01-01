@@ -14,7 +14,7 @@ use zeroize::{Zeroize, Zeroizing};
 const VERSION: u8 = 2;
 pub(super) const MAX_SENT_PER_THREAD: usize = 64;
 pub(super) const MAX_SENT_BYTES_PER_THREAD: usize = 256 * 1024;
-/// item ids remembered for dedupe (D13).
+/// item ids remembered for dedupe.
 pub(super) const SEEN_RING: usize = 4096;
 /// hashes of others' tickets already used, so a resent bundle cannot bring one back.
 pub(super) const USED_RING: usize = 1024;
@@ -29,14 +29,14 @@ pub(super) const MAX_ORPHAN_BYTES: usize = 8 * 1024 * 1024;
 /// `SealOptions::max_state_bytes` (`worst_case_state_fits_the_cap`).
 pub(super) const MAX_ISSUED_DEVICES: usize = 256;
 /// hashes of this device's normal tickets that were used, expired or dropped, with the device
-/// each was issued to: a welcome naming one can still be traced to that device (D49).
+/// each was issued to: a welcome naming one can still be traced to that device.
 pub(super) const SPENT_RING: usize = 1024;
 /// R5 asks of this device: kept at most a week, at most this many, and at most
-/// `MAX_RESYNC_PER_FRIEND` traced to one identity (D49).
+/// `MAX_RESYNC_PER_FRIEND` traced to one identity.
 pub(super) const RESYNC_TTL_MS: u64 = 7 * DAY_MS;
 pub(super) const MAX_RESYNC: usize = 64;
 pub(super) const MAX_RESYNC_PER_FRIEND: usize = 8;
-/// a device is added again to one thread at most this many times a day (D48).
+/// a device is added again to one thread at most this many times a day.
 pub(super) const MAX_READDS_PER_DAY: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +98,7 @@ pub(super) struct ThreadBook {
     /// the current state id and the retained ancestors, oldest first.
     #[serde(default)]
     pub lineage: Vec<String>,
-    /// removed from it, or the friend has no devices left (plan 2.5), or lost (R5).
+    /// removed from it, or the friend has no devices left, or lost (R5).
     pub archived: bool,
     /// R1: when this device first saw each identity's devices in the thread differ from the
     /// device log; the ranks count from here.
@@ -107,11 +107,11 @@ pub(super) struct ThreadBook {
     /// R5: devices that asked to be added again, and when this device first saw the ask.
     #[serde(default)]
     pub readd: BTreeMap<DeviceKey, u64>,
-    /// D48: when this device first saw each member in the thread (since its last add); a device
+    /// when this device first saw each member in the thread (since its last add); a device
     /// added again is sent only what was sealed from then on.
     #[serde(default)]
     pub joined: BTreeMap<DeviceKey, u64>,
-    /// D48: when this device added each device again, within the last day.
+    /// when this device added each device again, within the last day (for the daily re-add limit).
     #[serde(default)]
     pub readds: BTreeMap<DeviceKey, Vec<u64>>,
     /// when the thread first needed a re-key to the current suite (R1 ranks count from here).
@@ -335,7 +335,7 @@ pub(super) struct SentMessage {
     pub at: u64,
     /// the time the readers it was last sealed for had all joined `thread`; `at` when absent. an
     /// R8 re-seal in the same thread keeps it, a move that reached every member takes the newest
-    /// join there. D48: a re-added device gets it again only when this is at or after it joined.
+    /// join there. a re-added device gets it again only when this is at or after it joined.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealed_at: Option<u64>,
 }
@@ -421,7 +421,7 @@ impl Book {
         Ok((book, mls))
     }
 
-    /// R5 with D49: asks to be added to `thread` again, counted against `by`. an ask already
+    /// R5: asks to be added to `thread` again, counted against `by`. an ask already
     /// there keeps its time (a flood cannot keep it alive); past the caps the oldest of `by`, then
     /// the oldest of all, is dropped.
     pub fn ask_resync(&mut self, thread: &str, by: &str, now: u64) {
@@ -571,7 +571,7 @@ mod tests {
         );
     }
 
-    /// D50: the most state this device keeps for others, at the default policy: every device
+    /// the most state this device keeps for others, at the default policy: every device
     /// slot issued twice over (live tickets and the expired ones in their grace, which the cap
     /// evicts), the spent ring full, the orphans at `MAX_ORPHAN_BYTES` and the resync list full.
     /// slow (about four minutes in a debug build): `cargo test ... worst_case -- --ignored`.

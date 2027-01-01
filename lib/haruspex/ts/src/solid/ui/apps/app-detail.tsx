@@ -169,6 +169,9 @@ export function AppDetail(props: AppDetailProps) {
         <Match when={props.app.access === "pending" && props.app.authority}>
           <p class="hx-app-detail__status" role="status">{t("access-knock-pending")}</p>
         </Match>
+        <Match when={props.app.access === "waiting"}>
+          <p class="hx-app-detail__status" role="status">{t("apps-access-waiting")}</p>
+        </Match>
         <Match when={props.actions?.onKnock}>{knock => (
           <AccessRequest resource={props.app.name} name={props.username ?? ""} status={knockStatus()}
             onSubmit={(username, message) => knock()(props.app.id, { username, message, ...props.app.relay ? { useRelay: knockRelay() } : {} })}>

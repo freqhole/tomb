@@ -16,7 +16,7 @@ use super::{
 
 impl PeerAccess<'_> {
     /// whether `device` is one of the authority's own devices; only those see the full trust
-    /// of an app request (d45).
+    /// of an app request.
     pub(crate) async fn own_admin_device(&self, device: &PeerKey) -> Result<bool, AdminError> {
         let ctx = self.0;
         if device == ctx.options.signer.key() || device == ctx.key() {
@@ -126,6 +126,9 @@ impl PeerCore {
                 {
                     return None;
                 }
+                let state = ctx.state.lock().await;
+                ctx.announce_devices(&state, authority, stream.as_ref()).await.ok()?;
+                drop(state);
                 stream.send(request).await.ok()?;
                 let bytes = stream.next_frame().await.ok()??;
                 if !ctx.budget_frame(authority, &bytes).await {

@@ -21,7 +21,7 @@ use super::super::{
     frame::{decode_wire as decode, encode as encode_frame, WireMessage},
     outbox::{OutboxDelivery, OutboxDraft, OutboxHandler, OutboxItem},
     timers::Timer,
-    Context, PeerCore, PeerError,
+    Context, PeerCore, PeerError, PeerKey,
 };
 use super::{candidates, encode, encode_base64url, peer_scope, relay_options, MAX_RELAYS};
 
@@ -92,7 +92,8 @@ fn unusable(reason: Option<RelayAckReason>) -> bool {
 }
 
 /// hands `item` to up to [`MAX_RELAYS`] relays; returns the apps whose relay stored it (or held
-/// it already), each once, in the order they acked.
+/// it already), each once, in the order they acked; an empty name for the hub that delivered
+/// the request an answer is for.
 pub(in crate::peer::core) async fn hand_off_item(
     ctx: &Context,
     item: &PreparedItem,
@@ -109,17 +110,46 @@ pub(in crate::peer::core) async fn hand_off_item(
         .read(peer_scope(ctx, stored.peers.iter().chain(target)))
         .await?;
     let refused = ctx.relay_refused.lock().unwrap().clone();
-    let relays = candidates(ctx, &item.target, item.app.as_deref())
-        .await?
+    let own_hubs = matches!(
+        item.kind.as_str(),
+        "haruspex:friend-request" | "haruspex:friend-outcome"
+    );
+    let mut relays: Vec<(Option<String>, PeerKey)> =
+        candidates(ctx, &item.target, item.app.as_deref(), own_hubs)
+            .await?
+            .into_iter()
+            .map(|(app, relay)| (Some(app), relay))
+            .collect();
+    // an answer also goes back to the hub that delivered its request, which holds it for a
+    // requester with a role there whether or not this peer has one.
+    if item.kind == "haruspex:friend-outcome" {
+        let via = target.and_then(|target| {
+            snapshot
+                .pending_requests
+                .iter()
+                .filter(|request| {
+                    request.envelope.deleted_at.is_none() && &request.body.from.key == target
+                })
+                .filter_map(|request| request.body.relayed_by.clone())
+                .next_back()
+        });
+        if let Some(via) =
+            via.filter(|via| via != ctx.key() && !relays.iter().any(|(_, relay)| relay == via))
+        {
+            relays.push((None, via));
+        }
+    }
+    let relays = relays
         .into_iter()
         .filter(|(_, peer)| !refused.contains(&(peer.clone(), item.kind.clone())));
     let expected_id = item.id();
     let mut accepted: Vec<String> = Vec::new();
     for (app, relay) in relays.take(MAX_RELAYS) {
         let item = PreparedItem {
-            app: Some(app.clone()),
+            app: app.clone(),
             ..item.clone()
         };
+        let app = app.unwrap_or_default();
         let avatar = if matches!(
             stored.reachability.unwrap_or(ctx.options.reachability),
             Reachability::Nobody
@@ -129,7 +159,7 @@ pub(in crate::peer::core) async fn hand_off_item(
             ctx.offered_avatar(&relay, &snapshot).await?
         };
         let (device, stream) = match ctx.dial_identity_device(&relay).await {
-            Ok(stream) => stream,
+            Ok((device, stream)) => (device, super::super::ClosingStream(stream)),
             Err(PeerError::Dial(_)) => continue,
             Err(error) => return Err(error),
         };
@@ -296,7 +326,7 @@ async fn enqueue(ctx: &Arc<Context>, item: PreparedItem) -> Result<OutboxItem, P
         payload: encode_base64url(&item.payload),
         proof: item.proof,
     };
-    // assumption (CHAT): a locator names no peer, so its outbox row is filed under this peer.
+    // assumption: a locator names no peer, so its outbox row is filed under this peer.
     let target = match &item.target {
         RelayTarget::Peer(peer) => peer.clone(),
         _ => ctx.key().clone(),

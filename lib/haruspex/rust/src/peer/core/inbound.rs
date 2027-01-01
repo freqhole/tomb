@@ -5,6 +5,7 @@ use crate::{
     protocol::{
         kinds::{
             admin::{self, AdminMessage, AdminResult},
+            app_membership::MembershipMessage,
             avatar::AvatarMessage,
         },
         negotiate, CoreMessage, RelayMessage, GROUPS_FEATURE, INBOX_FEATURE, INBOX_VERSION,
@@ -28,18 +29,25 @@ use super::{
 };
 use crate::peer::Stream;
 
+const INCOMING_IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(180);
+
 #[derive(Default)]
 struct Session {
     relay_agreed: bool,
     relay_app_info: bool,
     /// the dedicated exchange that puts or pulls sealed admission copies.
     relay_admission: bool,
+    /// a relay hub dialled to deliver held first friend requests and answers.
+    relay_deliver: bool,
     avatar_agreed: bool,
     groups_agreed: bool,
     inbox_agreed: bool,
     /// both sides advertised the ticket exchange; sealed items may come direct.
     sealed_agreed: bool,
     started: bool,
+    /// signed history an unknown device opened with to claim its person for a relay pull.
+    /// held for this session only and checked at the pull; never stored.
+    carried: Option<(PeerKey, Vec<crate::devices::DeviceOp>)>,
 }
 
 /// a hello that opens the dedicated admission exchange with a relay hub.
@@ -47,6 +55,18 @@ fn admission_hello(capabilities: &crate::protocol::Capabilities) -> bool {
     capabilities
         .features
         .contains_key(super::relay::RELAY_ADMISSION_FEATURE)
+        && capabilities
+            .features
+            .get(crate::protocol::RELAY_ITEMS_FEATURE)
+            .is_some_and(|version| *version >= 2)
+}
+
+/// a hello from a relay hub that dials to deliver held friend statements.
+fn deliver_hello(capabilities: &crate::protocol::Capabilities) -> bool {
+    capabilities
+        .features
+        .get(super::relay::RELAY_DELIVER_FEATURE)
+        == Some(&1)
         && capabilities
             .features
             .get(crate::protocol::RELAY_ITEMS_FEATURE)
@@ -66,7 +86,12 @@ impl Context {
             let frame = tokio::select! {
                 biased;
                 _ = self.network_stopped.cancelled() => break,
-                frame = stream.next_frame() => frame,
+                frame = tokio::time::timeout(INCOMING_IDLE_LIMIT, stream.next_frame()) => {
+                    match frame {
+                        Ok(frame) => frame,
+                        Err(_) => break,
+                    }
+                },
             };
             match frame {
                 Ok(Some(frame)) => {
@@ -186,18 +211,31 @@ impl Context {
             return Ok(None);
         }
         if let WireMessage::Devices(message) = wire {
+            let claim = (opening
+                && matches!(sender, Sender::Unknown)
+                && message.identity != *device
+                && message.ops.len() <= crate::protocol::codec::MAX_FRIEND_AUTHORITY)
+                .then(|| (message.identity.clone(), message.ops.clone()));
             if !self
                 .receive_device_ops(device, sender, message, stream, opening)
                 .await?
             {
-                self.drop_frame(frame);
+                match claim {
+                    Some(claim) => session.carried = Some(claim),
+                    None => self.drop_frame(frame),
+                }
             }
             return Ok(None);
         }
         if let WireMessage::AppMembership(message) = wire {
-            if opening {
+            if opening
+                || matches!(&sender, Sender::Friend(_))
+                || matches!(&message, MembershipMessage::FriendStatusRequest { .. })
+            {
                 self.receive_app_membership(device, message, stream).await?;
             }
+            // one request, at most one reply: an unanswered asker sees the close, not a wait.
+            stream.close();
             return Ok(None);
         }
         if let WireMessage::Mutuals(message) = wire {
@@ -381,9 +419,24 @@ impl Context {
                 || session.relay_admission
                     && matches!(&wire, WireMessage::Relay(RelayMessage::Put { kind, .. })
                         if kind == crate::relay::admission::KIND));
+        // a relay hub delivering held first requests and answers is not admitted as a contact
+        // either; only the items exchange runs on it.
+        let deliver_exchange = !sibling
+            && (opening
+                && matches!(&wire, WireMessage::Core(message)
+                    if matches!(message.as_ref(), CoreMessage::Hello { capabilities, .. }
+                        if deliver_hello(capabilities)))
+                || session.relay_deliver
+                    && matches!(&wire, WireMessage::Relay(RelayMessage::Items { .. })));
+        if deliver_exchange && matches!(self.state.lock().await.reachability, Reachability::Nobody)
+        {
+            self.drop_frame(frame);
+            stream.close();
+            return Ok(None);
+        }
         let silent = if sibling {
             true
-        } else if relay_info_exchange || admission_exchange {
+        } else if relay_info_exchange || admission_exchange || deliver_exchange {
             let snapshot = self.read(self.scope([&from])).await?;
             if snapshot.edges.iter().any(|edge| {
                 edge.deleted_at.is_none()
@@ -424,7 +477,7 @@ impl Context {
             session,
         )
         .await
-        .map(|admitted| admitted.then_some(from))
+        .map(|admitted| (admitted && !session.relay_deliver).then_some(from))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -455,6 +508,21 @@ impl Context {
                 return Ok(false);
             }
             WireMessage::Relay(message) => {
+                if session.relay_deliver {
+                    let RelayMessage::Items { items, .. } = message else {
+                        stream.close();
+                        return Ok(false);
+                    };
+                    let ids = super::relay::receive_items(self, from, &items, true).await?;
+                    if ids.is_empty() {
+                        stream.close();
+                    } else {
+                        stream
+                            .send(super::relay::encode(&RelayMessage::Taken { v: 1, ids })?)
+                            .await?;
+                    }
+                    return Ok(false);
+                }
                 if std::mem::take(&mut session.inbox_agreed) {
                     let result = if silent {
                         Ok(())
@@ -486,7 +554,7 @@ impl Context {
                         }
                     }
                     RelayMessage::Items { items, .. } => {
-                        let ids = super::relay::receive_items(self, from, &items).await?;
+                        let ids = super::relay::receive_items(self, from, &items, false).await?;
                         if ids.is_empty() {
                             // nothing to say taken: the hand-off ends here.
                             stream.close();
@@ -583,6 +651,8 @@ impl Context {
                         .get(crate::protocol::RELAY_ITEMS_FEATURE)
                         .is_some_and(|version| *version >= 2);
                 session.relay_admission = !sibling && admission_hello(&capabilities);
+                session.relay_deliver =
+                    !sibling && !session.relay_admission && deliver_hello(&capabilities);
                 self.observe_version(from, &capabilities);
                 session.relay_agreed = !sibling
                     && super::relay::relay_configured(self)
@@ -602,6 +672,16 @@ impl Context {
                         friend.then_some(from),
                     )
                     .await?;
+                let local = if session.relay_deliver {
+                    local
+                        .with_feature(
+                            crate::protocol::RELAY_ITEMS_FEATURE,
+                            crate::protocol::RELAY_ITEMS_VERSION,
+                        )
+                        .with_feature(super::relay::RELAY_DELIVER_FEATURE, 1)
+                } else {
+                    local
+                };
                 let agreed = negotiate(Some(&local.features), Some(&capabilities.features));
                 session.groups_agreed = agreed.supports(GROUPS_FEATURE).is_some();
                 // the dedicated inbox exchange must never fall through to generic relay intake.
@@ -627,6 +707,7 @@ impl Context {
                     self.fire(super::timers::Timer::KnockRefresh(from.clone()));
                 }
                 if !session.relay_admission
+                    && !session.relay_deliver
                     && !capabilities
                         .features
                         .contains_key(super::relay::RELAY_APP_INFO_FEATURE)
@@ -662,12 +743,26 @@ impl Context {
                             .refuses_version(from, RELAY_PULL_FEATURE, stream, silent)
                             .await
                     {
+                        let carried = session
+                            .carried
+                            .take()
+                            .filter(|_| from == device && !session.relay_admission);
+                        let (peer, proof) = match carried {
+                            Some((identity, ops))
+                                if super::relay::carried_proves(self, &identity, device, &ops)
+                                    .await? =>
+                            {
+                                (identity, Some(ops))
+                            }
+                            _ => (from.clone(), None),
+                        };
                         super::relay::serve_target(
                             self,
-                            from,
+                            &peer,
                             device,
                             stream,
                             session.relay_admission,
+                            proof.as_deref(),
                         )
                         .await?;
                         return Ok(true);
@@ -917,7 +1012,7 @@ impl Context {
 
     /// past the `pendingRequests` limit the oldest unanswered requests are ignored (soft-deleted,
     /// never answered) and counted as a finding: a request arrives from the network, not a command.
-    async fn cap_pending(&self, known: &[PeerKey]) -> Result<(), PeerError> {
+    pub(super) async fn cap_pending(&self, known: &[PeerKey]) -> Result<(), PeerError> {
         let cap = self.options.limits.get(SocialLimitName::PendingRequests);
         let scope = self.scope(known.iter());
         let mut tx = self.options.store.begin().await?;

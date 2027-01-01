@@ -39,9 +39,6 @@ const fixture = (path: string) => parseScenario(JSON.parse(readFileSync(new URL(
 ), "utf8")));
 const joinsGarden = fixture("blocks/nancy-joins-garden-on-rollo");
 
-// knownBug first-request-relay: a sender learns a person's apps only as a friend, so the first
-// request in these relay tests is never relayed. they are it.fails until that is decided (see
-// docs/progress/HUB-VARIETY.md bug 2) and turn red when it is fixed.
 /** rollo hosts garden and holds for its members: nancy joins it, then hands rollo a request for offline sluggo. */
 async function relayWorld(refuse = false) {
   const w = world(["nancy", "sluggo", "rollo"], undefined, {
@@ -65,7 +62,7 @@ async function reconnect(w: World) {
   await w.network.settle();
 }
 
-it.fails("traces transport reasons for direct and relay dials", async () => {
+it("traces transport reasons for direct and relay dials", async () => {
   const w = world(["nancy", "sluggo", "rollo"], (transport, name) => name === "nancy" ? {
     ...transport,
     dial: async (to) => ({ ok: false, error: { kind: to === rollo.key ? "timeout" : "refused" } }),
@@ -114,7 +111,7 @@ it.each([["accept", "friend-accept"], ["decline", "friend-reject"]] as const)(
   },
 );
 
-it.fails("traces stored and refused relay acknowledgements", async () => {
+it("traces stored and refused relay acknowledgements", async () => {
   const stored = await relayWorld();
   const refused = await relayWorld(true);
   const [{ id }] = await stored.held.rollo.forTarget(sluggo.key, 20);
@@ -126,7 +123,7 @@ it.fails("traces stored and refused relay acknowledgements", async () => {
   expect(refused.trace.rollo.some(({ kind }) => kind === "held")).toBe(false);
 });
 
-it.fails("traces a newly held relay item", async () => {
+it("traces a newly held relay item", async () => {
   const w = await relayWorld();
   const [{ id }] = await w.held.rollo.forTarget(sluggo.key, 20);
   expect(events(w, "rollo", "held")).toEqual([
@@ -134,7 +131,7 @@ it.fails("traces a newly held relay item", async () => {
   ]);
 });
 
-it.fails("traces the same delivered ids on the relay and target", async () => {
+it("traces the same delivered ids on the relay and target", async () => {
   const w = await relayWorld();
   const [{ id }] = await w.held.rollo.forTarget(sluggo.key, 20);
   w.clock.advance(1);
@@ -148,7 +145,7 @@ it.fails("traces the same delivered ids on the relay and target", async () => {
   ]);
 });
 
-it.fails("traces taken ids once the relay has removed them", async () => {
+it("traces taken ids once the relay has removed them", async () => {
   const w = await relayWorld();
   const [{ id }] = await w.held.rollo.forTarget(sluggo.key, 20);
   await reconnect(w);
@@ -176,24 +173,30 @@ it("numbers actual backstop attempts and stamps the timer fire", async () => {
   expect(retries.map(({ at }) => at - start)).toEqual([60_000, 360_000]);
 });
 
-it.fails.each([true, false])("prunes outbound and held items without delivering them (reports held ids: %s)", async (reportIds) => {
+it.each([true, false])("prunes outbound and held items without delivering them (reports held ids: %s)", async (reportIds) => {
   const w = await relayWorld();
   if (!reportIds) delete w.held.rollo.expireIds;
-  const [{ id, expiresAt }] = (await w.peers.nancy.snapshot()).requests.outgoing;
+  const [{ id, expiresAt: deadline }] = (await w.peers.nancy.snapshot()).requests.outgoing;
+  const expiresAt = deadline!;
   const [held] = await w.held.rollo.forTarget(sluggo.key, 20);
+  // sluggo has no role on rollo, so the hub holds the request 7 days, before its own deadline.
+  expect(held.expiresAt).toBe(w.clock.now() + 7 * 86_400_000);
+  expect(held.expiresAt).toBeLessThan(expiresAt);
   w.clock.advance(held.expiresAt - w.clock.now() - 1);
   await w.peers.nancy.idle();
   expect(events(w, "nancy", "expired")).toEqual([]);
   expect(await w.held.rollo.forTarget(sluggo.key, 20)).toEqual([held]);
-  expect(held.expiresAt).toBe(expiresAt);
   w.clock.advance(1);
   await w.peers.nancy.idle();
   await reconnect(w);
-  expect(events(w, "nancy", "expired")).toEqual([{ kind: "expired", at: expiresAt, item: id }]);
   expect(events(w, "rollo", "expired").filter(({ item }) => item === held.id)).toEqual([
-    ...(reportIds ? [{ kind: "expired", at: expiresAt, item: held.id }] : []),
+    ...(reportIds ? [{ kind: "expired", at: held.expiresAt, item: held.id }] : []),
   ]);
   expect(await w.held.rollo.forTarget(sluggo.key, 20)).toEqual([]);
+  expect(events(w, "nancy", "expired")).toEqual([]);
+  w.clock.advance(expiresAt - w.clock.now());
+  await w.peers.nancy.idle();
+  expect(events(w, "nancy", "expired")).toEqual([{ kind: "expired", at: expiresAt, item: id }]);
   expect(events(w, "sluggo", "delivered")).toEqual([]);
 });
 
@@ -248,7 +251,7 @@ it("isolates failing observers and keeps subscriptions across restart until canc
   expect(events(w, "nancy", "retried").map(({ attempt }) => attempt)).toEqual([1, 2]);
 });
 
-it.fails("replays offline-request-via-relay with an ordered trace across all three peers", async () => {
+it("replays offline-request-via-relay with an ordered trace across all three peers", async () => {
   const scenario = fixture("offline-request-via-relay");
   const w = world(scenario.cast, undefined, scenario.peers);
   const ordered: { name: CastName; event: TraceEvent }[] = [];
@@ -270,10 +273,31 @@ it.fails("replays offline-request-via-relay with an ordered trace across all thr
       default: return false;
     }
   });
-  expect(relevant.map(({ name, event }) => [name, event.kind])).toEqual([
+  // a returning recipient both pulls and gets a hub push at the same instant; which copy lands
+  // first, and whether the second is still there to hand over, is a race. so each item's deliveries
+  // and take collapse to one step, and the per-item checks below only assert causal order.
+  const steps: [string, string][] = [];
+  for (const { name, event } of relevant) {
+    if (event.kind === "delivered" || event.kind === "taken") {
+      const step: [string, string] = ["rollo", event.items.includes(request.item) ? "hands over request" : "hands over answer"];
+      const last = steps[steps.length - 1];
+      if (last?.[0] !== step[0] || last[1] !== step[1]) steps.push(step);
+    } else steps.push([name, event.kind]);
+  }
+  expect(steps).toEqual([
     ["nancy", "dial_failed"], ["rollo", "held"], ["nancy", "handed_to_relay"],
-    ["rollo", "presence"], ["rollo", "delivered"], ["sluggo", "delivered"], ["rollo", "taken"],
+    ["rollo", "presence"], ["rollo", "hands over request"],
     ["rollo", "held"], ["sluggo", "handed_to_relay"], ["rollo", "presence"],
-    ["rollo", "delivered"], ["nancy", "delivered"], ["rollo", "taken"],
+    ["rollo", "hands over answer"],
   ]);
+  for (const [item, recipient] of [[request.item, "sluggo"], [outcome.item, "nancy"]] as const) {
+    const at = (name: CastName, kind: string) => relevant.findIndex(({ name: who, event }) =>
+      who === name && event.kind === kind && "items" in event && event.items.includes(item));
+    const received = at(recipient, "delivered");
+    const taken = at("rollo", "taken");
+    expect(received).toBeGreaterThanOrEqual(0);
+    expect(taken).toBeGreaterThan(received);
+    expect(relevant.filter(({ name, event }) => name === "rollo" && event.kind === "taken" &&
+      event.items.includes(item))).toHaveLength(1);
+  }
 });

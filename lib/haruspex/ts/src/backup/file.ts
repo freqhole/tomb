@@ -11,10 +11,9 @@ import { base64url } from "../identity/foundation/base64url.js";
 import type { BackupScope } from "../peer/codegen/schema.js";
 import { canonicalJson } from "../record/canonical.js";
 import {
-  AES_GCM, BackupError, bytes, invalid, isSuite, keySlot, open, seal, suite, suiteRef, tuple, uuidFrom,
+  AES_GCM, BackupError, bytes, invalid, isSuite, keySlot, open, parseJson, seal, suite, suiteRef, tuple, uuidFrom,
   type BackupRng,
 } from "./bundle.js";
-import { parseJson } from "./import.js";
 import { openSlot, recoverySlot } from "./slots.js";
 
 export const FILE_FORMAT = "haruspex-backup-file";
@@ -40,7 +39,7 @@ function jsonDepth(value: unknown, at = 1): number {
 }
 
 const tooLarge = (length: number, cap: number) =>
-  new BackupError({ code: "bundle_too_large", dataset: null, bytes: length, cap });
+  new BackupError({ code: "bundle_too_large", bytes: length, cap });
 
 const headerAad = (header: unknown) =>
   tuple([FILE_AAD, new TextDecoder().decode(canonicalJson(header))]);
@@ -121,7 +120,7 @@ export async function openFile(
   if (ciphertext.length < Math.ceil(TAG * 4 / 3) || ciphertext.length > Math.ceil(most * 4 / 3)) throw malformed;
   const sealed = bytes(ciphertext);
   if (sealed.length < TAG || sealed.length > most) throw malformed;
-  const key = await openSlot([parsedSlot], { kind: "recovery_code", code });
+  const key = await openSlot(parsedSlot, code);
   const { ciphertext: _, ...header } = value;
   let plain;
   try {
