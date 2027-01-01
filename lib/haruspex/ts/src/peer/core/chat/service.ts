@@ -134,9 +134,8 @@ export function createChat(ctx: () => Promise<CoreContext>, clearNotices?: (thre
     return { ok: true };
   }
 
-  async function friendshipLine(current: CoreContext, peer: PeerKey, text: "ended" | "again"): Promise<void> {
+  async function friendshipLine(current: CoreContext, peer: PeerKey, text: "ended" | "again", now: number = current.clock.now()): Promise<void> {
     const thread = pairThread(current.key, peer);
-    const now = current.clock.now();
     const id = friendshipId(thread, text, now);
     const written = await chatMutation(current, () =>
       writing(current.store, (tx) => putFriendshipLine(tx, thread, current.key, id, text, now)));
@@ -269,10 +268,9 @@ export function createChat(ctx: () => Promise<CoreContext>, clearNotices?: (thre
      * on removal: clears the conversation (and tells this identity's other devices) when
      * `remove`, otherwise marks where the friendship ended.
      */
-    async endConversation(current: CoreContext, peer: PeerKey, remove: boolean): Promise<void> {
-      if (!remove) return friendshipLine(current, peer, "ended");
+    async endConversation(current: CoreContext, peer: PeerKey, remove: boolean, now: number): Promise<void> {
+      if (!remove) return friendshipLine(current, peer, "ended", now);
       const thread = pairThread(current.key, peer);
-      const now = current.clock.now();
       await clearUntil(current, thread, now);
       if (!current.devices) return;
       const next = await current.syncStore.writeChatClear(thread, now);

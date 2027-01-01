@@ -19,7 +19,7 @@ import { createMemorySocialStore } from "../../social/store/memory.js";
 import { createGenesis } from "../../devices/statement.js";
 import type { PresenceAudience } from "../../social/profile/presence.js";
 import type { Reachability } from "../../social/profile/reachability.js";
-import type { Peer } from "../api.js";
+import type { LocalPeer, Peer } from "../api.js";
 import type { Bootstrap, BootstrapMaterial, BootstrapPorts, BootstrapStore, Seed } from "./bootstrap.js";
 import { createBootstrap, SeedBootstrapError } from "./bootstrap.js";
 import { createIndexedDbSealStore } from "../../seal/idb.js";
@@ -27,6 +27,7 @@ import { createMemorySealStore } from "../../seal/memory.js";
 import { createManagedSeal, type ManagedSeal } from "../core/chat/seal.js";
 import type { Ciphertext, SealPort, SealedThread } from "../chat.js";
 import type { PeerKey } from "../../identity/index.js";
+import type { BackupCopyFound, BackupResult } from "../backup.js";
 import { createIdbKnockStore } from "../../knock/idb.js";
 import { createMemoryKnockStore } from "../../knock/memory.js";
 import { logger } from "../../log.js";
@@ -531,6 +532,34 @@ export function openWebBootstrap(options: WebBootstrapOptions): Bootstrap {
         return navigator.locks.request(`${appName}-identity`, () => run());
       }
       return run();
+    },
+    async findBackupCopy(code): Promise<BackupResult<BackupCopyFound>> {
+      const lookup = openWebBootstrap({
+        appName: `${appName}-backup-lookup`,
+        storage: "memory",
+        relay: options.relay,
+        middenFactory: factory,
+        clock,
+        ids,
+        chat: false,
+      });
+      let peer: Peer | undefined;
+      try {
+        const opened = await lookup.open();
+        if (!opened.ok) return { ok: false, reason: "failed", detail: "could not start a temporary backup lookup" };
+        const created = await lookup.createIdentity({ name: "backup lookup" });
+        if (!created.ok) return { ok: false, reason: "failed", detail: "could not start a temporary backup lookup" };
+        const state = lookup.state();
+        if (state.phase !== "ready") return { ok: false, reason: "failed", detail: "temporary backup lookup is not ready" };
+        const local = state.peer as LocalPeer;
+        peer = local;
+        await local.snapshot();
+        return await local.backup.findCopy(code);
+      } catch (error) {
+        return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+      } finally {
+        await peer?.close();
+      }
     },
     link: {
       async prepare(_signer, key) {

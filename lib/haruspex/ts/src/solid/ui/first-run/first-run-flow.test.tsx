@@ -10,6 +10,7 @@ import { createBootstrapTestPorts } from "../../../testing/bootstrap/ports.js";
 import { createLoopbackChannel } from "../../../testing/peer/bridge-channel.js";
 import { createManualClock } from "../../../testing/peer/clock.js";
 import { createLoopbackNetwork } from "../../../testing/peer/loopback.js";
+import { castKey } from "../../../testing/peer/cast.js";
 import { shareFragment } from "../../../share/codec.js";
 import { FirstRunFlow } from "./first-run-flow.jsx";
 import { SocialPanel } from "../social-panel/social-panel.jsx";
@@ -56,6 +57,44 @@ it("restores from a backup file after a refused code, a review and the one-devic
     expect(host.textContent).toContain("no chat history in this backup");
     expect(host.querySelector("h2")?.textContent).toBe("security and devices");
     expect(button("finish setup")).toBeUndefined();
+  } finally {
+    dispose();
+    host.remove();
+    for (const bootstrap of [phone, laptop]) {
+      const ready = bootstrap.state();
+      if (ready.phase === "ready") await ready.peer.close();
+    }
+  }
+});
+
+it("looks up a copy by recovery code when first-run has no backup file", async () => {
+  const clock = createManualClock();
+  const network = createLoopbackNetwork({ clock });
+  const phone = createBootstrap(createBootstrapTestPorts("nancy", { clock, network }).ports);
+  await phone.open();
+  await phone.createIdentity({ name: "nancy" });
+  const state = phone.state();
+  if (state.phase !== "ready") throw new Error("phone not ready");
+  const exported = await (state.peer as LocalPeer).backup.exportFile("small");
+  if (!exported.ok || !exported.value.recoveryCode) throw new Error("backup not ready");
+  const lookup = vi.fn(async () => ({
+    ok: true as const, value: { bytes: exported.value.bytes, hub: castKey("rollo") },
+  }));
+  const ports = createBootstrapTestPorts("nancy.laptop", { clock, network }).ports;
+  const laptop = createBootstrap({ ...ports, findBackupCopy: lookup });
+  const host = document.body.appendChild(document.createElement("div"));
+  const dispose = render(() => <FirstRunFlow bootstrap={laptop}>{peer => <SocialPanel peer={peer} />}</FirstRunFlow>, host);
+  const button = (text: string) => Array.from(host.querySelectorAll("button")).find(item => item.textContent === text);
+  try {
+    await vi.waitFor(() => expect(button("restore from a backup file")).toBeDefined());
+    button("restore from a backup file")!.click();
+    expect(host.querySelector<HTMLInputElement>('input[type="file"]')!.required).toBe(false);
+    const input = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+    input.value = exported.value.recoveryCode;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    button("find or open backup")!.click();
+    await vi.waitFor(() => expect(host.textContent).toContain("this sets up this device again."));
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(exported.value.recoveryCode);
   } finally {
     dispose();
     host.remove();

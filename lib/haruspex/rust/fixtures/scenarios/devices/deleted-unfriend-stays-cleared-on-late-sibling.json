@@ -1,0 +1,24 @@
+{
+  "name": "deleted-unfriend-stays-cleared-on-late-sibling",
+  "use": ["nancy-has-a-phone", "nancy-and-sluggo-are-friends"],
+  "steps": [
+    { "settle": true },
+    { "peer": "nancy", "do": "seedChat", "args": { "thread": "s", "with": ["sluggo"], "messages": [
+      { "from": "sluggo", "text": "one", "at": 1000 }
+    ] } },
+    { "peer": "nancy.phone", "do": "seedChat", "args": { "thread": "s", "with": ["sluggo"], "messages": [
+      { "from": "sluggo", "text": "one", "at": 1000 }
+    ] } },
+    { "offline": "nancy.phone" },
+    { "peer": "nancy", "do": "removeFriend", "args": { "peer": "sluggo" } },
+    { "advance": "1s" },
+    { "online": "nancy.phone" },
+    { "restart": "nancy.phone" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "chat": { "threads": [{ "with": ["sluggo"], "last": null }] } } },
+    { "peer": "nancy.phone", "expect": { "friends": { "$length": 0 }, "chat": { "threads": [{ "with": ["sluggo"], "last": null }] } } },
+    { "restart": "nancy.phone" },
+    { "settle": true },
+    { "peer": "nancy.phone", "expect": { "chat": { "threads": [{ "with": ["sluggo"], "last": null }] } } }
+  ]
+}

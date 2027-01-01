@@ -16,6 +16,63 @@ use haruspex::{
 const SKIPPED: &[(&str, &str)] = &[];
 
 #[tokio::test]
+async fn new_device_uses_joined_app() {
+    let scenario = parse_scenario(include_str!(
+        "../fixtures/scenarios/devices/new-device-uses-joined-app.json"
+    ))
+    .unwrap();
+    let failure = run(&scenario, false).await;
+    assert!(
+        failure.as_deref().is_some_and(
+            |error| error.starts_with("step 23: expected") && error.contains("linked phone")
+        ),
+        "{}: {failure:?}",
+        scenario.name
+    );
+    assert_eq!(scenario.judge(failure), None);
+}
+
+#[tokio::test]
+async fn access_deny_settles() {
+    let scenario = parse_scenario(include_str!(
+        "../fixtures/scenarios/access/four-friends-ask-host-answers-by-name.json"
+    ))
+    .unwrap();
+    assert_eq!(run(&scenario, true).await, None, "{}", scenario.name);
+}
+
+#[tokio::test]
+async fn erase_device_with_unreachable_hub() {
+    let scenario = parse_scenario(include_str!(
+        "../fixtures/scenarios/devices/erase-device-unreachable-hub.json"
+    ))
+    .unwrap();
+    assert_eq!(run(&scenario, false).await, None, "{}", scenario.name);
+}
+
+#[tokio::test]
+async fn group_membership_does_not_grant_app_access() {
+    let scenario = parse_scenario(include_str!(
+        "../fixtures/scenarios/devices/group-membership-grants-no-app-access.json"
+    ))
+    .unwrap();
+    assert_eq!(run(&scenario, false).await, None, "{}", scenario.name);
+}
+
+#[tokio::test]
+async fn linked_device_unfriend_scenario() {
+    for source in [
+        include_str!("../fixtures/scenarios/devices/unfriend-reaches-linked-devices.json"),
+        include_str!(
+            "../fixtures/scenarios/devices/deleted-unfriend-stays-cleared-on-late-sibling.json"
+        ),
+    ] {
+        let scenario = parse_scenario(source).unwrap();
+        assert_eq!(run(&scenario, false).await, None, "{}", scenario.name);
+    }
+}
+
+#[tokio::test]
 async fn shared_peer_scenarios() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/scenarios");
     let mut paths: Vec<_> = [

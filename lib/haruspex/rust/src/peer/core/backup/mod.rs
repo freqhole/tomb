@@ -48,8 +48,8 @@ const STATE_ID: &str = "local";
 const STATE_LIMITS: RecordLimits = RecordLimits::new(256 * 1024, 8);
 const SUITE: &str = "key-1";
 const SLOT: &str = "bundle";
-/// plan 3.4: a bundle is put again at least monthly, so the hub's 90-day ttl never lapses.
-const REFRESH_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// a weekly refresh stays ahead of even a viewer's 30-day retention.
+const REFRESH_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const TTL_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 
 /// why a backup step did not happen (plan 3.7); `code()` is stable and names a catalog key.
@@ -344,6 +344,8 @@ struct Stored {
     /// the apps chosen to keep a copy of the backup file, and those still being removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     copies: Vec<copies::StoredCopy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    copies_armed_at: Option<i64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -549,9 +551,13 @@ async fn exchange(
     hub: &PeerKey,
     message: &RelayMessage,
 ) -> Result<RelayMessage, BackupReason> {
-    super::relay::exchange(ctx, hub, message)
-        .await
-        .ok_or(BackupReason::HubUnreachable)
+    ctx.with_deadline(async {
+        super::relay::exchange(ctx, hub, message)
+            .await
+            .ok_or(PeerError::Invalid("backup hub unreachable"))
+    })
+    .await
+    .map_err(|_| BackupReason::HubUnreachable)
 }
 
 /// builds the bundle and puts it at every hub of every target; updates `stored` on success.
@@ -697,6 +703,7 @@ async fn opt_out(
 pub(super) async fn retract_for_erase(
     ctx: &Context,
 ) -> Result<Vec<(PeerKey, Option<BackupReason>)>, PeerError> {
+    let _gate = ctx.backup_gate.lock().await;
     Ok(opt_out(ctx).await?.1)
 }
 
@@ -823,6 +830,7 @@ fn tick(
 }
 
 async fn maintain(ctx: &Arc<Context>, at: i64) -> Result<(), PeerError> {
+    let _gate = ctx.backup_gate.lock().await;
     let (mut stored, revision) = load(ctx).await?;
     let Some(control) = stored.enabled() else {
         return Ok(());
@@ -846,10 +854,12 @@ async fn maintain(ctx: &Arc<Context>, at: i64) -> Result<(), PeerError> {
 
 /// arms maintenance when backup is on; called once as the peer opens.
 pub(super) fn start(ctx: &Arc<Context>) {
+    copies::start(ctx);
     let weak = Arc::downgrade(ctx);
     ctx.tasks.lock().unwrap().spawn_on(
         async move {
             if let Some(ctx) = weak.upgrade() {
+                let _gate = ctx.backup_gate.lock().await;
                 if let Err(error) = arm(&ctx).await {
                     ctx.finding("backup_failed", error);
                 }
@@ -951,6 +961,7 @@ impl PeerBackup<'_> {
     // setup finishes; the facade does not turn itself on, since the code must be shown once.
     pub async fn enable(&self, hub: Option<PeerKey>) -> Result<BackupEnabled, PeerBackupError> {
         let ctx = self.ctx();
+        let _gate = ctx.backup_gate.lock().await;
         let (mut stored, revision) = load(ctx).await?;
         if stored.enabled().is_some() {
             return Ok(BackupEnabled {
@@ -980,6 +991,7 @@ impl PeerBackup<'_> {
 
     /// the opt-out: retracts the bundle from its hubs and stops maintenance; kept across restarts.
     pub async fn disable(&self) -> Result<BackupStatus, PeerError> {
+        let _gate = self.ctx().backup_gate.lock().await;
         let (stored, _) = opt_out(self.ctx()).await?;
         status(self.ctx(), &stored).await
     }
@@ -987,6 +999,7 @@ impl PeerBackup<'_> {
     /// a new recovery code, dataset key and write key (generation + 1); the old slot is retracted.
     pub async fn rotate(&self) -> Result<BackupEnabled, PeerBackupError> {
         let ctx = self.ctx();
+        let _gate = ctx.backup_gate.lock().await;
         let (mut stored, revision) = load(ctx).await?;
         let Some(mut control) = stored.enabled().cloned() else {
             return Err(BackupReason::Failed.into());
@@ -1080,13 +1093,17 @@ impl PeerBackup<'_> {
     /// arms a new backup key, replacing any old one, and returns its recovery string once. old
     /// files and copies still open for history but can no longer recover.
     pub async fn new_recovery_code(&self) -> Result<String, PeerBackupError> {
-        let (text, _) = make_code(self.ctx()).await?;
+        let ctx = self.ctx();
+        let _gate = ctx.backup_gate.lock().await;
+        let (text, _) = make_code(ctx).await?;
+        copies::request_reconcile(ctx);
         Ok(text)
     }
 
     /// removes the armed backup key, so its code can no longer recover.
     pub async fn revoke_recovery_code(&self) -> Result<RecoveryCodeState, PeerBackupError> {
         let ctx = self.ctx();
+        let _gate = ctx.backup_gate.lock().await;
         let state = code_state(ctx).await?;
         let key = match (&state.state, &state.key) {
             (RecoveryCodeStatus::Armed, Some(key)) if ctx.options.devices.is_some() => key,
@@ -1101,6 +1118,7 @@ impl PeerBackup<'_> {
             .await
             .map_err(change_refusal)?;
         forget(ctx, key).await?;
+        copies::request_reconcile(ctx);
         ctx.changed();
         code_state(ctx).await
     }

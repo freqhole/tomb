@@ -21,25 +21,27 @@ export function isBackupCommand(command: string): command is BackupScenarioComma
   return commands.some((name) => name === command);
 }
 
-// assumption (CHAT): module-wide, as rust's process-wide stash; the backup scenarios run one at a time.
-const codes = new Map<string, string>();
-const restored = new Map<string, unknown>();
-const usages = new Map<string, unknown>();
-const found = new Map<string, unknown>();
+export function createBackupStash() {
+  return {
+    codes: new Map<string, string>(), restored: new Map<string, unknown>(),
+    usages: new Map<string, unknown>(), found: new Map<string, unknown>(),
+  };
+}
 
 const ok = { ok: true as const };
 const check = (result: BackupResult<unknown>, refused: unknown): Outcome => isRefusal(refused) ? matchRefusal(result, refused)
   : result.ok ? ok : { ok: false, error: `${result.reason}: ${result.detail}` };
 
-function codeArg(command: string, args: Readonly<Record<string, unknown>>): string | Outcome {
-  if (typeof args.code === "string") return args.code;
-  if (typeof args.codeFrom !== "string") return { ok: false, error: `${command} needs code or codeFrom` };
-  return codes.get(args.codeFrom) ?? { ok: false, error: "no recovery code shown for that peer" };
-}
-
 export function createBackupScenario(
   name: string, peer: LocalPeer, keyOf: (value: unknown) => PeerKey | undefined, nameOf: (id: string) => string,
+  stash = createBackupStash(),
 ) {
+  const { codes, restored, usages, found } = stash;
+  function codeArg(command: string, args: Readonly<Record<string, unknown>>): string | Outcome {
+    if (typeof args.code === "string") return args.code;
+    if (typeof args.codeFrom !== "string") return { ok: false, error: `${command} needs code or codeFrom` };
+    return codes.get(args.codeFrom) ?? { ok: false, error: "no recovery code shown for that peer" };
+  }
   async function run(command: BackupScenarioCommand, args: Readonly<Record<string, unknown>>): Promise<Outcome> {
     switch (command) {
       case "enableBackup":
@@ -142,7 +144,8 @@ export function createBackupScenario(
       ...(found.has(name) && { found: found.get(name) }),
       codeStale: copies.value.codeStale,
       copies: copies.value.copies.map((copy) => ({
-        app: copy.app, hub: nameOf(copy.hub), state: copy.state, ...(copy.reason !== null && { reason: copy.reason.code }),
+        app: copy.app, hub: nameOf(copy.hub), state: copy.state, savedAt: copy.savedAt,
+        ...(copy.reason !== null && { reason: copy.reason.code }),
       })),
     };
   }

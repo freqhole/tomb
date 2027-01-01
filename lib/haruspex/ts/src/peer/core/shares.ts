@@ -79,7 +79,7 @@ export async function receiveAppAdded(ctx: CoreContext, from: PeerKey, item: Inb
     if (!UnixMillisSchema.safeParse(item.expiresAt).success) return failure("invalid_share", "invalid notice expiry");
     const now = ctx.clock.now();
     if (item.expiresAt <= now) return failure("expired", "notice has expired");
-    const access = await ctx.appAccess.check(from, item.app);
+    const access = await ctx.appAccess.check(from, item.app).catch(() => "unconfirmed" as const);
     if (access === "no_access") return failure("invalid_share", "sender does not confirm access");
     if (access !== "granted") return failure("unreachable", "could not confirm access");
     const result = await receiveDelivery({ ...item, from, to: [ctx.key] }, now, ctx.inbox,
@@ -106,6 +106,7 @@ const refusal = {
   invalid_share: { kind: "invalid-item", detail: "invalid share envelope, draft, or recipient" },
   not_a_friend: { kind: "not-friend", detail: "shares require active friends" },
   expired: { kind: "expired", detail: "share has expired or has an invalid expiry" },
+  unreachable: { kind: "transport-unavailable", detail: "could not confirm access" },
   failed: { kind: "receive-failed", detail: "could not prepare or receive share" },
 } as const;
 const isRefusal = (code: string): code is keyof typeof refusal => Object.hasOwn(refusal, code);

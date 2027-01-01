@@ -9,7 +9,7 @@ use super::{
     BridgeError,
 };
 
-fn backup_error(error: PeerBackupError) -> BridgeError {
+pub(super) fn backup_error(error: PeerBackupError) -> BridgeError {
     let code = error.reason().map(BackupReason::code).unwrap_or("failed");
     BridgeError::new(code, error)
 }

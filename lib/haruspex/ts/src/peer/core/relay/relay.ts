@@ -181,7 +181,7 @@ export function createRelay(ctx: CoreContext): Relay {
    * `admission`, only the sealed admission copies (true) or everything but them (false). */
   async function push(
     store: RelayStore, name: string, peer: PeerKey, offered?: RelayExchange, device?: PeerKey, target = peer,
-    admission?: boolean,
+    admission?: boolean, provesTarget?: () => Promise<boolean>,
   ): Promise<boolean> {
     const key = `${name}:${peer}`;
     if (!visible() || pushing.has(key)) return false;
@@ -204,6 +204,7 @@ export function createRelay(ctx: CoreContext): Relay {
       if (session === undefined) return false;
       try {
         while (items.length > 0 && visible()) {
+          if (provesTarget !== undefined && !await provesTarget()) return false;
           await session.send({
             type: "haruspex:relay-items",
             v: 1,
@@ -544,11 +545,25 @@ export function createRelay(ctx: CoreContext): Relay {
         && registered.value.some(app => app.relay?.key === ctx.key && app.relay.provides);
     }
     if (visible() && isHostedRelay) {
-      const sender = device === undefined || device === peer ? undefined : await ctx.devices?.resolve(device);
-      const targets = device !== undefined && device !== peer && sender?.kind === "friend" && sender.identity === peer
-        ? [peer, device] : [peer];
+      const currentDevice = device ?? peer;
+      const provesTarget = async () => {
+        const directory = ctx.devices;
+        if (directory === undefined) return currentDevice === peer;
+        const sender = await directory.resolve(currentDevice);
+        if (sender.kind === "friend") return sender.identity === peer;
+        if (sender.kind !== "unknown") return false;
+        const appDevice = await directory.resolve(currentDevice, true);
+        if (appDevice.kind === "friend") return appDevice.identity === peer;
+        if (appDevice.kind !== "unknown" || currentDevice !== peer) return false;
+        for (const identity of await ctx.options.devices!.ops.identities()) {
+          const set = await directory.setFor(identity);
+          if (identity === currentDevice || set?.devices.some(({ key }) => key === currentDevice)) return false;
+        }
+        return true;
+      };
+      const targets = currentDevice === peer ? [peer] : [peer, currentDevice];
       for (const target of targets) {
-        if (!await push(store, "held", peer, session, device, target, false)) return;
+        if (!await push(store, "held", peer, session, device, target, false, provesTarget)) return;
       }
     }
   }

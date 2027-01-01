@@ -481,16 +481,16 @@ fn agreed_relay(features: &BTreeMap<String, u32>) -> bool {
         .is_some_and(|version| *version >= 1)
 }
 
-/// the pulling device proves itself as `peer`: a friend's device, or, on a relay hub, the
-/// device of an app member it holds signed device evidence for (no friend edge needed).
+/// the pulling key proves itself as `peer`, or has active device evidence binding it to `peer`.
 async fn proves_target(ctx: &Context, peer: &PeerKey, device: &PeerKey) -> Result<bool, PeerError> {
     use super::devices::{AppDeviceIdentity, Sender};
     Ok(match ctx.resolve_device(device).await? {
         Sender::Friend(identity) => &identity == peer,
-        Sender::Unknown if hosts_apps(ctx) => matches!(
-            ctx.app_device_identity(device, None).await?,
-            AppDeviceIdentity::Active(ref identity) if identity == peer
-        ),
+        Sender::Unknown if hosts_apps(ctx) => match ctx.app_device_identity(device, None).await? {
+            AppDeviceIdentity::Active(identity) => &identity == peer,
+            AppDeviceIdentity::Unproven => device == peer,
+            AppDeviceIdentity::Refused => false,
+        },
         _ => false,
     })
 }
@@ -528,6 +528,7 @@ pub(super) async fn serve_target(
     }
     while !held.is_empty() {
         if !admission && !proves_target(ctx, peer, device).await? {
+            stream.close();
             return Ok(());
         }
         let message = RelayMessage::Items {
@@ -1077,7 +1078,7 @@ async fn pull(
         let Some(frame) = stream.next_frame().await? else {
             return Ok::<_, PeerError>(());
         };
-        let WireMessage::Core(message) = decode(&frame)? else {
+        let Ok(WireMessage::Core(message)) = decode(&frame) else {
             return Ok(());
         };
         let CoreMessage::HelloOk {
@@ -1096,8 +1097,10 @@ async fn pull(
             return Ok(());
         }
         while let Some(frame) = stream.next_frame().await? {
-            let WireMessage::Relay(RelayMessage::Items { items, .. }) = decode(&frame)? else {
-                break;
+            let items = match decode(&frame) {
+                Ok(WireMessage::Relay(RelayMessage::Items { items, .. })) => items,
+                Ok(_) => break,
+                Err(_) => continue,
             };
             let ids = receive_items(ctx, peer, &items).await?;
             if ids.is_empty() {
@@ -1164,6 +1167,16 @@ pub(super) async fn exchange(
         capabilities = capabilities
             .with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION)
             .with_feature(RELAY_ADMISSION_FEATURE, 1);
+    } else if matches!(
+        message,
+        RelayMessage::Get {
+            by: crate::protocol::RelayGetBy::Locator { .. },
+            ..
+        }
+    ) {
+        capabilities = capabilities
+            .with_feature(RELAY_ITEMS_FEATURE, RELAY_ITEMS_VERSION)
+            .with_feature(RELAY_APP_INFO_FEATURE, 1);
     }
     let result = async {
         let hello = CoreMessage::Hello {

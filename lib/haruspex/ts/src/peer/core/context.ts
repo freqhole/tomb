@@ -297,8 +297,8 @@ export class CoreContext {
   sealed?: Sealed;
   /** the chat side of a friendship ending or starting again. */
   conversation!: {
-    end(peer: PeerKey, remove: boolean): Promise<void>;
-    line(peer: PeerKey, text: "ended" | "again"): Promise<void>;
+    end(peer: PeerKey, remove: boolean, at: number): Promise<void>;
+    line(peer: PeerKey, text: "ended" | "again", at?: number): Promise<void>;
     clearUntil(thread: string, until: number): Promise<void>;
   };
   links?: LinkIntake;
@@ -397,13 +397,14 @@ export class CoreContext {
         overQuota: (peer, count) => this.emergent("device_ops_over_quota", `${count} device operations were over quota`, peer),
         truncated: (peer, count) =>
           this.emergent("tags_merge_truncated", `${count} friend tags were dropped past the per-friend limit`, peer),
-        applied: async (records) => {
+        applied: async (records, endings) => {
           await this.applySyncView(records);
           for (const { kind, record } of records) {
             if (kind === "chat_clear" && typeof record.id === "string" && typeof record.at === "number") {
               await this.conversation.clearUntil(record.id, record.at);
             }
           }
+          for (const { peer, at } of endings) await this.conversation.line(peer, "ended", at);
           if (records.some(({ kind }) => kind === "own_profile" || kind === "friend_edge")) {
             this.track(this.avatars.cleanup());
           }

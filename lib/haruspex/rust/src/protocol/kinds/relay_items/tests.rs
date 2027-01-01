@@ -44,6 +44,17 @@ fn relay_items_fixtures_match() {
             );
             let encoded = encode_with_registry(&decoded, RELAY_ITEM_KINDS).unwrap();
             assert_eq!(encoded, expand(&case["expect"], case), "{}", case["name"]);
+            if case["name"]
+                .as_str()
+                .is_some_and(|name| name.contains("exactly 10 MiB"))
+            {
+                let frame = crate::protocol::codec::encode_message_with_registry(
+                    &decoded,
+                    RELAY_ITEM_KINDS,
+                )
+                .unwrap();
+                assert!(frame.len() < 16 * 1024 * 1024);
+            }
         }
         for case in fixture["invalid"].as_array().unwrap() {
             assert!(
@@ -82,6 +93,6 @@ fn apps_cannot_register_a_haruspex_kind() {
 #[test]
 fn every_relay_kind_fits_the_wire() {
     for row in RELAY_KINDS {
-        assert!(row.caps.max_payload_bytes <= MAX_RELAY_V2_PAYLOAD_BYTES as u64);
+        assert!(row.caps.max_payload_bytes <= payload_max(2, row.kind) as u64);
     }
 }

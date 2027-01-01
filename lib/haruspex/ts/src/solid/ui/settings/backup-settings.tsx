@@ -1,12 +1,13 @@
-import { createResource, createSignal, Match, Show, Switch } from "solid-js";
+import { createResource, createSignal, For, Match, Show, Switch } from "solid-js";
 import type { BackupRecoveryView } from "../../../panel/view-models/devices.js";
 import {
-  backupCatalogKey, type BackupFile, type BackupImported, type BackupReasonCode, type BackupResult, type BackupScope, type PeerBackup,
+  backupCatalogKey, type BackupCopies, type BackupFile, type BackupImported, type BackupReasonCode, type BackupResult, type BackupScope, type PeerBackup,
 } from "../../../peer/backup.js";
 import { BackupRecovery } from "../devices/backup-recovery.jsx";
 import { useDateFormatter, useT } from "../i18n/context.jsx";
 import { Button } from "../primitives/index.js";
 import { SegmentedChoice } from "./segmented-choice.jsx";
+import { ToggleRow } from "./toggle-row.jsx";
 
 type ReasonKey<Code extends string> = Code extends `backup_${infer Rest}` ? ReasonKey<Rest>
   : Code extends `${infer Start}_${infer End}` ? `${Start}-${ReasonKey<End>}` : Code;
@@ -40,8 +41,21 @@ export function BackupSettings(props: {
       return undefined;
     }
   });
+  const [copies] = createResource(async () => {
+    try {
+      return await props.backup.copies();
+    } catch {
+      return undefined;
+    }
+  });
+  const [copyState, setCopyState] = createSignal<BackupCopies>();
+  const copyView = () => {
+    const result = copies();
+    return copyState() ?? (result?.ok ? result.value : undefined);
+  };
   const [scope, setScope] = createSignal<BackupScope>("full");
   const [busy, setBusy] = createSignal<"download" | "code">();
+  const [copyBusy, setCopyBusy] = createSignal<string>();
   const [saved, setSaved] = createSignal<BackupFile>();
   const [code, setCode] = createSignal<string>();
   const [importing, setImporting] = createSignal<BackupRecoveryView>();
@@ -92,6 +106,39 @@ export function BackupSettings(props: {
     return t(`backup-code-${state.state}`);
   };
   const oldCode = () => recovery()?.stale || recovery()?.state === "removed" || recovery()?.state === "used";
+  const copyList = () => copyView()?.copies ?? [];
+  const currentCopy = (app: string) => copyView()?.copies.find(copy => copy.app === app);
+  const changeCopy = async (app: string, on: boolean) => {
+    if (busy() || copyBusy()) return;
+    const previous = copyView();
+    setCopyBusy(app);
+    setError(undefined);
+    if (previous) {
+      setCopyState({
+        ...previous,
+        copies: previous.copies.map(copy => copy.app === app
+          ? { ...copy, state: on ? "saving" as const : "removing" as const, reason: null }
+          : copy),
+      });
+    }
+    try {
+      const result = await props.backup.setCopy(app, on);
+      if (!result.ok) {
+        setError(explain(result.reason));
+        if (previous) setCopyState(previous);
+      }
+      else {
+        setCopyState(result.value.copies);
+        if (result.value.recoveryCode !== null) setCode(result.value.recoveryCode);
+      }
+    } catch {
+      setError(t("backup-failed"));
+      if (previous) setCopyState(previous);
+    } finally {
+      setCopyBusy(undefined);
+      void refetch();
+    }
+  };
   return (
     <Switch>
       <Match when={code()}>{value => <BackupRecovery model={{ status: "show-code", code: value() }} onAction={() => setCode(undefined)} onOpen={() => {}} />}</Match>
@@ -111,6 +158,7 @@ export function BackupSettings(props: {
           ]} />
           <p>{t("backup-size-both")}</p>
           <p>{t("backup-private")}</p>
+          <p>{t("backup-copy-cadence")}</p>
           <p class="hx-hint">{t("backup-file-saved")}</p>
           <Show when={busy() === "download"}><p role="status">{t("backup-downloading")}</p></Show>
           <Show when={error()}>{text => <p role="alert">{text()}</p>}</Show>
@@ -122,6 +170,23 @@ export function BackupSettings(props: {
             <p>{result().messages ? t("backup-imported", { messages: result().messages, threads: result().threads }) : t("backup-no-history")}</p>
             <Show when={result().skipped.length}>{count => <p>{t("backup-skipped", { count: count() })}</p>}</Show>
           </div>}</Show>
+          <section aria-label={t("backup-copies-heading")}>
+            <h4>{t("backup-copies-heading")}</h4>
+            <Show when={copyList().length === 0}><p>{t("backup-copy-no-apps")}</p></Show>
+            <Show when={copyView()?.codeStale}><p class="hx-flow-notice">{t("backup-copy-code-stale")}</p></Show>
+            <For each={copyList()}>{copy => <>
+              <ToggleRow
+                label={copy.app}
+                description={currentCopy(copy.app)?.state === "removing" ? t("backup-copy-removing")
+                  : currentCopy(copy.app)?.reason ? explain(currentCopy(copy.app)!.reason!.code)
+                    : currentCopy(copy.app)?.state === "saved" ? t("backup-copy-saved")
+                      : currentCopy(copy.app)?.state === "saving" ? t("backup-copy-saving") : undefined}
+                checked={currentCopy(copy.app)?.state === "saving" || currentCopy(copy.app)?.state === "saved"}
+                disabled={!!busy() || copyBusy() === copy.app}
+                onChange={on => void changeCopy(copy.app, on)}
+              />
+            </>}</For>
+          </section>
           <h3>{t("devices-recovery-code")}</h3>
           <Show when={codeLine()}>{line => <p>{line()}</p>}</Show>
           <Show when={recovery()?.stale}><p class="hx-flow-notice">{t("backup-code-stale")}</p></Show>

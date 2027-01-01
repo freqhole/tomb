@@ -409,6 +409,8 @@ pub(super) struct Context {
     weak: Weak<Self>,
     versions: reachability::version::Versions,
     directory: devices::Directory,
+    #[cfg(feature = "backup")]
+    backup_gate: AsyncMutex<()>,
     sync: devices::sync::SyncState,
     link: Mutex<Option<PeerDeviceLink>>,
     chat: chat::ChatState,
@@ -546,6 +548,8 @@ impl PeerCore {
             weak: weak.clone(),
             versions: reachability::version::Versions::default(),
             directory: devices::Directory::default(),
+            #[cfg(feature = "backup")]
+            backup_gate: AsyncMutex::default(),
             sync: devices::sync::SyncState::default(),
             link: Mutex::default(),
             chat: chat::ChatState::default(),

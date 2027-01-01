@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { base64url } from "../../identity/foundation/base64url.js";
 import { logger } from "../../log.js";
-import type { BackupImported } from "../backup.js";
+import type { BackupCopyFound, BackupImported, BackupReasonCode, BackupResult } from "../backup.js";
 import type { BackupPreview } from "../core/backup/restore.js";
 import { createRemotePeer, type BridgeReply, type Channel, type RemotePeer } from "../remote.js";
-import { backupImportedSchema } from "../schema.js";
+import { backupCopyFoundSchema, backupImportedSchema } from "../schema.js";
 import type { Bootstrap, BootstrapError, BootstrapResult, BootstrapState } from "./bootstrap.js";
 import { backupPreviewSchema, bootstrapErrorSchema, bootstrapStateSchema } from "./schema.js";
 
@@ -138,6 +138,21 @@ export function createRemoteBootstrap(call: Channel | Channel["call"]): RemoteBo
       if (!reply.ok) return bridgeError(reply);
       const preview = backupPreviewSchema.safeParse(reply.value);
       return preview.success ? { ok: true, value: preview.data } : failed("the bridge sent an invalid backup preview");
+    },
+    async findBackupCopy(code): Promise<BackupResult<BackupCopyFound>> {
+      try {
+        const reply = await channel.call({ method: "bootstrap_find_backup_copy", params: { code } });
+        if (!reply.ok) {
+          const known = ["backup_not_found", "bundle_invalid", "hub_unreachable", "recovery_code_invalid", "bundle_too_large", "no_hub"]
+            .find(reason => reason === reply.error.code) as BackupReasonCode | undefined;
+          return { ok: false, reason: known ?? "failed", detail: reply.error.message };
+        }
+        const found = backupCopyFoundSchema.safeParse(reply.value);
+        return found.success ? { ok: true, value: found.data }
+          : { ok: false, reason: "failed", detail: "the bridge sent an invalid backup copy" };
+      } catch (error) {
+        return { ok: false, reason: "failed", detail: error instanceof Error ? error.message : String(error) };
+      }
     },
     async restoreFile(bytes, code, choices): Promise<BootstrapResult<BackupImported>> {
       const reply = await command("bootstrap_restore_file", {

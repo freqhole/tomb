@@ -27,6 +27,8 @@ use super::{
     PeerBackupError, Stored, StoredMaintenance, SLOT, SUITE, TTL_MS,
 };
 
+const CHECK_MS: i64 = 60 * 60 * 1000;
+
 /// one app's switch as stored: `on` is the person's choice; `placed` are the copies still held
 /// (or maybe held) at a relay hub, the current code's first.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,6 +52,8 @@ struct Placed {
     bound: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     saved_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<String>,
 }
 
 impl std::fmt::Debug for Placed {
@@ -153,6 +157,7 @@ impl PeerBackup<'_> {
         on: bool,
     ) -> Result<BackupCopyChanged, PeerBackupError> {
         let ctx = self.ctx();
+        let _gate = ctx.backup_gate.lock().await;
         let offered = offered(ctx).await?;
         let (mut stored, revision) = load(ctx).await?;
         let known = stored.copies.iter().position(|copy| copy.app == app);
@@ -179,14 +184,17 @@ impl PeerBackup<'_> {
             recovery_code = Some(make_code(ctx).await?.0);
         }
         reconcile(ctx).await?;
+        arm(ctx, false).await?;
         let (stored, _) = load(ctx).await?;
         changed(ctx, &stored, recovery_code).await
     }
 
-    /// saves copies that are not confirmed (or a month old) and retries removals.
+    /// saves changed or week-old copies and retries removals.
     pub async fn refresh_copies(&self) -> Result<BackupCopies, PeerBackupError> {
         let ctx = self.ctx();
+        let _gate = ctx.backup_gate.lock().await;
         reconcile(ctx).await?;
+        arm(ctx, false).await?;
         let (stored, _) = load(ctx).await?;
         view(ctx, &stored).await
     }
@@ -236,6 +244,95 @@ impl PeerBackup<'_> {
         }
         .into())
     }
+}
+
+pub(super) fn start(ctx: &Arc<Context>) {
+    let weak = Arc::downgrade(ctx);
+    ctx.tasks.lock().unwrap().spawn_on(
+        async move {
+            if let Some(ctx) = weak.upgrade() {
+                let _gate = ctx.backup_gate.lock().await;
+                if let Err(error) = arm(&ctx, true).await {
+                    ctx.finding("backup_failed", error);
+                }
+            }
+        },
+        &ctx.runtime,
+    );
+}
+
+pub(super) fn request_reconcile(ctx: &Arc<Context>) {
+    let weak = Arc::downgrade(ctx);
+    ctx.tasks.lock().unwrap().spawn_on(
+        async move {
+            if let Some(ctx) = weak.upgrade() {
+                let _gate = ctx.backup_gate.lock().await;
+                if let Err(error) = reconcile(&ctx).await {
+                    ctx.finding("backup_failed", error);
+                }
+                if let Err(error) = arm(&ctx, false).await {
+                    ctx.finding("backup_failed", error);
+                }
+            }
+        },
+        &ctx.runtime,
+    );
+}
+
+pub(super) async fn arm(ctx: &Arc<Context>, restart: bool) -> Result<(), PeerError> {
+    let (mut stored, revision) = load(ctx).await?;
+    if stored.copies.is_empty() {
+        return Ok(());
+    }
+    let now = ctx.options.clock.now().get();
+    if !restart && stored.copies_armed_at.is_some_and(|at| at > now) {
+        return Ok(());
+    }
+    let at = now
+        .saturating_add(CHECK_MS)
+        .min(crate::social::MAX_UNIX_MILLIS);
+    stored.copies_armed_at = Some(at);
+    save(ctx, &stored, revision).await?;
+    let weak = Arc::downgrade(ctx);
+    let _ = ctx.options.clock.schedule(
+        crate::social::UnixMillis::new(at).map_err(PeerError::Invalid)?,
+        Box::new(move || {
+            let Some(ctx) = weak.upgrade() else {
+                return;
+            };
+            let task = weak.clone();
+            ctx.tasks.lock().unwrap().spawn_on(
+                async move {
+                    if let Some(ctx) = task.upgrade() {
+                        if let Err(error) = tick(&ctx, at).await {
+                            ctx.finding("backup_failed", error);
+                        }
+                    }
+                },
+                &ctx.runtime,
+            );
+        }),
+    );
+    Ok(())
+}
+
+fn tick(
+    ctx: &Arc<Context>,
+    at: i64,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), PeerError>> + Send + '_>> {
+    Box::pin(async move {
+        let _gate = ctx.backup_gate.lock().await;
+        let (mut stored, revision) = load(ctx).await?;
+        if stored.copies_armed_at != Some(at) {
+            return Ok(());
+        }
+        stored.copies_armed_at = None;
+        save(ctx, &stored, revision).await?;
+        if let Err(error) = reconcile(ctx).await {
+            ctx.finding("backup_failed", error);
+        }
+        arm(ctx, false).await
+    })
 }
 
 /// the apps whose relay hub this peer uses, by app name.
@@ -329,7 +426,7 @@ async fn view(ctx: &Context, stored: &Stored) -> Result<BackupCopies, PeerBackup
 
 /// puts the current snapshot at every selected app that needs it and retracts every copy no
 /// longer wanted. one snapshot is sealed per pass, so every app gets exactly the same bytes.
-async fn reconcile(ctx: &Arc<Context>) -> Result<(), PeerBackupError> {
+pub(super) async fn reconcile(ctx: &Arc<Context>) -> Result<(), PeerBackupError> {
     let (mut stored, revision) = load(ctx).await?;
     let now = ctx.options.clock.now().get();
     if let Some(maintenance) = stored.maintenance.as_mut() {
@@ -367,18 +464,8 @@ async fn reconcile(ctx: &Arc<Context>) -> Result<(), PeerBackupError> {
     stored
         .copies
         .retain(|copy| copy.on || !copy.placed.is_empty());
-    let due = |copy: &StoredCopy| {
-        copy.on
-            && current.as_ref().is_some_and(|(locator, _)| {
-                copy.placed
-                    .iter()
-                    .find(|placed| &placed.locator == locator)
-                    .and_then(|placed| placed.saved_at)
-                    .is_none_or(|saved| now - saved >= super::REFRESH_MS)
-            })
-    };
     if let (Some(maintenance), Some((locator, seed))) = (&maintenance, &current) {
-        if stored.copies.iter().any(due) {
+        if stored.copies.iter().any(|copy| copy.on) {
             let selected: Vec<PeerKey> = stored
                 .copies
                 .iter()
@@ -396,19 +483,34 @@ async fn reconcile(ctx: &Arc<Context>) -> Result<(), PeerBackupError> {
             .await;
             wrap_key.fill(0);
             let sealed = sealed
-                .map(|(bytes, _)| bytes)
+                .map(|(bytes, _, fingerprint)| (bytes, fingerprint))
                 .map_err(|error| error.reason().cloned().unwrap_or(BackupReason::Failed));
             for copy in stored.copies.iter_mut() {
-                if !due(copy) {
+                if !copy.on {
                     continue;
                 }
-                let bytes = match &sealed {
-                    Ok(bytes) => bytes,
+                let (bytes, fingerprint) = match &sealed {
+                    Ok(sealed) => sealed,
                     Err(reason) => {
                         copy.reason = Some(reason.clone());
                         continue;
                     }
                 };
+                let due = copy
+                    .placed
+                    .iter()
+                    .find(|placed| &placed.locator == locator)
+                    .is_none_or(|placed| {
+                        placed.saved_at.is_none_or(|saved| {
+                            let age = now.saturating_sub(saved);
+                            age >= super::REFRESH_MS
+                                || (age >= CHECK_MS
+                                    && placed.fingerprint.as_ref() != Some(fingerprint))
+                        })
+                    });
+                if !due {
+                    continue;
+                }
                 if !copy.placed.iter().any(|placed| &placed.locator == locator) {
                     copy.placed.insert(
                         0,
@@ -418,6 +520,7 @@ async fn reconcile(ctx: &Arc<Context>) -> Result<(), PeerBackupError> {
                             seq: 0,
                             bound: false,
                             saved_at: None,
+                            fingerprint: None,
                         },
                     );
                 }
@@ -428,7 +531,13 @@ async fn reconcile(ctx: &Arc<Context>) -> Result<(), PeerBackupError> {
                     .iter_mut()
                     .find(|placed| &placed.locator == locator)
                     .expect("inserted above");
-                copy.reason = put(ctx, &hub, &app, placed, bytes, now).await.err();
+                match put(ctx, &hub, &app, placed, bytes, now).await {
+                    Ok(()) => {
+                        placed.fingerprint = Some(fingerprint.clone());
+                        copy.reason = None;
+                    }
+                    Err(reason) => copy.reason = Some(reason),
+                }
             }
         }
     }
@@ -503,5 +612,8 @@ async fn retract(ctx: &Context, hub: &PeerKey, placed: &mut Placed) -> Result<()
         target: Some(placed.locator.clone()),
         proof: Some(proof),
     };
-    exchange(ctx, hub, &message).await.map(|_| ())
+    match exchange(ctx, hub, &message).await? {
+        RelayMessage::Removed { .. } => Ok(()),
+        _ => Err(BackupReason::HubUnreachable),
+    }
 }

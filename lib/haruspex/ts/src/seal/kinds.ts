@@ -85,7 +85,7 @@ export const RELAY_KINDS: readonly RelayKindRow[] = [
     target: "locator",
     handOver: "write_key_on_hub",
     caps: {
-      maxPayloadBytes: MIB,
+      maxPayloadBytes: 10 * MIB,
       defaultTtlMs: 90 * DAY_MS,
       maxTtlMs: 365 * DAY_MS,
       maxItemsPerTarget: 1,

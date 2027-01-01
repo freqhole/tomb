@@ -195,7 +195,8 @@ export function createKnocks(ctx: CoreContext): KnockService {
       if (!store) return failure("unavailable", "no knock store configured");
       try {
         const record = await store.getKnock(id);
-        if (record?.direction !== "inbound" || record.status !== "pending" || record.dismissedAt !== undefined) {
+        if (record?.direction !== "inbound" || record.status !== "pending" || record.dismissedAt !== undefined ||
+            record.metadata?.app != null) {
           return failure("not_found", "pending knock not found");
         }
         const peer = parsePeerKey(record.nodeId);

@@ -539,6 +539,26 @@ it("chat false leaves chat unavailable", async () => {
   await state.peer.close();
 });
 
+it("looks up a backup with a fresh in-memory identity", async () => {
+  const middenFactory = vi.fn((secret?: Uint8Array) => fakeNode(secret!));
+  const bootstrap = openWebBootstrap({
+    appName: "backup-lookup", storage: "memory", chat: false, middenFactory,
+    relay: { store: createMemoryRelayStore() },
+  });
+  await bootstrap.open();
+  const code = "haruspex-recovery:1:VX0T-TKXX-R9YP-DEK2-3SCY-XYGJ-1YAA-GRS7-8EDY-895B-PW66-3QPH-FW7G-AD2R@ed25519-v1:6e7a1cdd29b0b78fd13af4c5598feff4ef2a97166e3ca6f2e4fbfccd80505bf1";
+  expect(await bootstrap.findBackupCopy(code)).toMatchObject({ ok: false });
+  expect(middenFactory).toHaveBeenCalledOnce();
+  expect(bootstrap.state()).toEqual({ phase: "empty" });
+  expect(await bootstrap.createIdentity({ name: "restored" })).toEqual({ ok: true });
+  const state = bootstrap.state();
+  if (state.phase !== "ready") throw new Error("expected a ready peer");
+  await state.peer.snapshot();
+  await vi.waitFor(() => expect(middenFactory).toHaveBeenCalledTimes(2));
+  expect(middenFactory.mock.calls[0][0]).not.toEqual(middenFactory.mock.calls[1][0]);
+  await state.peer.close();
+});
+
 it("isolates separate memory bootstraps", async () => {
   const factory = async (secret?: Uint8Array) => fakeNode(secret ?? new Uint8Array(32).fill(6));
   const alpha = openWebBootstrap({ appName: "golf-memory-alpha", storage: "memory", middenFactory: factory });

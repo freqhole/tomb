@@ -2,6 +2,40 @@
   "comment": "the relay version 2 messages, read by rust and ts through the additional-kinds registry like protocol/relay-items/messages.json (same case format; version 1 cases stay in that file, unchanged). a valid case decodes and re-encodes to `expect`; an invalid case is a registered kind whose body is rejected. payload_repeat_a replaces the payload (of the put, or of every item) with that many 'A' characters, in input and expect.",
   "valid": [
     {
+      "name": "a version 2 backup put of exactly 10 MiB",
+      "payload_repeat_a": 13981014,
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:backup",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "payload": "",
+        "suite": "key-1"
+      },
+      "expect": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:backup",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "payload": "",
+        "suite": "key-1"
+      }
+    },
+    {
+      "name": "a version 2 backup item of exactly 10 MiB",
+      "payload_repeat_a": 13981014,
+      "input": {
+        "type": "haruspex:relay-items",
+        "v": 2,
+        "items": [{ "id": "copy", "kind": "haruspex:backup", "payload": "" }]
+      },
+      "expect": {
+        "type": "haruspex:relay-items",
+        "v": 2,
+        "items": [{ "id": "copy", "kind": "haruspex:backup", "payload": "" }]
+      }
+    },
+    {
       "name": "a version 2 put with every header field",
       "input": {
         "type": "haruspex:relay-put",
@@ -352,12 +386,8 @@
   ],
   "invalid": [
     {
-      "name": "a relay app id cannot be empty",
-      "input": { "type": "haruspex:relay-limits", "v": 2, "class": "hub", "relay_version": 2, "apps": [""], "kinds": {} }
-    },
-    {
-      "name": "a version 2 payload over 1 MiB",
-      "payload_repeat_a": 1398104,
+      "name": "a version 2 backup payload over 10 MiB",
+      "payload_repeat_a": 13981016,
       "input": {
         "type": "haruspex:relay-put",
         "v": 2,
@@ -365,6 +395,22 @@
         "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         "payload": "",
         "suite": "key-1"
+      }
+    },
+    {
+      "name": "a relay app id cannot be empty",
+      "input": { "type": "haruspex:relay-limits", "v": 2, "class": "hub", "relay_version": 2, "apps": [""], "kinds": {} }
+    },
+    {
+      "name": "a version 2 non-backup payload over 1 MiB",
+      "payload_repeat_a": 1398104,
+      "input": {
+        "type": "haruspex:relay-put",
+        "v": 2,
+        "kind": "haruspex:app",
+        "target": "locator:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "payload": "",
+        "suite": "hpke-1"
       }
     },
     {

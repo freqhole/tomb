@@ -58,6 +58,11 @@ describe("backup file export and restore", () => {
     });
     const restored = await ready(laptop);
     expect(restored.key).toBe(nancy);
+    expect((await restored.snapshot()).devices.entries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ key: nancy, status: "active", isCurrent: false }),
+      expect.objectContaining({ key: castDeviceSigner("nancy", "laptop").key, status: "active", isCurrent: true }),
+    ]));
+    expect(await laptop.restoreFile(file.bytes, code)).toEqual({ ok: false, reason: "identity_exists" });
     const profile = await restored.profile.get();
     expect(profile).toMatchObject({ name: "nancy", bio: "hello", accent: 3 });
     expect(await restored.backup.recoveryCode()).toMatchObject({ ok: true, value: { state: "used" } });

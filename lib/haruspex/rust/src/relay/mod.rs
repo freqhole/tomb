@@ -36,6 +36,7 @@ mod target;
 
 pub use header::relay_header_aad;
 pub use hub::{row_policy, RelayHub, RelayHubPolicy};
+pub(crate) use kinds::MAX_BACKUP_PAYLOAD_BYTES;
 pub use kinds::{
     relay_kind, RelayDelivery, RelayHandOver, RelayKindCaps, RelayKindRow, RelayTargetForm,
     RELAY_KINDS,

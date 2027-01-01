@@ -404,12 +404,12 @@ export const RelayItemsSchema = z.object({
   items: z.array(z.object({
   id: z.string().min(1).max(128),
   kind: z.string().min(1).max(64),
-  payload: z.string().max(1398102).regex(/^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$/),
+  payload: z.string().max(13981014).regex(/^[A-Za-z0-9_-]*$/).refine((value) => value.length % 4 === 0 || (value.length % 4 === 2 && /[AQgw]$/.test(value)) || (value.length % 4 === 3 && /[AEIMQUYcgkosw048]$/.test(value)), { message: 'invalid base64url' }),
   suite: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(32).optional()),
   slot: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(128).optional()),
   remaining_ttl_ms: z.preprocess((value) => value === null ? undefined : value, z.number().int().nonnegative().optional())
 })).max(20)
-}).refine((frame) => frame.v >= 2 || frame.items.every((item) => item.payload.length <= 21846), { message: 'a version 1 payload is at most 16384 bytes' });
+}).refine((frame) => frame.items.every((item) => item.payload.length <= (frame.v < 2 ? 21846 : item.kind === 'haruspex:backup' ? 13981014 : 1398102)), { message: 'relay payload exceeds its kind and version limit' });
 export type RelayItems = z.infer<typeof RelayItemsSchema>;
 
 export const RelayLimitsSchema = z.object({
@@ -470,7 +470,7 @@ export const RelayPutSchema = z.object({
   v: z.number().int().nonnegative().max(2).default(1),
   kind: z.string().min(1).max(64),
   target: z.string().min(1).max(256),
-  payload: z.string().max(1398102).regex(/^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$/),
+  payload: z.string().max(13981014).regex(/^[A-Za-z0-9_-]*$/).refine((value) => value.length % 4 === 0 || (value.length % 4 === 2 && /[AQgw]$/.test(value)) || (value.length % 4 === 3 && /[AEIMQUYcgkosw048]$/.test(value)), { message: 'invalid base64url' }),
   suite: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(32).optional()),
   ttl_ms: z.preprocess((value) => value === null ? undefined : value, z.number().int().nonnegative().optional()),
   slot: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(128).optional()),
@@ -481,7 +481,7 @@ export const RelayPutSchema = z.object({
   sig: SignatureWireSchema
 }).optional()),
   admission: z.preprocess((value) => value === null ? undefined : value, z.string().min(1).max(2048).regex(/^[A-Za-z0-9_-]+$/).optional())
-}).refine((frame) => frame.v >= 2 || frame.payload.length <= 21846, { message: 'a version 1 payload is at most 16384 bytes' });
+}).refine((frame) => frame.payload.length <= (frame.v < 2 ? 21846 : frame.kind === 'haruspex:backup' ? 13981014 : 1398102), { message: 'relay payload exceeds its kind and version limit' });
 export type RelayPut = z.infer<typeof RelayPutSchema>;
 
 export const RelayRemovedSchema = z.object({

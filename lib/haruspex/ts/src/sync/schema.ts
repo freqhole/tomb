@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { AES_GCM } from "../backup/bundle.js";
 import { MAX_LINK_OPS } from "../devices/link/schema.js";
 import { deviceAppearanceFields, DeviceOpWireSchema, peerKeyText } from "../devices/schema.js";
+import { base64url, fromBase64url } from "../identity/foundation/base64url.js";
 import { peerKeyCanonical } from "../identity/foundation/schema.js";
 import { inboxEntryId, inboxEntryStatus, notificationPolicy } from "../inbox/read-model/schema.js";
 import { joinedAppName, joinedAppSchema, JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
@@ -118,6 +120,60 @@ function groupSyncRecord<K extends string, T>(kind: K, body: z.ZodType<T>, key: 
 }
 export const groupRecord = groupSyncRecord(GROUP_KIND, ownedBody, groupKey);
 export const membershipRecord = groupSyncRecord(MEMBERSHIP_KIND, membershipBody, membershipKey);
+
+const fixedBytes = (length: number) => z.string().refine((value) => {
+  const bytes = fromBase64url(value);
+  return bytes?.length === length && base64url(bytes) === value;
+});
+const sealedBackupKey = z.strictObject({
+  key: peerKeyCanonical,
+  wrapped: z.strictObject({
+    suite: z.strictObject({ id: z.literal(AES_GCM), version: z.literal(1) }),
+    nonce: fixedBytes(12),
+    ciphertext: fixedBytes(48),
+  }),
+});
+const backupPlaced = z.strictObject({
+  locator: z.string().regex(/^locator:[0-9a-f]{64}$/),
+  write_seed: fixedBytes(32),
+  seq: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  bound: z.boolean(),
+  saved_at: z.int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+  digest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+});
+const backupCopy = z.strictObject({
+  app: joinedAppName,
+  hub: peerKeyCanonical,
+  on: z.boolean(),
+  placed: z.array(backupPlaced).max(8).refine((placed) =>
+    new Set(placed.map(({ locator }) => locator)).size === placed.length),
+});
+export const backupMaintenanceValue = z.strictObject({
+  record_version: z.literal(1),
+  generation: z.int().positive().max(Number.MAX_SAFE_INTEGER),
+  backup_key: peerKeyCanonical,
+  maintenance: z.strictObject({
+    backup_key: sealedBackupKey,
+    wrap_key: fixedBytes(32),
+    locator: z.string().regex(/^locator:[0-9a-f]{64}$/),
+    hubs: z.array(peerKeyCanonical).max(8).refine((hubs) =>
+      new Set(hubs).size === hubs.length && hubs.every((hub, index) => index === 0 || hubs[index - 1]! < hub)),
+    write_seed: fixedBytes(32),
+  }).nullable(),
+  copies: z.array(backupCopy).max(24).refine((copies) =>
+    new Set(copies.map(({ app }) => app)).size === copies.length),
+}).refine(({ backup_key, maintenance }) => maintenance === null || maintenance.backup_key.key === backup_key);
+export type BackupMaintenanceValue = z.output<typeof backupMaintenanceValue>;
+export const backupMaintenanceBody = z.strictObject({
+  ...envelope,
+  id: z.literal("backup_maintenance"),
+  deleted_at: z.null(),
+  value: backupMaintenanceValue,
+});
+export const backupMaintenanceRecord = z.strictObject({
+  kind: z.literal("backup_maintenance"),
+  record: backupMaintenanceBody,
+});
 
 export const noticeSchema = z.array(z.strictObject({
   id: z.string(), kind: z.enum(SYNC_KINDS), recordId: z.string(), field: z.string(),

@@ -14,7 +14,7 @@ import { createPeerFromLink, type PeerFromLinkOptions, type PeerOptions } from "
 import type { LocalPeer } from "../api.js";
 import type { Cancel, Clock, IdSource } from "../ports.js";
 import type { ProfilePatch } from "../core/profile/rules.js";
-import type { BackupImported } from "../backup.js";
+import type { BackupCopyFound, BackupImported, BackupReasonCode, BackupResult } from "../backup.js";
 import {
   openBackup, previewBackup, recoverFromBackup, restoreRefusal, type BackupPreview, type OpenedBackup, type RestoreRefusal,
 } from "../core/backup/restore.js";
@@ -123,6 +123,8 @@ export interface BootstrapPorts<Key> {
   /** opens the committed identity and seeds its profile, settings and ops on first use. retryable. */
   start(material: BootstrapMaterial<Key>): Promise<Peer>;
   exclusive<T>(run: () => Promise<T>): Promise<T>;
+  /** fetches only from the hubs in `code`, using a throwaway key that is never persisted or reused. */
+  findBackupCopy?(code: string): Promise<BackupResult<BackupCopyFound>>;
   readonly link?: {
     /** starts temporary transport; optional ops must stage in memory until options() promotes them. */
     prepare(signer: Signer, key: Key): Promise<Omit<LinkHostOptions, "clock" | "signer" | "ops" | "importBundle"> &
@@ -163,6 +165,8 @@ export interface Bootstrap {
   cancel(): Promise<BootstrapResult>;
   /** opens a backup file with its recovery code and says what it holds; signs and writes nothing. */
   previewRestore(bytes: Uint8Array, recoveryCode: string): Promise<BootstrapResult<BackupPreview>>;
+  /** looks up a saved copy using only the relay hubs named in the recovery code. */
+  findBackupCopy(recoveryCode: string): Promise<BackupResult<BackupCopyFound>>;
   /**
    * recovers the identity on this device from a backup file, then imports its chat history into
    * empty conversations. the code should be used on one device only: if two devices use it, only
@@ -402,6 +406,17 @@ export function createBootstrap<Key>(ports: BootstrapPorts<Key>): Bootstrap {
         }
       } catch (cause) {
         return failed(cause);
+      }
+    },
+    async findBackupCopy(recoveryCode): Promise<BackupResult<BackupCopyFound>> {
+      if (active || state.phase === "checking") return { ok: false, reason: "failed", detail: "bootstrap is busy" };
+      if (state.phase === "ready") return { ok: false, reason: "failed", detail: "this device is already set up" };
+      if (!ports.findBackupCopy) return { ok: false, reason: "no_hub", detail: "no backup lookup transport is available" };
+      try {
+        return await ports.findBackupCopy(recoveryCode);
+      } catch (cause) {
+        const reason: BackupReasonCode = "failed";
+        return { ok: false, reason, detail: cause instanceof Error ? cause.message : String(cause) };
       }
     },
     async restoreFile(bytes, recoveryCode, choices) {

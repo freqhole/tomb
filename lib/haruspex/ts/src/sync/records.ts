@@ -10,7 +10,7 @@ import { parseHlc } from "./hlc.js";
 import type { SyncRecord } from "./merge.js";
 import {
   activityBody, appearanceBody, chatClearBody, chatMuteBody, chatReadBody, groupRecord, inboxEntryBody, joinedAppRecord, MAX_SYNC_BYTES,
-  membershipRecord, profileBody, rawRecord, settingsBody,
+  backupMaintenanceRecord, membershipRecord, profileBody, rawRecord, settingsBody,
   type activityFields, type DEVICE_PLATFORMS,
 } from "./schema.js";
 
@@ -106,6 +106,12 @@ export function parseSyncRecord(raw: unknown): SyncRecord | undefined {
     if (!parsed.success || !withinBounds(parsed.data.record.value)) return;
     const { field_hlc: _empty, ...record } = parsed.data.record;
     return { kind, record };
+  }
+  if (kind === "backup_maintenance") {
+    if (!withinBounds(raw, { maxBytes: DEFAULT_RECORD_LIMITS.maxBytes, maxDepth: DEFAULT_RECORD_LIMITS.maxDepth + 2 })) return;
+    const parsed = backupMaintenanceRecord.safeParse(raw);
+    if (!parsed.success || parseHlc(parsed.data.record.hlc)?.[2] !== parsed.data.record.origin) return;
+    return { kind, record: parsed.data.record };
   }
   if (kind === JOINED_APP_KIND) {
     // the key and value both carry the authority; only the value has the stored record's bounds.

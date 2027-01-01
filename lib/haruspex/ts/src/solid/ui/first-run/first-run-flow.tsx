@@ -186,6 +186,17 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
     setRestoreStatus({ step: "restore", status: { status: "restore" } });
     setStep("review");
   };
+  const lookupBackup = async (code: string) => {
+    setRestoreStatus({ step: "restore", status: { status: "restoring" }, searching: true });
+    const result = await props.bootstrap.findBackupCopy(code);
+    if (!result.ok) {
+      const detail = result.reason === "recovery_code_invalid" ? t("backup-recovery-code-invalid")
+        : result.reason === "bundle_invalid" ? t("backup-bundle-invalid") : t("backup-copy-lookup-failed");
+      setRestoreStatus({ step: "restore", status: { status: "restore-failed", detail } });
+      return;
+    }
+    await openBackup(result.value.bytes, code);
+  };
   const restore = async () => {
     const opened = review();
     if (!opened) return;
@@ -237,6 +248,7 @@ export function FirstRunFlow(props: FirstRunFlowProps) {
             onAction={action}
             onLink={props.bootstrap.capabilities().connectExisting ? () => { void connect(); } : undefined}
             onOpenBackup={props.bootstrap.capabilities().restore ? (bytes, code) => { void openBackup(bytes, code); } : undefined}
+            onLookupBackup={props.bootstrap.capabilities().restore ? code => { void lookupBackup(code); } : undefined}
             onOpenExisting={currentError()?.reason === "identity_exists" ? () => { void openExisting(); } : undefined}
             invite={pendingInvite() && {
               from: pendingInvite()!.payload.inviter?.name ?? t("people-presence-unknown"),

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { base64url, fromBase64url } from "../../identity/foundation/base64url.js";
 import { inboxDeterministicId, type InboxItemDelivery } from "../../inbox/model.js";
+import { inboxDeliveryToWire } from "../../inbox/record.js";
 import type { InboxListSource } from "../../inbox/read-model/contracts.js";
 import { createSocialInboxStore } from "../../inbox/social-store.js";
 import { INBOX_ITEM_KIND } from "../../protocol/client/relay.js";
@@ -13,6 +14,7 @@ import type { SocialSnapshot } from "../../social/core/contracts.js";
 import { RecordIdSchema, UnixMillisSchema } from "../../social/core/primitives.js";
 import { createIndexedDbSocialStore } from "../../social/store/idb.js";
 import { createLoopbackChannel } from "../../testing/peer/bridge-channel.js";
+import { cast } from "../../testing/peer/cast.js";
 import { settleScenario } from "../../testing/peer/scenario.js";
 import { buildAddressWorld } from "../../testing/peer/world.js";
 import type { LocalPeer } from "../api.js";
@@ -20,6 +22,7 @@ import { createRemoteNotifications } from "../notifications-remote.js";
 import type { ShareDraft } from "../shares.js";
 import { peerCoreSnapshot } from "./ids.js";
 import { decodeWire, encodeWire, type WireMessage } from "./relay/session.js";
+import { answerDirectShare } from "./shares.js";
 
 const fixture = JSON.parse(readFileSync(new URL("../../../../rust/fixtures/peer/shares.json", import.meta.url), "utf8")) as {
   draft: Omit<ShareDraft, "recipients">;
@@ -39,6 +42,33 @@ async function befriend(from: LocalPeer, to: LocalPeer, settle: () => Promise<un
   expect(await to.respondToRequest(request.id, "accept")).toMatchObject({ ok: true });
   await settle();
 }
+
+it.each(["unconfirmed", "throws", "no_access"] as const)(
+  "returns the correct app-added refusal when access is %s", async (status) => {
+    const item: InboxItemDelivery = {
+      sourceItemId: RecordIdSchema.parse("notice"), kind: "app-added", app: "wall",
+      from: cast.sluggo.key, to: [cast.nancy.key], summary: { title: "wall" },
+      open: [], actions: ["dismiss"], expiresAt: UnixMillisSchema.parse(2), ext: {}, extra: {},
+    };
+    const id = inboxDeterministicId(cast.sluggo.key, item.kind, item.sourceItemId);
+    if (!id.ok) throw new Error("invalid item");
+    const send = vi.fn(async (_frame: Uint8Array) => {});
+    const ctx = {
+      key: cast.nancy.key, clock: { now: () => 1 },
+      appAccess: { check: async () => {
+        if (status === "throws") throw new Error("access check failed");
+        return status;
+      } },
+    } as unknown as Parameters<typeof answerDirectShare>[0];
+    await answerDirectShare(ctx, cast.sluggo.key, { send } as unknown as Parameters<typeof answerDirectShare>[2], {
+      type: "haruspex:relay-items", v: 1,
+      items: [{ id: id.value, kind: INBOX_ITEM_KIND, payload: base64url(canonicalJson(inboxDeliveryToWire(item))) }],
+    });
+    expect(decodeWire(send.mock.calls[0][0])).toMatchObject({
+      type: "error", code: status === "no_access" ? "invalid_share" : "unreachable",
+    });
+  },
+);
 
 it("receives an authenticated local delivery once, notifies through the inbox, and shares read and dismiss state", async () => {
   const notify = vi.fn();

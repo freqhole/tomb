@@ -13,7 +13,16 @@ import { createPeerCoreStore } from "../ids.js";
 import { createOutbox } from "../outbox.js";
 import { createTrace } from "../trace.js";
 import { chooseFriendHubs } from "../profile/relay-hubs.js";
+import { readRelayHubs } from "../profile/schema.js";
 import { createRelay } from "./relay.js";
+import { encodeWire, openSession } from "./session.js";
+
+function attachOutbox(ctx: CoreContext) {
+  ctx.outbox = createOutbox({
+    store: ctx.store, clock: ctx.clock, limits: ctx.limits, track: work => ctx.track(work), friend: async () => false,
+    changed() {}, failed() {}, attempted() {},
+  });
+}
 
 it("filters shared apps before key deduplication and caps failed attempts at three", async () => {
   const signer = ed25519Signer(new Uint8Array(32).fill(21));
@@ -29,10 +38,7 @@ it("filters shared apps before key deduplication and caps failed attempts at thr
     store: createPeerCoreStore(signer.key), transport, signer, clock, ids: createSeqIds("selection"),
     relay: { store: createMemoryRelayStore() },
   }, createTrace(clock));
-  ctx.outbox = createOutbox({
-    store: ctx.store, clock, limits: ctx.limits, track: work => ctx.track(work), friend: async () => false,
-    changed() {}, failed() {}, attempted() {},
-  });
+  attachOutbox(ctx);
   const relay = createRelay(ctx);
   ctx.relay = relay;
   ctx.reachability = "open";
@@ -90,4 +96,46 @@ it("collects only other friends' hubs for apps in use, within the cap", () => {
   expect(chooseFriendHubs(me, [], disclosed)).toEqual([]);
   const many = [10, 11, 12, 13].map(n => hubs({ garden: key(n) }));
   expect(chooseFriendHubs(me, inUse, many)).toEqual([key(10), key(11), key(12)]);
+  expect(readRelayHubs({
+    v: 1, apps: { ["x".repeat(DEFAULT_RECORD_LIMITS.maxBytes)]: key(14) },
+  })).toEqual({});
+});
+
+it("skips malformed hub frames before both the handshake and pull reply", async () => {
+  const signer = ed25519Signer(new Uint8Array(32).fill(41));
+  const hub = ed25519Signer(new Uint8Array(32).fill(42)).key;
+  const clock = createManualClock();
+  const network = createLoopbackNetwork({ clock });
+  const ctx = new CoreContext({
+    identity: { key: signer.key, card: { displayName: "sender", bio: "" } },
+    store: createPeerCoreStore(signer.key), transport: network.transportFor(signer.key),
+    signer, clock, ids: createSeqIds("malformed"),
+    relay: { store: createMemoryRelayStore() },
+  }, createTrace(clock));
+  attachOutbox(ctx);
+  ctx.relay = createRelay(ctx);
+  ctx.avatars = {
+    advertisement: async () => ({}), observe: async () => {},
+  } as unknown as typeof ctx.avatars;
+  const stop = network.transportFor(hub).onStream(async (_peer, stream) => {
+    for await (const _frame of stream.frames()) {
+      await stream.send(new TextEncoder().encode("{"));
+      await stream.send(encodeWire({ type: "hello-ok", v: 1, nodeId: hub,
+        capabilities: { browse: "knock", features: { "relay-items": 1 } } }));
+      await stream.send(new TextEncoder().encode("{"));
+      await stream.send(encodeWire({ type: "haruspex:relay-taken", v: 1, ids: ["one"] }));
+      break;
+    }
+    stream.close();
+  });
+  try {
+    const session = await openSession(ctx, hub, { refreshApps: false });
+    if (typeof session === "string") throw new Error(session);
+    try {
+      expect(await session.reply()).toMatchObject({ type: "haruspex:relay-taken", ids: ["one"] });
+    } finally { session.close(); }
+  } finally {
+    stop();
+    ctx.relay.close();
+  }
 });

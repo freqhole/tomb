@@ -13,10 +13,6 @@ use crate::relay::LOCATOR_PREFIX;
 const UINT: &str = "z.number().int().nonnegative()";
 const V1_OR_V2: &str = "z.number().int().nonnegative().max(2).default(1)";
 const V2: &str = "z.literal(2)";
-/// unpadded url-safe base64 with the one canonical text for its bytes, as `base64url_decode`.
-const BASE64URL: &str =
-    "/^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$/";
-
 fn text(max: usize) -> String {
     format!("z.string().min(1).max({max})")
 }
@@ -31,16 +27,14 @@ fn chars(bytes: usize) -> usize {
 
 fn payload() -> String {
     format!(
-        "z.string().max({}).regex({BASE64URL})",
-        chars(MAX_RELAY_V2_PAYLOAD_BYTES)
+        "z.string().max({}).regex(/^[A-Za-z0-9_-]*$/).refine((value) => value.length % 4 === 0 || (value.length % 4 === 2 && /[AQgw]$/.test(value)) || (value.length % 4 === 3 && /[AEIMQUYcgkosw048]$/.test(value)), {{ message: 'invalid base64url' }})",
+        chars(crate::relay::MAX_BACKUP_PAYLOAD_BYTES as usize)
     )
 }
 
-/// a version 1 frame keeps the version 1 payload ceiling.
-fn v1_payloads(payloads: &str) -> String {
+fn bounded_payloads(payloads: &str) -> String {
     format!(
-        ".refine((frame) => frame.v >= 2 || {payloads}, {{ message: 'a version 1 payload is at most {} bytes' }})",
-        MAX_RELAY_PAYLOAD_BYTES
+        ".refine((frame) => {payloads}, {{ message: 'relay payload exceeds its kind and version limit' }})"
     )
 }
 
@@ -60,7 +54,8 @@ fn frame(ty: &str, v: &str, fields: &[(&str, &str)]) -> String {
 }
 
 fn put() -> String {
-    let limit = chars(MAX_RELAY_PAYLOAD_BYTES);
+    let v1 = chars(MAX_RELAY_PAYLOAD_BYTES);
+    let v2 = chars(MAX_RELAY_V2_PAYLOAD_BYTES);
     format!(
         "{}{}",
         frame(
@@ -84,7 +79,10 @@ fn put() -> String {
                 ),
             ],
         ),
-        v1_payloads(&format!("frame.payload.length <= {limit}"))
+        bounded_payloads(&format!(
+            "frame.payload.length <= (frame.v < 2 ? {v1} : frame.kind === '{RELAY_LOCATOR_KIND}' ? {} : {v2})",
+            chars(crate::relay::MAX_BACKUP_PAYLOAD_BYTES as usize)
+        ))
     )
 }
 
@@ -118,7 +116,8 @@ fn items() -> String {
         ("slot", &opt(&text(MAX_SLOT))),
         ("remaining_ttl_ms", &opt(UINT)),
     ]);
-    let limit = chars(MAX_RELAY_PAYLOAD_BYTES);
+    let v1 = chars(MAX_RELAY_PAYLOAD_BYTES);
+    let v2 = chars(MAX_RELAY_V2_PAYLOAD_BYTES);
     format!(
         "{}{}",
         frame(
@@ -126,8 +125,9 @@ fn items() -> String {
             V1_OR_V2,
             &[("items", &format!("z.array({item}).max({MAX_RELAY_BATCH})"))],
         ),
-        v1_payloads(&format!(
-            "frame.items.every((item) => item.payload.length <= {limit})"
+        bounded_payloads(&format!(
+            "frame.items.every((item) => item.payload.length <= (frame.v < 2 ? {v1} : item.kind === '{RELAY_LOCATOR_KIND}' ? {} : {v2}))",
+            chars(crate::relay::MAX_BACKUP_PAYLOAD_BYTES as usize)
         ))
     )
 }

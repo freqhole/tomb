@@ -33,6 +33,7 @@ import { readOwnProfile } from "../profile/index.js";
 import { openSession } from "../relay/session.js";
 import { exportBackupFile, Refused } from "./export.js";
 import { importChat, openBackup } from "./restore.js";
+import { backupMaintenanceValue, type BackupMaintenanceValue } from "../../../sync/schema.js";
 
 const STATE_KIND = "backup_state";
 const STATE_ID = RecordIdSchema.parse("local");
@@ -40,8 +41,9 @@ const STATE_ID = RecordIdSchema.parse("local");
 const STATE_LIMITS: RecordLimits = { maxBytes: 256 * 1024, maxDepth: 8 };
 const SUITE = "key-1";
 const SLOT = "bundle";
-/** a bundle is put again at least monthly, so the hub's 90-day ttl never lapses. */
-const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
+/** app copies are checked hourly and refreshed weekly while a device is running. */
+const COPY_CHECK_MS = 60 * 60 * 1000;
+const REFRESH_MS = 7 * 24 * 60 * 60 * 1000;
 const TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
 interface Stored {
@@ -57,6 +59,8 @@ interface Stored {
   reason?: BackupReason;
   /** the current recovery code's maintenance material; `wrap_key` as base64url. never the code or the seed. */
   maintenance?: StoredMaintenance;
+  maintenance_generation?: number;
+  maintenance_key?: PeerKey;
   /** the app copy switches (D32 to D37), each with the copies still held at its relay hub. */
   copies?: StoredCopy[];
 }
@@ -71,6 +75,7 @@ interface Placed {
   seq: number;
   bound: boolean;
   saved_at?: number;
+  digest?: string;
 }
 
 /** one app's switch as stored: `on` is the person's choice; `placed` are the copies still (or maybe) held, the current code's first. */
@@ -105,20 +110,53 @@ async function load(ctx: CoreContext): Promise<{ stored: Stored; revision: numbe
     await tx.rollback();
   }
   const value = row?.deletedAt === null && typeof row.value === "object" && row.value !== null ? row.value as Partial<Stored> : {};
-  return {
-    stored: { ...value, opted_out: value.opted_out ?? false, generation: value.generation ?? 0, slots: value.slots ?? [] },
-    revision: row?.revision ?? null,
-  };
+  const stored: Stored = { ...value, opted_out: value.opted_out ?? false, generation: value.generation ?? 0, slots: value.slots ?? [] };
+  const shared = await ctx.syncStore.backupMaintenance();
+  if (shared) {
+    stored.maintenance_generation = shared.generation;
+    stored.maintenance_key = shared.backup_key;
+    stored.copies = shared.copies;
+    if (shared.maintenance === null) delete stored.maintenance;
+    else stored.maintenance = shared.maintenance;
+  } else if (stored.maintenance !== undefined) {
+    stored.maintenance_generation ??= 1;
+    stored.maintenance_key ??= stored.maintenance.backup_key.key;
+    stored.maintenance.write_seed ??= base64url(osBackupRng.draw(32));
+    if (await armedMaintenance(ctx, stored)) await ctx.syncStore.writeBackupMaintenance(syncValue(stored)!);
+  }
+  return { stored, revision: row?.revision ?? null };
+}
+
+function syncValue(stored: Stored): BackupMaintenanceValue | undefined {
+  if (stored.maintenance_generation === undefined || stored.maintenance_key === undefined) return;
+  const { maintenance, copies } = stored;
+  if (maintenance !== undefined && maintenance.write_seed === undefined) return;
+  const parsed = backupMaintenanceValue.safeParse({
+    record_version: 1,
+    generation: stored.maintenance_generation,
+    backup_key: stored.maintenance_key,
+    maintenance: maintenance ?? null,
+    copies: (copies ?? []).map(({ reason: _reason, ...copy }) => copy),
+  });
+  if (!parsed.success) throw new Error("invalid backup maintenance sync state");
+  return parsed.data;
 }
 
 /** writes `stored` if nobody wrote since `revision`; a lost race throws. */
 async function save(ctx: CoreContext, stored: Stored, revision: number | null): Promise<void> {
+  if (stored.maintenance !== undefined && ctx.devices !== undefined && !await armedMaintenance(ctx, stored)) {
+    stored.maintenance_generation ??= 1;
+    stored.maintenance_key = stored.maintenance.backup_key.key;
+    delete stored.maintenance;
+  }
+  const value = syncValue(stored);
   const tx = await ctx.store.begin();
   try {
     await tx.compareExchangeOpaque(STATE_KIND, STATE_ID, revision, {
       recordKind: STATE_KIND, id: STATE_ID, revision: revision === null ? 0 : revision + 1, updatedAt: ctx.clock.now(),
       deletedAt: null, version: 1, value: JSON.parse(JSON.stringify(stored)) as JsonValue,
     }, STATE_LIMITS);
+    if (value) await ctx.syncStore.writeBackupMaintenance(value, tx);
     await tx.commit();
   } catch (error) {
     await tx.rollback().catch(() => undefined);
@@ -338,6 +376,8 @@ async function makeCode(ctx: CoreContext): Promise<{ text: string; maintenance: 
     if (!result.ok) throw new Refused({ code: result.reason === "not_active" ? "device_not_active" : "failed" }, result.detail);
     const text = recoveryString(armed.code, armed.maintenance.hubs);
     const { stored, revision } = await load(ctx);
+    stored.maintenance_generation = (stored.maintenance_generation ?? 0) + 1;
+    stored.maintenance_key = armed.maintenance.backup_key.key;
     stored.maintenance = {
       ...armed.maintenance, wrap_key: base64url(armed.maintenance.wrap_key), write_seed: base64url(osBackupRng.draw(32)),
     };
@@ -355,6 +395,8 @@ async function makeCode(ctx: CoreContext): Promise<{ text: string; maintenance: 
 async function forget(ctx: CoreContext, key: string): Promise<void> {
   const { stored, revision } = await load(ctx);
   if (stored.maintenance?.backup_key.key !== key) return;
+  stored.maintenance_generation ??= 1;
+  stored.maintenance_key = key as PeerKey;
   delete stored.maintenance;
   await save(ctx, stored, revision);
 }
@@ -408,7 +450,7 @@ async function copiesView(ctx: CoreContext, stored: Stored): Promise<BackupCopie
 const copySigner = (placed: Placed): ControlRecord => ({ ...newControlRecord(osBackupRng), write_seed: placed.write_seed });
 
 async function putCopy(
-  ctx: CoreContext, hub: PeerKey, app: string, placed: Placed, bytes: Uint8Array<ArrayBuffer>, now: number,
+  ctx: CoreContext, hub: PeerKey, app: string, placed: Placed, bytes: Uint8Array<ArrayBuffer>, now: number, contentDigest: string,
 ): Promise<BackupReason | undefined> {
   const seq = placed.seq + 1;
   placed.seq = seq;
@@ -423,6 +465,7 @@ async function putCopy(
     if (reply.result === "stored" || reply.result === "duplicate") {
       placed.bound = true;
       placed.saved_at = now;
+      placed.digest = contentDigest;
       return undefined;
     }
     if (reply.reason === "too_large" || reply.reason === "quota_bytes") return { code: "bundle_too_large" };
@@ -448,6 +491,7 @@ async function retractCopy(ctx: CoreContext, hub: PeerKey, placed: Placed): Prom
  */
 async function reconcileCopies(ctx: CoreContext): Promise<void> {
   const { stored, revision } = await load(ctx);
+  if ((stored.copies?.length ?? 0) === 0) return;
   const copies = stored.copies ?? [];
   const now = ctx.clock.now();
   // a code made before app copies has no write key yet.
@@ -470,24 +514,26 @@ async function reconcileCopies(ctx: CoreContext): Promise<void> {
     copy.placed = kept;
   }
   stored.copies = copies.filter((copy) => copy.on || copy.placed.length > 0);
-  const due = (copy: StoredCopy) => copy.on && current !== undefined && (() => {
-    const saved = copy.placed.find(({ locator }) => locator === current.locator)?.saved_at;
-    return saved === undefined || now - saved >= REFRESH_MS;
-  })();
+  const selected = stored.copies.filter(({ on }) => on);
   const opened = maintenance && fromStored(maintenance);
-  if (opened !== undefined && current !== undefined && stored.copies.some(due)) {
-    const selected = [...new Set(stored.copies.filter(({ on }) => on).map(({ hub }) => hub))];
-    let sealed: Uint8Array<ArrayBuffer> | BackupReason;
+  if (opened !== undefined && current !== undefined && selected.length > 0) {
+    let sealed: Awaited<ReturnType<typeof exportBackupFile>> | BackupReason;
     try {
-      sealed = (await exportBackupFile(ctx, "small", opened, selected)).bytes;
+      sealed = await exportBackupFile(ctx, "small", opened, [...new Set(selected.map(({ hub }) => hub))]);
     } catch (error) {
       sealed = reasonOf(error);
     } finally {
       opened.wrap_key.fill(0);
     }
+    const due = (copy: StoredCopy) => {
+      if (!copy.on) return false;
+      const placed = copy.placed.find(({ locator }) => locator === current.locator);
+      return placed?.digest !== ("code" in sealed ? undefined : sealed.contentDigest) ||
+        placed?.saved_at === undefined || now - placed.saved_at >= REFRESH_MS;
+    };
     for (const copy of stored.copies) {
       if (!due(copy)) continue;
-      if (!(sealed instanceof Uint8Array)) {
+      if ("code" in sealed) {
         copy.reason = sealed;
         continue;
       }
@@ -496,7 +542,7 @@ async function reconcileCopies(ctx: CoreContext): Promise<void> {
         placed = { locator: current.locator, write_seed: current.seed, seq: 0, bound: false };
         copy.placed.unshift(placed);
       }
-      copy.reason = await putCopy(ctx, copy.hub, copy.app, placed, sealed, now);
+      copy.reason = await putCopy(ctx, copy.hub, copy.app, placed, sealed.bytes, now, sealed.contentDigest);
     }
   }
   if (stored.copies.length === 0) delete stored.copies;
@@ -507,6 +553,7 @@ async function reconcileCopies(ctx: CoreContext): Promise<void> {
 export function createBackup(ctx: () => Promise<CoreContext>) {
   let tail: Promise<unknown> = Promise.resolve();
   let cancel: Cancel = () => undefined;
+  let cancelCopyRefresh: Cancel = () => undefined;
   let stopped = false;
 
   /** backup steps run one at a time, so the stored revision only races a lost write. */
@@ -528,6 +575,23 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
     cancel();
     cancel = current.clock.schedule(UnixMillisSchema.parse(at), () => {
       current.track(serial(() => maintain(current, at)));
+    });
+  }
+
+  async function armCopyRefresh(current: CoreContext): Promise<void> {
+    if (stopped) return;
+    cancelCopyRefresh();
+    const at = UnixMillisSchema.parse(current.clock.now() + COPY_CHECK_MS);
+    cancelCopyRefresh = current.clock.schedule(at, () => {
+      current.track(serial(async () => {
+        try {
+          await reconcileCopies(current);
+        } catch (error) {
+          current.emergent("backup_failed", error instanceof Error ? error.message : String(error));
+        } finally {
+          await armCopyRefresh(current);
+        }
+      }));
     });
   }
 
@@ -766,7 +830,14 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
     /** erase: opts this device's backup out; one entry per hub, with the reason it did not answer. */
     retractForErase: (current: CoreContext) => serial(async () => {
       const { retracted } = await optOut(current);
+      const { stored, revision } = await load(current);
+      if (stored.copies?.length) {
+        stored.copies = stored.copies.map((copy) => ({ ...copy, on: false }));
+        await save(current, stored, revision);
+        await reconcileCopies(current);
+      }
       cancel();
+      cancelCopyRefresh();
       return retracted;
     }),
     /** arms maintenance when backup is on; called once as the peer opens. */
@@ -775,10 +846,14 @@ export function createBackup(ctx: () => Promise<CoreContext>) {
       current.track(serial(() => arm(current)).catch((error: unknown) => {
         current.emergent("backup_failed", error instanceof Error ? error.message : String(error));
       }));
+      current.track(serial(() => armCopyRefresh(current)).catch((error: unknown) => {
+        current.emergent("backup_failed", error instanceof Error ? error.message : String(error));
+      }));
     },
     stop() {
       stopped = true;
       cancel();
+      cancelCopyRefresh();
     },
   };
 }

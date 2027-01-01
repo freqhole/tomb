@@ -5,11 +5,11 @@ import { MAX_CLOCK_SKEW_MS, MAX_WIRE_COUNTER, parseHlc } from "./hlc.js";
 
 export const SYNC_KINDS = [
   "friend_edge", "pending_request", "outbound_request", "own_profile", "peer_settings", "device_activity", "chat_read", "chat_mute", "chat_clear", "ignored_identity", "inbox_entry_state",
-  "device_appearance", JOINED_APP_KIND, "peer_group_membership", "peer_group",
+  "device_appearance", JOINED_APP_KIND, "peer_group_membership", "peer_group", "backup_maintenance",
 ] as const;
 export type SyncKind = typeof SYNC_KINDS[number];
 /** stored opaque rows that sync whole: the value travels as is and the latest HLC wins. */
-export const OPAQUE_SYNC_KINDS = [JOINED_APP_KIND, "peer_group_membership", "peer_group"] as const;
+export const OPAQUE_SYNC_KINDS = [JOINED_APP_KIND, "peer_group_membership", "peer_group", "backup_maintenance"] as const;
 export type OpaqueSyncKind = typeof OPAQUE_SYNC_KINDS[number];
 export const isOpaqueSyncKind = (kind: string): kind is OpaqueSyncKind => OPAQUE_SYNC_KINDS.some((known) => known === kind);
 
@@ -43,6 +43,64 @@ export type MergeResult =
     /** friend tags the merge dropped past the per-friend bound; the caller reports them. */
     readonly dropped?: number };
 
+type BackupMaintenanceValue = {
+  record_version: number;
+  generation: number;
+  backup_key: string;
+  maintenance: unknown | null;
+  copies: {
+    app: string;
+    hub: string;
+    on: boolean;
+    placed: { locator: string; write_seed: string; seq: number; bound: boolean; saved_at?: number; digest?: string }[];
+  }[];
+};
+
+function mergeBackupMaintenance(local: SyncRecord, remote: SyncRecord): MergeResult {
+  const held = local.record.value as BackupMaintenanceValue;
+  const incoming = remote.record.value as BackupMaintenanceValue;
+  const byGeneration = Math.sign(incoming.generation - held.generation);
+  let winner = byGeneration > 0 ? remote : byGeneration < 0 ? local : remote.record.hlc > local.record.hlc ? remote : local;
+  if (byGeneration === 0 && (held.maintenance === null || incoming.maintenance === null)) {
+    winner = held.maintenance === null ? local : remote;
+  }
+  const winnerValue = winner.record.value as BackupMaintenanceValue;
+  const otherValue = winner === remote ? held : incoming;
+  const value = preserveBackupCopySequences(winnerValue, otherValue);
+  if (JSON.stringify(value) === JSON.stringify(winnerValue)) return winner === remote
+    ? { action: "take", record: remote }
+    : { action: "keep" };
+  return {
+    action: "merge",
+    record: { ...winner, record: { ...winner.record, value, rev: Math.max(local.record.rev, remote.record.rev) } },
+    restamp: true,
+  };
+}
+
+function preserveBackupCopySequences(
+  winner: BackupMaintenanceValue, other: BackupMaintenanceValue,
+): BackupMaintenanceValue {
+  const copies = winner.copies.map((copy) => {
+    const previous = other.copies.find((candidate) => candidate.app === copy.app && candidate.hub === copy.hub);
+    if (!previous) return copy;
+    const placed = copy.placed.map((current) => {
+      const old = previous.placed.find((candidate) => candidate.locator === current.locator);
+      if (!old || old.seq < current.seq) return current;
+      if (old.seq > current.seq) return old;
+      const oldSavedAt = old.saved_at ?? -1;
+      const currentSavedAt = current.saved_at ?? -1;
+      return {
+        ...(oldSavedAt > currentSavedAt ? old : current),
+        bound: current.bound || old.bound,
+      };
+    });
+    return { ...copy, placed };
+  });
+  return copies.every((copy, index) => copy === winner.copies[index])
+    ? winner
+    : { ...winner, copies };
+}
+
 export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, now: number): MergeResult {
   const incoming = remote.record;
   if (!SYNC_KINDS.includes(remote.kind) || incoming.v !== 1 ||
@@ -65,6 +123,7 @@ export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, n
   if (!local) return { action: "take", record: remote };
   const held = local.record;
   if (isOpaqueSyncKind(remote.kind)) {
+    if (remote.kind === "backup_maintenance") return mergeBackupMaintenance(local, remote);
     // the opaque CAS revision is device-local, not part of the write's ordering.
     return incoming.hlc > held.hlc ? { action: "take", record: remote } : { action: "keep" };
   }
@@ -76,6 +135,7 @@ export function mergeRecord(local: SyncRecord | undefined, remote: SyncRecord, n
     return { action: "merge", record: { ...latest, record: { ...latest.record, rev } },
       ...(latest.record.hlc < (latest === local ? incoming.hlc : held.hlc) ? { restamp: true } : {}) };
   }
+
   if (incoming.hlc === held.hlc && incoming.origin === held.origin && !fields) return { action: "keep" };
   const newer = incoming.hlc > held.hlc;
   const winner = newer ? incoming : held;

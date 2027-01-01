@@ -3,7 +3,10 @@
 //! also gets a signed relay-forget, so it drops and refuses what it holds for this device), then
 //! shut the core down and hand the deletion to the host's wipe port. the library deletes nothing.
 
-use std::sync::{atomic::Ordering, Arc};
+use std::{
+    future::Future,
+    sync::{atomic::Ordering, Arc},
+};
 
 use serde::Serialize;
 use zod_gen_derive::ZodSchema;
@@ -201,30 +204,42 @@ impl PeerCore {
             }
         }
         let mut forgot = Vec::new();
-        for (relay, _) in recipients
-            .iter()
-            .filter(|(_, to)| *to == EraseRecipient::Relay)
-        {
-            if forget_at(ctx, relay).await {
-                forgot.push(relay.clone());
-            }
-        }
         #[cfg(feature = "backup")]
-        let backup = match super::super::backup::retract_for_erase(ctx).await {
-            Ok(results) => results
-                .into_iter()
-                .map(|(hub, reason)| EraseRetract {
-                    hub,
-                    outcome: reason.as_ref().map_or("retracted", |reason| reason.code()),
-                })
-                .collect(),
-            Err(error) => {
-                ctx.finding("backup_retract_failed", error);
-                Vec::new()
-            }
-        };
+        let mut backup = Vec::new();
         #[cfg(not(feature = "backup"))]
         let backup = Vec::new();
+        within_erase_window(ctx.options.clock.as_ref(), async {
+            tokio::join!(
+                async {
+                    for (relay, _) in recipients
+                        .iter()
+                        .filter(|(_, to)| *to == EraseRecipient::Relay)
+                    {
+                        if forget_at(ctx, relay).await {
+                            forgot.push(relay.clone());
+                        }
+                    }
+                },
+                async {
+                    #[cfg(feature = "backup")]
+                    match super::super::backup::retract_for_erase(ctx).await {
+                        Ok(results) => {
+                            backup = results
+                                .into_iter()
+                                .map(|(hub, reason)| EraseRetract {
+                                    hub,
+                                    outcome: reason
+                                        .as_ref()
+                                        .map_or("retracted", |reason| reason.code()),
+                                })
+                                .collect();
+                        }
+                        Err(error) => ctx.finding("backup_retract_failed", error),
+                    }
+                }
+            );
+        })
+        .await;
         let mut retirement = Retirement {
             ctx,
             committed: false,
@@ -299,6 +314,27 @@ impl PeerCore {
             backup,
             wiped: *wiped,
         })
+    }
+}
+
+async fn within_erase_window(clock: &dyn crate::peer::Clock, work: impl Future<Output = ()>) {
+    let (expired, window) = tokio::sync::oneshot::channel();
+    let at = clock
+        .now()
+        .get()
+        .saturating_add(ERASE_WINDOW_MS)
+        .min(crate::social::MAX_UNIX_MILLIS);
+    let _cancel = clock
+        .schedule(
+            UnixMillis::new(at).expect("bounded erase deadline"),
+            Box::new(move || {
+                let _ = expired.send(());
+            }),
+        )
+        .on_drop();
+    tokio::select! {
+        _ = work => {}
+        _ = window => {}
     }
 }
 
@@ -431,4 +467,33 @@ async fn announce(
         .enumerate()
         .map(|(index, outcome)| outcome.unwrap_or_else(|| notice(index, late)))
         .collect())
+}
+
+#[cfg(all(test, feature = "test-utils"))]
+mod tests {
+    use super::*;
+    use crate::testing::peer::ManualClock;
+
+    #[tokio::test]
+    async fn erase_window_stops_waiting_for_an_unresponsive_hub() {
+        let clock = ManualClock::default();
+        let wait = within_erase_window(&clock, std::future::pending());
+        tokio::pin!(wait);
+        tokio::select! {
+            biased;
+            _ = &mut wait => panic!("erase window ended early"),
+            _ = tokio::task::yield_now() => {}
+        }
+        clock.advance(ERASE_WINDOW_MS - 1).unwrap();
+        tokio::select! {
+            biased;
+            _ = &mut wait => panic!("erase window ended early"),
+            _ = tokio::task::yield_now() => {}
+        }
+        clock.advance(1).unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(1), wait)
+            .await
+            .expect("erase window did not finish");
+        assert_eq!(clock.pending_count(), 0);
+    }
 }

@@ -42,6 +42,21 @@
       "recover": { "fresh": "f", "at": 1767139400000 }, "expected": { "refusal": "no_longer_works" }
     },
     {
+      "name": "full-revoked", "file": "full",
+      "ops": [{ "kind": "remove_key", "by": "a", "key": "backup", "at": 1767139300000 }],
+      "recover": { "fresh": "f", "at": 1767139400000 }, "expected": { "refusal": "no_longer_works" }
+    },
+    {
+      "name": "full-replaced", "file": "full",
+      "ops": [{ "kind": "add_backup_key", "by": "a", "key": "c", "at": 1767139300000 }],
+      "recover": { "fresh": "f", "at": 1767139400000 }, "expected": { "refusal": "no_longer_works" }
+    },
+    {
+      "name": "full-wrong-code", "file": "full",
+      "code": "K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CS-K6CG-NY1M",
+      "recover": { "fresh": "f", "at": 1767139300000 }, "expected": { "refusal": "code_invalid" }
+    },
+    {
       "name": "retired", "file": "small",
       "ops": [{ "kind": "identity_retired", "by": "a", "at": 1767139300000 }],
       "recover": { "fresh": "f", "at": 1767139400000 }, "expected": { "refusal": "no_longer_works" }

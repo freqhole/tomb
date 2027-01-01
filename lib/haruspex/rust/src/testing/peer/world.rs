@@ -66,6 +66,8 @@ pub struct CoreScenarioPeer {
     profile_reply: Mutex<Option<Value>>,
     relay_reply: Mutex<Option<Value>>,
     device_world: Arc<devices::DeviceWorld>,
+    #[cfg(feature = "backup")]
+    backup_stash: Arc<SyncMutex<backup::Stash>>,
     link_world: Arc<BTreeMap<CastName, Mutex<Option<LinkHost>>>>,
     sync_totals: Option<sync::SyncTotals>,
     /// the last page `pageMessages` read, for the chat view and a `next` cursor.
@@ -243,6 +245,8 @@ async fn build_world(
     let mut peers = Vec::new();
     let mut link_world = BTreeMap::new();
     let device_world = Arc::new(devices::DeviceWorld::build(scenario, clock.now()).await?);
+    #[cfg(feature = "backup")]
+    let backup_stash = Arc::new(SyncMutex::new(backup::Stash::default()));
     let sync_totals = scenario
         .peers
         .iter()
@@ -510,6 +514,8 @@ async fn build_world(
             profile_reply: Mutex::new(None),
             relay_reply: Mutex::new(None),
             device_world: device_world.clone(),
+            #[cfg(feature = "backup")]
+            backup_stash: backup_stash.clone(),
             link_world: link_world.clone(),
             sync_totals: sync_totals.clone(),
         })
@@ -632,7 +638,7 @@ impl ScenarioPeer for CoreScenarioPeer {
         }
         #[cfg(feature = "backup")]
         if backup::is_backup_command(command) {
-            return backup::command(self.name, core, command, args).await;
+            return backup::command(&self.backup_stash, self.name, core, command, args).await;
         }
         let key = |field: &str| {
             let text = args
@@ -1071,7 +1077,7 @@ impl ScenarioPeer for CoreScenarioPeer {
         view.chat = Some(self.chat_view(core, &snapshot.chat).await?);
         #[cfg(feature = "backup")]
         {
-            view.backup = Some(backup::view(self.name, core).await?);
+            view.backup = Some(backup::view(&self.backup_stash, self.name, core).await?);
         }
         if self.options.devices.is_some() {
             view.presence_transitions = Some(

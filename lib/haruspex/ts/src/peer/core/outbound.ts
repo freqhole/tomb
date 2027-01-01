@@ -142,7 +142,7 @@ export function registerFriendOutbox(ctx: CoreContext): void {
 const REMOVE_OUTBOX = "friend-remove";
 
 /** now, when `peer` is still a friend that a removal or block should tell. */
-async function removalTime(ctx: CoreContext, peer: PeerKey): Promise<number | undefined> {
+async function removalTime(ctx: CoreContext, peer: PeerKey): Promise<UnixMillis | undefined> {
   return isFriend(liveEdge(await ctx.read([peer]), peer)?.status) ? ctx.clock.now() : undefined;
 }
 
@@ -159,9 +159,9 @@ export function registerFriendRemoveOutbox(ctx: CoreContext): void {
 }
 
 /** ends the conversation with a friend that was just removed or blocked, and queues the signed notice telling them. */
-async function endFriendship(ctx: CoreContext, peer: PeerKey, removedAt: number | undefined, keepChat: boolean): Promise<void> {
+async function endFriendship(ctx: CoreContext, peer: PeerKey, removedAt: UnixMillis | undefined, keepChat: boolean): Promise<void> {
   if (removedAt === undefined) return;
-  await ctx.conversation.end(peer, !keepChat);
+  await ctx.conversation.end(peer, !keepChat, removedAt);
   const queued = await ctx.outbox.enqueue({
     id: ctx.ids.next(REMOVE_OUTBOX), kind: REMOVE_OUTBOX, target: peer, payloadRef: String(removedAt),
   });
@@ -271,7 +271,7 @@ async function blockPeer(ctx: CoreContext, peer: PeerKey): Promise<CommandResult
 
 async function removeFriend(ctx: CoreContext, peer: PeerKey, keepChat = false): Promise<CommandResult> {
   const removedAt = await removalTime(ctx, peer);
-  const removed = await ctx.service.removeFriend(peer, scopeFor(ctx.key, [peer]), ctx.clock.now());
+  const removed = await ctx.service.removeFriend(peer, scopeFor(ctx.key, [peer]), removedAt ?? ctx.clock.now());
   if (!removed.ok) return commandError(ctx, removed.error);
   for (const op of removed.value.delta.operations) {
     if (op.op === "tombstone" && op.record_kind === "outbound_request") await ctx.outbox.api.cancel(op.id);

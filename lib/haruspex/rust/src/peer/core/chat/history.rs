@@ -196,15 +196,15 @@ impl Context {
         &self,
         peer: &PeerKey,
         delete: bool,
+        at: UnixMillis,
     ) -> Result<(), PeerError> {
         if !delete {
-            return self.friendship_line(peer, "ended").await;
+            return self.friendship_line_at(peer, "ended", at).await;
         }
         let thread = pair_thread(self.key(), peer)?;
-        let now = self.options.clock.now();
-        self.clear_chat_until(&thread, now).await?;
+        self.clear_chat_until(&thread, at).await?;
         if self.options.devices.is_some() {
-            self.write_chat_clear(&thread, now).await?;
+            self.write_chat_clear(&thread, at).await?;
         }
         Ok(())
     }
@@ -216,8 +216,17 @@ impl Context {
         peer: &PeerKey,
         text: &'static str,
     ) -> Result<(), PeerError> {
+        self.friendship_line_at(peer, text, self.options.clock.now())
+            .await
+    }
+
+    pub(in crate::peer::core) async fn friendship_line_at(
+        &self,
+        peer: &PeerKey,
+        text: &'static str,
+        now: UnixMillis,
+    ) -> Result<(), PeerError> {
         let thread = pair_thread(self.key(), peer)?;
-        let now = self.options.clock.now();
         let id = friendship_id(&thread, text, now);
         let mutation = self.chat.mutation.lock().await;
         let written = in_tx!(self, |tx| {

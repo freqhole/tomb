@@ -19,6 +19,7 @@ import type { SocialSnapshot, SocialStore } from "../../social/core/contracts.js
 import type { Transport } from "../../transport/ports.js";
 import { addressIdentity, cast, castAddressSigner, castByKey, createSeqIds } from "./cast.js";
 import { createScenarioPeer } from "./adapter.js";
+import { createBackupStash } from "./backup/adapter.js";
 import type { SealedChatWorld } from "./chat/adapter.js";
 import { createManualClock } from "./clock.js";
 import type { PeerSetup } from "./declared.js";
@@ -106,7 +107,8 @@ async function buildSeededWorld(names: readonly CastName[], options: SeededWorld
       if (!material) throw new Error(`missing seed material: ${name}`);
       peers[name] = await ports.start(material);
     }
-    const adapters = Object.fromEntries(names.map(name => [name, createScenarioPeer(name, peers[name])])) as Record<CastName, ScenarioPeer<CastName>>;
+    const backupStash = createBackupStash();
+    const adapters = Object.fromEntries(names.map(name => [name, createScenarioPeer(name, peers[name], backupStash)])) as Record<CastName, ScenarioPeer<CastName>>;
     const env: ScenarioEnv<CastName> = { peers: adapters, clock, network };
     await settleScenario(env);
     for (const name of seed?.offline ?? []) {
@@ -241,6 +243,7 @@ export function buildAddressWorld<Name extends CastAddress>(
   }
   /** the cores behind the facades, for commands the facade does not offer yet. */
   const cores = Object.fromEntries(names.map((name) => [name, assembled[name].core])) as Record<Name, PeerCore>;
+  const backupStash = createBackupStash();
   const adapters = Object.fromEntries(names.map((name) => {
     const peer = peers[name];
     peer.registerOutboxKind("test-request", {
@@ -248,7 +251,7 @@ export function buildAddressWorld<Name extends CastAddress>(
       send: ({ target }) => network.isOnline(signers.get(name)!.key) && network.isOnline(target)
         ? { status: "accepted" } : { status: "retry", reason: "unreachable" },
     });
-    return [name, createScenarioPeer(name, peer, dials[name], createProbe(network.transportFor(signers.get(name)!.key)),
+    return [name, createScenarioPeer(name, peer, backupStash, dials[name], createProbe(network.transportFor(signers.get(name)!.key)),
       (key) => addresses.get(key) ?? castDirectory.nameOf(key as PeerKey) ?? key,
       { failures: failures[name], now: () => clock.now() }, (history) => writeChatHistory(stores[name], history), chatWorld,
       resourceHosts.get(name))];

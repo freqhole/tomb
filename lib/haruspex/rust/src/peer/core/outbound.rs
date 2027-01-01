@@ -254,7 +254,7 @@ impl PeerCore {
         ctx.reconcile(&mut state).await?;
         drop(state);
         if let Some(at) = was_friend {
-            ctx.end_conversation(peer, false).await?;
+            ctx.end_conversation(peer, false, at).await?;
             ctx.notify_removal(peer, at).await?;
         }
         ctx.renew_mutuals_key().await;
@@ -286,7 +286,11 @@ impl PeerCore {
         let was_friend = ctx.removal_time(peer).await?;
         let decision = ctx
             .social()
-            .remove_friend(peer, &ctx.scope([peer]), ctx.options.clock.now())
+            .remove_friend(
+                peer,
+                &ctx.scope([peer]),
+                was_friend.unwrap_or_else(|| ctx.options.clock.now()),
+            )
             .await?;
         for op in decision.delta.operations {
             if let DeltaOperation::Tombstone {
@@ -304,7 +308,7 @@ impl PeerCore {
         ctx.reconcile(&mut state).await?;
         drop(state);
         if let Some(at) = was_friend {
-            ctx.end_conversation(peer, delete_chat).await?;
+            ctx.end_conversation(peer, delete_chat, at).await?;
             ctx.notify_removal(peer, at).await?;
         }
         ctx.renew_mutuals_key().await;
@@ -683,14 +687,15 @@ impl Context {
         if self.removal_time(from).await?.is_none() {
             return Ok(false);
         }
+        let at = self.options.clock.now();
         self.social()
-            .remove_friend(from, &self.scope([from]), self.options.clock.now())
+            .remove_friend(from, &self.scope([from]), at)
             .await?;
         self.capture_local_change(&state).await;
         self.sweep_avatars(&mut state).await?;
         self.reconcile(&mut state).await?;
         drop(state);
-        self.friendship_line(from, "ended").await?;
+        self.friendship_line_at(from, "ended", at).await?;
         self.changed();
         Ok(true)
     }

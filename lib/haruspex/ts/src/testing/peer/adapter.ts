@@ -9,7 +9,7 @@ import { WireKnockScopeSchema } from "../../protocol/schema.js";
 import { addressIdentity, cast, castAddressSigner, castByKey, isCastAddress } from "./cast.js";
 import { groupScenarioView, isGroupCommand, runGroupScenario } from "./groups/adapter.js";
 import { createChatScenario, isChatCommand, type SealedChatWorld } from "./chat/adapter.js";
-import { createBackupScenario, isBackupCommand } from "./backup/adapter.js";
+import { createBackupScenario, createBackupStash, isBackupCommand } from "./backup/adapter.js";
 import { createAppDataScenario, isAppDataCommand } from "./app-data.js";
 import type { ChatHistorySeed } from "../../peer/core/chat/records.js";
 import type { createProbe } from "./probe.js";
@@ -41,7 +41,8 @@ function commandResult(result: PeerResult | AppResult | OutboxResult | AccessRes
 const scenarioStatus = (status: string) => status === "declined" ? "rejected" : status;
 
 export function createScenarioPeer<Name extends CastAddress>(
-  name: Name, peer: LocalPeer, dials: readonly string[] = [], probe?: ReturnType<typeof createProbe>,
+  name: Name, peer: LocalPeer, backupStash?: ReturnType<typeof createBackupStash>,
+  dials: readonly string[] = [], probe?: ReturnType<typeof createProbe>,
   deviceName: (key: string) => string = nameOf,
   outboxFixture?: { failures: readonly OutboxFailure[]; now(): number },
   seedChat?: (history: ChatHistorySeed) => Promise<void>,
@@ -49,7 +50,7 @@ export function createScenarioPeer<Name extends CastAddress>(
   resourceHost?: ReturnType<typeof createFixtureResourceHost>,
 ): ScenarioPeer<Name> {
   const chat = createChatScenario(peer, keyOf, nameOf, seedChat, sealedChat, castAddressSigner(name).key, deviceName);
-  const backup = createBackupScenario(name, peer, keyOf, nameOf);
+  const backup = createBackupScenario(name, peer, keyOf, nameOf, backupStash);
   const appData = createAppDataScenario(peer, keyOf, nameOf, probe, resourceHost);
   // set by every change notice; `markNotified` clears it so a step can ask whether subscribers heard.
   let notified = false;

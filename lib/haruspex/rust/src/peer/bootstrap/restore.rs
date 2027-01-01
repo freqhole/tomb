@@ -1,12 +1,17 @@
 //! first-run restore from a `.haruspex-backup` file: preview, then recover the identity on this
 //! device and import its chat history into empty conversations.
 
+use std::sync::Arc;
+
 use crate::{
+    backup::parse_recovery_string,
     identity::Ed25519Signer,
     peer::{
-        open_backup, preview_backup, recover_from_backup, BackupImported, BackupPreview,
-        PeerBackupError, ProfilePatch, RestoreRefused,
+        open_backup, preview_backup, recover_from_backup, BackupCopyFound, BackupImported,
+        BackupPreview, BackupReason, PeerBackupError, PeerCore, PeerOptions, ProfilePatch,
+        RandomIds, RestoreRefused,
     },
+    social::{MemorySocialStore, SenderProfile},
 };
 
 use super::{
@@ -45,6 +50,47 @@ impl Bootstrap {
             error: error.clone(),
         });
         Err(error)
+    }
+
+    /// finds a sealed copy using a fresh, memory-only identity and the hubs in the code.
+    pub async fn find_backup_copy(&self, code: &str) -> Result<BackupCopyFound, PeerBackupError> {
+        let _active = self.begin().map_err(|_| BackupReason::Failed)?;
+        self.require_empty().map_err(|_| BackupReason::Failed)?;
+        let (_, hubs) = parse_recovery_string(code).map_err(BackupReason::from)?;
+        if hubs.is_empty() {
+            return Err(BackupReason::NoHub.into());
+        }
+        let ports = &self.0.ports;
+        let link = ports.link.as_ref().ok_or(BackupReason::NoHub)?;
+        let mut seed = ports
+            .runtime
+            .generate()
+            .await
+            .map_err(|_| BackupReason::Failed)?;
+        let transport = link.prepare(&seed).await;
+        let signer = Arc::new(Ed25519Signer::from_seed(&seed));
+        seed.fill(0);
+        let transport = transport.map_err(|_| BackupReason::HubUnreachable)?;
+        let store = Arc::new(
+            MemorySocialStore::new(signer.key().clone()).map_err(|_| BackupReason::Failed)?,
+        );
+        let peer = PeerCore::open(PeerOptions::new(
+            SenderProfile {
+                name: "backup lookup".into(),
+                bio: None,
+                avatar: None,
+                accent: None,
+            },
+            store,
+            transport,
+            signer,
+            ports.clock.clone(),
+            Arc::new(RandomIds),
+        ))
+        .map_err(|_| BackupReason::Failed)?;
+        let result = peer.backup().find_copy(code).await;
+        let _ = peer.shutdown().await;
+        result
     }
 
     /// opens a backup file with its recovery code and says what it holds; signs and writes

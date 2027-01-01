@@ -10,6 +10,9 @@ export function BackupRecovery(props: {
   model: BackupRecoveryView;
   onAction: (action: "saved" | "cancel") => void;
   onOpen: (file: Uint8Array, code: string) => void;
+  onLookup?: (code: string) => void;
+  busyLabel?: string;
+  fileOptional?: boolean;
   /** `import` brings history into this identity; otherwise the file sets up this device. */
   purpose?: "restore" | "import";
 }) {
@@ -35,11 +38,12 @@ export function BackupRecovery(props: {
           <form onSubmit={event => {
             event.preventDefault();
             const file = (event.currentTarget.elements.namedItem("file") as HTMLInputElement).files?.[0];
-            if (!file || !code().trim() || busy()) return;
-            void file.arrayBuffer().then(bytes => props.onOpen(new Uint8Array(bytes), code().trim()));
+            if (!code().trim() || busy()) return;
+            if (file) void file.arrayBuffer().then(bytes => props.onOpen(new Uint8Array(bytes), code().trim()));
+            else props.onLookup?.(code().trim());
           }}>
-            <label>{t("devices-backup-file")}
-              <input type="file" name="file" required disabled={busy()} />
+            <label>{t(props.fileOptional ? "devices-backup-file-optional" : "devices-backup-file")}
+              <input type="file" name="file" required={!props.onLookup} disabled={busy()} />
             </label>
             <label>{t("devices-backup-code")}
               <input type="password" name="code" autocomplete="off" spellcheck={false} required disabled={busy()}
@@ -49,12 +53,13 @@ export function BackupRecovery(props: {
               <PeerIdScanner instructions={t("devices-backup-scan-instructions")} parse={value => value || null}
                 onClose={() => setScanning(false)} onScan={value => { setCode(value); setScanning(false); }} />
             </Show>
-            <Show when={props.model.status === "restoring"}><p role="status">{t("devices-backup-opening")}</p></Show>
+            <Show when={props.model.status === "restoring"}><p role="status">{props.busyLabel ?? t("devices-backup-opening")}</p></Show>
             <Show when={props.model.status === "restore-failed" && props.model}>{model => <p role="alert">{model().detail}</p>}</Show>
             <div class="hx-actions">
               <Button variant="secondary" onClick={() => props.onAction("cancel")}>{t("devices-backup-cancel")}</Button>
               <Show when={camera() && !scanning()}><Button variant="secondary" disabled={busy()} onClick={() => setScanning(true)}>{t("friends-add-scan")}</Button></Show>
-              <Button variant="primary" type="submit" disabled={busy()}>{t(props.purpose === "import" ? "backup-import" : "devices-backup-open")}</Button>
+              <Button variant="primary" type="submit" disabled={busy()}>{t(props.purpose === "import" ? "backup-import"
+                : props.onLookup ? "devices-backup-find-or-open" : "devices-backup-open")}</Button>
             </div>
           </form>
         </Match>

@@ -64,7 +64,7 @@
       "target": "locator",
       "handOver": "write_key_on_hub",
       "caps": {
-        "maxPayloadBytes": 1048576,
+        "maxPayloadBytes": 10485760,
         "defaultTtlMs": 7776000000,
         "maxTtlMs": 31536000000,
         "maxItemsPerTarget": 1,

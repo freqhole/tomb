@@ -31,6 +31,7 @@ const VISIBLE: Record<SyncKind, readonly string[]> = {
   peer_joined_app: [],
   peer_group_membership: [],
   peer_group: [],
+  backup_maintenance: [],
 };
 
 const NOTICE_MAX_VALUE_BYTES = 4096;

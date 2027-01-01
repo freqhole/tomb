@@ -55,6 +55,10 @@ it("signs an app knock once and the host keeps one request per id", async () => 
       authority: sluggo.key, applicant: nancy.key, device: signer.key });
     expect(row?.metadata).toHaveProperty(STORED_CARD);
     expect(await hostKnocks.getKnock(sent.value)).toMatchObject({ status: "pending", message: "let me in" });
+    for (const decision of ["accept", "deny", "ignore"] as const) {
+      expect(await sluggo.access.respondToKnock(sent.value, decision)).toMatchObject({ ok: false, reason: "not_found" });
+      expect(await hostKnocks.getKnock(sent.value)).toMatchObject({ status: "pending" });
+    }
 
     // the stored copy is resent unchanged; a re-signed copy of the same id is a changed request.
     const stored = storedRequest(signer.key, clock.now(), row?.metadata);

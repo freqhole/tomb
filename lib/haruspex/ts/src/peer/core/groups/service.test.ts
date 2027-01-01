@@ -121,6 +121,28 @@ it("updates subscribers when invitations and membership change", async () => {
   stop();
 });
 
+it("keeps a group member without granting group messages or shares after unfriend", async () => {
+  const current = world();
+  const { peers: { nancy, sluggo }, env } = current;
+  await befriend(current);
+  const group = id(await nancy.groups.create("garden"));
+  const invite = id(await nancy.groups.invite(group, sluggo.key));
+  await settleScenario(env);
+  expect(await sluggo.groups.respondToInvite(invite, "accept")).toEqual({ ok: true });
+  await settleScenario(env);
+  expect(await nancy.manageFriend(sluggo.key, "remove")).toEqual({ ok: true });
+  await settleScenario(env);
+  expect((await nancy.snapshot()).groups.owned[0].members).toHaveLength(1);
+  expect(await sluggo.groups.leave(group)).toMatchObject({ ok: false, reason: "not_a_friend" });
+  expect(await nancy.shares.send({
+    recipients: [{ kind: "group", group }], appId: "garden",
+    summary: { title: "seed" }, payloadRef: { target: "app", url: "garden://seed" },
+  })).toMatchObject({ ok: false, reason: "not_a_friend" });
+  await nancy.groups.rename(group, "new garden");
+  await settleScenario(env);
+  expect((await sluggo.snapshot()).groups.memberOf[0].name).toBe("garden");
+});
+
 // 64 groups and 32 signed invitations can exceed the default timeout under full-suite load.
 it("enforces the group and outgoing pending limits and lists newest items first", async () => {
   const { groups: MAX_GROUPS, pendingInvites: MAX_PENDING_INVITES } = DEFAULT_SOCIAL_LIMITS;

@@ -191,7 +191,8 @@ impl Context {
         match self.check_app_access(&from, &item.app, false).await {
             Ok(AppAccessStatus::Granted) => {}
             Ok(AppAccessStatus::NoAccess) => return Err(ShareFailure::InvalidShare),
-            Ok(AppAccessStatus::Unconfirmed) | Err(_) => return Err(ShareFailure::Unreachable),
+            Ok(AppAccessStatus::Unconfirmed) => return Err(ShareFailure::Unreachable),
+            Err(_) => return Err(ShareFailure::Failed),
         }
         item.from = from;
         item.to = vec![self.key().clone()];
@@ -205,5 +206,91 @@ impl Context {
             self.changed();
         }
         Ok(result)
+    }
+}
+
+#[cfg(all(test, feature = "test-utils"))]
+mod tests {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
+
+    use super::*;
+    use crate::{
+        identity::Ed25519Signer,
+        peer::{PeerCore, PeerOptions},
+        social::{
+            MemorySocialStore, SenderProfile, SocialStore, SocialStoreError, SocialTransaction,
+        },
+        testing::peer::{LoopbackNetwork, ManualClock, SeqIds},
+    };
+
+    struct Store {
+        inner: MemorySocialStore,
+        fail: AtomicBool,
+    }
+
+    #[async_trait]
+    impl SocialStore for Store {
+        async fn begin(&self) -> Result<Box<dyn SocialTransaction>, SocialStoreError> {
+            if self.fail.load(Ordering::SeqCst) {
+                return Err(SocialStoreError::Unavailable {
+                    operation: "test store unavailable".into(),
+                });
+            }
+            self.inner.begin().await
+        }
+    }
+
+    #[tokio::test]
+    async fn added_intake_distinguishes_unreachable_authority_from_local_failure() {
+        let signer = Arc::new(Ed25519Signer::from_seed(&[101; 32]));
+        let authority = Ed25519Signer::from_seed(&[102; 32]);
+        let store = Arc::new(Store {
+            inner: MemorySocialStore::new(signer.key().clone()).unwrap(),
+            fail: AtomicBool::new(false),
+        });
+        let network = LoopbackNetwork::default();
+        let peer = PeerCore::open(PeerOptions::new(
+            SenderProfile {
+                name: "nancy".into(),
+                bio: None,
+                avatar: None,
+                accent: None,
+            },
+            store.clone(),
+            Arc::new(network.transport_for(signer.key().clone())),
+            signer,
+            Arc::new(ManualClock::default()),
+            Arc::new(SeqIds::new("added-intake")),
+        ))
+        .unwrap();
+        peer.inner.ensure_hydrated().await.unwrap();
+        let item = InboxItemDelivery {
+            source_item_id: "grant-1".into(),
+            kind: APP_ADDED.into(),
+            app: "garden".into(),
+            from: authority.key().clone(),
+            to: vec![peer.inner.key().clone()],
+            summary: InboxSummary::new("garden"),
+            offer: None,
+            open: Vec::new(),
+            actions: vec![InboxAction::Dismiss],
+            expires_at: 1_700_000_060_000,
+            ext: Default::default(),
+            extra: Default::default(),
+        };
+        assert_eq!(
+            peer.inner
+                .receive_app_added(authority.key(), item.clone())
+                .await,
+            Err(ShareFailure::Unreachable)
+        );
+        store.fail.store(true, Ordering::SeqCst);
+        assert_eq!(
+            peer.inner.receive_app_added(authority.key(), item).await,
+            Err(ShareFailure::Failed)
+        );
     }
 }

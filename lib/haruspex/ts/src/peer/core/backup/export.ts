@@ -6,10 +6,13 @@
 import type { BackupMaintenance } from "../../../backup/recovery.js";
 import { sealFile } from "../../../backup/file.js";
 import { osBackupRng } from "../../../backup/index.js";
+import { blake3 } from "@noble/hashes/blake3.js";
 import type { DeviceOp, DeviceSet } from "../../../devices/ops.js";
 import { deriveDeviceSet } from "../../../devices/replay/index.js";
 import { ACCEPTING_KINDS, understoodDeviceOp } from "../../../devices/statement.js";
+import { hexEncode } from "../../../identity/foundation/hex.js";
 import type { PeerKey } from "../../../identity/index.js";
+import { canonicalJson } from "../../../record/canonical.js";
 import type { SocialTransaction } from "../../../social/core/contracts.js";
 import { ORDERED_PAGE_MAX, type OrderedCursor } from "../../../social/core/ordered.js";
 import { groupRecords } from "../../../social/group/records.js";
@@ -232,7 +235,7 @@ const opIds = (ops: readonly DeviceOp[]) => ops.map(({ id }) => id).join(",");
  */
 export async function exportBackupFile(
   ctx: CoreContext, scope: BackupScope, maintenance: BackupMaintenance, relayHubs: readonly PeerKey[],
-): Promise<{ bytes: Uint8Array<ArrayBuffer>; summary: BackupExportSummary }> {
+): Promise<{ bytes: Uint8Array<ArrayBuffer>; summary: BackupExportSummary; contentDigest: string }> {
   for (let attempt = 0; attempt < FENCE_TRIES; attempt++) {
     const { ops, set } = await portableHistory(ctx);
     const backup = set.backup?.find(({ key }) => key === maintenance.backup_key.key);
@@ -249,7 +252,9 @@ export async function exportBackupFile(
     const checked = (scope === "full" ? fullPayloadSchema : smallPayloadSchema).safeParse(JSON.parse(JSON.stringify(payload)));
     if (!checked.success) throw notPortable(`backup payload is not portable: ${checked.error.issues[0]?.path.join(".")}`);
     const bytes = await sealFile(checked.data, scope, Uint8Array.from(maintenance.wrap_key), osBackupRng);
-    return { bytes, summary: { deviceOps: ops.length, ...summary, avatar } };
+    const { created_at: _, ...content } = checked.data;
+    const contentDigest = hexEncode(blake3(canonicalJson(content)));
+    return { bytes, summary: { deviceOps: ops.length, ...summary, avatar }, contentDigest };
   }
   throw new Refused({ code: "snapshot_changed" });
 }

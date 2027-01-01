@@ -140,6 +140,20 @@ describe.skipIf(!inject("sealWasm"))("shared sealed chat scenarios through the r
 });
 
 describe("shared scenarios through the peer facade", () => {
+  it("isolates backup scenario codes between worlds", async () => {
+    const scenario = parseDeviceScenario(load("backup/backup-app-copies.json"));
+    const first = await buildDeviceWorld(scenario);
+    const second = await buildDeviceWorld(scenario);
+    try {
+      const end = scenario.steps.findIndex(step => "do" in step && step.do === "setBackupCopy");
+      expectScenarioPasses(await runScenario({ ...scenario, steps: scenario.steps.slice(0, end + 1) }, first.env));
+      expect(await second.env.peers.nancy.run("findBackupCopy", { codeFrom: "nancy" }))
+        .toEqual({ ok: false, error: "no recovery code shown for that peer" });
+    } finally {
+      await Promise.all([...Object.values(first.peers), ...Object.values(second.peers)].map(peer => peer.close()));
+    }
+  });
+
   it("uses a bare hub key when enabling backup", async () => {
     const scenario = parseScenario(JSON.parse(readFileSync(new URL("backup/backup-opt-out.json", scenarioDir), "utf8")));
     const world: any = buildWorld(
@@ -192,6 +206,28 @@ describe("shared scenarios through the peer facade", () => {
 
   it.each(cases([...files("devices").filter((name) => name !== retry), groupDevices, ...backupDevices]))("%s", async (file) => {
     const scenario = parseDeviceScenario(load(file));
+    const world = await buildDeviceWorld(scenario);
+    try {
+      expectScenarioPasses(await runScenario(scenario, world.env));
+    } finally {
+      await Promise.all(Object.values(world.peers).map((peer: any) => peer.close()));
+    }
+  });
+
+  it("lets a linked device refresh and remove an app backup copy", async () => {
+    const raw = structuredClone(readJson("backup/backup-app-copies.json")) as {
+      steps: { peer?: string; do?: string; args?: Record<string, unknown>; expect?: Record<string, unknown> }[];
+    };
+    const enabled = raw.steps.findIndex(({ do: action, args }) => action === "setBackupCopy" && args?.on === true);
+    const disabled = raw.steps.findIndex(({ do: action, args }) => action === "setBackupCopy" && args?.on === false);
+    expect(enabled).toBeGreaterThanOrEqual(0);
+    expect(disabled).toBeGreaterThan(enabled);
+    raw.steps.splice(enabled + 3, 0,
+      { peer: "nancy.phone", do: "refreshBackupCopies" },
+      { peer: "nancy.phone", expect: { backup: { copies: [{ app: "garden", hub: "rollo", state: "saved" }] } } },
+    );
+    raw.steps.find(({ do: action, args }) => action === "setBackupCopy" && args?.on === false)!.peer = "nancy.phone";
+    const scenario = parseDeviceScenario(raw);
     const world = await buildDeviceWorld(scenario);
     try {
       expectScenarioPasses(await runScenario(scenario, world.env));

@@ -1,0 +1,46 @@
+{
+  "name": "new-device-uses-joined-app",
+  "knownBug": "D42: a newly linked device cannot use an already joined app while its original device is offline",
+  "cast": ["nancy", "nancy.phone", "sluggo"],
+  "peers": {
+    "nancy.phone": { "identity": "nancy", "device": "phone", "linked": false },
+    "sluggo": {
+      "resourcePolicies": { "wall": { "v": 1, "knock": "anyone", "memberInvites": false } }
+    }
+  },
+  "steps": [
+    { "peer": "nancy", "do": "addFriend", "args": { "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "acceptRequest", "args": { "from": "nancy" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "subscribeAppData", "args": { "app": "wall" } },
+    { "peer": "nancy", "do": "knock", "args": { "to": "sluggo", "app": "wall", "scope": { "kind": "resource", "resourceId": "wall" } } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "answerKnock", "args": { "app": "wall", "decision": "accept", "role": "member" } },
+    { "settle": true },
+    { "offline": "sluggo" },
+    { "peer": "nancy.phone", "do": "openLinkOffer" },
+    { "peer": "nancy", "do": "linkFromOffer", "args": { "from": "nancy.phone" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "link": { "phase": "comparing_code", "words": { "$length": 4 } } } },
+    { "peer": "nancy.phone", "expect": { "link": { "phase": "comparing_code", "words": { "$length": 4 } } } },
+    { "peer": "nancy", "do": "confirmLink" },
+    { "peer": "nancy.phone", "do": "confirmLink" },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "deviceSets": { "nancy": { "active": ["nancy", "nancy.phone"] } } } },
+    { "offline": "nancy" },
+    { "online": "sluggo" },
+    { "peer": "nancy.phone", "do": "sendAppData", "args": { "to": "sluggo", "app": "wall", "body": "linked phone", "result": "delivered" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "appData": { "received": [{ "app": "wall", "from": "nancy", "body": "linked phone" }] } } },
+    { "online": "nancy" },
+    { "peer": "nancy", "do": "removeDevice", "args": { "device": "nancy.phone" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "deviceSets": { "nancy": { "removed": ["nancy.phone"] } } } },
+    { "peer": "nancy.phone", "do": "probeAppData", "args": { "to": "sluggo", "app": "wall", "body": "removed phone" } },
+    { "peer": "nancy", "do": "sendAppData", "args": { "to": "sluggo", "app": "wall", "body": "active device", "result": "delivered" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "appData": { "received": [{ "app": "wall", "from": "nancy", "body": "linked phone" }, { "app": "wall", "from": "nancy", "body": "active device" }] } } },
+    { "peer": "sluggo", "expect": { "appData": { "received": { "$length": 2 } } } }
+  ]
+}

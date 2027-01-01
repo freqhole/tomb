@@ -1048,6 +1048,9 @@ impl Context {
                 if let Some(record) =
                     stage_row(self, tx.as_mut(), &mut next, social.get(&key), &mut staged).await?
                 {
+                    if let Some(ending) = friendship_ending(social.get(&key), &record) {
+                        staged.friendship_endings.push(ending);
+                    }
                     if let Some(peer) = social_peer(&record) {
                         remembered.insert(peer.clone());
                     }
@@ -1089,6 +1092,7 @@ impl Context {
                 state.known = remembered;
                 let avatars_changed = staged.avatars_changed;
                 let chat_clears = std::mem::take(&mut staged.chat_clears);
+                let friendship_endings = std::mem::take(&mut staged.friendship_endings);
                 staged.install(self, &mut state);
                 if avatars_changed {
                     self.sweep_avatars(&mut state).await?;
@@ -1102,6 +1106,9 @@ impl Context {
                 drop(state);
                 for (thread, at) in chat_clears {
                     self.clear_chat_until(&thread, at).await?;
+                }
+                for (peer, at) in friendship_endings {
+                    self.friendship_line_at(&peer, "ended", at).await?;
                 }
                 if joined_changed {
                     self.changed();
@@ -1235,6 +1242,75 @@ struct Stage {
     status: Option<Option<crate::social::ProfileStatus>>,
     avatars_changed: bool,
     chat_clears: Vec<(String, UnixMillis)>,
+    friendship_endings: Vec<(PeerKey, UnixMillis)>,
+}
+
+fn friendship_ending(
+    before: Option<&SocialRecord>,
+    after: &SocialRecord,
+) -> Option<(PeerKey, UnixMillis)> {
+    let (Some(SocialRecord::FriendEdge(before)), SocialRecord::FriendEdge(after)) = (before, after)
+    else {
+        return None;
+    };
+    if before.deleted_at.is_some()
+        || before.peer_key != after.peer_key
+        || !super::super::super::limits::is_friend(before)
+    {
+        return None;
+    }
+    Some((
+        after.peer_key.clone()?,
+        UnixMillis::new(after.deleted_at?).ok()?,
+    ))
+}
+
+#[cfg(test)]
+mod friendship_ending_tests {
+    use super::*;
+    use crate::friend::{FriendDirection, FriendEdge, FriendStatus};
+
+    #[test]
+    fn only_a_live_friend_tombstone_is_an_ending() {
+        let peer = PeerKey::parse(&format!("ed25519-v1:{}", "ab".repeat(32))).unwrap();
+        let friend = FriendEdge::new(
+            "edge",
+            Some(peer.clone()),
+            None,
+            FriendStatus::Accepted,
+            FriendDirection::Outbound,
+            1,
+        );
+        let mut removed = friend.clone();
+        removed.deleted_at = Some(42);
+        let before = SocialRecord::FriendEdge(friend.clone());
+        let after = SocialRecord::FriendEdge(removed.clone());
+        assert_eq!(
+            friendship_ending(Some(&before), &after),
+            Some((peer.clone(), UnixMillis::new(42).unwrap()))
+        );
+        let mut allowed = friend.clone();
+        allowed.status = FriendStatus::Allowed;
+        assert_eq!(
+            friendship_ending(Some(&SocialRecord::FriendEdge(allowed)), &after),
+            Some((peer, UnixMillis::new(42).unwrap()))
+        );
+        assert_eq!(friendship_ending(Some(&after), &after), None);
+        assert_eq!(friendship_ending(None, &after), None);
+        let mut pending = friend.clone();
+        pending.status = FriendStatus::Pending;
+        assert_eq!(
+            friendship_ending(Some(&SocialRecord::FriendEdge(pending)), &after),
+            None
+        );
+        removed.peer_key =
+            Some(PeerKey::parse(&format!("ed25519-v1:{}", "cd".repeat(32))).unwrap());
+        assert_eq!(
+            friendship_ending(Some(&before), &SocialRecord::FriendEdge(removed)),
+            None
+        );
+        assert_eq!(friendship_ending(Some(&before), &before), None);
+    }
 }
 
 impl Stage {

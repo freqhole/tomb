@@ -1,0 +1,22 @@
+{
+  "name": "group-membership-grants-no-app-access",
+  "cast": ["nancy", "sluggo"],
+  "peers": {
+    "nancy": {
+      "resourcePolicies": { "wall": { "v": 1, "knock": "friends", "memberInvites": false } }
+    }
+  },
+  "use": ["nancy-and-sluggo-are-friends"],
+  "steps": [
+    { "peer": "nancy", "do": "createGroup", "args": { "name": "garden club" } },
+    { "peer": "nancy", "do": "inviteToGroup", "args": { "name": "garden club", "to": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "answerGroupInvite", "args": { "name": "garden club", "answer": "accept" } },
+    { "settle": true },
+    { "peer": "sluggo", "do": "checkAccess", "args": { "at": "nancy", "app": "wall", "result": "no_access" } },
+    { "peer": "nancy", "do": "removeFriend", "args": { "peer": "sluggo" } },
+    { "settle": true },
+    { "peer": "sluggo", "expect": { "groups": { "memberOf": [{ "name": "garden club", "owner": "nancy" }] } } },
+    { "peer": "sluggo", "do": "checkAccess", "args": { "at": "nancy", "app": "wall", "result": "no_access" } }
+  ]
+}

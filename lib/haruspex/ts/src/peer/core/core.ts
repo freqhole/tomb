@@ -233,8 +233,8 @@ export function createPeerCore(options: CoreContextOptions & NotifyOptions): Pee
     registerFriendRemoveOutbox(current);
     chat.register(current);
     current.conversation = {
-      end: (peer, remove) => chat.endConversation(current, peer, remove),
-      line: (peer, text) => chat.friendshipLine(current, peer, text),
+      end: (peer, remove, at) => chat.endConversation(current, peer, remove, at),
+      line: (peer, text, at) => chat.friendshipLine(current, peer, text, at),
       clearUntil: (thread, until) => chat.clearUntil(current, thread, until),
     };
     current.groups = createGroups(current);

@@ -659,6 +659,23 @@ const BOOTSTRAP_METHODS: &[(&str, BootstrapMethod)] = &[
         })
     }),
     #[cfg(feature = "backup")]
+    ("bootstrap_find_backup_copy", |bootstrap, input| {
+        Box::pin(async move {
+            #[derive(Deserialize)]
+            #[serde(deny_unknown_fields)]
+            struct Input {
+                code: String,
+            }
+            let Input { code } = params(input)?;
+            json_value(wire::backup::BridgeBackupCopyFound::from(
+                bootstrap
+                    .find_backup_copy(&code)
+                    .await
+                    .map_err(backup::backup_error)?,
+            ))
+        })
+    }),
+    #[cfg(feature = "backup")]
     ("bootstrap_preview_restore", |bootstrap, input| {
         Box::pin(async move {
             let (bytes, code) = backup::FileInput::parse(input)?;

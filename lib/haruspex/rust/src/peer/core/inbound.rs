@@ -361,7 +361,16 @@ impl Context {
                             && capabilities.features.get(crate::protocol::RELAY_ITEMS_FEATURE)
                                 .is_some_and(|version| *version >= 2)))
                 || session.relay_app_info
-                    && matches!(&wire, WireMessage::Relay(RelayMessage::Info { .. })));
+                    && matches!(
+                        &wire,
+                        WireMessage::Relay(
+                            RelayMessage::Info { .. }
+                                | RelayMessage::Get {
+                                    by: crate::protocol::RelayGetBy::Locator { .. },
+                                    ..
+                                }
+                        )
+                    ));
         // an applicant hands a sealed request to a relay hub it may not know, and an authority
         // pulls the copies addressed to it; neither exchange admits the dialler as a contact.
         let admission_exchange = !sibling
@@ -494,8 +503,16 @@ impl Context {
                     | RelayMessage::Purge { .. }
                     | RelayMessage::Forget { .. }
                     | RelayMessage::Info { .. }) => {
-                        let info = matches!(&request, RelayMessage::Info { .. });
-                        if silent && !sibling && !info {
+                        let allowed = matches!(&request, RelayMessage::Info { .. })
+                            || session.relay_app_info
+                                && matches!(
+                                    &request,
+                                    RelayMessage::Get {
+                                        by: crate::protocol::RelayGetBy::Locator { .. },
+                                        ..
+                                    }
+                                );
+                        if silent && !sibling && !allowed {
                             return Ok(false);
                         }
                         if let Some(reply) =

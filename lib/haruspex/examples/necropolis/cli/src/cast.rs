@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    process::Stdio,
     sync::{Arc, RwLock},
     time::Duration,
 };
@@ -14,10 +15,11 @@ use haruspex::{
             open_bootstrap, BootstrapOptions, BootstrapSettings, BootstrapState,
             CreateIdentityInput,
         },
-        AppData, AppSend, Clock, DeviceApp, PeerCore, PeerSnapshot, RandomIds, SystemClock,
-        TransportStatus,
+        AppData, AppRegistration, AppSend, Clock, DeviceApp, InviteInput, InviteResult, PeerCore,
+        PeerRelayOptions, PeerSnapshot, ProfilePatch, RandomIds, SystemClock, TransportStatus,
     },
-    social::{Reachability, UnixMillis},
+    relay::MemoryRelayStore,
+    social::{default_profile_policy, ProfileAudience, ProfileField, Reachability, UnixMillis},
     sqlite::{self, admin::SqliteAdminAuthority},
     testing::{
         peer::{
@@ -30,6 +32,8 @@ use haruspex::{
 };
 use serde_json::{json, Value};
 use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::{Child, Command},
     sync::{mpsc, oneshot, watch},
     task::JoinSet,
     time::{sleep, timeout},
@@ -153,10 +157,13 @@ struct CastApps {
 }
 
 impl CastApps {
-    async fn open(root: &Path) -> Result<Self, Error> {
+    async fn open(root: &Path, hub: Option<&HubInvite>) -> Result<Self, Error> {
         let dir = root.join("apps/wall");
         let mut options = BootstrapOptions::new(&dir);
         options.app = Some(DeviceApp::new(crate::APP_ID, None));
+        if hub.is_some() {
+            configure_relay(&mut options);
+        }
         let wall = Arc::new(WallHost::prepare(&mut options, &dir.join("authority")).await?);
         let wall_peer = open_peer(options, CreateIdentityInput::new(APP)).await?;
         let snapshot = wall_peer.snapshot().await?;
@@ -167,6 +174,9 @@ impl CastApps {
         )
         .await?;
         crate::wall::register(&wall_peer).await?;
+        if let Some(hub) = hub {
+            join_hub(&wall_peer, hub).await?;
+        }
         let mut app_actions = AppActions::new();
         register_cast_actions(&mut app_actions, snapshot.social.local_peer);
         Ok(Self {
@@ -181,6 +191,94 @@ impl CastApps {
 struct CommandRoutes {
     members: Arc<RwLock<BTreeMap<String, PersonaCommandHandle>>>,
     wall: Option<Arc<CastWallInvites>>,
+    hub: Option<Arc<HubInvite>>,
+}
+
+struct HubInvite {
+    key: PeerKey,
+    code: String,
+}
+
+async fn spawn_hub(root: &Path, executable: &Path) -> Result<(Child, Arc<HubInvite>), Error> {
+    let mut child = Command::new(executable)
+        .args(["relay-hub", "--app", crate::hub::DEFAULT_APP, "--data"])
+        .arg(root.join("apps/relay-hub"))
+        .stdout(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdout = child.stdout.take().ok_or("relay hub stdout missing")?;
+    let mut lines = BufReader::new(stdout).lines();
+    let line = timeout(Duration::from_secs(60), lines.next_line())
+        .await
+        .map_err(|_| "relay hub startup timed out")??
+        .ok_or("relay hub exited before startup")?;
+    let ready: Value = serde_json::from_str(&line)?;
+    if ready["relayHub"] != crate::hub::DEFAULT_APP {
+        return Err("unexpected relay hub app".into());
+    }
+    let hub = Arc::new(HubInvite {
+        key: PeerKey::parse(ready["link"].as_str().ok_or("relay hub link missing")?)?,
+        code: ready["invite"]
+            .as_str()
+            .ok_or("relay hub invite missing")?
+            .to_owned(),
+    });
+    tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+    Ok((child, hub))
+}
+
+fn configure_relay(options: &mut BootstrapOptions) {
+    options.relay = Some(PeerRelayOptions::new(Arc::new(MemoryRelayStore::default())));
+    let mut policy = default_profile_policy();
+    if let Some(index) = policy
+        .disclosure
+        .iter()
+        .position(|rule| rule.audience == ProfileAudience::Friend)
+    {
+        let mut friend = policy.disclosure.remove(index);
+        friend
+            .fields
+            .push(ProfileField::Ext(crate::hub::DEFAULT_APP.into()));
+        policy.disclosure.insert(0, friend);
+    }
+    options.profile_disclosure = Some(policy);
+}
+
+async fn join_hub(peer: &PeerCore, hub: &HubInvite) -> Result<(), Error> {
+    let mut patch = ProfilePatch::default();
+    patch.ext = Some([(crate::hub::DEFAULT_APP.to_owned(), Some(json!({"v": 1})))].into());
+    peer.profile_update(patch).await?;
+    let registered = |app: &AppRegistration| {
+        app.id == crate::hub::DEFAULT_APP
+            && app
+                .relay
+                .as_ref()
+                .is_some_and(|relay| relay.provides && relay.key == hub.key)
+    };
+    if peer.apps().list().await?.iter().any(registered) {
+        return Ok(());
+    }
+    let result = peer
+        .invites()
+        .redeem(InviteInput::new(
+            hub.key.clone(),
+            crate::hub::DEFAULT_APP.into(),
+            hub.code.clone(),
+        ))
+        .await?;
+    if !matches!(result, InviteResult::Joined { .. }) {
+        return Err(format!("could not join the cast relay hub: {result:?}").into());
+    }
+    timeout(Duration::from_secs(60), async {
+        loop {
+            if peer.apps().list().await?.iter().any(registered) {
+                return Ok::<_, Error>(());
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .map_err(|_| "cast relay hub was not registered")?
 }
 
 struct CastWallInvites {
@@ -218,12 +316,14 @@ impl CastWallInvites {
 
 pub(super) async fn run(args: &[String]) -> Result<(), Error> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.data/cast");
-    run_at(args, &root, tokio::signal::ctrl_c()).await
+    let (_hub_process, hub) = spawn_hub(&root, &std::env::current_exe()?).await?;
+    run_at(args, &root, Some(hub), tokio::signal::ctrl_c()).await
 }
 
 async fn run_at(
     args: &[String],
     root: &Path,
+    hub: Option<Arc<HubInvite>>,
     stopped: impl std::future::Future<Output = io::Result<()>>,
 ) -> Result<(), Error> {
     let world: Value = serde_json::from_str(WORLD)?;
@@ -266,7 +366,7 @@ async fn run_at(
             "owner=any: anyone who can friend these bots can command them: local testing only"
         );
     }
-    let apps = CastApps::open(root).await?;
+    let apps = CastApps::open(root, hub.as_deref()).await?;
     let routes = CommandRoutes {
         wall: Some(Arc::new(CastWallInvites {
             host: apps.wall.clone(),
@@ -274,6 +374,7 @@ async fn run_at(
             owners: owners.clone(),
             cast: cast.clone(),
         })),
+        hub,
         ..Default::default()
     };
     let wall = &apps.wall;
@@ -503,6 +604,9 @@ impl Member {
         options.app = Some(DeviceApp::new(crate::APP_ID, None));
         options.clock = Some(self.clock.clone());
         options.ids = Some(self.ids.clone());
+        if self.routes.hub.is_some() {
+            configure_relay(&mut options);
+        }
         // use the bootstrap request store without hosting any app on a cast member.
         options.admin_authority = Some(Arc::new(SqliteAdminAuthority::new(
             sqlite::open(&self.data_dir).await?,
@@ -514,6 +618,9 @@ impl Member {
         )));
         let peer = open_peer(options, self.profile.clone()).await?;
         let snapshot = wait_online(&peer).await?;
+        if let Some(hub) = &self.routes.hub {
+            join_hub(&peer, hub).await?;
+        }
         self.cast
             .write()
             .map_err(|error| error.to_string())?

@@ -6,7 +6,11 @@ use std::collections::{BTreeMap, HashSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{identity::PeerKey, record::Ext, social::SocialSnapshot};
+use crate::{
+    identity::PeerKey,
+    record::{Ext, RecordLimits},
+    social::SocialSnapshot,
+};
 
 use super::{Context, PeerError, FRIEND_EXT};
 
@@ -70,6 +74,9 @@ fn choose_friend_hubs(
     seen.insert(me.clone());
     let mut chosen = Vec::new();
     for value in disclosed {
+        if !RecordLimits::DEFAULT.contains(value) {
+            continue;
+        }
         let Ok(RelayHubs { v: 1, apps: hubs }) = serde_json::from_value(value.clone()) else {
             continue;
         };
@@ -126,6 +133,25 @@ mod tests {
         assert_eq!(
             choose_friend_hubs(&me, &in_use, &many),
             vec![key(10), key(11), key(12)]
+        );
+    }
+
+    #[test]
+    fn skips_over_limit_entries_without_losing_later_hubs() {
+        let me = key(1);
+        let mine = vec![("garden".to_owned(), key(2))];
+        let mut entry = hubs(&[("garden", &key(3))]);
+        entry["padding"] = json!("");
+        let base = crate::record::canonical_json(&entry).unwrap().len();
+        entry["padding"] = json!("x".repeat(RecordLimits::DEFAULT.max_bytes - base));
+        assert_eq!(
+            choose_friend_hubs(&me, &mine, &[entry.clone()]),
+            vec![key(3)]
+        );
+        entry["padding"] = json!("x".repeat(RecordLimits::DEFAULT.max_bytes - base + 1));
+        assert_eq!(
+            choose_friend_hubs(&me, &mine, &[entry, hubs(&[("garden", &key(4))])]),
+            vec![key(4)]
         );
     }
 }

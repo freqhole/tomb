@@ -18,9 +18,20 @@ type Fake = { code?: Partial<RecoveryCodeState>; first?: boolean; avatar?: "miss
 /** a fixture backup: no relay, no real keys. */
 function fakeBackup(fake: Fake = {}): PeerBackup {
   const code: RecoveryCodeState = { state: "armed", key: castKey("nancy"), addedAt, stale: false, ...fake.code };
+  let copyOn = false;
+  const copyView = (state: "off" | "saving") => ({
+    copies: [{ app: "garden", hub: castKey("rollo"), state, savedAt: null, reason: null }],
+    codeStale: false,
+  });
+  const setCopy = fn(async (_app: string, on: boolean) => {
+    copyOn = on;
+    return ok({ recoveryCode: null, copies: copyView(copyOn ? "saving" : "off") });
+  });
   return {
     status: unavailable, enable: unavailable, disable: unavailable, rotate: unavailable, restore: unavailable, usage: unavailable,
-    copies: unavailable, setCopy: unavailable, refreshCopies: unavailable, findCopy: unavailable,
+    copies: async () => ok(copyView(copyOn ? "saving" : "off")),
+    setCopy,
+    refreshCopies: unavailable, findCopy: unavailable,
     exportFile: scope => ok({ bytes: new Uint8Array([1]), recoveryCode: fake.first ? demoCode : null, scope, summary: { ...summary, avatar: fake.avatar ?? "included" } }),
     recoveryCode: () => ok(code),
     newRecoveryCode: () => ok(demoCode),
@@ -58,6 +69,11 @@ export const Default: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole("radio", { name: new RegExp(t("backup-size-full")) })).toBeChecked();
     await userEvent.click(canvas.getByRole("radio", { name: new RegExp(t("backup-size-small")) }));
+    const copy = canvas.getByRole("switch", { name: "garden" });
+    await expect(copy).not.toBeChecked();
+    await userEvent.click(copy);
+    await expect(args.backup.setCopy).toHaveBeenCalledWith("garden", true);
+    await waitFor(() => expect(canvas.getByRole("switch", { name: "garden" })).toBeChecked());
     await userEvent.click(canvas.getByRole("button", { name: t("backup-download") }));
     await expect(await canvas.findByText(t("backup-downloaded"))).toBeVisible();
     await expect(args.onSave).toHaveBeenCalledWith(expect.objectContaining({ scope: "small" }));

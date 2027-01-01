@@ -12,7 +12,10 @@ import { encodeHlc, parseHlc, receive, tick, type Hlc } from "./hlc.js";
 import { isOpaqueSyncKind, mergeRecord, OPAQUE_SYNC_KINDS, stampLabels, type OpaqueSyncKind, type SyncKind, type SyncRecord } from "./merge.js";
 import { decideNotices, retainNotices, type SyncNotice } from "./notices.js";
 import { equalValue, isSocialSyncRecord, parseSyncRecord, projectSocialRecord, toSocialSyncRecord, type DeviceActivity } from "./records.js";
-import { activityEntry, activityFields, chatClearFields, chatMuteFields, chatReadFields, noticeSchema, profileFields, settingsFields } from "./schema.js";
+import {
+  activityEntry, activityFields, backupMaintenanceValue, chatClearFields, chatMuteFields, chatReadFields, noticeSchema, profileFields, settingsFields,
+  type BackupMaintenanceValue,
+} from "./schema.js";
 import { itemKey } from "./summary.js";
 import type { SyncItem } from "./messages.js";
 import type { InboxEntryStatus } from "../inbox/read-model/contracts.js";
@@ -63,6 +66,7 @@ async function putOpaque(
 export interface SyncApplyResult {
   ignored: number;
   accepted: SyncRecord[];
+  friendshipEndings: { peer: PeerKey; at: number }[];
   skew: (SyncItem & { ahead: number })[];
   /** records a sibling sent for another device's own entry; each also counts as ignored. */
   notOwn: SyncItem[];
@@ -288,6 +292,24 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
     return next;
   }
 
+  async function writeBackupMaintenance(tx: SocialTransaction, value: BackupMaintenanceValue): Promise<SyncRecord | undefined> {
+    const nextValue = backupMaintenanceValue.parse(value);
+    const { records } = await all(tx);
+    seed(records.values());
+    const key = itemKey({ kind: "backup_maintenance", id: "backup_maintenance" });
+    const held = records.get(key);
+    const now = clock.now();
+    const candidate = mark({ kind: "backup_maintenance", record: {
+      id: "backup_maintenance", v: 1, rev: (held?.record.rev ?? -1) + 1,
+      updated_at: now, deleted_at: null, hlc: "", origin: null, value: nextValue,
+    } }, now);
+    const merged = mergeRecord(held, candidate, now);
+    if (!("record" in merged)) return;
+    const record = merged.restamp ? mark(merged.record, now) : merged.record;
+    await putOpaque(tx, "backup_maintenance", record.record.value, now, undefined, record.record.id);
+    return record;
+  }
+
   return {
     scope,
     prepare,
@@ -406,6 +428,13 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
       [record.id, chatReadFields.parse({ upTo: record.upTo }).upTo]))),
     chatMutes: () => transact(async (tx) => new Map((await opaqueRows(tx, "chat_mute")).map(({ record }) =>
       [record.id, chatMuteFields.parse({ muted: record.muted }).muted]))),
+    backupMaintenance: () => transact(async (tx) => {
+      const row = await tx.loadOpaque("backup_maintenance", RecordIdSchema.parse("backup_maintenance"), DEFAULT_RECORD_LIMITS);
+      const parsed = row && backupMaintenanceValue.safeParse(row.value);
+      return parsed?.success ? parsed.data : undefined;
+    }),
+    writeBackupMaintenance: (value: BackupMaintenanceValue, tx?: SocialTransaction) =>
+      tx ? writeBackupMaintenance(tx, value) : transact((held) => writeBackupMaintenance(held, value), Boolean),
     writeChatMute: (thread: string, muted: boolean) =>
       transact((tx) => updateFields(tx, "chat_mute", { muted }, false, thread), Boolean),
     /** tells this identity's other devices to clear `thread` up to `at`. */
@@ -413,7 +442,7 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
       transact((tx) => updateFields(tx, "chat_clear", { at }, true, thread), Boolean),
     apply: (batch: readonly unknown[], sender: PeerKey, kinds: readonly SyncKind[], appearanceTargets?: ReadonlySet<string>) => transact(async (tx): Promise<SyncApplyResult> => {
       const { records, social } = await all(tx);
-      const result: SyncApplyResult = { ignored: 0, accepted: [], skew: [], notOwn: [], truncated: 0 };
+      const result: SyncApplyResult = { ignored: 0, accepted: [], friendshipEndings: [], skew: [], notOwn: [], truncated: 0 };
       const changes: SyncNotice[] = [];
       const operations: DeltaOperation[] = [];
       const now = clock.now();
@@ -462,8 +491,15 @@ export function createSyncStore(store: SocialStore, clock: Clock, identity: Iden
             OPAQUE_KINDS.some((kind) => kind === next.kind)) {
           await putOpaque(tx, next.kind, next, now, undefined, next.record.id);
         } else {
-          const record = toSocialSyncRecord(next, social.get(key));
+          const previous = social.get(key);
+          const record = toSocialSyncRecord(next, previous);
           if (!record) { result.ignored++; continue; }
+          if (previous?.kind === "friend_edge" && previous.record.deleted_at == null &&
+              (previous.record.status === "accepted" || previous.record.status === "allowed") &&
+              record.kind === "friend_edge" && record.record.deleted_at != null && record.record.peer_key !== null &&
+              previous.record.peer_key === record.record.peer_key) {
+            result.friendshipEndings.push({ peer: record.record.peer_key, at: record.record.deleted_at });
+          }
           operations.push({ op: "upsert", record });
           social.set(key, record);
         }

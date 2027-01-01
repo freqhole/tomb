@@ -12,7 +12,7 @@ import type { SyncRecord } from "./merge.js";
 import { activeDevice, syncSession, type Hello } from "./session.js";
 import type { SyncItem } from "./messages.js";
 import { parseSyncRecord, type DevicePlatform } from "./records.js";
-import type { createSyncStore } from "./store.js";
+import type { createSyncStore, SyncApplyResult } from "./store.js";
 
 export interface DeviceSyncOptions {
   readonly siblings?: readonly PeerKey[];
@@ -41,7 +41,7 @@ export function createSyncHandler(
     rejected(peer: PeerKey, count: number): void;
     overQuota(peer: PeerKey, count: number): void;
     truncated(peer: PeerKey, count: number): void;
-    applied(records: readonly SyncRecord[]): Promise<void>;
+    applied(records: readonly SyncRecord[], endings: Readonly<SyncApplyResult["friendshipEndings"]>): Promise<void>;
     connected?(peer: PeerKey, receivedAvatar: unknown): void;
     authorityChanged?(): Promise<boolean>;
     serialize?<T>(work: () => Promise<T>): Promise<T>;
@@ -94,7 +94,7 @@ export function createSyncHandler(
         if (result.accepted.length) {
           const own = result.accepted.find(({ kind }) => kind === "own_profile");
           if (own) receivedAvatar = own.record.avatar;
-          await events.applied(result.accepted);
+          await events.applied(result.accepted, result.friendshipEndings);
         }
         return result;
       },

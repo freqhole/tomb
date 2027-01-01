@@ -8,6 +8,7 @@ use serde::Serialize;
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * KIB;
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+pub(crate) const MAX_BACKUP_PAYLOAD_BYTES: u64 = 10 * MIB;
 
 /// how held items of a kind wait for their target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -146,7 +147,7 @@ pub static RELAY_KINDS: &[RelayKindRow] = &[
         target: RelayTargetForm::Locator,
         hand_over: RelayHandOver::WriteKeyOnHub,
         caps: RelayKindCaps {
-            max_payload_bytes: MIB,
+            max_payload_bytes: MAX_BACKUP_PAYLOAD_BYTES,
             default_ttl_ms: Some(90 * DAY_MS),
             max_ttl_ms: 365 * DAY_MS,
             max_items_per_target: 1,

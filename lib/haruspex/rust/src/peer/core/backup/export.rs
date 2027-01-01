@@ -103,6 +103,7 @@ impl PeerBackup<'_> {
     /// was read.
     pub async fn export_file(&self, scope: BackupScope) -> Result<BackupFile, PeerBackupError> {
         let ctx = self.ctx();
+        let _gate = ctx.backup_gate.lock().await;
         ctx.ensure_hydrated().await?;
         let (stored, _) = load(ctx).await?;
         let set = ctx.device_set(ctx.key()).await.ok().flatten();
@@ -127,7 +128,7 @@ impl PeerBackup<'_> {
         };
         wrap_key.fill(0);
         match result {
-            Ok((bytes, summary)) => Ok(BackupFile {
+            Ok((bytes, summary, _)) => Ok(BackupFile {
                 bytes,
                 recovery_code,
                 scope,
@@ -151,7 +152,7 @@ pub(super) async fn seal(
     backup_key: &SealedBackupKey,
     wrap_key: &[u8; 32],
     mut relays: Vec<PeerKey>,
-) -> Result<(Vec<u8>, BackupExportSummary), PeerBackupError> {
+) -> Result<(Vec<u8>, BackupExportSummary, String), PeerBackupError> {
     let mut relays: Vec<String> = relays
         .drain(..)
         .map(|relay| key_text(&relay))
@@ -185,10 +186,6 @@ pub(super) async fn seal(
         let mut plaintext = payload.rest;
         plaintext.insert("identity".into(), Value::String(key_text(ctx.key())?));
         plaintext.insert(
-            "created_at".into(),
-            Value::from(ctx.options.clock.now().get()),
-        );
-        plaintext.insert(
             "device_ops".into(),
             serde_json::to_value(&ops).map_err(PeerError::from)?,
         );
@@ -199,6 +196,17 @@ pub(super) async fn seal(
         plaintext.insert("relay_hubs".into(), json!(relays));
         plaintext.insert("device_names".into(), Value::Array(names));
         plaintext.insert("profile".into(), profile);
+        let fingerprint = blake3::hash(
+            crate::record::canonical_json(&Value::Object(plaintext.clone()))
+                .map_err(PeerError::from)?
+                .as_bytes(),
+        )
+        .to_hex()
+        .to_string();
+        plaintext.insert(
+            "created_at".into(),
+            Value::from(ctx.options.clock.now().get()),
+        );
         let bytes = seal_file(
             &Value::Object(plaintext),
             scope,
@@ -206,7 +214,7 @@ pub(super) async fn seal(
             &mut BackupRng::Os,
         )
         .map_err(BackupReason::from)?;
-        return Ok((bytes, summary));
+        return Ok((bytes, summary, fingerprint));
     }
     Err(BackupReason::SnapshotChanged.into())
 }

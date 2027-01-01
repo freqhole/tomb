@@ -194,7 +194,7 @@ async fn own_wall_bridge_attaches_after_bootstrap_and_dispatches_directly() -> R
 #[tokio::test]
 async fn cast_wall_invite_from_owner_admits_a_non_owner_bridge_client() -> Result<(), Error> {
     let root = Scratch::new();
-    let apps = CastApps::open(&root.0).await?;
+    let apps = CastApps::open(&root.0, None).await?;
     let wall_key = wait_online(&apps.wall_peer).await?.social.local_peer;
     let mut options = BootstrapOptions::new(&root.0);
     options.memory = true;
@@ -362,6 +362,36 @@ fn owner_any_only_opens_command_scope_for_this_run() -> Result<(), Error> {
     Ok(())
 }
 
+#[test]
+fn relay_disclosure_keeps_profile_fields_and_only_shares_the_hub_with_friends() {
+    use haruspex::social::{evaluate_profile_disclosure, ProfileAudienceFacts};
+    let mut options = BootstrapOptions::new(".");
+    configure_relay(&mut options);
+    let hub = ProfileField::Ext(crate::hub::DEFAULT_APP.into());
+    let allowed = [ProfileField::Bio, hub.clone()];
+    let policy = options.profile_disclosure.as_ref();
+    let disclosed = |audience| {
+        evaluate_profile_disclosure(
+            policy,
+            Some(&ProfileAudienceFacts {
+                audiences: vec![audience],
+                groups: vec!["record club".into()],
+            }),
+            Some(&allowed),
+        )
+        .unwrap()
+        .fields
+    };
+    assert_eq!(
+        disclosed(ProfileAudience::Friend),
+        vec![ProfileField::Bio, hub]
+    );
+    assert_eq!(
+        disclosed(ProfileAudience::Stranger),
+        vec![ProfileField::Bio]
+    );
+}
+
 #[tokio::test]
 async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<(), Error> {
     let root = Scratch::new();
@@ -396,7 +426,7 @@ async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<()
         let mut hosted = Vec::new();
         let mut lines = Vec::new();
         let mut nodes = HashSet::new();
-        let apps = CastApps::open(&cast).await?;
+        let apps = CastApps::open(&cast, None).await?;
         for (name, person) in people {
             let (mut member, Link { line, json }) = Member::new(
                 name,
@@ -488,6 +518,70 @@ async fn links_round_trip_and_full_cast_endpoints_survive_restart() -> Result<()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[ignore = "live iroh relay hub membership"]
+async fn cast_members_and_wall_join_the_relay_hub_and_reopen() -> Result<(), Error> {
+    let root = Scratch::new();
+    let executable = std::env::current_exe()?
+        .ancestors()
+        .map(|dir| dir.join(format!("necropolis{}", std::env::consts::EXE_SUFFIX)))
+        .find(|path| path.is_file())
+        .ok_or("build the necropolis binary before this live test")?;
+    let (_hub, invite) = spawn_hub(&root.0, &executable).await?;
+    let apps = CastApps::open(&root.0, Some(&invite)).await?;
+    let world: Value = serde_json::from_str(WORLD)?;
+    let (mut nancy, _) = Member::new(
+        "nancy",
+        &world["people"]["nancy"],
+        &root.0,
+        Owners::default(),
+        &apps.app_actions,
+        PersonaRoster::default(),
+        CommandRoutes {
+            hub: Some(invite.clone()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    for peer in [&apps.wall_peer, nancy.peer.as_ref().unwrap()] {
+        let snapshot = peer.snapshot().await?;
+        assert!(!snapshot
+            .social
+            .edges
+            .iter()
+            .any(|edge| edge.peer_key.as_ref() == Some(&invite.key)));
+        assert!(peer.apps().list().await?.iter().any(|app| {
+            app.id == crate::hub::DEFAULT_APP
+                && app
+                    .relay
+                    .as_ref()
+                    .is_some_and(|relay| relay.provides && relay.key == invite.key)
+        }));
+    }
+    nancy.control(Control::Pause).await?;
+    nancy.control(Control::Resume).await?;
+    assert!(nancy
+        .peer
+        .as_ref()
+        .unwrap()
+        .apps()
+        .list()
+        .await?
+        .iter()
+        .any(|app| {
+            app.id == crate::hub::DEFAULT_APP
+                && app
+                    .relay
+                    .as_ref()
+                    .is_some_and(|relay| relay.provides && relay.key == invite.key)
+        }));
+    let (stop, stopping) = watch::channel(());
+    stop.send_replace(());
+    nancy.run(stopping).await?;
+    apps.wall_peer.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "live public iroh relays and the hello PWA Playwright install"]
 async fn full_cast_with_hello_pwa() -> Result<(), Error> {
     let _ = tracing_subscriber::fmt()
@@ -502,7 +596,7 @@ async fn full_cast_with_hello_pwa() -> Result<(), Error> {
     let path = root.0.clone();
     let started = std::time::Instant::now();
     let mut host = tokio::spawn(async move {
-        run_at(&["--owner".into(), "any".into()], &path, async {
+        run_at(&["--owner".into(), "any".into()], &path, None, async {
             let _ = stopped.await;
             Ok(())
         })
@@ -554,7 +648,7 @@ async fn real_unlisted_peer_steers_nancy_in_any_mode() -> Result<(), Error> {
 #[tokio::test]
 async fn real_iroh_owner_routes_approve_all_to_fritzi() -> Result<(), Error> {
     let root = Scratch::new();
-    let apps = CastApps::open(&root.0).await?;
+    let apps = CastApps::open(&root.0, None).await?;
     let wall_key = wait_online(&apps.wall_peer).await?.social.local_peer;
     let wall_text = wall_key.canonical_text()?;
     let mut options = BootstrapOptions::new(root.0.join("owner"));
@@ -817,7 +911,7 @@ async fn real_iroh_owner_routes_approve_all_to_fritzi() -> Result<(), Error> {
 #[tokio::test]
 async fn real_iroh_yard_bots_ask_and_the_owner_approves_all() -> Result<(), Error> {
     let root = Scratch::new();
-    let apps = CastApps::open(&root.0).await?;
+    let apps = CastApps::open(&root.0, None).await?;
     let wall_text = wait_online(&apps.wall_peer)
         .await?
         .social

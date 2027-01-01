@@ -54,9 +54,10 @@ export const LocalProfile: Story = {
       storyTranslator(context.globals.locale)("friends-list-offline"));
     const offlineNames = listed.slice(offlineAt + 1).map(item => item.querySelector(".hx-people-row__name")?.textContent?.trim());
     await expect(offlineNames).toEqual(expect.arrayContaining(["agnes", expect.stringMatching(/^oona/)]));
-    for (const name of ["sluggo", "fritzi", "rollo", "butch", "irma", "oona", "phil", "agnes"]) {
+    for (const name of ["sluggo", "fritzi", "rollo", "irma", "oona", "phil", "agnes"]) {
       await expect(social.getByText(new RegExp(`^${name}\\b`, "i"))).toBeVisible();
     }
+    await expect(social.queryByText(/^butch\b/i)).not.toBeInTheDocument();
     const lastFriend = social.getByText(/^phil\b/i);
     lastFriend.scrollIntoView({ block: "center" });
     await waitFor(() => {

@@ -344,8 +344,10 @@ fn safe(value: &Option<u64>) -> bool {
     value.is_none_or(|value| value <= MAX_SAFE_INTEGER)
 }
 
-fn payload_max(v: u8) -> usize {
-    if v >= V2 {
+fn payload_max(v: u8, kind: &str) -> usize {
+    if v >= V2 && kind == RELAY_LOCATOR_KIND {
+        crate::relay::MAX_BACKUP_PAYLOAD_BYTES as usize
+    } else if v >= V2 {
         MAX_RELAY_V2_PAYLOAD_BYTES
     } else {
         MAX_RELAY_PAYLOAD_BYTES
@@ -371,7 +373,7 @@ impl RelayWireItem {
     fn within_bounds(&self, v: u8) -> bool {
         text(&self.id, MAX_ID)
             && text(&self.kind, MAX_KIND)
-            && payload(&self.payload, payload_max(v))
+            && payload(&self.payload, payload_max(v, &self.kind))
             && opt_text(&self.suite, MAX_SUITE)
             && opt_text(&self.slot, MAX_SLOT)
             && safe(&self.remaining_ttl_ms)
@@ -418,7 +420,7 @@ impl RelayMessage {
             } => {
                 text(kind, MAX_KIND)
                     && text(target, MAX_TARGET)
-                    && payload(body, payload_max(*v))
+                    && payload(body, payload_max(*v, kind))
                     && opt_text(suite, MAX_SUITE)
                     && safe(ttl_ms)
                     && opt_text(slot, MAX_SLOT)

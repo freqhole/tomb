@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, it, vi } from "vitest";
 import { createLoopbackChannel } from "../../testing/peer/bridge-channel.js";
+import { castKey } from "../../testing/peer/cast.js";
 import type { BridgeReply, BridgeRequest } from "../remote.js";
 import { createRemoteBootstrap } from "./remote.js";
 
@@ -51,6 +52,7 @@ it("refreshes the offer over change events and scopes confirmation to that offer
       default: throw new Error(`unexpected call: ${request.method}`);
     }
   });
+
   const channel = createLoopbackChannel(call);
   const remote = createRemoteBootstrap(channel);
   await remote.open();
@@ -70,4 +72,22 @@ it("refreshes the offer over change events and scopes confirmation to that offer
   });
   expect(remote.state().phase).toBe("ready");
   stop();
+});
+
+it("looks up a bootstrap backup copy using the existing found-copy response", async () => {
+  const call = vi.fn((request: BridgeRequest): BridgeReply => {
+    if (request.method === "bootstrap_state") {
+      return { ok: true, value: { phase: "empty", capabilities: { connectExisting: false, restore: true } } };
+    }
+    if (request.method === "bootstrap_find_backup_copy") {
+      return { ok: true, value: { file: "AQ", hub: castKey("rollo") } };
+    }
+    throw new Error(`unexpected call: ${request.method}`);
+  });
+  const remote = createRemoteBootstrap(createLoopbackChannel(call));
+  await remote.open();
+  expect(await remote.findBackupCopy("recovery-code")).toEqual({
+    ok: true, value: { bytes: new Uint8Array([1]), hub: castKey("rollo") },
+  });
+  expect(call).toHaveBeenCalledWith({ method: "bootstrap_find_backup_copy", params: { code: "recovery-code" } });
 });

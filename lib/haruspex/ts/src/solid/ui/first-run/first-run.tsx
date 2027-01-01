@@ -21,7 +21,7 @@ export type FirstRunModel =
   | ({ step: "name"; name: string } & Partial<Omit<ProfileDraft, "name">>)
   | { step: "fresh" | "backup" | "done"; preview?: IdentityPreview }
   /** a backup file and its code; `link` offers linking instead, after the code proved already used. */
-  | { step: "restore"; status: Exclude<BackupRecoveryView, { status: "show-code" }>; link?: boolean }
+  | { step: "restore"; status: Exclude<BackupRecoveryView, { status: "show-code" }>; link?: boolean; searching?: boolean }
   | { step: "review"; backup: BackupPreview }
   | { step: "error"; message: string };
 
@@ -72,6 +72,8 @@ export interface FirstRunProps {
   onLink?: () => void;
   /** a backup file and its recovery code, for the restore step; restore is offered only when set. */
   onOpenBackup?: (file: Uint8Array, code: string) => void;
+  /** looks up a copy only at the hubs named in the recovery code. */
+  onLookupBackup?: (code: string) => void;
   /** an invite opened before this device had an identity; setup comes first, then the invite again. */
   invite?: { from: string; to: string };
   backup?: JSX.Element; // needs: peer.sealedBackup
@@ -146,7 +148,9 @@ export function FirstRun(props: FirstRunProps) {
             </Show>
             <Show when={props.model.step === "restore" && props.model}>
               {model => <>
-                <BackupRecovery model={model().status} onOpen={(file, code) => props.onOpenBackup?.(file, code)} onAction={() => props.onAction("back")} />
+                <BackupRecovery model={model().status} onOpen={(file, code) => props.onOpenBackup?.(file, code)}
+                  onLookup={props.onLookupBackup} busyLabel={model().searching ? t("first-run-looking-for-backup") : undefined}
+                  fileOptional={!!props.onLookupBackup} onAction={() => props.onAction("back")} />
                 <Show when={model().link && props.onLink}>
                   <div class={actionGroup()}>
                     <button class={actionClass()} type="button" onClick={() => props.onLink?.()}>{t("first-run-link-existing")}</button>

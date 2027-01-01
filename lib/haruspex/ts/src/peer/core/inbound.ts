@@ -224,10 +224,11 @@ async function receiveRemoval(ctx: CoreContext, from: PeerKey, device: PeerKey, 
     return false;
   }
   if (!isFriend(liveEdge(await ctx.read([from]), from)?.status)) return false;
-  const removed = await ctx.service.removeFriend(from, scopeFor(ctx.key, [from]), ctx.clock.now());
+  const at = ctx.clock.now();
+  const removed = await ctx.service.removeFriend(from, scopeFor(ctx.key, [from]), at);
   if (!removed.ok) throw new Error(ctx.describe(removed.error));
   await ctx.timers.reconcile();
-  await ctx.conversation.line(from, "ended");
+  await ctx.conversation.line(from, "ended", at);
   ctx.options.onChange?.();
   return true;
 }

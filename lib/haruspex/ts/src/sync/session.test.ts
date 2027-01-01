@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { base64url } from "../identity/foundation/base64url.js";
 import { peerCoreSnapshot } from "../peer/core/ids.js";
 import { JOINED_APP_KIND } from "../peer/joined-apps/schema.js";
 import { decodeMessageWithRegistry, encodeMessageWithRegistry } from "../protocol/codec.js";
@@ -9,6 +10,7 @@ import { createLoopbackNetwork } from "../testing/peer/loopback.js";
 import { mergeRecord, stampLabels, type SyncRecord } from "./merge.js";
 import { DEVICE_SYNC_FEATURE, syncKinds, syncMessageKinds, type SyncMessage } from "./messages.js";
 import { parseSyncRecord } from "./records.js";
+import { backupMaintenanceRecord, type BackupMaintenanceValue } from "./schema.js";
 import { syncSession, type Hello } from "./session.js";
 import { createSyncStore } from "./store.js";
 
@@ -25,9 +27,65 @@ const edge = (wall: number, tags: string[]) => parseSyncRecord({
 const hello = (version: number): Hello => ({
   type: "hello", v: 1, nodeId: sluggo, capabilities: { browse: "knock", features: { [DEVICE_SYNC_FEATURE]: version } },
 });
+const maintenanceValue = (generation: number, backupKey = sluggo, maintenance: unknown | null = {
+  backup_key: {
+    key: backupKey,
+    wrapped: { suite: { id: "aes-256-gcm-v1", version: 1 }, nonce: base64url(new Uint8Array(12)),
+      ciphertext: base64url(new Uint8Array(48)) },
+  },
+  wrap_key: base64url(new Uint8Array(32)),
+  locator: `locator:${"a".repeat(64)}`,
+  hubs: [sluggo],
+  write_seed: base64url(new Uint8Array(32)),
+}, seq = 0) => ({
+  record_version: 1,
+  generation,
+  backup_key: backupKey,
+  maintenance,
+  copies: [{
+    app: "freqhole", hub: sluggo, on: true,
+    placed: [{ locator: `locator:${"a".repeat(64)}`, write_seed: base64url(new Uint8Array(32)), seq, bound: true }],
+  }],
+});
+const maintenanceRecord = (generation: number, wall: number, value = maintenanceValue(generation)) => {
+  const raw = {
+    kind: "backup_maintenance",
+    record: { id: "backup_maintenance", v: 1, rev: 1, updated_at: wall, deleted_at: null, hlc: at(wall), origin: sluggo, value },
+  };
+  const parsed = parseSyncRecord(raw);
+  if (!parsed) throw new Error(JSON.stringify(backupMaintenanceRecord.safeParse(raw)));
+  return parsed as SyncRecord;
+};
+
+it("reports only a winning friend-to-tombstone transition once", async () => {
+  const clock = createManualClock();
+  const now = clock.now();
+  const makeStore = () => createSyncStore(createMemorySocialStore(peerCoreSnapshot(nancy)), clock, nancy, nancy);
+  const live = edge(now - 100, []);
+  const tombstone = { ...live, record: { ...live.record, updated_at: now, deleted_at: now, hlc: at(now) } };
+  const older = { ...tombstone, record: { ...tombstone.record, updated_at: now - 200, deleted_at: now - 200, hlc: at(now - 200) } };
+  const held = makeStore();
+  expect((await held.apply([live], sluggo, syncKinds(9))).friendshipEndings).toEqual([]);
+  expect((await held.apply([older], sluggo, syncKinds(9))).friendshipEndings).toEqual([]);
+  expect((await held.apply([tombstone], sluggo, syncKinds(9))).friendshipEndings).toEqual([{ peer: fritzi, at: now }]);
+  expect((await held.apply([tombstone], sluggo, syncKinds(9))).friendshipEndings).toEqual([]);
+
+  const allowed = makeStore();
+  await allowed.apply([{ ...live, record: { ...live.record, status: "allowed" } }], sluggo, syncKinds(9));
+  expect((await allowed.apply([tombstone], sluggo, syncKinds(9))).friendshipEndings).toEqual([{ peer: fritzi, at: now }]);
+  const pending = makeStore();
+  expect((await pending.apply([{ ...live, record: { ...live.record, status: "pending" } }], sluggo, syncKinds(9))).accepted).toHaveLength(1);
+  expect((await pending.apply([tombstone], sluggo, syncKinds(9))).friendshipEndings).toEqual([]);
+  const absent = makeStore();
+  expect((await absent.apply([tombstone], sluggo, syncKinds(9))).friendshipEndings).toEqual([]);
+  const changedPeer = makeStore();
+  await changedPeer.apply([live], sluggo, syncKinds(9));
+  expect((await changedPeer.apply([{ ...tombstone, record: { ...tombstone.record, peer_key: sluggo } }], sluggo, syncKinds(9))).friendshipEndings).toEqual([]);
+});
 
 it.each([["inbox_entry_state", 6, "entry"], ["chat_mute", 7, "thread"],
-  [JOINED_APP_KIND, 8, `future-v1:${"ab".repeat((65_536 - 12) / 2)}/a`], ["chat_clear", 9, "thread"]] as const)(
+  [JOINED_APP_KIND, 8, `future-v1:${"ab".repeat((65_536 - 12) / 2)}/a`], ["chat_clear", 9, "thread"],
+  ["peer_group", 10, "group"], ["backup_maintenance", 11, "backup_maintenance"]] as const)(
   "only negotiates %s items starting at version %i", (kind, version, id) => {
     const types = [
       { type: "haruspex:sync-summary", identity: nancy, page: 0, items: [{ kind, id, hlc: at(0) }] },
@@ -42,6 +100,51 @@ it.each([["inbox_entry_state", 6, "entry"], ["chat_mute", 7, "thread"],
     }
   },
 );
+
+it("keeps backup maintenance private to version 11 and rejects unsupported record versions", () => {
+  const record = maintenanceRecord(1, 100);
+  const value = record.record.value as BackupMaintenanceValue;
+  expect(syncKinds(10)).not.toContain("backup_maintenance");
+  expect(syncKinds(11)).toContain("backup_maintenance");
+  expect(syncMessageKinds(10)).not.toBe(syncMessageKinds(11));
+  expect(parseSyncRecord({ ...record, record: { ...record.record, value: { ...value, record_version: 2 } } })).toBeUndefined();
+  expect(parseSyncRecord({ ...record, record: { ...record.record, value: { ...value, maintenance: {
+    ...value.maintenance!, wrap_key: "not-a-key",
+  } } } })).toBeUndefined();
+});
+
+it("makes higher backup generations and same-generation revocations monotonic", () => {
+  const old = maintenanceRecord(1, 300);
+  const newer = maintenanceRecord(2, 200);
+  expect(mergeRecord(old, newer, 400)).toMatchObject({ action: "take", record: { record: { value: { generation: 2 } } } });
+  expect(mergeRecord(newer, old, 400)).toEqual({ action: "keep" });
+
+  const revoked = maintenanceRecord(2, 100, maintenanceValue(2, sluggo, null));
+  const staleLive = maintenanceRecord(2, 350);
+  expect(mergeRecord(revoked, staleLive, 400)).toMatchObject({ action: "keep" });
+  expect(mergeRecord(staleLive, revoked, 400)).toMatchObject({ action: "take", record: { record: { value: { maintenance: null } } } });
+});
+
+it("preserves the highest copy sequence when a lower-clock sibling record arrives", () => {
+  const held = maintenanceRecord(1, 300, maintenanceValue(1, sluggo, undefined, 1));
+  const sibling = maintenanceRecord(1, 200, maintenanceValue(1, sluggo, undefined, 4));
+  expect(mergeRecord(held, sibling, 400)).toMatchObject({
+    action: "merge", restamp: true, record: { record: { value: { copies: [{ placed: [{ seq: 4 }] }] } } },
+  });
+});
+
+it("stores the private maintenance payload as a version-11 sibling record", async () => {
+  const clock = createManualClock();
+  const owner = createSyncStore(createMemorySocialStore(peerCoreSnapshot(nancy)), clock, nancy, nancy);
+  const sibling = createSyncStore(createMemorySocialStore(peerCoreSnapshot(nancy)), clock, nancy, sluggo);
+  const value = maintenanceValue(1) as BackupMaintenanceValue;
+  await owner.writeBackupMaintenance(value);
+  const record = (await owner.list()).find(({ kind }) => kind === "backup_maintenance");
+  expect(record).toBeDefined();
+  expect(await sibling.apply([record], nancy, syncKinds(11))).toMatchObject({ accepted: [{ kind: "backup_maintenance" }] });
+  expect(await sibling.backupMaintenance()).toEqual(value);
+  expect((await sibling.list()).some(({ kind }) => kind === "backup_maintenance")).toBe(true);
+});
 
 it("validates the v8 joined envelope and stored value separately", () => {
   const authority = `future-v1:${"ab".repeat(20_000)}`;

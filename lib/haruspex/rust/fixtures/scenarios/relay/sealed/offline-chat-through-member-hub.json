@@ -1,0 +1,31 @@
+{
+  "name": "offline-chat-through-member-hub",
+  "cast": ["nancy", "sluggo", "rollo"],
+  "use": ["nancy-and-sluggo-are-friends"],
+  "peers": {
+    "nancy": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "sluggo": { "disclosedApps": ["garden"], "apps": { "garden": { "name": "garden", "relay": "rollo" } } },
+    "rollo": { "resourcePolicies": { "garden": { "v": 1, "knock": "anyone", "memberInvites": false } } }
+  },
+  "steps": [
+    { "peer": "rollo", "do": "createInvite", "args": { "app": "garden", "code": "hub-members-000001" } },
+    { "peer": "nancy", "do": "redeemInvite", "args": { "at": "rollo", "app": "garden", "code": "hub-members-000001", "result": "joined" } },
+    { "peer": "sluggo", "do": "redeemInvite", "args": { "at": "rollo", "app": "garden", "code": "hub-members-000001", "result": "joined" } },
+    { "peer": "rollo", "expect": { "friends": { "$length": 0 } } },
+    { "settle": true },
+    { "advance": "2m" },
+    { "peer": "sluggo", "do": "probeProfile", "args": { "to": "nancy" } },
+    { "peer": "nancy", "expect": { "chat": { "sealed": [{ "with": "sluggo", "state": "ready" }] } } },
+    { "offline": "sluggo" },
+    { "peer": "nancy", "do": "sendMessage", "args": { "with": "sluggo", "text": "held at the hub" } },
+    { "settle": true },
+    { "peer": "nancy", "expect": { "relayPuts": [{ "app": "garden", "target": "sluggo" }] } },
+    { "peer": "nancy", "do": "pageMessages", "args": { "with": "sluggo" } },
+    { "peer": "nancy", "expect": { "chat": { "page": { "items": [{ "text": "held at the hub", "heldBy": "garden" }] } } } },
+    { "offline": "nancy" },
+    { "online": "sluggo" },
+    { "advance": "2m" },
+    { "peer": "sluggo", "do": "pageMessages", "args": { "with": "nancy" } },
+    { "peer": "sluggo", "expect": { "chat": { "page": { "texts": "held at the hub" }, "wire": { "plaintext": false } } } }
+  ]
+}
